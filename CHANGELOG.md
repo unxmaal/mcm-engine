@@ -188,10 +188,16 @@ working, and the default read path is the one 3.16 used.
   `mcm-engine corpus-verify-entries --store "$DSN"` (or
   `select kind, count(*) from entries group by kind` against the four legacy
   counts). The full cutover runbook is in the README under "Upgrade: 4.0".
-- Measured agreement between the two read paths on the reference corpus
-  (1,454 real searches, 187 report_errors): point reads identical; search
-  mean Jaccard 0.955 on SQLite and 0.911 on Postgres with top-5 agreement
-  0.96; the residual is rank-tail churn from the uniform index weighting.
+- Measured agreement between the two read paths on the reference corpus.
+  The figures first printed here (search mean Jaccard 0.955 on SQLite and
+  0.911 on Postgres) counted empty-on-both queries as agreement and counted
+  repeated transcript content twice (#244). Re-measured 2026-12-08 at main
+  with those left out (2,298 searches, 286 report_errors, 848 duplicate
+  calls dropped): search mean Jaccard 0.949 on SQLite (16.0% empty on both,
+  not scored) and 0.978 on Postgres natural mode (7.8%); report_error 0.735
+  on SQLite and 0.976 on Postgres. Point reads do not read `entries` at all,
+  so they cannot differ; the entries copy matched the legacy row on every
+  row found (36 of 71; the rest are newer than the corpus copy).
   4.1 flips the default to `unified`; 5.0 drops the legacy tables.
 
 ## [3.16.0] — 2026-10-16
