@@ -158,11 +158,11 @@ def test_or_fallback_snippet_has_clean_markers_on_postgres(unified):
 
 
 def test_postgres_stamps_its_version_only_after_the_entries_copy(monkeypatch):
+    s = _pg()  # skips without a Postgres; nothing Postgres is imported before it
     import psycopg
     from mcm_engine.adapters.postgres import storage as pg_storage
     from mcm_engine.entries import EntriesBackfillError
 
-    s = _pg()
     dsn = os.environ["MCM_TEST_POSTGRES_DSN"]
     with psycopg.connect(dsn, autocommit=True) as conn:
         conn.execute("DELETE FROM _mcm_versions")
