@@ -45,7 +45,7 @@ def env(tmp_path):
     rules_path.mkdir()
     search_all_fn = register_search_tools(mcp := FakeMCP(), db, tracker, [])
     register_knowledge_tools(mcp, db, tracker, "test-project", search_all_fn)
-    register_rules_tools(mcp, db, tracker, "test-project", [rules_path], tmp_path)
+    register_rules_tools(mcp, db, tracker, "test-project")
     return mcp, db
 
 

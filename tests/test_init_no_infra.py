@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import subprocess
 import sys
-from pathlib import Path
 
 import yaml
 
@@ -27,7 +26,7 @@ def test_init_creates_expected_files(tmp_path):
 
     assert (tmp_path / "mcm-engine.yaml").exists()
     assert (tmp_path / ".claude").is_dir()
-    assert (tmp_path / "rules").is_dir()
+    assert not (tmp_path / "rules").exists()
     assert "Created" in proc.stdout
 
 

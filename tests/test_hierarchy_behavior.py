@@ -12,7 +12,6 @@ changing what the engine does:
 """
 from __future__ import annotations
 
-from mcm_engine import hierarchy
 from mcm_engine.adapters.sqlite.storage import SqliteStorage
 from mcm_engine.backends import RuleRow
 from mcm_engine.config import NudgeConfig
@@ -121,7 +120,7 @@ def _wire_rules(tmp_path):
     mcp = FakeMCP()
     tracker = SessionTracker(NudgeConfig(
         store_reminder_turns=1000, checkpoint_turns=1000, mandatory_stop_turns=100000))
-    register_rules_tools(mcp, db, tracker, "t", [rules_dir], tmp_path, files_authoritative=False)
+    register_rules_tools(mcp, db, tracker, "t")
     return mcp, SqliteStorage(db=db)
 
 

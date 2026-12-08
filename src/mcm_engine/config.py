@@ -4,7 +4,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Union
+from typing import Any
 
 import yaml
 
@@ -14,7 +14,6 @@ from .db import log
 # this set falls back to "files" with a warning — the fail-safe direction is
 # the historical always-files behavior. NOTE: this is value-level fail-safe for
 # a KNOWN key, distinct from the strict-key rule (unknown KEYS still fail closed).
-_VALID_SOURCE_OF_TRUTH = ("files", "database")
 
 
 @dataclass
@@ -134,20 +133,12 @@ class MCMConfig:
     backends: BackendsConfig = field(default_factory=BackendsConfig)
     adjudicator: AdjudicatorConfig = field(default_factory=AdjudicatorConfig)
     metrics: MetricsConfig = field(default_factory=MetricsConfig)
-    # Source-of-authority axis (issue #16). "files": markdown under rules_path
-    # is authoritative and the watcher enforces files-win (World A / local
-    # stdio). "database": the DB is authoritative — rules are pushed in via
-    # import_rules, the startup file->DB sync/archival is not run, and reads
-    # prefer the DB (World B / always-on pod). Default "files" leaves local
-    # behavior unchanged. Validated to the sealed set in load_config.
-    source_of_truth: str = "files"
     # Authoritative-store binding (stray-db): the StorageIdentity string this
     # project is pinned to, e.g. "sqlite:/abs/knowledge.db" or "postgres:host/db".
     # Empty = unpinned (historical behavior). When set, every entrypoint verifies
     # the store it resolved matches this and fails closed otherwise — so a
     # wrong cwd / stale local db / fabricated db can't be used silently.
     authoritative_store: str = ""
-    rules_path: Union[str, list[str]] = "rules/"
     server_name: str = ""
     server_instructions: str = ""
     # Resume-context budget (c5 Phase 4). The session_start / get_resume_context
@@ -173,27 +164,6 @@ class MCMConfig:
         if p.is_absolute():
             return p
         return project_root / p
-
-    @property
-    def files_are_authoritative(self) -> bool:
-        """True when markdown files are the source of authority (World A).
-        False in "database" mode (World B), where the DB is authoritative and
-        the file->DB sync/archival direction must not run."""
-        return self.source_of_truth != "database"
-
-    def resolve_rules_paths(self, project_root: Path) -> list[Path]:
-        """Resolve rules_path(s) relative to project root.
-
-        Accepts a single string or a list of strings. Returns a list of
-        resolved Path objects. The first path is the "primary" rules
-        directory where new rule files are created.
-        """
-        raw = self.rules_path if isinstance(self.rules_path, list) else [self.rules_path]
-        result: list[Path] = []
-        for entry in raw:
-            p = Path(entry)
-            result.append(p if p.is_absolute() else project_root / p)
-        return result
 
 
 def load_config(config_path: Path | None = None, project_root: Path | None = None) -> MCMConfig:
@@ -235,28 +205,25 @@ def load_config(config_path: Path | None = None, project_root: Path | None = Non
         "MCM_LOG_PATH": "log_path",
         "MCM_SERVER_NAME": "server_name",
         "MCM_SERVER_INSTRUCTIONS": "server_instructions",
-        "MCM_RULES_PATH": "rules_path",
         "MCM_SOURCE_OF_TRUTH": "source_of_truth",
     }
     for env_key, config_key in env_map.items():
         val = os.environ.get(env_key)
         if val is not None:
-            if config_key == "rules_path" and ":" in val:
-                raw[config_key] = val.split(":")
-            else:
-                raw[config_key] = val
+            raw[config_key] = val
 
-    # Source-of-authority axis (issue #16): value-level fail-safe. A value
-    # outside the sealed set (from YAML or env) falls back to "files" with a
-    # warning rather than crashing — the historical always-files direction is
-    # the safe default. (Unknown *keys* still fail closed below.)
-    sot = raw.get("source_of_truth")
-    if sot is not None and sot not in _VALID_SOURCE_OF_TRUTH:
-        log(
-            f"invalid source_of_truth {sot!r}; expected one of "
-            f"{'/'.join(_VALID_SOURCE_OF_TRUTH)}. Defaulting to 'files'."
+    # #233: the database is the only store. `database` and an old `rules_path`
+    # are tolerated so existing configs load; anything else asks for a mode
+    # that no longer exists.
+    sot = raw.pop("source_of_truth", None)
+    if sot is not None and sot != "database":
+        raise ValueError(
+            f"source_of_truth {sot!r} is not supported: the files mode was "
+            f"removed (#233) and the database is the only store. Remove the "
+            f"setting, or set it to 'database'."
         )
-        raw["source_of_truth"] = "files"
+    if raw.pop("rules_path", None) is not None:
+        log("rules_path is ignored: rule files are no longer read (#233).")
 
     # Validate required fields
     if "project_name" not in raw:

@@ -6,6 +6,22 @@ versioning.
 
 ## [Unreleased]
 
+### Removed
+- **Rule files, the watcher and the mirror** (#233). The database is the only
+  store. Gone: the `files` source-of-authority mode, the file watcher and its
+  startup sync, `export-mirror`, `[[wikilink]]` relations built from rule
+  files, the `rules_path` setting and `MCM_RULES_PATH`, and the `watchdog`
+  dependency. `add_rule` writes no file and reads none; `file_path` is kept
+  only as a label that `read_rule` accepts. `read_rule` serves the stored body
+  and never the disk. `sync_rules` stays as a tool name and refuses.
+
+### Migration
+- A config with `source_of_truth: files` (or `MCM_SOURCE_OF_TRUTH=files`) now
+  refuses to start. Remove the setting or set it to `database`. `rules_path`
+  in a config is ignored with a log line.
+- Rules that exist only as `.md` files must be loaded before upgrading, with
+  `import_rules` or `scripts/import_rules.py`. `add_rule(file_path=...)` with
+  no `content` is refused instead of reading the file.
 ### Fixed
 - **A failed entries backfill now stops the server** (#236). The server caught
   `EntriesBackfillError` at startup and served anyway, with an empty `entries`

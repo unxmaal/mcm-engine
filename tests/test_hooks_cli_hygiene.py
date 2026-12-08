@@ -14,16 +14,10 @@ import httpx
 import pytest
 
 from mcm_engine import cli, schema
-from mcm_engine.adapters.sqlite.storage import SqliteStorage
-from mcm_engine.backends import RuleRow
 from mcm_engine.db import KnowledgeDB
 from mcm_engine.eval.trace_transcript import load_transcript
-from mcm_engine.files import watcher as watcher_mod
 from mcm_engine.hooks import lessons, mcp_enforcement as hook, user_prompt_submit as ups
 from mcm_engine.schema import CORE_VERSION, migrate_core
-from mcm_engine.tools import rules as rules_mod
-from mcm_engine.tools.rules import register_rules_tools
-from mcm_engine.tracker import NudgeConfig, SessionTracker
 
 REPO = Path(__file__).resolve().parent.parent
 
@@ -145,49 +139,6 @@ class _FakeMCP:
             self.tools[fn.__name__] = fn
             return fn
         return deco
-
-
-def test_an_unreadable_rule_file_raises(tmp_path):
-    bad = tmp_path / "bad.md"
-    bad.write_bytes(b"# Title\n\xff\xfe\n")
-    with pytest.raises(watcher_mod.RuleFileError):
-        watcher_mod.parse_rule_file(bad)
-    with pytest.raises(watcher_mod.RuleFileError):
-        watcher_mod.parse_rule_file(tmp_path / "nope.md")
-
-
-def test_there_is_one_rule_file_parser():
-    assert rules_mod._parse_rule_file is watcher_mod.parse_rule_file
-
-
-def test_sync_rules_names_the_files_it_could_not_read(tmp_path):
-    db = KnowledgeDB(str(tmp_path / "k.db"))
-    migrate_core(db)
-    rules_dir = tmp_path / "rules"
-    rules_dir.mkdir()
-    (rules_dir / "good.md").write_text("# Good rule\n\n**Keywords:** k\n\nbody\n", encoding="utf-8")
-    (rules_dir / "bad.md").write_bytes(b"# Bad rule\n\xff\xfe\n")
-    mcp = _FakeMCP()
-    register_rules_tools(mcp, db, SessionTracker(NudgeConfig()), "proj", [rules_dir], tmp_path)
-    out = mcp.tools["sync_rules"]()
-    assert "1 unreadable" in out and "bad.md" in out
-    assert SqliteStorage(db=db).find_rule_by_title("Good rule") is not None
-
-
-def test_watcher_logs_an_unreadable_file_and_leaves_its_row(tmp_path, monkeypatch):
-    storage = SqliteStorage(db_path=str(tmp_path / "store.db"))
-    storage.ensure_schema()
-    rules_dir = tmp_path / "rules"
-    rules_dir.mkdir()
-    rid = storage.insert_rule(RuleRow(id=0, title="Kept", keywords="k", file_path="rules/kept.md"))
-    (rules_dir / "kept.md").write_bytes(b"# Kept\n\xff\xfe\n")
-    logged = []
-    monkeypatch.setattr(watcher_mod, "log", logged.append)
-    w = watcher_mod.RulesWatcher(storage=storage, rules_path=rules_dir, project_root=tmp_path)
-    w.sync_once()
-    assert any("kept.md" in m and "unreadable" in m for m in logged), logged
-    from mcm_engine.backends import EntityType
-    assert storage.find_by_id(EntityType.RULE, rid).archived is False
 
 
 def test_a_missing_transcript_raises(tmp_path):

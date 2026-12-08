@@ -10,7 +10,6 @@ from mcp.server.fastmcp import FastMCP
 from .config import MCMConfig
 from .db import KnowledgeDB, log, set_log_path
 from .entries import EntriesBackfillError
-from .files.watcher import RulesWatcher
 from .plugin import MCMPlugin, SearchScope
 from .registry import AdapterRegistry
 from .schema import migrate_core, migrate_plugin
@@ -197,12 +196,7 @@ class MCMServer:
         )
 
         # Rules tools
-        rules_paths = config.resolve_rules_paths(project_root)
-        register_rules_tools(
-            self.mcp, self.ctx, self.tracker, config.project_name,
-            rules_paths, project_root,
-            files_authoritative=config.files_are_authoritative,
-        )
+        register_rules_tools(self.mcp, self.ctx, self.tracker, config.project_name)
 
         # Relations tools
         register_relations_tools(self.mcp, self.ctx, self.tracker)
@@ -227,16 +221,6 @@ class MCMServer:
             except Exception as e:
                 log(f"Failed to register tools for plugin '{plugin.name}': {e}")
 
-        # Watcher cascade (MCM2-23). Constructed but NOT started here —
-        # stdio mode calls sync_once at startup and never starts the
-        # background thread; serve mode (start_watcher()) starts the
-        # observer for live file→DB cascades.
-        rules_paths = config.resolve_rules_paths(project_root)
-        primary_rules = rules_paths[0] if rules_paths else project_root / "rules"
-        self.watcher: RulesWatcher = RulesWatcher(
-            self.ctx.storage, primary_rules, project_root,
-        )
-
         log("MCM Engine ready")
 
     def _session_key(self):
@@ -252,26 +236,6 @@ class MCMServer:
         except Exception:
             return None
 
-    def start_watcher(self) -> None:
-        """Daemon-mode startup: run a one-shot sync and then begin the
-        background observer thread. See docs/watcher-cascade.md.
-
-        In `source_of_truth=database` mode the DB is authoritative and rules
-        arrive via import_rules with no filesystem; the file->DB sync and the
-        observer are both skipped (issue #16). transport.py calls this
-        unconditionally — the gate lives here so it can read self.config."""
-        if not self.config.files_are_authoritative:
-            log("source_of_truth=database: watcher disabled (DB is "
-                "authoritative) — no startup sync, no file observer")
-            return
-        counts = self.watcher.sync_once()
-        log(f"sync_rules at startup: {counts}")
-        self.watcher.start()
-
-    def stop_watcher(self) -> None:
-        """Halt the observer (graceful shutdown)."""
-        self.watcher.stop()
-
     def with_nudge(self, result: str, topic: str | None = None) -> str:
         """Append a behavioral nudge to a result string."""
         nudge = self.tracker.get_nudge(topic)
@@ -280,34 +244,5 @@ class MCMServer:
         return result
 
     def run(self):
-        """Start the MCP server (stdio transport).
-
-        Per docs/watcher-cascade.md: stdio mode runs sync_once at
-        startup so the DB reflects the disk state at the moment the
-        session begins, but does NOT start the background observer —
-        process lifetime is too short for live file watching to pay
-        for itself.
-        """
-        # In database mode the DB is authoritative; skip the startup file->DB
-        # sync entirely (issue #16). Files, if any, are stale projections.
-        if self.config.files_are_authoritative:
-            try:
-                counts = self.watcher.sync_once()
-                log(f"sync_rules at stdio startup: {counts}")
-            except Exception as e:
-                log(f"sync_rules at stdio startup failed (non-fatal): {e}")
-                # issue #109: the log above lands in log_path only (never stderr),
-                # so the client otherwise serves a stale index with no signal.
-                # Record it on the shared Context so search / session_start can
-                # warn at the point of use. Fail-open: a stale index is worse
-                # unsignalled than signalled, but never block startup.
-                self.ctx.stale_index_warning = (
-                    f"on-disk rules index may be stale: startup file->DB sync "
-                    f"failed ({e}). Rules present in rules/*.md may be missing "
-                    f"from search until the server is restarted after the holder "
-                    f"clears. A 'no results' here is not proof a rule is absent."
-                )
-        else:
-            log("source_of_truth=database: skipping startup file sync "
-                "(DB is authoritative)")
+        """Start the MCP server (stdio transport)."""
         self.mcp.run()

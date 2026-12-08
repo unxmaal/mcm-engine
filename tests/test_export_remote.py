@@ -2,20 +2,14 @@
 
 - `export_rules` MCP tool: pages ACTIVE rules with full bodies as JSON, caps the
   limit, flags has_more.
-- `mirror.render_rules_to_tree` / `git_commit_tree`: the factored renderer both
-  the direct and the remote paths share.
-- `cli._export_remote_fetch`: the client paging loop (stubbed transport).
 """
 from __future__ import annotations
 
 import json
-from types import SimpleNamespace
 
 import pytest
 
-from mcm_engine import cli
 from mcm_engine.db import KnowledgeDB
-from mcm_engine.mirror import git_commit_tree, render_rules_to_tree
 from mcm_engine.schema import migrate_core
 from mcm_engine.tools.rules import register_rules_tools
 from mcm_engine.tracker import NudgeConfig, SessionTracker
@@ -38,8 +32,7 @@ def rules(tmp_path):
     migrate_core(db)
     mcp = _FakeMCP()
     tracker = SessionTracker(NudgeConfig())
-    register_rules_tools(mcp, db, tracker, "t", [tmp_path / "rules"], tmp_path,
-                         files_authoritative=False)
+    register_rules_tools(mcp, db, tracker, "t")
     return mcp.tools
 
 
@@ -93,48 +86,7 @@ def test_export_rules_output_is_pure_json_no_nudge(rules):
 
 # ---- renderer (shared by direct + remote) -----------------------------------
 
-def test_render_rules_to_tree_and_commit(tmp_path):
-    rows = [
-        SimpleNamespace(title="Cache policy", keywords="cache", category="design",
-                        content="# Cache\nLWW per name"),
-        SimpleNamespace(title="No sed", keywords="sed", category="tooling",
-                        content="# No sed"),
-    ]
-    out = tmp_path / "mirror"
-    written = render_rules_to_tree(rows, out)
-    assert written == 2
-    assert (out / "rules" / "design" / "cache-policy.md").exists()
-    assert (out / "rules" / "tooling" / "no-sed.md").exists()
-    assert git_commit_tree(out, written) is True          # first commit
-    assert git_commit_tree(out, written) is False         # idempotent, no change
-
 
 # ---- client paging loop -----------------------------------------------------
 
-def test_export_remote_fetch_pages_until_done(monkeypatch):
-    pages = [
-        {"rules": [{"title": "A", "keywords": "k", "category": "c", "content": "a"},
-                   {"title": "B", "keywords": "k", "category": "c", "content": "b"}],
-         "offset": 0, "limit": 2, "returned": 2, "total": 3, "has_more": True},
-        {"rules": [{"title": "C", "keywords": "k", "category": "c", "content": "c"}],
-         "offset": 2, "limit": 2, "returned": 1, "total": 3, "has_more": False},
-    ]
-    calls = []
 
-    def fake_call(url, headers, offset, limit, *, timeout=None):
-        calls.append(offset)
-        return json.dumps(pages.pop(0))
-
-    monkeypatch.setattr(cli, "_export_remote_call", fake_call)
-    rows = cli._export_remote_fetch("http://x/mcp", {}, page=2)
-    assert [r.title for r in rows] == ["A", "B", "C"]
-    assert calls == [0, 2]  # paged with offset advancing by returned
-
-
-def test_export_remote_fetch_auth_error_aborts(monkeypatch):
-    def fake_call(url, headers, offset, limit, *, timeout=None):
-        raise cli._RemoteAuthError("401")
-
-    monkeypatch.setattr(cli, "_export_remote_call", fake_call)
-    with pytest.raises(cli._RemoteAuthError):
-        cli._export_remote_fetch("http://x/mcp", {}, page=2)

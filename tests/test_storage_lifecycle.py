@@ -10,7 +10,7 @@ import pytest
 from mcm_engine import entries
 from mcm_engine.adapters.sqlite.storage import SqliteStorage
 from mcm_engine.backends import (
-    EntityType, KnowledgeRow, RelationRow, RuleRow, SessionRow, SnapshotRow,
+    EntityType, KnowledgeRow, RuleRow, SessionRow, SnapshotRow,
 )
 from mcm_engine.db import KnowledgeDB
 from mcm_engine.ingest import adjudicate
@@ -236,7 +236,7 @@ def wired(tmp_path):
     tracker = SessionTracker(NudgeConfig())
     search_all = register_search_tools(mcp, db, tracker, [], "proj")
     register_knowledge_tools(mcp, db, tracker, "proj", search_all)
-    register_rules_tools(mcp, db, tracker, "proj", [rules_dir], tmp_path, files_authoritative=False)
+    register_rules_tools(mcp, db, tracker, "proj")
     register_decisions_tools(mcp, db, tracker, project_name="proj")
     register_session_tools(mcp, db, tracker, "proj", [])
     return mcp.tools, SqliteStorage(db=db), rules_dir
@@ -281,16 +281,6 @@ def test_add_rule_update_is_undone_when_its_event_fails(wired, monkeypatch):
     with pytest.raises(RuntimeError):
         tools["add_rule"](title="Stable", keywords="k", content="new body")
     assert s.find_rule_by_title("Stable").content == "old body"
-
-
-@pytest.mark.gauntlet(PAIR, site="src/mcm_engine/tools/rules.py:register_rules_tools.sync_rules")
-def test_sync_rules_leaves_no_rule_when_its_event_fails(wired, monkeypatch):
-    tools, s, rules_dir = wired
-    (rules_dir / "one.md").write_text("# Synced rule\n\n**Keywords:** k\n\nbody\n", encoding="utf-8")
-    monkeypatch.setattr(SqliteStorage, "insert_rule_event", _boom)
-    with pytest.raises(RuntimeError):
-        tools["sync_rules"]()
-    assert s.find_rule_by_title("Synced rule") is None
 
 
 @pytest.mark.gauntlet(PAIR, site="src/mcm_engine/tools/rules.py:_apply_import_batch")

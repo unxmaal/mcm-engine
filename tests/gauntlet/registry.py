@@ -209,7 +209,6 @@ WAIVERS = {
         'src/mcm_engine/cli.py:_ingest_bulk:chooser': _ONE_CHOOSER,
         'src/mcm_engine/cli.py:cmd_apply_rules:chooser': _ONE_CHOOSER,
         'src/mcm_engine/cli.py:cmd_consolidate:chooser': _ONE_CHOOSER,
-        'src/mcm_engine/cli.py:cmd_export_mirror:chooser': _ONE_CHOOSER,
         'src/mcm_engine/cli.py:cmd_ingest:chooser': _ONE_CHOOSER,
         'src/mcm_engine/cli.py:cmd_migrate:chooser': _ONE_CHOOSER,
         'src/mcm_engine/hooks/mcp_enforcement.py:_local_recall:chooser': _ONE_CHOOSER,

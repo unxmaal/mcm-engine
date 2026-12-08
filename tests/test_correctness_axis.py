@@ -93,7 +93,7 @@ def env(db, project_root):
     search_all_fn = register_search_tools(mcp, db, tracker, [])
     register_knowledge_tools(mcp, db, tracker, "test-project", search_all_fn)
     register_session_tools(mcp, db, tracker, "test-project", [])
-    register_rules_tools(mcp, db, tracker, "test-project", [project_root / "rules"], project_root)
+    register_rules_tools(mcp, db, tracker, "test-project")
     return mcp, db
 
 

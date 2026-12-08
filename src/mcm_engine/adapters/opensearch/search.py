@@ -6,8 +6,7 @@ write and read (mitigated by an explicit refresh).
 
 **v1 sync model:** ``search()`` pulls every row from the paired
 ``StorageBackend`` and re-indexes before querying. This is brute-force
-correct but O(N) per query. Production deployments will replace this
-with the watcher cascade (MCM2-23 in Phase 4a). The cost is acceptable
+correct but O(N) per query. The cost is acceptable
 for a reference adapter validating the contract.
 """
 from __future__ import annotations
@@ -157,8 +156,7 @@ class OpenSearchSearch:
 
     def reindex(self, entity_type: Optional[EntityType] = None) -> None:
         """Rebuild the index for one (or all) entity types from
-        ``storage``. The v1 sync mechanism — the watcher cascade in
-        Phase 4a will replace this with incremental sync."""
+        ``storage``."""
         targets = {entity_type} if entity_type else set(EntityType)
         for et in targets:
             idx = self._index_name(et)
@@ -195,8 +193,7 @@ class OpenSearchSearch:
         project: Optional[str] = None,
         caller: Optional[str] = None,
     ) -> list[SearchHit]:
-        # v1 sync: re-index from storage every search. Slow but correct.
-        # Replace with the watcher cascade in Phase 4a.
+        # Re-index from storage every search. Slow but correct.
         self.reindex()
 
         targets = entity_types if entity_types is not None else set(EntityType)

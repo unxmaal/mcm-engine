@@ -17,10 +17,7 @@ calls the sync function directly). Consequences:
   `consolidation_report`) blocks the whole event loop — every client on that pod
   stalls until it returns.
 - Most of the DB-layer data races the audit found are therefore **latent**: they
-  need two handlers running at once, which inline dispatch prevents. The one
-  genuinely-concurrent writer today is the **watcher cascade's `threading.Timer`
-  threads** (files-authoritative mode only; disabled when
-  `source_of_truth=database`).
+  need two handlers running at once, which inline dispatch prevents.
 
 So the scaling model is **horizontal**: many pods, each a serial event loop, with
 durable state in Postgres. That choice dictates the three layers below.
