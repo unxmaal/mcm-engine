@@ -468,6 +468,10 @@ def _spread_related_rules(top, storage, counters, *, include_archived, cap, deta
     return related
 
 
+# Most candidates one scope will pull while filling a filtered page (#243).
+_FETCH_CEILING = 5000
+
+
 def _scope_block(
     etype: EntityType,
     search_backend: SearchBackend,
@@ -492,43 +496,56 @@ def _scope_block(
     # composite re-sort may reorder a bit.
     unified = use_unified()
     extra = {} if or_fallback is None else {"fallback": or_fallback}
-    if unified:
-        raw_hits = search_backend.search_entries(query, kinds={etype.value}, limit=limit * 3, **extra)
-    else:
-        raw_hits = search_backend.search(query, entity_types={etype}, limit=limit * 3, **extra)
-    # Batch min-max relevance normalization (#27): scale-free across adapters
-    # (SQLite bm25 vs Postgres ts_rank_cd) because it uses THIS batch's own
-    # score range rather than a fixed, adapter-specific midpoint.
-    _scores = [h.score for h in raw_hits]
-    _lo = min(_scores) if _scores else 0.0
-    _hi = max(_scores) if _scores else 0.0
 
-    scored: list[tuple[float, str, int]] = []  # (composite, formatted, entity_id)
-    for hit in raw_hits:
-        if min_rank > 0 and hit.score < min_rank:
-            continue
-        relevance = minmax_normalize(hit.score, _lo, _hi)
+    def fetch(n: int):
         if unified:
-            result = _score_and_format_entry(hit, storage, counters, project, relevance, include_archived, detail)
-        elif etype is EntityType.KNOWLEDGE:
-            result = _score_and_format_knowledge(hit, storage, counters, project, relevance, include_archived, detail)
-        elif etype is EntityType.RULE:
-            result = _score_and_format_rule(hit, storage, counters, include_archived, relevance, detail)
-        elif etype is EntityType.NEGATIVE:
-            result = _score_and_format_negative(hit, storage, project, relevance, detail)
-        elif etype is EntityType.ERROR:
-            result = _score_and_format_error(hit, storage, project, relevance, detail)
-        else:
-            continue
-        if result is None:
-            continue
-        composite, formatted = result
-        # Issue #135: in summary mode append the backend's match highlight so a
-        # hit's relevance is legible without fetching the body. detail="full"
-        # already carries the whole body, so no snippet there.
-        if detail == "summary":
-            formatted += _format_snippet(hit.snippet)
-        scored.append((composite, formatted, hit.entity_id))
+            return search_backend.search_entries(query, kinds={etype.value}, limit=n, **extra)
+        return search_backend.search(query, entity_types={etype}, limit=n, **extra)
+
+    def score(raw_hits) -> list[tuple[float, str, int]]:
+        # Batch min-max relevance normalization (#27): scale-free across adapters
+        # (SQLite bm25 vs Postgres ts_rank_cd) because it uses THIS batch's own
+        # score range rather than a fixed, adapter-specific midpoint.
+        _scores = [h.score for h in raw_hits]
+        _lo = min(_scores) if _scores else 0.0
+        _hi = max(_scores) if _scores else 0.0
+        scored: list[tuple[float, str, int]] = []  # (composite, formatted, entity_id)
+        for hit in raw_hits:
+            if min_rank > 0 and hit.score < min_rank:
+                continue
+            relevance = minmax_normalize(hit.score, _lo, _hi)
+            if unified:
+                result = _score_and_format_entry(hit, storage, counters, project, relevance, include_archived, detail)
+            elif etype is EntityType.KNOWLEDGE:
+                result = _score_and_format_knowledge(hit, storage, counters, project, relevance, include_archived, detail)
+            elif etype is EntityType.RULE:
+                result = _score_and_format_rule(hit, storage, counters, include_archived, relevance, detail)
+            elif etype is EntityType.NEGATIVE:
+                result = _score_and_format_negative(hit, storage, project, relevance, detail)
+            elif etype is EntityType.ERROR:
+                result = _score_and_format_error(hit, storage, project, relevance, detail)
+            else:
+                continue
+            if result is None:
+                continue
+            composite, formatted = result
+            # Issue #135: in summary mode append the backend's match highlight so a
+            # hit's relevance is legible without fetching the body. detail="full"
+            # already carries the whole body, so no snippet there.
+            if detail == "summary":
+                formatted += _format_snippet(hit.snippet)
+            scored.append((composite, formatted, hit.entity_id))
+        return scored
+
+    # #243: the project, archive and rank filters run after the fetch, so a
+    # short page widens the fetch until it fills or the backend runs out.
+    want = max(limit, 1) * 3
+    while True:
+        raw_hits = fetch(want)
+        scored = score(raw_hits)
+        if len(scored) >= limit or len(raw_hits) < want or want >= _FETCH_CEILING:
+            break
+        want = min(want * 4, _FETCH_CEILING)
 
     scored.sort(key=lambda x: x[0], reverse=True)
     top = scored[:limit]
