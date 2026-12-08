@@ -28,6 +28,16 @@ versioning.
   `import_rules` or `scripts/import_rules.py`. `add_rule(file_path=...)` with
   no `content` is refused instead of reading the file.
 ### Fixed
+- **The prompt hook no longer injects or remembers a miss** (#242). The server
+  answers a miss with the text `No results for '...'`; the UserPromptSubmit
+  hook injected that and marked the topic as shown, so an entry added later
+  stayed hidden for 24 hours. A miss now injects nothing and marks nothing,
+  and coverage is recorded only when material is shown. The PostToolUseFailure
+  hook and the coverage gate also stop injecting the miss text. A compaction
+  clears the shown marks, so the material is injected again afterwards.
+  `MCM_INJECT_MAX_BYTES` bounds the whole injected text, keyword included
+  (cap 2048 could emit 3047 bytes). A repeat prompt no longer runs a search.
+  Both hooks write only their own agent's entry in the state file.
 - **The entries verify reads the raw legacy row** (#240). It compared the
   projection with a stored copy of itself, so a projection that dropped a
   column passed. The backfill and `corpus-verify-entries` now compare every

@@ -17,7 +17,7 @@ from mcm_engine.hooks.mcp_enforcement import _read_state, _state_path
 from mcm_engine.hooks.user_prompt_submit import (
     inject_max_bytes,
     _pick_keyword,
-    _truncate_injection,
+    _bounded_context,
     classify,
     main,
 )
@@ -120,7 +120,7 @@ def test_historical_prompt_injects_and_records_coverage(monkeypatch, capsys, tmp
     assert coverage.is_covered(entry, "save_snapshot") is True
 
 
-def test_coverage_recorded_even_when_search_empty(monkeypatch, capsys, tmp_path):
+def test_empty_search_marks_nothing(monkeypatch, capsys, tmp_path):
     rc, out = _run(
         monkeypatch, capsys,
         {"prompt": "we discussed the healthcheck issue earlier", "cwd": str(tmp_path),
@@ -129,8 +129,7 @@ def test_coverage_recorded_even_when_search_empty(monkeypatch, capsys, tmp_path)
     )
     assert rc == 0
     assert out.strip() == ""  # nothing to inject
-    entry = _read_state(_state_path(tmp_path))["s2"]
-    assert coverage.is_covered(entry, "healthcheck") is True
+    assert _read_state(_state_path(tmp_path)) == {}
 
 
 def test_search_exception_is_fail_open(monkeypatch, capsys, tmp_path):
@@ -155,19 +154,18 @@ def test_bad_stdin_is_fail_open(monkeypatch, capsys):
 # --- issue #172: byte cap + session dedup -----------------------------------
 
 
-def test_truncate_injection_bounds_bytes_at_hit_boundary():
+def test_bounded_context_cuts_at_hit_boundary():
     hits = "\n\n".join(f"[NEGATIVE #{i}] " + "X" * 500 for i in range(10))
-    out = _truncate_injection(hits, "deploy")
+    out = _bounded_context(hits, "deploy")
     assert len(out.encode("utf-8")) <= inject_max_bytes()
-    assert "truncated — run search('deploy')" in out
-    # cut on a boundary: no hit is shown half (every kept [NEGATIVE #n] line is
-    # followed by its full 500-X body up to the pointer)
-    assert out.endswith("for the rest)")
+    assert out.endswith("(truncated — run search('deploy') for the rest)")
+    # no hit is shown half
+    body = out.split("\n", 1)[1].rsplit("\n\n", 1)[0]
+    assert all(h.endswith("X" * 500) for h in body.split("\n\n"))
 
 
-def test_truncate_injection_passes_small_result_through():
-    small = "[RULE #1] tiny"
-    assert _truncate_injection(small, "q") == small
+def test_bounded_context_passes_small_result_through():
+    assert _bounded_context("[RULE #1] tiny", "q").endswith(":\n[RULE #1] tiny")
 
 
 def test_huge_injection_is_capped_in_main(monkeypatch, capsys, tmp_path):
@@ -180,8 +178,7 @@ def test_huge_injection_is_capped_in_main(monkeypatch, capsys, tmp_path):
     )
     assert rc == 0
     hso = json.loads(out)["hookSpecificOutput"]
-    # the injected result body is bounded (prefix adds a little, allow slack)
-    assert len(hso["additionalContext"].encode("utf-8")) <= inject_max_bytes() + 200
+    assert len(hso["additionalContext"].encode("utf-8")) <= inject_max_bytes()
     assert "truncated" in hso["additionalContext"]
 
 

@@ -34,7 +34,6 @@ from . import coverage
 from .mcp_enforcement import (
     _agent_key,
     _mcp_http_endpoint,
-    _prune_stale,
     _read_state,
     _state_path,
     _write_state,
@@ -53,19 +52,27 @@ def inject_max_bytes() -> int:
     return max(0, env_int("MCM_INJECT_MAX_BYTES", 2048))
 
 
-def _truncate_injection(result: str, query: str) -> str:
-    """Bound the injected search result to inject_max_bytes(), cutting at a hit
-    boundary (hits are joined by a blank line) so a hit is never shown half,
-    and appending a pointer to the live tool."""
+_SHOWN_KEYWORD_CHARS = 64
+
+
+def _bounded_context(result: str, query: str) -> str:
+    """The whole additionalContext, never over inject_max_bytes(). Cuts at a
+    hit boundary (hits are joined by a blank line) and points at the live
+    tool."""
+    shown = query[:_SHOWN_KEYWORD_CHARS]
+    prefix = (
+        f"[mcm-engine] This request references prior work; auto-retrieved for "
+        f"'{shown}' (verify relevance before relying on it):\n"
+    )
     cap = inject_max_bytes()
-    if cap <= 0 or len(result.encode("utf-8")) <= cap:
-        return result
-    pointer = f"\n\n(truncated — run search('{query}') for the rest)"
-    budget = max(0, cap - len(pointer.encode("utf-8")))
-    hits = result.split("\n\n")
+    whole = prefix + result
+    if cap <= 0 or len(whole.encode("utf-8")) <= cap:
+        return whole
+    pointer = f"\n\n(truncated — run search('{shown}') for the rest)"
+    budget = max(0, cap - len(prefix.encode("utf-8")) - len(pointer.encode("utf-8")))
     kept: list[str] = []
     used = 0
-    for hit in hits:
+    for hit in result.split("\n\n"):
         add = len(hit.encode("utf-8")) + (2 if kept else 0)
         if used + add > budget:
             break
@@ -74,7 +81,8 @@ def _truncate_injection(result: str, query: str) -> str:
     if not kept:
         # A single hit already blows the budget: hard-cut its bytes.
         kept = [result.encode("utf-8")[:budget].decode("utf-8", "ignore")]
-    return "\n\n".join(kept) + pointer
+    whole = prefix + "\n\n".join(kept) + pointer
+    return whole.encode("utf-8")[:cap].decode("utf-8", "ignore")
 
 # Phrases that signal the prompt leans on something from before this turn:
 # prior decisions, prior failures, established preferences, or ongoing work.
@@ -157,51 +165,38 @@ def _http_search(query: str, cwd: Path) -> str:
         return ""
 
 
-def _record_coverage(event: dict, query: str, cwd: Path) -> None:
-    """Record the retrieved topic in the shared hook state, fail-open."""
+def _already_injected(event: dict, query: str, cwd: Path) -> bool:
+    """True if this topic's material was injected since the last compaction
+    (#172). Read-only. Fail-open: any error allows the injection."""
     try:
-        now = time.time()
-        sp = _state_path(cwd)
-        state = _read_state(sp)
-        _prune_stale(state, now=now)
-        # last_reset_at keeps a coverage-only entry (created before the agent's
-        # first tool call) from being pruned and lets the enforcement hook grow
-        # its own counters onto the same entry via setdefault.
-        entry = state.setdefault(_agent_key(event), {"last_reset_at": now})
-        coverage.record_topic(entry, query, now=now)
-        coverage.prune_topics(entry, now=now)
-        _write_state(sp, state)
+        entry = _read_state(_state_path(cwd)).get(_agent_key(event)) or {}
+        seen = (entry.get("injected_topics") or {}).get(coverage._key(query))
+        return seen is not None and time.time() - seen <= coverage.COVERAGE_TTL_SECONDS
     except Exception:
-        pass
-
-
-def _claim_injection(event: dict, query: str, cwd: Path) -> bool:
-    """Issue #172 dedup: return True if this query was already INJECTED earlier
-    in the session (so the caller skips a repeat injection), else mark it as
-    injected and return False. Tracked separately from coverage, which records
-    even an empty retrieval — this marks only material actually shown to the
-    model. Fail-open: on any error, allow the injection (return False)."""
-    key = (query or "").lower().strip()
-    if not key:
         return False
+
+
+def _mark_injected(event: dict, query: str, cwd: Path) -> None:
+    """Record that material for this topic reached the model: the injected
+    mark and the coverage, in one keyed write. Fail-open."""
     try:
         now = time.time()
         sp = _state_path(cwd)
         state = _read_state(sp)
-        entry = state.setdefault(_agent_key(event), {"last_reset_at": now})
+        key = _agent_key(event)
+        # last_reset_at keeps an entry created before the agent's first tool
+        # call from being pruned.
+        entry = state.setdefault(key, {"last_reset_at": now})
         injected = entry.setdefault("injected_topics", {})
-        # Drop stale marks so the map does not grow without bound.
         for k in [k for k, ts in injected.items()
                   if now - ts > coverage.COVERAGE_TTL_SECONDS]:
             del injected[k]
-        seen = injected.get(key)
-        if seen is not None and now - seen <= coverage.COVERAGE_TTL_SECONDS:
-            return True
-        injected[key] = now
-        _write_state(sp, state)
-        return False
+        injected[coverage._key(query)] = now
+        coverage.record_topic(entry, query, now=now)
+        coverage.prune_topics(entry, now=now)
+        _write_state(sp, state, key)
     except Exception:
-        return False
+        pass
 
 
 def main(
@@ -223,30 +218,20 @@ def main(
     if not is_historical or not query:
         return 0  # fast path: nothing to inject
 
+    # #172: a topic's material reaches the model once per compaction window.
+    if _already_injected(event, query, cwd):
+        return 0
+
     retriever = search or _http_search
     try:
-        result = retriever(query, cwd)
+        result = coverage.hits(retriever(query, cwd))
     except Exception:
         result = ""
-
-    # Coverage is recorded whenever the hook retrieved for this topic, even if
-    # the search came back empty: the agent's attention was directed at it.
-    _record_coverage(event, query, cwd)
-
     if not result:
-        return 0
+        return 0  # a miss or a failure: nothing shown, nothing marked
 
-    # Issue #172: inject a given topic's material at most once per session — a
-    # generic NEGATIVE should reach the model once, not on every later prompt
-    # that happens to name the same identifier.
-    if _claim_injection(event, query, cwd):
-        return 0
-
-    result = _truncate_injection(result, query)
-    context = (
-        f"[mcm-engine] This request references prior work; auto-retrieved for "
-        f"'{query}' (verify relevance before relying on it):\n{result}"
-    )
+    context = _bounded_context(result, query)
+    _mark_injected(event, query, cwd)
     try:
         print(json.dumps({
             "hookSpecificOutput": {

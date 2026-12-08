@@ -23,6 +23,16 @@ import time
 # the session has moved on and the bodies are unlikely to still inform it.
 COVERAGE_TTL_SECONDS = 24 * 3600
 
+# How the search tool opens a miss. A miss is not retrieved material.
+MISS_PREFIX = "No results for '"
+
+
+def hits(result: str) -> str:
+    """The search text, or "" when the server answered a miss."""
+    if not result or result.lstrip().startswith(MISS_PREFIX):
+        return ""
+    return result
+
 
 def _key(topic: str) -> str:
     return (topic or "").lower().strip()
@@ -40,6 +50,7 @@ def record_topic(entry: dict, topic: str, *, now: float | None = None) -> None:
 def note_compaction(entry: dict, *, now: float | None = None) -> None:
     """Stamp a compaction boundary: all prior coverage becomes non-resident."""
     entry["last_compaction_at"] = time.time() if now is None else now
+    entry.pop("injected_topics", None)
 
 
 def is_covered(
