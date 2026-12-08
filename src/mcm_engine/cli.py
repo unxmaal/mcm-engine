@@ -263,7 +263,6 @@ def cmd_corpus_census(args):
     from .corpus_snapshot import census, format_census
 
     storage = SqliteStorage(db_path=args.db)
-    storage.ensure_schema()
     print(format_census(census(storage)))
 
 
@@ -274,14 +273,14 @@ def cmd_corpus_verify_entries(args):
     import json as _json
     from .backends import EntityType
     from .entries import divergence
-    from .replay_queries import open_context
+    from .replay_queries import open_context, redact_store
 
     ctx = open_context(args.store, ensure=False)  # observe, never repair
     counts = {et.value: {"legacy": ctx.storage.count_by_type(et),
                          "entries": ctx.storage.count_entries(et.value)}
               for et in EntityType}
     problems = divergence(ctx.storage)
-    print(_json.dumps({"store": args.store, "counts": counts,
+    print(_json.dumps({"store": redact_store(args.store), "counts": counts,
                        "divergence": problems}, indent=2))
     if problems:
         sys.exit(1)
@@ -291,11 +290,21 @@ def cmd_replay_queries(args):
     """Legacy vs unified read-path agreement over real transcript queries
     (issue #182)."""
     import json as _json
-    from .replay_queries import extract_queries, format_report, open_context, replay
+    from .replay_queries import (
+        extract_queries, format_report, open_context, redact_store, replay)
 
     queries = extract_queries(args.transcript)
-    ctx = open_context(args.store, query_mode=args.query_mode)
-    report = replay(ctx, queries, store=args.store, project_name=args.project,
+    # #237: read the store as it is. --prepare migrates and repairs it first,
+    # which is only right for a copy.
+    ctx = open_context(args.store, query_mode=args.query_mode, ensure=args.prepare)
+    try:
+        ctx.storage.count_entries("rule")
+    except Exception as e:
+        print(f"error: this store cannot be replayed as it is ({type(e).__name__}: {e}). "
+              "Run with --prepare on a COPY to migrate and backfill it first.",
+              file=sys.stderr)
+        sys.exit(2)
+    report = replay(ctx, queries, store=redact_store(args.store), project_name=args.project,
                     jaccard_threshold=args.jaccard)
     if args.out:
         with open(args.out, "w", encoding="utf-8") as fh:
@@ -1231,6 +1240,9 @@ def main():
                            help="SQLite path or Postgres DSN (schema is ensured: a pre-4.0 "
                                 "snapshot migrates and backfills first).")
     rq_parser.add_argument("--out", default="", help="Write the full JSON report here.")
+    rq_parser.add_argument("--prepare", action="store_true",
+                           help="Migrate, backfill and reconcile the store before replaying. "
+                                "This WRITES to the store: use it on a copy, never on a live one.")
     rq_parser.add_argument("--project", default="",
                            help="Default project for report_error replays (the server's "
                                 "project_name at the time); empty = no filter.")
