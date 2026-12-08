@@ -28,6 +28,12 @@ versioning.
   `import_rules` or `scripts/import_rules.py`. `add_rule(file_path=...)` with
   no `content` is refused instead of reading the file.
 ### Fixed
+- **A project filter no longer hides in-project entries** (#243). Search
+  fetched three times the page size and applied the project, archive and rank
+  filters afterwards, so better-ranked entries of other projects could push
+  the caller's own entry out. With the NEGATIVE and ERROR summary cap the
+  fetch was as small as six. A short page now widens the fetch until it fills
+  or the index runs out (ceiling 5,000 candidates per scope).
 - **The prompt hook no longer injects or remembers a miss** (#242). The server
   answers a miss with the text `No results for '...'`; the UserPromptSubmit
   hook injected that and marked the topic as shown, so an entry added later
