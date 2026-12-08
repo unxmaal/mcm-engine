@@ -358,3 +358,12 @@ def test_kb_recall_log_persists_after_delete(storage):
     conn.commit()
     n = n_row["n"] if hasattr(n_row, "keys") else n_row[0]
     assert n == 1
+
+
+def test_a_posted_claim_is_in_entries(client, storage, monkeypatch):
+    """#246: /v1/claims writes knowledge with its own SQL; entries must follow."""
+    monkeypatch.delenv("MCM_AUTH_REQUIRED", raising=False)
+    resp = client.post("/v1/claims", json={"claim": "claim mirrored 246"})
+    assert resp.status_code == 201, resp.text
+    entry = storage.find_entry("knowledge", resp.json()["id"])
+    assert entry is not None and "claim mirrored 246" in (entry.title + (entry.summary or ""))

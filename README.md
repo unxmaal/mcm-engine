@@ -605,10 +605,10 @@ Verify after upgrading:
 
 - **SQLite** tracks the schema version: `SELECT version FROM _mcm_versions WHERE component='core';`
   should equal the current `CORE_VERSION`.
-- **Postgres** also stamps that row as of 3.5.0 (its `ensure_schema` upserts
-  `_mcm_versions` after applying the idempotent guarded DDL), so the same query works.
-  Column existence still confirms a specific migration, e.g.
-  `SELECT to_regclass('public.token_ledger');` (non-null).
+- **Postgres** stamps the same row, last: after the schema statements ran and
+  the `entries` copy passed its row-by-row check. So the same query tells you
+  the startup migration finished. It does not compare contents; for that use
+  the counts in step 4 of the 4.0 runbook or `corpus-verify-entries`.
 
 ### 4.0: the unified entries model and the cutover runbook
 
@@ -728,16 +728,17 @@ If you would rather look at the database directly, the same check in SQL is:
 docker compose exec postgres psql -U mcm -d mcm -c "select kind, count(*) from entries group by kind order by kind;" -c "select (select count(*) from knowledge) as knowledge, (select count(*) from negative_knowledge) as negative, (select count(*) from errors) as error, (select count(*) from rules) as rule;"
 ```
 
-Do not look for a version row in `_mcm_versions`: on Postgres that table is not
-how migrations are tracked. The counts are the check.
+The `_mcm_versions` row only says the startup migration finished. The counts
+are the check that the contents match.
 
 **Step 5. Use it normally for a while on `legacy`.** This is the default you are
 on now. Every write keeps `entries` in step, and every restart re-checks and
 repairs `entries` from the four old tables. Re-run step 4 whenever you like.
 
-**Step 6. Switch reads to `entries`.** In `docker-compose.yml`, add this line
+**Step 6. Switch reads to `entries`.** In `docker-compose.yml`, set this line
 under `environment:` of the `mcm-engine` service (and of `mcm-admin`, so the
-admin page reads the same side):
+admin page reads the same side). The example compose file already has the
+line set to `legacy`; change the value. If your file has no such line, add it:
 
 ```yaml
       MCM_ENTRY_MODEL: unified

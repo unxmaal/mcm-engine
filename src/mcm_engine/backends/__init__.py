@@ -732,6 +732,12 @@ class StorageBackend(Protocol):
         the legacy tables closed to other writers where the store has any."""
         ...
 
+    def set_legacy_columns(self, entity_type: EntityType, entry_id: int, values: dict) -> None:
+        """Write ``values`` (column name to value) onto one legacy row as they
+        are, and re-project it into ``entries``. Names the table does not have
+        are ignored. For a copy between stores (#246), not for a tool."""
+        ...
+
     def iter_legacy_raw(self, entity_type: EntityType) -> Iterator[dict]:
         """Every row of a legacy table as stored, column name to value, id
         ascending. What the entries verify compares against (#240)."""
