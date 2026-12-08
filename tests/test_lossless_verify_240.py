@@ -340,8 +340,8 @@ def test_postgres_a_projection_that_changes_one_column_fails_the_backfill(monkey
 
 
 def test_postgres_divergence_reports_a_claim_axis_that_holds_a_value():
-    import psycopg
     storage = _pg()
+    import psycopg
     try:
         kid = storage.insert_knowledge(KnowledgeRow(id=0, topic="claim", summary="s"))
         assert divergence(storage) == []
@@ -354,9 +354,9 @@ def test_postgres_divergence_reports_a_claim_axis_that_holds_a_value():
 
 
 def test_postgres_no_writer_can_change_a_legacy_table_during_the_backfill(monkeypatch):
+    storage = _pg()
     import psycopg
     from mcm_engine.adapters.postgres import storage as pg_storage
-    storage = _pg()
     seen = []
 
     def backfill_while_another_session_writes(s):
