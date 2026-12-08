@@ -10,7 +10,7 @@ import pytest
 from mcm_engine.adapters.sqlite.storage import SqliteStorage
 from mcm_engine.backends import EntityType, ErrorRow, KnowledgeRow, NegativeRow, RuleRow
 from mcm_engine.corpus_snapshot import census, parse_scroll_page, snapshot
-from mcm_engine.tools.corpus import _TEXT_FIELDS, _render_entry
+from mcm_engine.tools.corpus import _TEXT_FIELDS, render_scroll_page
 
 BODY = "para one\n\npara two with a blank line above\n  indented line\nlast"
 
@@ -32,8 +32,7 @@ def _seed(storage: SqliteStorage) -> None:
 
 def _render_page(storage: SqliteStorage, et: EntityType) -> str:
     rows = storage.page_entries(et, after_id=0, limit=100)
-    blocks = [_render_entry(et, r, _TEXT_FIELDS[et]) for r in rows]
-    return "\n\n".join(blocks) + f"\n\n--- page: {len(rows)} {et.value} entries (cap 100). next: x"
+    return render_scroll_page(et, rows, after_id=0, n=100, cap=100)
 
 
 @pytest.fixture
@@ -67,10 +66,7 @@ def test_snapshot_copies_every_type_with_ids(source, tmp_path):
         assert name == "scroll_entries"
         et = EntityType(args["entity_type"])
         rows = source.page_entries(et, after_id=args["after_id"], limit=args["limit"])
-        if not rows:
-            return f"No {et.value} entries with id > {args['after_id']}. End of corpus."
-        blocks = [_render_entry(et, r, _TEXT_FIELDS[et]) for r in rows]
-        return "\n\n".join(blocks) + "\n\n--- page: n"
+        return render_scroll_page(et, rows, after_id=args["after_id"], n=args["limit"], cap=100)
 
     out = tmp_path / "snap.db"
     report = snapshot(call, out, page=2)

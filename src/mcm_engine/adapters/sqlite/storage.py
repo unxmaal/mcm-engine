@@ -421,11 +421,11 @@ class SqliteStorage:
         if row.id:
             cur = self._db.execute_write(
                 "INSERT INTO knowledge "
-                "(id, topic, kind, summary, detail, tags, project, rationale, alternatives, refs_json, source_classification, valid_until) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "(id, topic, kind, summary, detail, tags, project, rationale, alternatives, refs_json, source_classification, valid_until, status) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (row.id, row.topic, row.kind, row.summary, row.detail, row.tags,
                  row.project, row.rationale, row.alternatives, dump_refs(row.references),
-                 row.source_classification, vu),
+                 row.source_classification, vu, row.status or "active"),
             )
         else:
             cur = self._db.execute_write(
@@ -734,11 +734,11 @@ class SqliteStorage:
             cur = self._db.execute_write(
                 "INSERT INTO rules "
                 "(id, title, keywords, file_path, description, category, content_hash, "
-                " content, created_by, updated_by, source_classification) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " content, created_by, updated_by, source_classification, status) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (row.id, row.title, row.keywords, row.file_path, row.description,
                  row.category, row.content_hash, row.content, row.created_by,
-                 row.updated_by, row.source_classification),
+                 row.updated_by, row.source_classification, row.status or "active"),
             )
         else:
             cur = self._db.execute_write(
