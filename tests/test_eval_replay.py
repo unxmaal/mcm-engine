@@ -58,8 +58,8 @@ def test_fixed_interval_fires_every_n():
     p = FixedInterval(3)
     p.reset()
     fires = [p.step(_ev(i, consequential=True, topic=str(i))) for i in range(7)]
-    # first n calls build up, then it fires and resets.
-    assert fires == [False, False, False, True, False, False, True]
+    # it fires on the nth counted call, as the live hook warns, and resets.
+    assert fires == [False, False, True, False, False, True, False]
 
 
 def test_fixed_interval_reset_on_lookup():

@@ -28,6 +28,19 @@ versioning.
   `import_rules` or `scripts/import_rules.py`. `add_rule(file_path=...)` with
   no `content` is refused instead of reading the file.
 ### Fixed
+- **The replay harnesses count what they claim to count** (#244).
+  `replay-queries`: a query that returns nothing on both sides, or a point
+  read missing on both, is counted and printed but left out of the agreement
+  numbers; only calls to a server matching `--server` (default `mcm`) are
+  read; a call copied into two transcript files is read once; the byte
+  comparison sets the tool's whole answer on both sides, nudge removed, so a
+  build replaying its own output scores 1.0; bytes per kind come from the
+  renderer, not from parsing the text. Point reads are compared as the server
+  serves them, and `entries_projection_equal` reports the entries copy apart.
+  `replay-eval`: each transcript is its own session; the fixed interval
+  counts the calls the live hook counts; a topic the session or the policy
+  already looked up is not a miss; the report prints the share of events the
+  label cannot judge and each policy's fires on them.
 - **A tool that only reads is never refused** (#245). The nudge escalation
   and the mandatory stop refused `search`, so an agent told not to write was
   locked out, and subagents sharing the parent's session locked the parent

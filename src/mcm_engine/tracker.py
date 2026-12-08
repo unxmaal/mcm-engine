@@ -8,6 +8,21 @@ from weakref import WeakKeyDictionary
 from .config import NudgeConfig
 
 
+# How every tracker nudge opens. A reader of recorded tool results uses these
+# to tell a nudge from the answer it was appended to.
+NUDGE_HEADS = ("MANDATORY STOP:", "CHECKPOINT:", "REMINDER:", "WARNING:",
+               "RULES CHECK:", "PERIODIC:")
+NUDGE_DIVIDER = "\n\n---\n"
+
+
+def strip_nudge(text: str) -> str:
+    """The tool's answer without the nudge the tracker appended to it."""
+    at = text.rfind(NUDGE_DIVIDER)
+    if at >= 0 and text[at + len(NUDGE_DIVIDER):].startswith(NUDGE_HEADS):
+        return text[:at]
+    return text
+
+
 class MandatoryStopError(Exception):
     """Raised when a tool is blocked due to mandatory stop enforcement."""
     pass

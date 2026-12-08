@@ -59,6 +59,19 @@ def _with_nudge(result: str, tracker: SessionTracker, topic: str | None = None) 
     return result
 
 
+def error_response(pattern: str | None, trimmed: bool, query: str, matches: str) -> str:
+    """What report_error answers, before any nudge."""
+    parts = [f"Error logged: {(pattern or '')[:100]}" + (TRIMMED_NOTE if trimmed else "")]
+    if not query:
+        parts.append("Could not extract search keywords from error text.")
+    elif matches:
+        parts.append("\n--- Matching knowledge ---")
+        parts.append(matches)
+    else:
+        parts.append("No matching knowledge found.")
+    return "\n".join(parts)
+
+
 def register_knowledge_tools(
     mcp: FastMCP,
     ctx_or_db,
@@ -244,24 +257,16 @@ def register_knowledge_tools(
             source_classification=source_classification or None,
         ))
 
-        parts = [f"Error logged: {(pattern or '')[:100]}" + (TRIMMED_NOTE if trimmed else "")]
-
         query = error_query(error_text)
+        matches = ""
         if query:
             ids: list = []
-            search_results = search_all_fn(query, limit=5, ids_out=ids)
+            matches = search_all_fn(query, limit=5, ids_out=ids)
             # issue #156: the auto-search establishes coverage for this error's
             # topic; topic is the error signature, query the derived keywords.
             tracker.record_coverage(error_text[:50], query, ids)
-            if search_results:
-                parts.append("\n--- Matching knowledge ---")
-                parts.append(search_results)
-            else:
-                parts.append("No matching knowledge found.")
-        else:
-            parts.append("Could not extract search keywords from error text.")
-
-        return _with_nudge("\n".join(parts), tracker, error_text[:50])
+        text = error_response(pattern, trimmed, query, matches)
+        return _with_nudge(text, tracker, error_text[:50])
 
     @mcp.tool()
     def reinforce_knowledge(entry_id: int) -> str:
