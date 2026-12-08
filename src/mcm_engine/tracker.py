@@ -66,6 +66,14 @@ class SessionTracker:
         "session_metrics_report",
     })
 
+    # Tools that change nothing in the store. They are never refused (#245):
+    # an agent told not to write could not clear a block, and the PreToolUse
+    # hook demands a search. search and read_rule still count turns and
+    # ignores, so the block lands on the next write.
+    NEVER_REFUSED: frozenset[str] = READ_ONLY_TOOLS | frozenset({
+        "search", "read_rule", "get_resume_context", "export_rules",
+    })
+
     # Targeted guidance for per-tool deficit nudges. Generic fallback below.
     PERIODIC_HINTS: dict[str, str] = {
         "link_knowledge": (
@@ -158,6 +166,9 @@ class SessionTracker:
             # A subsequent WRITE tool still sees the real, preserved deficit.
             self.last_store_turn += 1
             self.last_checkpoint_turn += 1
+            return
+
+        if tool_name in self.NEVER_REFUSED:
             return
 
         if self.is_blocked(tool_name):
@@ -277,7 +288,7 @@ class SessionTracker:
         Exempt tools (session_handoff, save_snapshot, etc.) are never blocked.
         Uses turns since last checkpoint, not total turns.
         """
-        if tool_name in self.EXEMPT_TOOLS:
+        if tool_name in self.EXEMPT_TOOLS or tool_name in self.NEVER_REFUSED:
             return False
         cfg = self.config
         if not cfg.mandatory_stop_blocking:
@@ -364,7 +375,14 @@ class SessionTracker:
         fired: list[str] = []
         for nudge_type, msg in typed:
             fired.append(nudge_type)
-            if cfg.suppress_repeat_nudges and nudge_type in self.pending_nudges:
+            # An escalated nudge is shown again: a read is answered, not
+            # refused, so the text is the only pressure left (#245).
+            escalated = (
+                self.ignored_counts.get(nudge_type, 0) >= cfg.nudge_escalation_threshold
+                and not self._is_advisory(nudge_type)
+            )
+            if (cfg.suppress_repeat_nudges and nudge_type in self.pending_nudges
+                    and not escalated):
                 self.nudge_suppressed[nudge_type] = (
                     self.nudge_suppressed.get(nudge_type, 0) + 1)
                 continue

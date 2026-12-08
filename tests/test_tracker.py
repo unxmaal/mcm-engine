@@ -152,7 +152,7 @@ class TestSessionTracker:
             t.record_call("search")
         # 8th call should raise
         with pytest.raises(MandatoryStopError):
-            t.record_call("search")
+            t.record_call("pin_item")
 
     def test_blocking_exempt_tools(self):
         """Exempt tools (session_handoff, save_snapshot, etc.) never block."""
@@ -179,7 +179,7 @@ class TestSessionTracker:
             t.record_call("search")
         # Blocked
         with pytest.raises(MandatoryStopError):
-            t.record_call("search")
+            t.record_call("pin_item")
         # Reset (as session_handoff does)
         t.reset_all()
         # Should work again
@@ -223,7 +223,7 @@ class TestNudgeEscalation:
         t.get_nudge()
         # 3rd ignore hits threshold → blocks on this call
         with pytest.raises(MandatoryStopError, match="ESCALATED BLOCK.*store_reminder"):
-            t.record_call("search")
+            t.record_call("pin_item")
 
     def test_resolving_tool_clears_escalation(self):
         """Calling a resolving tool resets the ignored count."""
@@ -317,7 +317,7 @@ class TestNudgeEscalation:
         t.record_call("session_handoff")  # ignored_counts = 3 but exempt
         # Non-exempt tool should now block (count >= threshold)
         with pytest.raises(MandatoryStopError, match="ESCALATED BLOCK"):
-            t.record_call("search")
+            t.record_call("pin_item")
 
     def test_reset_all_clears_escalation(self):
         """reset_all clears pending nudges and ignored counts."""
@@ -440,7 +440,7 @@ class TestPeriodicToolNudges:
         t.get_nudge()
         # 2nd ignore hits threshold → block, naming the specific tool
         with pytest.raises(MandatoryStopError, match="ESCALATED BLOCK.*link_knowledge"):
-            t.record_call("search")
+            t.record_call("pin_item")
 
     def test_calling_tool_clears_escalation(self):
         t = SessionTracker(self._quiet(
@@ -516,7 +516,7 @@ class TestAdvisoryPeriodicTools:
         t.record_call("search")
         t.get_nudge()
         with pytest.raises(MandatoryStopError, match="link_knowledge"):
-            t.record_call("search")
+            t.record_call("pin_item")
 
     def test_default_marks_link_knowledge_advisory(self):
         """Issue #47: forcing link_knowledge manufactures junk edges (blind
@@ -600,7 +600,7 @@ class TestRepeatNudgeSuppression:
         t.record_call("search")                       # ignore 2
         t.get_nudge()
         with pytest.raises(MandatoryStopError, match="ESCALATED BLOCK.*store_reminder"):
-            t.record_call("search")                   # ignore 3 -> block
+            t.record_call("pin_item")                   # ignore 3 -> block
 
     def test_reset_all_clears_instrumentation(self):
         t = SessionTracker(self._cfg())

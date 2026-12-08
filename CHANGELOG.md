@@ -28,6 +28,13 @@ versioning.
   `import_rules` or `scripts/import_rules.py`. `add_rule(file_path=...)` with
   no `content` is refused instead of reading the file.
 ### Fixed
+- **A tool that only reads is never refused** (#245). The nudge escalation
+  and the mandatory stop refused `search`, so an agent told not to write was
+  locked out, and subagents sharing the parent's session locked the parent
+  out too. `search`, `read_rule`, `get_resume_context`, `export_rules` and
+  the read-only query tools now always answer. `search` still counts, so the
+  block lands on the next write, and an escalated nudge is repeated on every
+  read until it is cleared.
 - **A project filter no longer hides in-project entries** (#243). Search
   fetched three times the page size and applied the project, archive and rank
   filters afterwards, so better-ranked entries of other projects could push
