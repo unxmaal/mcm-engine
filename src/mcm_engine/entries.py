@@ -205,8 +205,10 @@ _INDEXED_FACETS: tuple[str, ...] = (
 )
 
 
-def facets_text(subkind: Optional[str], facets: Optional[dict]) -> str:
-    parts = [subkind] if subkind else []
+def facets_text(subkind: Optional[str], facets: Optional[dict], *, kind: str) -> str:
+    # A finding's kind was searchable in the legacy index; a rule's hierarchy
+    # kind (fact/directive) never was, and it matches every rule (#239).
+    parts = [subkind] if subkind and kind == "knowledge" else []
     f = facets or {}
     parts.extend(str(f[k]) for k in _INDEXED_FACETS if f.get(k))
     return " ".join(parts)

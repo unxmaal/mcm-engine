@@ -131,7 +131,7 @@ class SqliteSearch:
             rows = self._db.execute(
                 "SELECT e.kind AS kind, e.id AS id, e.pinned AS pinned, NULL AS fts_rank, "
                 f"NULL AS snip FROM entries e WHERE ({' OR '.join(clauses)}) "
-                f"AND e.kind IN ({ph}) {proj_clause} LIMIT ?",
+                f"AND e.kind IN ({ph}) {proj_clause} ORDER BY e.id DESC LIMIT ?",
                 (*params, *targets, *proj_params, limit),
             ).fetchall()
         hits: list[SearchHit] = []
