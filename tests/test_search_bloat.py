@@ -37,7 +37,7 @@ def wired(request, tmp_path, monkeypatch):
     tracker = SessionTracker(NudgeConfig())
     search_all = register_search_tools(mcp, db, tracker, [], "proj")
     register_knowledge_tools(mcp, db, tracker, "proj", search_all)
-    register_rules_tools(mcp, db, tracker, "proj", [tmp_path / "rules"], tmp_path, files_authoritative=False)
+    register_rules_tools(mcp, db, tracker, "proj")
     return mcp.tools, coerce_context(db)
 
 

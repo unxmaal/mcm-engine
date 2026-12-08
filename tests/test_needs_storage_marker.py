@@ -12,17 +12,11 @@ can't silently turn the injection off.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from typing import Any, Optional
 
-import pytest
 
 from mcm_engine.backends import (
     CONTRACT_VERSION,
     Capability,
-    EntityType,
-    SearchBackend,
-    SearchHit,
 )
 from mcm_engine.config import BackendsConfig, MCMConfig, NudgeConfig
 from mcm_engine.registry import AdapterRegistry
@@ -105,7 +99,6 @@ def _config_using_fake_search(tmp_path) -> MCMConfig:
     return MCMConfig(
         project_name="test",
         db_path=db_path,
-        rules_path=tmp_path / "rules",
         plugins=[],
         nudges=NudgeConfig(),
         backends=BackendsConfig(

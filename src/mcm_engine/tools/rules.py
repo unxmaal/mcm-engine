@@ -1,18 +1,9 @@
-"""External rules file tools — add_rule, read_rule, promote_to_rule,
-sync_rules, reinforce_rule.
-
-Rewired in MCM2-02 (Phase 0): all SQL routes through SqliteStorage /
-SqliteCounters. Orphan removal in sync_rules now soft-deletes (sets
-archived=1) instead of hard-deleting, matching the watcher-cascade
-direction (MCM2-23) and the v7 schema columns.
-"""
+"""Rule tools. The database is the only store; no tool touches a rule file."""
 from __future__ import annotations
 
 import json
 import os
-import re
 import time
-from pathlib import Path
 
 from typing import Literal
 
@@ -21,36 +12,18 @@ from mcp.server.fastmcp import FastMCP
 from ..backends import EntityType, RuleRow, parse_valid_until
 from ..hierarchy import KindLiteral, ScopeLiteral
 from ..db import log
-from ..destructive import archive_would_storm
-from ..files.watcher import RuleFileError, compute_content_hash, parse_rule_file as _parse_rule_file
+from ..hashing import compute_content_hash
 from ..policies import promote_body, read_entry
 from ..principal import resolve_actor
-from ..rules_links import build_wikilink_relations, extract_wikilinks
 from ..sanitize import scan_injection, strip_tool_call_fragments, wrap_untrusted
 from ..tracker import SessionTracker
-from ..wiring import Context, coerce_context
+from ..wiring import coerce_context
 
-__all__ = ["extract_wikilinks", "register_rules_tools"]
-
-
-def _slugify(text: str) -> str:
-    """Convert text to a filesystem-safe slug."""
-    text = text.lower().strip()
-    text = re.sub(r"[^\w\s-]", "", text)
-    text = re.sub(r"[\s_-]+", "-", text)
-    text = text.strip("-")
-    return text or "untitled"
+__all__ = ["register_rules_tools"]
 
 
-def _generate_rule_content(title: str, keywords: str, category: str, content: str) -> str:
-    parts = [f"# {title}", ""]
-    parts.append(f"**Keywords:** {keywords}")
-    if category:
-        parts.append(f"**Category:** {category}")
-    parts.append("")
-    parts.append(content)
-    parts.append("")
-    return "\n".join(parts)
+def _is_active_rule(row) -> bool:
+    return not getattr(row, "archived", False) and getattr(row, "status", "active") != "superseded"
 
 
 def _with_nudge(result: str, tracker: SessionTracker, topic: str | None = None) -> str:
@@ -265,22 +238,13 @@ def register_rules_tools(
     ctx_or_db,
     tracker: SessionTracker,
     project_name: str,
-    rules_paths: list[Path],
-    project_root: Path,
-    files_authoritative: bool = True,
 ) -> None:
     """Register add_rule, read_rule, promote_to_rule, sync_rules,
     reinforce_rule, import_rules, restore_rule tools.
 
     Accepts a Context or a raw KnowledgeDB for backward compat.
-
-    ``files_authoritative`` (issue #16) reflects config.source_of_truth: when
-    False (database mode) the DB is authoritative, so add_rule writes no
-    markdown file and read_rule prefers the stored body over any local file.
-    Defaults True so existing callers (and every test) keep files-mode behavior.
     """
     ctx = coerce_context(ctx_or_db)
-    primary_rules_path = rules_paths[0] if rules_paths else project_root / "rules"
     storage = ctx.storage
     counters = ctx.counters
 
@@ -297,7 +261,8 @@ def register_rules_tools(
         source_commit: str = "",
         source_classification: str = "",
     ) -> str:
-        """Create or index a rule file. `actor` (falling back to MCM_ACTOR,
+        """Store a rule. The body goes in `content`; `file_path` is an optional
+        label that `read_rule` accepts, never a file that is read. `actor` (falling back to MCM_ACTOR,
         then the transport principal, then 'nobody') is recorded as the
         author on the row and in the rule_events audit log (issue #10).
 
@@ -340,46 +305,12 @@ def register_rules_tools(
                 tracker, title,
             )
 
-        actual_path: str = file_path
-        warning = ""
-        # content_hash is needed by the watcher cascade so engine-initiated
-        # writes don't trip a redundant re-cascade — see
-        # docs/watcher-cascade.md and rules/mcm2/.
-        content_hash: str | None = None
-
-        if file_path:
-            full = project_root / file_path
-            if full.exists():
-                try:
-                    parsed = _parse_rule_file(full)
-                except RuleFileError as e:
-                    return _with_nudge(f"Rule not added: cannot read {file_path} ({e}).", tracker)
-                if not content and parsed.get("description"):
-                    content = parsed["description"]
-                content_hash = parsed["content_hash"]
-            else:
-                warning = f"\nWarning: file '{file_path}' does not exist. Rule indexed without file backing."
-        elif files_authoritative:
-            cat_dir = primary_rules_path / category if category else primary_rules_path
-            cat_dir.mkdir(parents=True, exist_ok=True)
-            slug = _slugify(title)
-            new_file = cat_dir / f"{slug}.md"
-
-            counter = 1
-            while new_file.exists():
-                new_file = cat_dir / f"{slug}-{counter}.md"
-                counter += 1
-
-            file_content = _generate_rule_content(title, keywords, category, content or "")
-            new_file.write_text(file_content, encoding="utf-8")
-            actual_path = str(new_file.relative_to(project_root))
-            content_hash = compute_content_hash(file_content)
-        else:
-            # database mode (issue #16): the DB is authoritative and there is
-            # no filesystem to own. Store the body in the row only; write no
-            # markdown file and leave file_path empty so the watcher (if it
-            # ever runs) never treats this as a managed, then-missing file.
-            content_hash = compute_content_hash(content) if content else None
+        if file_path and not content:
+            return _with_nudge(
+                f"Rule not added: no content. Rule files are no longer read "
+                f"(#233); pass the body in `content` ('{file_path}' is kept "
+                f"only as a label).", tracker)
+        content_hash = compute_content_hash(content) if content else None
 
         description = content[:500] if content else ""
         with storage.transaction():
@@ -387,7 +318,7 @@ def register_rules_tools(
                 id=0,
                 title=title,
                 keywords=keywords,
-                file_path=actual_path or None,
+                file_path=file_path or None,
                 description=description or None,
                 category=category or None,
                 content_hash=content_hash,
@@ -407,10 +338,6 @@ def register_rules_tools(
         conflict_note = _conflict_note_for(storage, rule_id)
 
         msg = f"Rule added: {title}"
-        if actual_path:
-            msg += f"\n  File: {actual_path}"
-        if warning:
-            msg += warning
         if conflict_note:
             msg += conflict_note
         markers = scan_injection(f"{title}\n{content}")
@@ -548,51 +475,22 @@ def register_rules_tools(
 
     @mcp.tool()
     def read_rule(file_path: str) -> str:
-        """Read a rule's contents. Prefers the file on disk; when the file
-        is absent (e.g. a pod deployment with no filesystem for rules loaded
-        via add_rule), falls back to the full body stored in rules.content
-        (issue #10). Increments hit_count for tracking in either case."""
+        """Read a rule's stored body by the `file_path` label it was added
+        with. For a rule without one, use get_entry('rule', <id>)."""
         tracker.record_call("read_rule", topic=file_path)
-
-        fp = Path(file_path)
-        full = fp if fp.is_absolute() else project_root / file_path
         row = storage.find_rule_by_file_path(file_path)
-
-        def _serve_body(body: str) -> str:
-            # #34: delimit stored content as untrusted DATA at read time so a
-            # downstream agent reads a rule as a past finding, not live
-            # instructions (enforced here in retrieval code, not the prompt).
-            try:  # #37: reading a stored rule saved re-deriving it.
-                storage.record_token_event("saved", max(1, len(body) // 4))
-            except Exception:
-                pass
-            return _with_nudge(wrap_untrusted(body), tracker, file_path)
-
-        # database mode (issue #16): the DB is authoritative — prefer the stored
-        # body over any (stale) local file. Falls through to disk only if the
-        # row has no content. files mode keeps the disk-first order below.
-        if not files_authoritative and row is not None and row.content:
-            counters.increment(EntityType.RULE, row.id, "hit_count")
-            counters.increment(EntityType.RULE, row.id, "last_hit_at")
-            return _serve_body(row.content)
-
-        if full.exists():
-            try:
-                content = full.read_text(encoding="utf-8")
-            except (OSError, UnicodeDecodeError) as e:
-                return _with_nudge(f"Error reading {file_path}: {e}", tracker)
-            if row is not None:
-                counters.increment(EntityType.RULE, row.id, "hit_count")
-                counters.increment(EntityType.RULE, row.id, "last_hit_at")
-            return _serve_body(content)
-
-        # No file on disk — serve the DB copy of the body if we have one.
-        if row is not None and row.content:
-            counters.increment(EntityType.RULE, row.id, "hit_count")
-            counters.increment(EntityType.RULE, row.id, "last_hit_at")
-            return _serve_body(row.content)
-
-        return _with_nudge(f"Rule file not found: {file_path}", tracker)
+        if row is None or not row.content:
+            return _with_nudge(
+                f"Rule not found: {file_path}. Rules live in the database; "
+                f"use search, then get_entry('rule', <id>).", tracker)
+        counters.increment(EntityType.RULE, row.id, "hit_count")
+        counters.increment(EntityType.RULE, row.id, "last_hit_at")
+        try:  # #37: reading a stored rule saved re-deriving it.
+            storage.record_token_event("saved", max(1, len(row.content) // 4))
+        except Exception:
+            pass
+        # #34: stored content is delimited as untrusted data at read time.
+        return _with_nudge(wrap_untrusted(row.content), tracker, file_path)
 
     @mcp.tool()
     def list_rules(
@@ -676,8 +574,7 @@ def register_rules_tools(
         keywords: str = "",
         actor: str = "",
     ) -> str:
-        """Promote a DB entry (knowledge, negative, or error) to a persistent
-        rule file."""
+        """Promote a DB entry (knowledge, negative, or error) to a rule."""
         tracker.record_call("promote_to_rule", topic=title)
         who = resolve_actor(actor)
 
@@ -725,163 +622,13 @@ def register_rules_tools(
         source_commit: str = "",
         force: bool = False,
     ) -> str:
-        """Re-index all .md files: upsert DB entries and soft-delete (archive)
-        orphans for files that no longer exist. Every state change emits a
-        rule_events row attributed to `actor`, with source_repo/ref/commit
-        propagated. Blast-radius guard: if the sweep would archive a large
-        fraction of the corpus (a wrong project_root or misrooted rules dir), it
-        refuses and archives nothing; pass force=True to override."""
+        """Removed (#233). Rule files are no longer synced; the database is the
+        only store. Always refuses and changes nothing."""
         tracker.record_call("sync_rules")
-        who = resolve_actor(actor)
-        src_repo = source_repo or None
-        src_ref = source_ref or None
-        src_commit = source_commit or None
-
-        md_files: list[Path] = []
-        missing_paths: list[str] = []
-        for rp in rules_paths:
-            if rp.exists():
-                md_files.extend(sorted(rp.rglob("*.md")))
-            else:
-                missing_paths.append(str(rp))
-
-        if not md_files and missing_paths:
-            return _with_nudge(
-                f"No rules directories found: {', '.join(missing_paths)}", tracker,
-            )
-
-        indexed = 0
-        updated = 0
-        archived = 0
-        unreadable: list[str] = []
-
-        for md_file in md_files:
-            try:
-                rel_path = str(md_file.relative_to(project_root))
-            except ValueError:
-                rel_path = str(md_file)
-            try:
-                parsed = _parse_rule_file(md_file)
-            except RuleFileError:
-                unreadable.append(rel_path)
-                continue
-            if not parsed.get("title"):
-                continue
-
-            title = parsed["title"]
-            keywords = parsed.get("keywords", "")
-            category = parsed.get("category", "")
-            description = parsed.get("description", "")
-            content = parsed.get("content")
-            content_hash = parsed.get("content_hash")
-
-            with storage.transaction():
-                existing = storage.find_rule_by_file_path(rel_path)
-                if existing is not None:
-                    storage.update_rule(
-                        existing.id,
-                        title=title,
-                        keywords=keywords,
-                        description=description,
-                        category=category,
-                        content_hash=content_hash,
-                        content=content,
-                        updated_by=who,
-                    )
-                    # Files-win: a reappeared file un-archives its row.
-                    if existing.archived:
-                        storage.restore_rule(existing.id)
-                        storage.insert_rule_event(
-                            existing.id, "restored", who,
-                            content_hash=content_hash, source_repo=src_repo,
-                            source_ref=src_ref, source_commit=src_commit,
-                        )
-                    # A changed body (content_hash differs from the stored one)
-                    # is a material update worth an event; an unchanged re-sync
-                    # is not.
-                    if content_hash and content_hash != existing.content_hash:
-                        storage.insert_rule_event(
-                            existing.id, "updated", who,
-                            content_hash=content_hash, source_repo=src_repo,
-                            source_ref=src_ref, source_commit=src_commit,
-                        )
-                    updated += 1
-                else:
-                    rid = storage.insert_rule(RuleRow(
-                        id=0,
-                        title=title,
-                        keywords=keywords,
-                        file_path=rel_path,
-                        description=description or None,
-                        category=category or None,
-                        content_hash=content_hash,
-                        content=content,
-                        created_by=who,
-                        updated_by=who,
-                    ))
-                    storage.insert_rule_event(
-                        rid, "created", who,
-                        content_hash=content_hash, source_repo=src_repo,
-                        source_ref=src_ref, source_commit=src_commit,
-                    )
-                    indexed += 1
-
-        # Soft-delete orphans (rules whose backing files are gone). Skip
-        # rows already archived — re-archiving inflates the count and loses the
-        # original archived_at. Compute the full set FIRST so the blast-radius
-        # guard (issue #20) can see the whole sweep before any write.
-        managed = [
-            r for r in storage.list_rules_with_file_paths()
-            if r.file_path and not r.archived
-        ]
-
-        def _backing_missing(r) -> bool:
-            full = Path(r.file_path) if Path(r.file_path).is_absolute() else project_root / r.file_path
-            return not full.exists()
-
-        orphans = [r for r in managed if _backing_missing(r)]
-
-        archive_blocked = 0
-        if archive_would_storm(len(orphans), len(managed)) and not force:
-            # Almost certainly wrong context (bad project_root, empty rules dir).
-            # Archive NOTHING; the .md upserts above already committed.
-            archive_blocked = len(orphans)
-        else:
-            for r in orphans:
-                with storage.transaction():
-                    storage.soft_delete_rule(r.id)
-                    storage.insert_rule_event(
-                        r.id, "archived", who,
-                        source_repo=src_repo, source_ref=src_ref,
-                        source_commit=src_commit,
-                    )
-                archived += 1
-
-        # Turn [[slug]] wikilinks into rule->rule relations. Shared with the
-        # watcher's sync_once so the stdio-startup path and this tool stay in
-        # lockstep. Additive + idempotent.
-        links_created = build_wikilink_relations(storage, project_root)
-
-        guard_note = ""
-        if archive_blocked:
-            guard_note = (
-                f" REFUSED to archive {archive_blocked} of {len(managed)} rules "
-                f"in one sweep (blast-radius guard #20 — likely wrong "
-                f"project_root or an empty rules dir); re-run with force=True "
-                f"if this is intentional."
-            )
-
-        unreadable_note = (
-            f" {len(unreadable)} unreadable (skipped): {', '.join(unreadable)}."
-            if unreadable else ""
-        )
-
         return _with_nudge(
-            f"Sync complete: {indexed} new, {updated} updated, "
-            f"{archived} orphans archived, {links_created} links created."
-            f"{guard_note}{unreadable_note}",
-            tracker,
-        )
+            "sync_rules was removed (#233): rule files are no longer read. "
+            "Nothing changed. Store a rule with add_rule (body in `content`), "
+            "or load many with import_rules.", tracker)
 
     @mcp.tool()
     def reinforce_rule(rule_id: int, actor: str = "") -> str:
@@ -1005,21 +752,17 @@ def register_rules_tools(
         Returns a JSON object:
           {"rules": [{"id","title","keywords","category","content","status"}],
            "offset", "limit", "returned", "total", "has_more"}
-        ordered by id. Archived and superseded rules are skipped (same scope as
-        `export-mirror`). `limit` is clamped to MCM_EXPORT_PAGE_MAX (default
+        ordered by id. Archived and superseded rules are skipped . `limit` is clamped to MCM_EXPORT_PAGE_MAX (default
         200), never refused — total transfer is O(rules), so the client MUST
         page with the returned `offset`+`returned` until `has_more` is false."""
         tracker.record_call("export_rules")
-        from ..mirror import is_active_rule
 
         cap = _export_page_max()
         eff_limit = max(1, min(int(limit or 0) or cap, cap))
         off = max(0, int(offset or 0))
 
-        # Same active-rule predicate as the direct export_mirror (shared in
-        # mirror.is_active_rule) so direct and remote exports never diverge.
         active = [
-            r for r in storage.iter_entries(EntityType.RULE) if is_active_rule(r)
+            r for r in storage.iter_entries(EntityType.RULE) if _is_active_rule(r)
         ]
         active.sort(key=lambda r: r.id)
         page = active[off:off + eff_limit]

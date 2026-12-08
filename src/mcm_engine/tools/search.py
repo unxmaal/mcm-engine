@@ -251,7 +251,7 @@ def _score_and_format_rule(
     if getattr(row, "status", "active") == "recalled":
         return None
     # Archived rules are soft-deleted — invisible to default search.
-    # The watcher cascade (MCM2-23) and `read_rule` still reach them.
+    # `read_rule` and get_entry still reach them.
     if row.archived and not include_archived:
         return None
     # Superseded rules (issue #21) are soft-expired: hidden from default search,
@@ -778,10 +778,6 @@ def register_search_tools(
         )
         # issue #156: record topic coverage (resident=true) for this session.
         tracker.record_coverage(query, query, ids)
-        # issue #109: if the startup file->DB sync failed, the index may be
-        # behind the files — warn at the point of use (a "no results" here may
-        # be the staleness, not a genuine absence).
-        stale = f"[STALE INDEX] {ctx.stale_index_warning}\n\n" if ctx.stale_index_warning else ""
         if not result:
             hint = ""
             if len(query.split()) > 2:
@@ -790,7 +786,7 @@ def register_search_tools(
                     " AND-ed. Retry with 1-3 core keywords instead of a"
                     " sentence."
                 )
-            return _with_nudge(stale + f"No results for '{query}'.{hint}", tracker, query)
-        return _with_nudge(stale + _body_hint(result, detail), tracker, query)
+            return _with_nudge(f"No results for '{query}'.{hint}", tracker, query)
+        return _with_nudge(_body_hint(result, detail), tracker, query)
 
     return search_all

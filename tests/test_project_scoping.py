@@ -41,14 +41,14 @@ def scope_env(db, project_root):
         checkpoint_turns=100,
         mandatory_stop_turns=200,
     ))
-    rules_path = project_root / "rules"
+    project_root / "rules"
 
     search_all_fn = register_search_tools(
         mcp, db, tracker, [], project_name="alpha"
     )
     register_knowledge_tools(mcp, db, tracker, "alpha", search_all_fn)
     register_session_tools(mcp, db, tracker, "alpha", [])
-    register_rules_tools(mcp, db, tracker, "alpha", [rules_path], project_root)
+    register_rules_tools(mcp, db, tracker, "alpha")
 
     return mcp, db, tracker
 

@@ -64,10 +64,7 @@ def mcp_env(tmp_path):
     mcp = FakeMCP()
     tracker = SessionTracker(NudgeConfig(
         store_reminder_turns=100, checkpoint_turns=100, mandatory_stop_turns=200))
-    register_rules_tools(
-        mcp, db, tracker, project_name="t", rules_paths=[rules_dir],
-        project_root=tmp_path, files_authoritative=False,
-    )
+    register_rules_tools(mcp, db, tracker, project_name="t")
     return mcp, SqliteStorage(db=db)
 
 

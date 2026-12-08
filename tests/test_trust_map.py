@@ -68,8 +68,7 @@ def test_trust_weighting_changes_rule_ranking(tmp_path, monkeypatch):
     mcp = FakeMCP()
     tr = SessionTracker(NudgeConfig(
         store_reminder_turns=100, checkpoint_turns=100, mandatory_stop_turns=200))
-    register_rules_tools(mcp, db, tr, project_name="t", rules_paths=[rules_dir],
-                         project_root=tmp_path, files_authoritative=False)
+    register_rules_tools(mcp, db, tr, project_name="t")
     register_search_tools(mcp, db, tr, [], "t")
     s = SqliteStorage(db=db)
 

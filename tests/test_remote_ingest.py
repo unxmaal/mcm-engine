@@ -18,7 +18,7 @@ import yaml
 
 from mcm_engine import cli
 from mcm_engine.adapters.sqlite.storage import SqliteStorage
-from mcm_engine.backends import EntityType, RuleRow
+from mcm_engine.backends import EntityType
 from mcm_engine.config import NudgeConfig
 from mcm_engine.db import KnowledgeDB
 from mcm_engine.ingest import find_all, rulesift
@@ -133,8 +133,7 @@ def _wire(tmp_path):
     mcp = FakeMCP()
     tracker = SessionTracker(NudgeConfig(
         store_reminder_turns=1000, checkpoint_turns=1000, mandatory_stop_turns=100000))
-    register_rules_tools(mcp, db, tracker, "t", [rules_dir], tmp_path,
-                         files_authoritative=False)
+    register_rules_tools(mcp, db, tracker, "t")
     return mcp, SqliteStorage(db=db)
 
 

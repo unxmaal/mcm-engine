@@ -554,10 +554,10 @@ class StorageBackend(Protocol):
 
     # ---- Rule provenance / audit log (issue #10) ----
     #
-    # Events are emitted by the *tool layer* (add_rule / sync_rules /
+    # Events are emitted by the *tool layer* (add_rule / import_rules /
     # reinforce_rule / promote_to_rule), never implicitly by the write
     # methods above. Keeping emission in the tools means bulk paths that
-    # call insert_rule directly — the migrate CLI, the files watcher — do
+    # call insert_rule directly (the migrate CLI) do
     # NOT invent history, which honours issue #10's "no backfilled events"
     # rule for free.
     def insert_rule_event(
