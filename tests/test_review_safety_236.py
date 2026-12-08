@@ -3,6 +3,7 @@ corpus-census leave the store as they found it; #238 no command prints a
 store's password."""
 from __future__ import annotations
 
+import dataclasses
 import json
 import sqlite3
 import sys
@@ -13,6 +14,7 @@ import pytest
 from mcm_engine.backends import ErrorRow, KnowledgeRow, NegativeRow, RuleRow
 from mcm_engine.cli import main as cli_main
 from mcm_engine.config import MCMConfig
+from mcm_engine import entries as entries_mod
 from mcm_engine.entries import EntriesBackfillError, divergence
 from mcm_engine.replay_queries import open_context
 from mcm_engine.server import MCMServer
@@ -32,21 +34,24 @@ def _seed(storage):
 DSN = "postgresql://mcm:s3cret-pw@db.example:5432/mcm"
 
 
-def _store_with_a_backfill_that_cannot_verify(tmp_path) -> MCMConfig:
+def _store_with_a_backfill_that_cannot_verify(tmp_path, monkeypatch) -> MCMConfig:
     cfg = MCMConfig(project_name="t", db_path=str(tmp_path / "k.db"),
                     log_path=str(tmp_path / "log.txt"))
     open_context(str(tmp_path / "k.db")).storage._db.close()
     c = sqlite3.connect(str(tmp_path / "k.db"))
-    c.execute("INSERT INTO knowledge (id, topic, summary) VALUES (0, 'zero id', 's')")
+    c.execute("INSERT INTO knowledge (topic, summary, detail) VALUES ('t', 's', 'kept?')")
     c.execute("DELETE FROM entries")
     c.execute("DELETE FROM entry_ids")
     c.commit()
     c.close()
+    real = entries_mod._TO_ENTRY["knowledge"]
+    monkeypatch.setitem(entries_mod._TO_ENTRY, "knowledge",
+                        lambda r: dataclasses.replace(real(r), body=None))
     return cfg
 
 
-def test_server_refuses_to_start_when_the_backfill_does_not_verify(tmp_path):
-    cfg = _store_with_a_backfill_that_cannot_verify(tmp_path)
+def test_server_refuses_to_start_when_the_backfill_does_not_verify(tmp_path, monkeypatch):
+    cfg = _store_with_a_backfill_that_cannot_verify(tmp_path, monkeypatch)
     with pytest.raises(EntriesBackfillError):
         MCMServer(cfg, project_root=tmp_path)
 

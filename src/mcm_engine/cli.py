@@ -268,11 +268,12 @@ def cmd_corpus_census(args):
 
 def cmd_corpus_verify_entries(args):
     """Prove `entries` reproduces the four legacy tables on a store (issue
-    #183 runbook): per-kind counts on both sides plus every row that differs.
-    Exit 1 on any divergence."""
+    #183 runbook): per-kind counts on both sides plus every row that differs
+    or does not keep a raw legacy column. Exit 1 on any divergence.
+    `unreadable` lists legacy values no reader could ever parse (not a failure)."""
     import json as _json
     from .backends import EntityType
-    from .entries import divergence
+    from .entries import divergence, unreadable
     from .replay_queries import open_context, redact_store
 
     ctx = open_context(args.store, ensure=False)  # observe, never repair
@@ -281,7 +282,8 @@ def cmd_corpus_verify_entries(args):
               for et in EntityType}
     problems = divergence(ctx.storage)
     print(_json.dumps({"store": redact_store(args.store), "counts": counts,
-                       "divergence": problems}, indent=2))
+                       "divergence": problems,
+                       "unreadable": unreadable(ctx.storage)}, indent=2))
     if problems:
         sys.exit(1)
 
