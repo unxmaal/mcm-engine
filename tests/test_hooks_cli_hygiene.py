@@ -159,9 +159,9 @@ def test_replay_eval_names_the_transcript_it_could_not_read(tmp_path, capsys):
 def test_inject_cap_is_read_when_used(monkeypatch):
     result = "\n\n".join("hit %d %s" % (i, "x" * 80) for i in range(40))
     monkeypatch.setenv("MCM_INJECT_MAX_BYTES", "300")
-    assert len(ups._truncate_injection(result, "q").encode()) <= 300
+    assert len(ups._bounded_context(result, "q").encode()) <= 300
     monkeypatch.setenv("MCM_INJECT_MAX_BYTES", "0")
-    assert ups._truncate_injection(result, "q") == result
+    assert ups._bounded_context(result, "q").endswith(result)
 
 
 def test_lessons_home_parts_follow_the_home_of_the_moment(monkeypatch):

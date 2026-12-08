@@ -497,7 +497,7 @@ def _coverage_gate(
 
     retriever = search or _gate_http_search
     try:
-        result = retriever(topic, cwd)
+        result = coverage.hits(retriever(topic, cwd))
     except Exception:
         result = ""
     try:

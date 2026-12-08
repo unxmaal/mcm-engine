@@ -146,14 +146,15 @@ def _seen_before(event: dict, key: str, cwd: Path, *, now: float) -> bool:
         sp = _state_path(cwd)
         state = _read_state(sp)
         _prune_stale(state, now=now)
-        entry = state.setdefault(_agent_key(event), {"last_reset_at": now})
+        agent = _agent_key(event)
+        entry = state.setdefault(agent, {"last_reset_at": now})
         lookups = entry.setdefault("failure_lookups", {})
         # prune stale dedup keys
         for k in [k for k, t in lookups.items() if now - t > DEDUP_TTL_SECONDS]:
             del lookups[k]
         seen = key in lookups
         lookups[key] = now
-        _write_state(sp, state)
+        _write_state(sp, state, agent)
         return seen
     except Exception:
         return False
@@ -163,10 +164,11 @@ def _record_coverage(event: dict, query: str, cwd: Path, *, now: float) -> None:
     try:
         sp = _state_path(cwd)
         state = _read_state(sp)
-        entry = state.setdefault(_agent_key(event), {"last_reset_at": now})
+        agent = _agent_key(event)
+        entry = state.setdefault(agent, {"last_reset_at": now})
         coverage.record_topic(entry, query, now=now)
         coverage.prune_topics(entry, now=now)
-        _write_state(sp, state)
+        _write_state(sp, state, agent)
     except Exception:
         pass
 
@@ -203,7 +205,7 @@ def main(
 
     retriever = search or _http_search
     try:
-        result = retriever(query, cwd)
+        result = coverage.hits(retriever(query, cwd))
     except Exception:
         result = ""
 
