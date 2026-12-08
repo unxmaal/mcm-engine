@@ -654,12 +654,12 @@ docker compose exec -T postgres pg_restore -U mcm -d mcm --clean --if-exists < m
 docker compose up -d
 ```
 
-**Step 2. Point the compose file at 4.0.0.** Edit `docker-compose.yml` and change
+**Step 2. Point the compose file at 4.0.1.** Edit `docker-compose.yml` and change
 the `image:` line of both the `mcm-engine` and the `mcm-admin` service from the
-version you run now to `ghcr.io/unxmaal/mcm-engine:4.0.0`. Do not add
+version you run now to `ghcr.io/unxmaal/mcm-engine:4.0.1`. Do not add
 `MCM_ENTRY_MODEL` yet; leaving it out means `legacy`.
 
-**Step 3. Start 4.0.0.**
+**Step 3. Start 4.0.1.**
 
 ```bash
 docker compose pull
