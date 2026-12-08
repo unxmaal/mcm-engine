@@ -1060,11 +1060,11 @@ class PostgresStorage:
             if row.id:
                 cur.execute(
                     "INSERT INTO knowledge "
-                    "(id, topic, kind, summary, detail, tags, project, rationale, alternatives, refs_json, source_classification, valid_until) "
-                    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
+                    "(id, topic, kind, summary, detail, tags, project, rationale, alternatives, refs_json, source_classification, valid_until, status) "
+                    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
                     (row.id, row.topic, row.kind, row.summary, row.detail, row.tags,
                      row.project, row.rationale, row.alternatives, dump_refs(row.references),
-                     row.source_classification, row.valid_until),
+                     row.source_classification, row.valid_until, row.status or "active"),
                 )
             else:
                 cur.execute(
@@ -1379,11 +1379,11 @@ class PostgresStorage:
                 cur.execute(
                     "INSERT INTO rules "
                     "(id, title, keywords, file_path, description, category, content_hash, "
-                    " content, created_by, updated_by, source_classification) "
-                    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
+                    " content, created_by, updated_by, source_classification, status) "
+                    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
                     (row.id, row.title, row.keywords, row.file_path, row.description,
                      row.category, row.content_hash, row.content, row.created_by,
-                     row.updated_by, row.source_classification),
+                     row.updated_by, row.source_classification, row.status or "active"),
                 )
             else:
                 cur.execute(

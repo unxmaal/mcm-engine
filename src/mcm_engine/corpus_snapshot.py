@@ -7,7 +7,8 @@ Postgres. `census` reads such a store and reports what the corpus actually
 contains, per table and column, so the unified model is designed from data.
 
 The snapshot carries the TEXT fields `scroll_entries` renders (corpus._TEXT_FIELDS)
-plus status/source_classification from the meta line. It does not carry
+plus status/source_classification from the meta line, each entry checked
+against the hash the server prints for it. It does not carry
 project, kind, severity, importance, counters or timestamps, which the render
 omits; the full-fidelity round-trip check lives inside the real migration (#179).
 """
@@ -22,11 +23,19 @@ from typing import Callable, Iterable, Optional
 
 from .backends import EntityType, ErrorRow, KnowledgeRow, NegativeRow, RuleRow
 from .sanitize import is_polluted
-from .tools.corpus import _TEXT_FIELDS
+from .tools.corpus import _TEXT_FIELDS, _content_hash
 
 _HEAD_RE = re.compile(r"^#(\d+) \[(knowledge|negative|error|rule)\] (.*)$")
 _META_RE = re.compile(r"^  hash=([0-9a-f]+)(.*)$")
-_FOOTER_RE = re.compile(r"^--- page: ")
+_FOOT_RE = re.compile(
+    r"^--- page: (\d+) (knowledge|negative|error|rule) entr(?:y|ies) \(cap \d+\)\. "
+    r"next: scroll_entries\('(?:knowledge|negative|error|rule)', after_id=(\d+)\)[^\n]*$"
+)
+_MAX_LABELLINGS = 20000
+
+
+class SnapshotError(RuntimeError):
+    """The server's pages could not be turned back into the rows it holds."""
 
 
 @dataclass
@@ -36,69 +45,145 @@ class ParsedEntry:
     fields: dict[str, str] = field(default_factory=dict)
     status: Optional[str] = None
     classification: Optional[str] = None
+    verified: bool = False
 
 
-def parse_scroll_page(text: str) -> list[ParsedEntry]:
-    """Parse the text `scroll_entries` renders (corpus._render_entry) back into
-    entries. Line-driven, not blank-line split: bodies contain blank lines. A
-    new field starts only on `  <known field>: `, everything else continues the
-    current field. A body line that itself looks like a header or a known field
-    label would mis-split; that is the accepted cost of a text transport."""
-    out: list[ParsedEntry] = []
-    cur: Optional[ParsedEntry] = None
-    cur_field: Optional[str] = None
-    head_lines: list[str] = []
-    in_head = False
+def _split_footer(text: str) -> Optional[tuple[list[str], str, int, int]]:
+    """(body lines, entity type, entry count, last id) from the page's LAST
+    line, or None when the text is not a page."""
+    i = text.rfind("\n--- page: ")
+    if i < 0:
+        return None
+    m = _FOOT_RE.match(text[i + 1:].rstrip("\n"))
+    if m is None:
+        return None
+    return text[:i].split("\n"), m.group(2), int(m.group(1)), int(m.group(3))
 
-    def flush_head() -> None:
-        nonlocal in_head
-        if cur is not None and in_head:
-            cur.fields[_TEXT_FIELDS[cur.etype][0]] = "\n".join(head_lines).rstrip()
-        in_head = False
 
-    for line in text.split("\n"):
-        if _FOOTER_RE.match(line):
-            break
-        m = _HEAD_RE.match(line)
-        if m and (cur is None or not in_head):
-            flush_head()
-            cur = ParsedEntry(etype=EntityType(m.group(2)), id=int(m.group(1)))
-            out.append(cur)
-            head_lines = [m.group(3)]
-            in_head = True
-            cur_field = None
-            continue
-        if cur is None:
-            continue
-        mm = _META_RE.match(line)
-        if mm and in_head:
-            flush_head()
-            for part in mm.group(2).split(" | "):
-                part = part.strip()
-                if part.startswith("status="):
-                    cur.status = part[len("status="):]
-                elif part.startswith("class="):
-                    cur.classification = part[len("class="):]
-            continue
-        if in_head:
-            head_lines.append(line)
-            continue
-        matched = False
-        for f in _TEXT_FIELDS[cur.etype][1:]:
-            prefix = f"  {f}: "
-            if line.startswith(prefix):
-                cur_field = f
-                cur.fields[f] = line[len(prefix):]
-                matched = True
+def _hash_of(etype: EntityType, fields: dict[str, str]) -> str:
+    from types import SimpleNamespace
+    names = _TEXT_FIELDS[etype]
+    return _content_hash(SimpleNamespace(**{n: fields.get(n) for n in names}), names)
+
+
+def _labellings(names: tuple[str, ...], cands: dict[str, list[int]], after: int = -1):
+    """Every way to pick at most one label line per field, in field order."""
+    if not names:
+        yield {}
+        return
+    head, rest = names[0], names[1:]
+    for pos in [p for p in cands.get(head, []) if p > after]:
+        for tail in _labellings(rest, cands, pos):
+            yield {head: pos, **tail}
+    yield from _labellings(rest, cands, after)
+
+
+def _parse_block(etype: EntityType, lines: list[str]) -> ParsedEntry:
+    """One entry block (its separator line already removed). The body is text,
+    so a body line can look like a field label; the entry's own hash picks the
+    reading that reproduces the stored fields."""
+    m = _HEAD_RE.match(lines[0])
+    entry = ParsedEntry(etype=etype, id=int(m.group(1)))
+    names = _TEXT_FIELDS[etype]
+    metas = [k for k in range(1, len(lines)) if _META_RE.match(lines[k])]
+    tried = 0
+    for meta in metas:
+        mm = _META_RE.match(lines[meta])
+        want = mm.group(1)
+        headline = "\n".join([m.group(3)] + lines[1:meta])
+        rest = lines[meta + 1:]
+        cands = {n: [k for k, line in enumerate(rest) if line.startswith(f"  {n}: ")]
+                 for n in names[1:]}
+        for pick in _labellings(names[1:], cands):
+            tried += 1
+            if tried > _MAX_LABELLINGS:
                 break
-        if matched:
-            continue
-        if cur_field is not None:
-            cur.fields[cur_field] += "\n" + line
-    flush_head()
-    for e in out:
-        for f in list(e.fields):
-            e.fields[f] = e.fields[f].rstrip()
+            order = sorted(pick.items(), key=lambda kv: kv[1])
+            if order and order[0][1] != 0:
+                continue  # text before the first label belongs to no field
+            if not order and rest:
+                continue
+            fields = {names[0]: headline} if headline else {}
+            for n_i, (name, pos) in enumerate(order):
+                end = order[n_i + 1][1] if n_i + 1 < len(order) else len(rest)
+                fields[name] = "\n".join([rest[pos][len(f"  {name}: "):]] + rest[pos + 1:end])
+            if _hash_of(etype, fields) == want:
+                entry.fields, entry.verified = fields, True
+                for part in mm.group(2).split(" | "):
+                    part = part.strip()
+                    if part.startswith("status="):
+                        entry.status = part[len("status="):]
+                    elif part.startswith("class="):
+                        entry.classification = part[len("class="):]
+                return entry
+    return entry
+
+
+def _blocks(etype: EntityType, lines: list[str], after: int) -> list[list[str]]:
+    """Split page lines into entry blocks at head lines of this type with a
+    rising id. Each block ends with the one blank separator line; drop it."""
+    starts: list[int] = []
+    last = after
+    for k, line in enumerate(lines):
+        m = _HEAD_RE.match(line)
+        if m and m.group(2) == etype.value and int(m.group(1)) > last:
+            starts.append(k)
+            last = int(m.group(1))
+    out = []
+    for n_i, k in enumerate(starts):
+        block = lines[k: starts[n_i + 1] if n_i + 1 < len(starts) else len(lines)]
+        if block and block[-1] == "":
+            block = block[:-1]
+        out.append(block)
+    return out
+
+
+def parse_scroll_page(text: str, etype: Optional[EntityType] = None,
+                      after: int = 0) -> list[ParsedEntry]:
+    """Parse the text `scroll_entries` renders back into entries. An entry is
+    ``verified`` when its fields reproduce the hash on its meta line."""
+    page = _split_footer(text)
+    if page is None:
+        return []
+    lines, kind, _n, _last = page
+    et = etype or EntityType(kind)
+    return [_parse_block(et, b) for b in _blocks(et, lines, after)]
+
+
+def _page(call_tool, et: EntityType, after: int, limit: int):
+    text = call_tool("scroll_entries", {
+        "entity_type": et.value, "after_id": after, "limit": limit})
+    if text.startswith(f"No {et.value} entries with id > "):
+        return None
+    page = _split_footer(text)
+    if page is None or page[1] != et.value:
+        raise SnapshotError(
+            f"scroll_entries({et.value!r}, after_id={after}) did not return a page: "
+            f"{text[:300]!r}")
+    return page
+
+
+def _one_by_one(call_tool, et: EntityType, after: int, last_id: int) -> list[ParsedEntry]:
+    """Re-read a page one entry at a time: with one entry per page the first
+    line is the only head line, so nothing in a body can be taken for one."""
+    out: list[ParsedEntry] = []
+    cur = after
+    while cur < last_id:
+        page = _page(call_tool, et, cur, 1)
+        if page is None:
+            break
+        lines, _kind, n, page_last = page
+        if lines and lines[-1] == "":
+            lines = lines[:-1]
+        head = _HEAD_RE.match(lines[0]) if lines else None
+        if n != 1 or head is None or int(head.group(1)) != page_last:
+            raise SnapshotError(f"{et.value} after id {cur}: a one-entry page did not parse")
+        entry = _parse_block(et, lines)
+        if not entry.verified:
+            raise SnapshotError(
+                f"{et.value} #{entry.id}: no reading of the page reproduces its hash")
+        out.append(entry)
+        cur = entry.id
     return out
 
 
@@ -110,6 +195,7 @@ def _row_from_parsed(e: ParsedEntry):
             detail=f.get("detail") or None, tags=f.get("tags") or None,
             rationale=f.get("rationale") or None,
             alternatives=f.get("alternatives") or None,
+            status=e.status or "active",
             source_classification=e.classification,
         )
     if e.etype is EntityType.NEGATIVE:
@@ -143,7 +229,7 @@ class SnapshotReport:
         return {"counts": self.counts, "pages": self.pages,
                 "not_carried": ["project", "kind", "severity", "importance", "scope",
                                 "pinned", "hit_count", "created_at", "refs_json",
-                                "file_path", "archived"]}
+                                "file_path", "archived", "superseded_by", "valid_until"]}
 
 
 def snapshot(
@@ -162,6 +248,7 @@ def snapshot(
     storage = SqliteStorage(db_path=str(out))
     storage.ensure_schema()
     report = SnapshotReport()
+    page_size = page
     inserters = {
         EntityType.KNOWLEDGE: storage.insert_knowledge,
         EntityType.NEGATIVE: storage.insert_negative,
@@ -172,19 +259,19 @@ def snapshot(
         after = 0
         n = 0
         while True:
-            text = call_tool("scroll_entries", {
-                "entity_type": et.value, "after_id": after, "limit": page,
-            })
+            page = _page(call_tool, et, after, page_size)
             report.pages += 1
-            entries = parse_scroll_page(text)
-            if not entries:
+            if page is None:
                 break
+            lines, _kind, count, last_id = page
+            entries = [_parse_block(et, b) for b in _blocks(et, lines, after)]
+            if (len(entries) != count or entries[-1].id != last_id
+                    or not all(e.verified for e in entries)):
+                entries = _one_by_one(call_tool, et, after, last_id)
             for e in entries:
                 inserters[et](_row_from_parsed(e))
                 n += 1
-            after = entries[-1].id
-            if len(entries) < page:
-                break
+            after = last_id
         report.counts[et.value] = n
     try:
         storage.bump_sequences()

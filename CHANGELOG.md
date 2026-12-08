@@ -23,6 +23,14 @@ versioning.
   `import_rules` or `scripts/import_rules.py`. `add_rule(file_path=...)` with
   no `content` is refused instead of reading the file.
 ### Fixed
+- **`corpus-snapshot` copies the whole corpus or fails** (#241). It stopped
+  early when its page size was above the server's cap, let a rule body that
+  looked like a page footer or an entry header end or derail the walk, and
+  read an error reply as the end of the corpus. It now walks until the server
+  says the type is finished, checks every entry against the hash the server
+  prints for it, re-reads a doubtful page one entry at a time, and raises
+  `SnapshotError` otherwise. Status is carried for findings and rules: an
+  insert with an explicit id now keeps the row's status on both adapters.
 - **Text that mentions a tag is no longer cut off when stored** (#235). The
   guard against leaked tool-call markup treated any `</summary>`, `</context>`,
   `</invoke>` or `<parameter ...>` as a leak and dropped everything after it,
