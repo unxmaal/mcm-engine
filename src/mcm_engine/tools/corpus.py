@@ -13,12 +13,14 @@ rule-only dedup/conflict detection to the other entity types.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 from typing import Callable
 
 from mcp.server.fastmcp import FastMCP
 
 from ..backends import EntityType, EntityTypeLiteral
+from ..db import log
 from ..sanitize import clean_error, clean_negative, clean_summary_detail
 from ..tracker import SessionTracker
 from ..wiring import coerce_context
@@ -168,10 +170,11 @@ def _apply_sanitize(storage, etype: EntityType, entry_id: int, fields: dict) -> 
 
 def _sanitize_table(storage, etype: EntityType, dry_run: bool, limit: int) -> dict:
     """Scan one entity table; re-split polluted rows when ``dry_run`` is False.
-    Returns {scanned, polluted:[ids], applied:[ids]}."""
+    Returns {scanned, polluted:[ids], applied:[ids], replaced:{id: old values}}."""
     scanned = 0
     polluted: list[int] = []
     applied: list[int] = []
+    replaced: dict[int, dict] = {}
     for row in storage.iter_entries(etype):
         scanned += 1
         fields = _sanitize_plan(etype, row)
@@ -179,9 +182,14 @@ def _sanitize_table(storage, etype: EntityType, dry_run: bool, limit: int) -> di
             continue
         polluted.append(row.id)
         if not dry_run and (limit <= 0 or len(applied) < limit):
+            old = {f: getattr(row, f, None) for f, v in fields.items()
+                   if getattr(row, f, None) != v}
+            log(f"sanitize {etype.value} #{row.id} replaced: {json.dumps(old, ensure_ascii=False)}")
             _apply_sanitize(storage, etype, row.id, fields)
             applied.append(row.id)
-    return {"scanned": scanned, "polluted": polluted, "applied": applied}
+            replaced[row.id] = old
+    return {"scanned": scanned, "polluted": polluted, "applied": applied,
+            "replaced": replaced}
 
 
 def register_corpus_tools(
@@ -261,7 +269,11 @@ def register_corpus_tools(
             "\nRun with dry_run=False to apply."
             if dry_run else f"\nVerify a few with get_entry('{example_type}', <id>)."
         )
-        return f"{head}\nids: {shown}{more}{tail}"
+        old = ""
+        if res.get("replaced"):
+            old = "\nReplaced values (the only copy; keep this output):\n" + "\n".join(
+                f"#{i}: {json.dumps(v, ensure_ascii=False)}" for i, v in res["replaced"].items())
+        return f"{head}\nids: {shown}{more}{tail}{old}"
 
     @mcp.tool()
     def sanitize_corpus(

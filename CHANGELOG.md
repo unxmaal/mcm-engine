@@ -23,6 +23,13 @@ versioning.
   `import_rules` or `scripts/import_rules.py`. `add_rule(file_path=...)` with
   no `content` is refused instead of reading the file.
 ### Fixed
+- **Text that mentions a tag is no longer cut off when stored** (#235). The
+  guard against leaked tool-call markup treated any `</summary>`, `</context>`,
+  `</invoke>` or `<parameter ...>` as a leak and dropped everything after it,
+  in `report_error`, `add_negative`, `add_knowledge` and `add_rule`. A leak is
+  now recognised only as a tail: the value, then nothing but serialized blocks
+  to the end of the field. The tools say when they removed one, and
+  `sanitize_corpus` prints and logs the values it replaces.
 - **A failed entries backfill now stops the server** (#236). The server caught
   `EntriesBackfillError` at startup and served anyway, with an empty `entries`
   table behind the unified read path. 4.0.0 said it refused; now it does.

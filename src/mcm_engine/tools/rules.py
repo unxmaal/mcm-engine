@@ -15,7 +15,7 @@ from ..db import log
 from ..hashing import compute_content_hash
 from ..policies import promote_body, read_entry
 from ..principal import resolve_actor
-from ..sanitize import scan_injection, strip_tool_call_fragments, wrap_untrusted
+from ..sanitize import TRIMMED_NOTE, scan_injection, strip_tool_call_fragments, wrap_untrusted
 from ..tracker import SessionTracker
 from ..wiring import coerce_context
 
@@ -270,7 +270,9 @@ def register_rules_tools(
         label on the row. Carried, not interpreted."""
         tracker.record_call("add_rule", topic=title)
         tracker.record_store()
+        given = content
         content = strip_tool_call_fragments(content)  # #142 guard
+        trimmed = TRIMMED_NOTE if content != (given or "") else ""
         who = resolve_actor(actor)
 
         existing = storage.find_rule_by_title(title)
@@ -301,7 +303,7 @@ def register_rules_tools(
                         source_commit=source_commit or None,
                     )
             return _with_nudge(
-                f"Updated existing rule: {title} (id={existing.id})",
+                f"Updated existing rule: {title} (id={existing.id}){trimmed}",
                 tracker, title,
             )
 
@@ -337,7 +339,7 @@ def register_rules_tools(
 
         conflict_note = _conflict_note_for(storage, rule_id)
 
-        msg = f"Rule added: {title}"
+        msg = f"Rule added: {title}{trimmed}"
         if conflict_note:
             msg += conflict_note
         markers = scan_injection(f"{title}\n{content}")

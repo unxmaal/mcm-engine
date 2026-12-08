@@ -47,139 +47,108 @@ def wrap_untrusted(content: str) -> str:
     return f"{_UNTRUSTED_HEADER}\n{content}\n{_UNTRUSTED_FOOTER}"
 
 
-# --- Serialized-entry leakage cleanup (issue #142) --------------------------
+# --- Serialized-entry leakage cleanup (issues #142, #170, #235) ---------------
+#
+# A leak is a TAIL: the real value, then nothing but serialized structure to
+# the end of the field. Text that merely mentions a tag has prose after it and
+# is left alone (#235).
 
-# Structural field tags that serialize a stored entry; if any appears inside a
-# free-text field, the serialized blob leaked into that field.
-_FIELD_NAMES = (
-    "summary", "detail", "rationale", "references", "tags", "kind",
-    "project", "alternatives", "source_classification",
+_KNOWN_FIELDS = (
+    "summary", "detail", "rationale", "references", "tags", "kind", "project",
+    "alternatives", "source_classification", "topic", "valid_until",
+    "what_failed", "why_failed", "correct_approach", "category", "severity",
+    "pattern", "context", "root_cause", "fix", "error_text",
+    "title", "keywords", "content",
 )
-_FIELD_TAG_RE = re.compile(
-    r"</?(?:" + "|".join(_FIELD_NAMES) + r")\s*>", re.IGNORECASE
+_K = "|".join(_KNOWN_FIELDS)
+_PARAM_OPEN = rf'<parameter\s+name="(?:{_K})"\s*>'
+_PARAM_END = r"(?=</parameter\s*>|<parameter\b|</invoke\s*>|\Z)"
+_TAIL_TOKEN_RE = re.compile(
+    r"\s+|</invoke\s*>|</parameter\s*>|<invoke\b[^>]*>"
+    rf"|</(?:{_K})\s*>"
+    rf"|{_PARAM_OPEN}.*?{_PARAM_END}"
+    rf"|<(?P<k>{_K})\s*>.*?</(?P=k)\s*>",
+    re.IGNORECASE | re.DOTALL,
 )
-# Tool-call fragments captured at store time (the originating leak was a stray
-# closing invoke/parameter tag).
-_TOOLCALL_RE = re.compile(r"</?(?:invoke|parameter)\b[^>]*>", re.IGNORECASE)
-_DETAIL_RE = re.compile(r"<detail>(.*?)</detail>", re.IGNORECASE | re.DOTALL)
-_SUMMARY_INNER_RE = re.compile(
-    r"<summary>(.*?)</summary>", re.IGNORECASE | re.DOTALL
+_TAIL_PROOF_RE = re.compile(
+    rf"</invoke\s*>|{_PARAM_OPEN}|<(?P<k>{_K})\s*>.*?</(?P=k)\s*>",
+    re.IGNORECASE | re.DOTALL,
+)
+_CANDIDATE_RE = re.compile(
+    rf"</(?:{_K})\s*>|</?(?:invoke|parameter)\b[^>]*>|<(?:{_K})\s*>", re.IGNORECASE
+)
+_BLOCK_RE = re.compile(
+    rf'<parameter\s+name="(?P<p>{_K})"\s*>(?P<pb>.*?){_PARAM_END}'
+    rf"|<(?P<k>{_K})\s*>(?P<kb>.*?)</(?P=k)\s*>",
+    re.IGNORECASE | re.DOTALL,
 )
 
 
-def _first_marker(text: str) -> int | None:
-    """Index of the earliest structural / tool-call marker, or None."""
-    starts = [
-        m.start()
-        for m in (_FIELD_TAG_RE.search(text), _TOOLCALL_RE.search(text))
-        if m is not None
-    ]
-    return min(starts) if starts else None
+def _is_structure(tail: str) -> bool:
+    pos = 0
+    while pos < len(tail):
+        m = _TAIL_TOKEN_RE.match(tail, pos)
+        if m is None or m.end() == pos:
+            return False
+        pos = m.end()
+    return _TAIL_PROOF_RE.search(tail) is not None
+
+
+def blob_start(text: str | None) -> int | None:
+    """Index where a leaked serialized tail begins, or None."""
+    if not text:
+        return None
+    for m in _CANDIDATE_RE.finditer(text):
+        if _is_structure(text[m.start():]):
+            return m.start()
+    return None
 
 
 def is_polluted(text: str | None) -> bool:
-    """True if ``text`` carries a leaked serialized-entry / tool-call fragment."""
-    return bool(text) and _first_marker(text) is not None
+    """True if ``text`` ends in a leaked serialized-entry / tool-call tail."""
+    return blob_start(text) is not None
 
 
 def strip_tool_call_fragments(text: str | None) -> str:
-    """Remove stray ``<invoke>`` / ``<parameter>`` tool-call fragments from
-    free text (fields with no summary/detail structure, e.g. rule ``content``).
-    Leaves everything else intact."""
+    """Cut a leaked serialized tail off free text (e.g. rule ``content``).
+    Text that only mentions a tag is returned unchanged."""
     if not text:
         return text or ""
-    return _TOOLCALL_RE.sub("", text).rstrip()
+    cut = blob_start(text)
+    return text if cut is None else text[:cut].rstrip()
+
+
+def _parse_params(text: str) -> dict[str, str]:
+    """Map {field_name: body} from the serialized blocks of a leaked tail.
+    First occurrence wins."""
+    out: dict[str, str] = {}
+    cut = blob_start(text)
+    if cut is None:
+        return out
+    for m in _BLOCK_RE.finditer(text, cut):
+        name = (m.group("p") or m.group("k")).lower()
+        body = m.group("pb") if m.group("p") else m.group("kb")
+        if name not in out:
+            out[name] = strip_tool_call_fragments(body.strip())
+    return out
+
+
+def _clean_headline(text: str) -> str:
+    cut = blob_start(text)
+    return text if cut is None else text[:cut].rstrip()
 
 
 def clean_summary_detail(
     summary: str | None, detail: str | None
 ) -> tuple[str | None, str | None, bool]:
-    """Re-split a polluted knowledge summary.
-
-    Returns ``(summary, detail, changed)``. When the summary carries a leaked
-    serialized blob, keep only the clean text before the first structural marker
-    as the summary, and salvage the ``<detail>…</detail>`` body into ``detail``
-    when ``detail`` is empty. A clean summary is returned unchanged.
-    """
-    if not summary:
+    """Re-split a knowledge summary that ends in a leaked serialized tail.
+    Returns ``(summary, detail, changed)``; ``detail`` is salvaged only when
+    empty. A clean summary is returned unchanged."""
+    if not is_polluted(summary):
         return summary, detail, False
-    marker = _first_marker(summary)
-    if marker is None:
-        return summary, detail, False
-
-    clean = summary[:marker].rstrip()
-    if not clean:
-        # The blob began with a tag; recover the real summary from the
-        # <summary>…</summary> body if present.
-        inner = _SUMMARY_INNER_RE.search(summary)
-        if inner:
-            clean = strip_tool_call_fragments(inner.group(1).strip())
-
-    out_detail = detail
-    if not detail:
-        m = _DETAIL_RE.search(summary)
-        if m:
-            salvaged = strip_tool_call_fragments(m.group(1).strip())
-            out_detail = salvaged or None
-
-    return clean, out_detail, True
-
-
-# --- NEGATIVE / ERROR serialized-blob cleanup (issue #170) ------------------
-#
-# Same leak as #142, different shape. Where a knowledge summary got the whole
-# serialized entry, a NEGATIVE/ERROR had its entire serialized entry crammed
-# into the headline column (what_failed / pattern): the real text, then a
-# </what_failed> (or </error_text>) close, then <parameter name="X">…</parameter>
-# blocks for the sibling fields, trailing <parameter name="project">/<tags> and
-# </invoke>. clean_summary_detail is summary/detail-specific; these re-split the
-# multi-field shape back into its proper columns.
-
-# A serialized <parameter name="X">BODY — body runs to the next </parameter>,
-# the next <parameter>, a closing </invoke>, or end of string.
-_PARAM_RE = re.compile(
-    r'<parameter\s+name="([^"]+)">(.*?)(?=</parameter>|<parameter\b|</invoke>|\Z)',
-    re.IGNORECASE | re.DOTALL,
-)
-# Closing tags of a serialized field headline — the real column names plus the
-# serialized aliases actually seen (errors serialize their headline as
-# <error_text>).
-_HEADLINE_CLOSE_RE = re.compile(
-    r"</(?:what_failed|why_failed|correct_approach|pattern|context|"
-    r"root_cause|fix|error_text|summary|detail)\s*>",
-    re.IGNORECASE,
-)
-
-
-def _parse_params(text: str) -> dict[str, str]:
-    """Map {field_name: body} from serialized <parameter> blocks, tool-call
-    fragments stripped from each body. First occurrence wins."""
-    out: dict[str, str] = {}
-    for m in _PARAM_RE.finditer(text):
-        name = m.group(1).lower()
-        if name not in out:
-            out[name] = strip_tool_call_fragments(m.group(2).strip())
-    return out
-
-
-def _clean_headline(text: str) -> str:
-    """The clean headline value: everything before the earliest serialized
-    marker (a <parameter>/<invoke> fragment or a headline close tag)."""
-    cuts = [
-        m.start()
-        for m in (_TOOLCALL_RE.search(text), _HEADLINE_CLOSE_RE.search(text))
-        if m is not None
-    ]
-    cut = min(cuts) if cuts else len(text)
-    return text[:cut].rstrip()
-
-
-def _blob_polluted(text: str | None) -> bool:
-    """True if a headline column carries a leaked serialized blob / fragment."""
-    return bool(text) and (
-        _TOOLCALL_RE.search(text) is not None
-        or _HEADLINE_CLOSE_RE.search(text) is not None
-    )
+    params = _parse_params(summary)
+    clean = _clean_headline(summary) or params.get("summary", "")
+    return clean, detail or params.get("detail") or None, True
 
 
 def clean_negative(
@@ -187,17 +156,13 @@ def clean_negative(
     why_failed: str | None,
     correct_approach: str | None,
 ) -> tuple[str | None, str | None, str | None, bool]:
-    """Re-split a NEGATIVE whose serialized blob leaked into ``what_failed``.
-
-    Returns ``(what_failed, why_failed, correct_approach, changed)``. Keeps the
-    clean prefix as what_failed and salvages the sibling fields from the
-    serialized <parameter> blocks only when the real column is empty, so a
-    legitimately-populated column is never overwritten.
-    """
-    if not _blob_polluted(what_failed):
+    """Re-split a NEGATIVE whose serialized tail leaked into ``what_failed``.
+    Returns ``(what_failed, why_failed, correct_approach, changed)``. Siblings
+    are salvaged only into empty columns."""
+    if not is_polluted(what_failed):
         return what_failed, why_failed, correct_approach, False
     params = _parse_params(what_failed)
-    clean_wf = _clean_headline(what_failed)
+    clean_wf = _clean_headline(what_failed) or params.get("what_failed", "")
     out_why = why_failed or params.get("why_failed") or None
     out_fix = correct_approach or params.get("correct_approach") or None
     return clean_wf, out_why, out_fix, True
@@ -209,17 +174,18 @@ def clean_error(
     root_cause: str | None,
     fix: str | None,
 ) -> tuple[str | None, str | None, str | None, str | None, bool]:
-    """Re-split an ERROR whose serialized blob leaked into ``pattern``.
-
-    Returns ``(pattern, context, root_cause, fix, changed)``. Same policy as
-    clean_negative: clean prefix stays as pattern, siblings salvaged only into
-    empty columns.
-    """
-    if not _blob_polluted(pattern):
+    """Re-split an ERROR whose serialized tail leaked into ``pattern``.
+    Returns ``(pattern, context, root_cause, fix, changed)``."""
+    if not is_polluted(pattern):
         return pattern, context, root_cause, fix, False
     params = _parse_params(pattern)
-    clean_pat = _clean_headline(pattern)
+    clean_pat = (_clean_headline(pattern) or params.get("error_text")
+                 or params.get("pattern", ""))
     out_ctx = context or params.get("context") or None
     out_rc = root_cause or params.get("root_cause") or None
     out_fix = fix or params.get("fix") or None
     return clean_pat, out_ctx, out_rc, out_fix, True
+
+
+TRIMMED_NOTE = ("\nNote: leaked tool-call markup was removed from the stored text; "
+                "check the entry with get_entry.")
