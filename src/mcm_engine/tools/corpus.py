@@ -132,6 +132,27 @@ def _render_entry(etype: EntityType, row, fields: tuple[str, ...]) -> str:
     return "\n".join(parts)
 
 
+def render_scroll_page(etype: EntityType, rows, *, after_id: int, n: int, cap: int) -> str:
+    """The text of one scroll_entries page: entry blocks, then the cursor line."""
+    entity_type = etype.value
+    if not rows:
+        return (
+            f"No {entity_type} entries with id > {after_id}. "
+            f"End of corpus for this type."
+        )
+    fields = _TEXT_FIELDS[etype]
+    blocks = [_render_entry(etype, r, fields) for r in rows]
+    last_id = rows[-1].id
+    more = len(rows) == n
+    footer = (
+        f"--- page: {len(rows)} {entity_type} entr"
+        f"{'y' if len(rows) == 1 else 'ies'}"
+        f" (cap {cap}). next: scroll_entries('{entity_type}', after_id={last_id})"
+        f"{'' if more else ' — likely last page'}"
+    )
+    return "\n\n".join(blocks) + "\n\n" + footer
+
+
 # Entity types the corpus sanitizer can repair, in a stable sweep order.
 _SANITIZABLE: tuple[EntityType, ...] = (
     EntityType.KNOWLEDGE, EntityType.NEGATIVE, EntityType.ERROR,
@@ -233,24 +254,7 @@ def register_corpus_tools(
         n = min(n, cap)
 
         rows = storage.page_entries(etype, after_id=after_id, limit=n)
-        fields = _TEXT_FIELDS[etype]
-
-        if not rows:
-            return (
-                f"No {entity_type} entries with id > {after_id}. "
-                f"End of corpus for this type."
-            )
-
-        blocks = [_render_entry(etype, r, fields) for r in rows]
-        last_id = rows[-1].id
-        more = len(rows) == n
-        footer = (
-            f"--- page: {len(rows)} {entity_type} entr"
-            f"{'y' if len(rows) == 1 else 'ies'}"
-            f" (cap {cap}). next: scroll_entries('{entity_type}', after_id={last_id})"
-            f"{'' if more else ' — likely last page'}"
-        )
-        return "\n\n".join(blocks) + "\n\n" + footer
+        return render_scroll_page(etype, rows, after_id=after_id, n=n, cap=cap)
 
     def _format_table_result(
         label: str, res: dict, dry_run: bool, example_type: str,
