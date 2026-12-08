@@ -9,6 +9,7 @@ from mcp.server.fastmcp import FastMCP
 
 from .config import MCMConfig
 from .db import KnowledgeDB, log, set_log_path
+from .entries import EntriesBackfillError
 from .files.watcher import RulesWatcher
 from .plugin import MCMPlugin, SearchScope
 from .registry import AdapterRegistry
@@ -116,6 +117,8 @@ class MCMServer:
         if callable(ensure_schema):
             try:
                 ensure_schema()
+            except EntriesBackfillError:
+                raise  # #236: never serve on entries that do not reproduce the legacy rows
             except Exception as e:
                 log(f"ensure_schema failed: {type(e).__name__}: {e}")
 

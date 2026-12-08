@@ -786,6 +786,9 @@ your Claude Code transcripts:
 mcm-engine replay-queries ~/.claude/projects/<your-project-dir>/*.jsonl --store "postgresql://mcm:<password>@<host>:5432/mcm" --query-mode natural
 ```
 
+The command only reads the store. `--prepare` makes it migrate and repair the
+store first, which writes: use that on a copy, never on the live database.
+
 **Backing out.** At any point, remove the `MCM_ENTRY_MODEL` line (or set it to
 `legacy`) and run `docker compose up -d`: reads return to the four old tables.
 To leave 4.0 entirely, change the two `image:` lines back to the previous

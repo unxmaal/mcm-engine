@@ -6,6 +6,16 @@ versioning.
 
 ## [Unreleased]
 
+### Fixed
+- **A failed entries backfill now stops the server** (#236). The server caught
+  `EntriesBackfillError` at startup and served anyway, with an empty `entries`
+  table behind the unified read path. 4.0.0 said it refused; now it does.
+- **`replay-queries` and `corpus-census` no longer change the store they read**
+  (#237). Both ran the calling build's schema migration and the entries repair
+  first. `replay-queries --prepare` keeps the old behaviour for a copy.
+- **No command prints a store password** (#238). `corpus-verify-entries` and
+  `replay-queries` print and save the DSN with the password replaced by `***`.
+
 ### Added
 - **PreToolUse deny table** (#208): `mcm-engine hook` denies seven known-bad Bash
   commands (pgrep wait loops, `git add -A`/`.`/`--all`, piped tests chained into

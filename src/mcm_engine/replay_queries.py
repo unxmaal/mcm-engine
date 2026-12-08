@@ -393,6 +393,14 @@ def size_stats(rs: list[QueryResult]) -> dict:
 
 # ---- store resolution ---------------------------------------------------------------
 
+_DSN_PASSWORD = re.compile(r"(?<=://)([^/@:\s]+):[^/@\s]*@")
+
+
+def redact_store(store: str) -> str:
+    """A store string safe to print: a DSN's password replaced by ``***``."""
+    return _DSN_PASSWORD.sub(r"\1:***@", store)
+
+
 def open_context(store: str, *, query_mode: str = "strict", ensure: bool = True) -> Context:
     """A full Context (storage + counters + search) for a SQLite path or a
     Postgres DSN. With ``ensure`` (default) the schema is ensured, so a pre-4.0
