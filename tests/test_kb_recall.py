@@ -82,3 +82,12 @@ def test_kb_recall_not_found_leaves_no_audit_row():
     with psycopg.connect(DSN) as c, c.cursor() as cur:
         cur.execute("SELECT 1 FROM recall_log WHERE claim_id = %s", (987654322,))
         assert cur.fetchone() is None
+
+
+def test_kb_recall_removes_the_entries_row():
+    """#246: a recalled claim must not stay findable through entries."""
+    tools, s = _pg_tools()
+    kid = s.insert_knowledge(KnowledgeRow(id=0, topic="recall-entries-246", summary="s"))
+    assert s.find_entry("knowledge", kid) is not None
+    tools["kb_recall"](kid, reason="oops", principal="gov")
+    assert s.find_entry("knowledge", kid) is None

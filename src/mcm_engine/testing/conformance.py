@@ -671,6 +671,17 @@ class SearchConformance:
             assert hits and hits[0].snippet
             assert "dual-write" in hits[0].snippet
             assert ",dual," not in hits[0].snippet
+        # #246: the OR fallback builds its own highlight. A natural-mode
+        # backend must answer this query through it; any backend that answers
+        # must answer with clean markers.
+        loose = "dual zzqqnothing"
+        for hits in (search.search(loose),
+                     search.search_entries(loose, kinds={"knowledge"}, limit=5)):
+            if getattr(search, "query_mode", None) == "natural":
+                assert hits, "the OR fallback returned nothing"
+            for h in hits:
+                assert h.snippet and "dual-write" in h.snippet
+                assert ",dual," not in h.snippet
 
 
 # ---------------------------------------------------------------------------

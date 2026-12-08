@@ -997,17 +997,6 @@ class PostgresStorage:
         with self._conn.cursor() as cur:
             for stmt in _DDL_STATEMENTS:
                 cur.execute(stmt)
-            # Record the schema version so postgres tracks it the way sqlite's
-            # migrate_core does (issue #64 Phase 0). The idempotent guarded
-            # DDL above is the actual migration mechanism; this stamp makes the
-            # DB's version legible to a single source of truth. Advance only —
-            # never regress a version that is already higher.
-            cur.execute(
-                "INSERT INTO _mcm_versions (component, version) VALUES ('core', %s) "
-                "ON CONFLICT (component) DO UPDATE SET version = EXCLUDED.version, "
-                "updated_at = now() WHERE _mcm_versions.version < EXCLUDED.version",
-                (CORE_VERSION,),
-            )
         self._commit()
         # Issue #179 expand step: populate entries from the legacy tables once,
         # verified row by row; a mismatch raises and the server refuses to
@@ -1017,6 +1006,16 @@ class PostgresStorage:
             self.backfill_entries()
         else:
             _reconcile(self)
+        # Stamp the version last (#246): the row then says the DDL ran AND the
+        # entries copy passed its check. Advance only, never regress.
+        with self._conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO _mcm_versions (component, version) VALUES ('core', %s) "
+                "ON CONFLICT (component) DO UPDATE SET version = EXCLUDED.version, "
+                "updated_at = now() WHERE _mcm_versions.version < EXCLUDED.version",
+                (CORE_VERSION,),
+            )
+        self._commit()
 
     def _backfill_facets_text(self) -> None:
         # facets_text is derived: re-derive any row that no longer matches, so a
@@ -1364,6 +1363,26 @@ class PostgresStorage:
                     "LOCK TABLE " + ", ".join(_ENTITY_TABLE.values())
                     + " IN SHARE ROW EXCLUSIVE MODE")
             return _backfill_entries(self)
+
+    @_mirrored(None, _arg_ids("entry_id"))
+    def set_legacy_columns(self, entity_type: EntityType, entry_id: int, values: dict) -> None:
+        table = _ENTITY_TABLE[entity_type]
+        with self._conn.cursor() as cur:
+            cur.execute(
+                "SELECT column_name, data_type FROM information_schema.columns "
+                "WHERE table_schema = current_schema() AND table_name = %s "
+                "AND is_generated = 'NEVER'", (table,))
+            types = {r["column_name"]: r["data_type"] for r in cur.fetchall()}
+            cols = [c for c in values if c in types and c != "id"]
+            if not cols:
+                return
+            bound = tuple(
+                bool(values[c]) if types[c] == "boolean" and values[c] is not None else values[c]
+                for c in cols)
+            cur.execute(
+                f"UPDATE {table} SET {', '.join(f'{c} = %s' for c in cols)} WHERE id = %s",
+                bound + (entry_id,))
+        self._commit()
 
     def iter_legacy_raw(self, entity_type: EntityType) -> Iterator[dict]:
         with _borrow(self) as conn:

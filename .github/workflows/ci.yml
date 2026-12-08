@@ -246,7 +246,13 @@ jobs:
   build-image:
     name: Build deployable container image
     runs-on: ubuntu-latest
-    needs: embedded
+    # #246: an image waits for the Postgres matrix too. That matrix is skipped
+    # only on a PR that touches no adapter; a tag or a push to main must pass it.
+    needs: [embedded, cross-adapter]
+    if: >-
+      always() && needs.embedded.result == 'success' &&
+      (needs.cross-adapter.result == 'success' ||
+       (github.event_name == 'pull_request' && needs.cross-adapter.result == 'skipped'))
     timeout-minutes: 15
     permissions:
       contents: read

@@ -709,6 +709,21 @@ class SqliteStorage:
         with self.transaction():
             return _backfill_entries(self)
 
+    @_mirrored(None, _arg_ids("entry_id"))
+    def set_legacy_columns(self, entity_type: EntityType, entry_id: int, values: dict) -> None:
+        table = _ENTITY_TABLE[entity_type]
+        have = {r["name"] for r in self._db.execute(f"PRAGMA table_info({table})").fetchall()}
+        cols = [c for c in values if c in have and c != "id"]
+        if not cols:
+            return
+        bound = tuple(
+            _iso(v) if isinstance(v, datetime) else int(v) if isinstance(v, bool) else v
+            for v in (values[c] for c in cols))
+        self._db.execute_write(
+            f"UPDATE {table} SET {', '.join(f'{c} = ?' for c in cols)} WHERE id = ?",
+            bound + (entry_id,))
+        self._db.commit()
+
     def iter_legacy_raw(self, entity_type: EntityType) -> Iterator[dict]:
         rows = self._db.execute(
             f"SELECT * FROM {_ENTITY_TABLE[entity_type]} ORDER BY id").fetchall()

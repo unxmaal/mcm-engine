@@ -28,6 +28,24 @@ versioning.
   `import_rules` or `scripts/import_rules.py`. `add_rule(file_path=...)` with
   no `content` is refused instead of reading the file.
 ### Fixed
+- **Smaller defects from the October review** (#246).
+  - `mcm-engine migrate` now carries every column. It used to copy content
+    only, so the destination lost `pinned`, `status`, `archived`, the counters
+    and the timestamps: a superseded entry arrived active, an archived rule
+    arrived live. Each copied row is read back and compared with its source
+    row, and a difference stops the migration.
+  - A SQLite counter bump writes the legacy table and `entries` in one
+    transaction.
+  - Postgres writes its `_mcm_versions` row after the `entries` copy has
+    passed its check, not before.
+  - The image job waits for the Postgres matrix, so a tag cannot publish an
+    image that the matrix has not passed.
+  - Tests now check `entries` after `recall_entry`, `kb_recall` and
+    `POST /v1/claims`, the OR-fallback snippet, and every spelling of a
+    branch on kind.
+- **Postgres search snippets no longer wrap matched terms in commas** (#197,
+  PR #198). This fix merged four hours after the 4.0.0 tag, so the `:4.0.0`
+  image does not have it; 4.0.1 is the first release that does.
 - **The replay harnesses count what they claim to count** (#244).
   `replay-queries`: a query that returns nothing on both sides, or a point
   read missing on both, is counted and printed but left out of the agreement
@@ -203,8 +221,9 @@ working, and the default read path is the one 3.16 used.
 ## [3.16.0] — 2026-10-16
 
 ### Added
-- **Retrieval scheduling: a layered, coverage-aware policy replaces the fixed
-  call-count trigger (issue #137, children #156–#160).** The fixed "search every
+- **Retrieval scheduling: a layered, coverage-aware policy is added beside
+  the fixed call-count trigger, which is kept as a net (issue #137, children
+  #156–#160).** The fixed "search every
   N built-in calls" trigger manufactured searches the task didn't need while
   giving no coverage for the case that matters — an agent about to act on a
   topic it has never retrieved. Five layers:

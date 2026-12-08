@@ -128,3 +128,27 @@ def test_recall_not_found_is_explicit_no_audit():
     tools, _ = _pg_tools()
     assert "NOT_FOUND" in tools["recall_entry"]("knowledge", 987654321)
     assert _recall_log_type(987654321) is None
+
+
+# ---- #246: the recall reaches entries too -----------------------------------
+
+@pytest.mark.parametrize("etype,row", [
+    (EntityType.KNOWLEDGE, KnowledgeRow(id=0, topic="secret-k", summary="s")),
+    (EntityType.NEGATIVE, NegativeRow(id=0, category="c", what_failed="secret-n")),
+    (EntityType.ERROR, ErrorRow(id=0, pattern="secret-e")),
+])
+def test_a_recalled_row_is_gone_from_entries(etype, row):
+    from mcm_engine.entries import insert_legacy
+    tools, s = _pg_tools()
+    eid = insert_legacy(s, etype, row)
+    assert s.find_entry(etype.value, eid) is not None
+    tools["recall_entry"](etype.value, eid, reason="pii", principal="gov")
+    assert s.find_entry(etype.value, eid) is None
+
+
+def test_a_recalled_rule_is_recalled_in_entries():
+    tools, s = _pg_tools()
+    rid = s.insert_rule(RuleRow(id=0, title="secret-rule-246", keywords="k", content="b"))
+    assert s.find_entry("rule", rid).status == "active"
+    tools["recall_entry"]("rule", rid, reason="pii", principal="gov")
+    assert s.find_entry("rule", rid).status == "recalled"

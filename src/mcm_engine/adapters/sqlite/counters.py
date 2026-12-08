@@ -65,31 +65,32 @@ class SqliteCounters:
     ) -> None:
         col = self._resolve_column(entity_type, counter_name)
         table = _TABLE[entity_type]
-        if col == "last_hit_at":
-            self._db.execute_write(
-                f"UPDATE {table} SET last_hit_at = datetime('now') WHERE id = ?",
-                (entity_id,),
-            )
-        else:
-            self._db.execute_write(
-                f"UPDATE {table} SET {col} = {col} + ? WHERE id = ?",
-                (by, entity_id),
-            )
-        # #180 dual-write: copy the legacy value through to entries so the two
-        # sides commit together.
-        if col in ("correct_count", "incorrect_count"):
-            self._db.execute_write(
-                "UPDATE entries SET facets_json = json_set(COALESCE(facets_json, '{}'), ?, "
-                f"(SELECT {col} FROM {table} WHERE id = ?)) WHERE kind = ? AND id = ?",
-                (f"$.{col}", entity_id, entity_type.value, entity_id),
-            )
-        else:
-            self._db.execute_write(
-                f"UPDATE entries SET {col} = (SELECT {col} FROM {table} WHERE id = ?) "
-                "WHERE kind = ? AND id = ?",
-                (entity_id, entity_type.value, entity_id),
-            )
-        self._db.commit()
+        # Both sides commit together or not at all (#246).
+        with self._db.transaction():
+            if col == "last_hit_at":
+                self._db.execute_write(
+                    f"UPDATE {table} SET last_hit_at = datetime('now') WHERE id = ?",
+                    (entity_id,),
+                )
+            else:
+                self._db.execute_write(
+                    f"UPDATE {table} SET {col} = {col} + ? WHERE id = ?",
+                    (by, entity_id),
+                )
+            # #180 dual-write: copy the legacy value through to entries so the two
+            # sides commit together.
+            if col in ("correct_count", "incorrect_count"):
+                self._db.execute_write(
+                    "UPDATE entries SET facets_json = json_set(COALESCE(facets_json, '{}'), ?, "
+                    f"(SELECT {col} FROM {table} WHERE id = ?)) WHERE kind = ? AND id = ?",
+                    (f"$.{col}", entity_id, entity_type.value, entity_id),
+                )
+            else:
+                self._db.execute_write(
+                    f"UPDATE entries SET {col} = (SELECT {col} FROM {table} WHERE id = ?) "
+                    "WHERE kind = ? AND id = ?",
+                    (entity_id, entity_type.value, entity_id),
+                )
 
     def get(self, entity_type: EntityType, entity_id: int) -> dict[str, Any]:
         table = _TABLE[entity_type]
