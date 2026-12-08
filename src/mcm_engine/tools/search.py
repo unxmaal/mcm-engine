@@ -129,6 +129,20 @@ def _body_hint(result: str, detail: DetailLevel) -> str:
     )
 
 
+def search_response(result: str, query: str, detail: DetailLevel) -> str:
+    """What the search tool answers for these matches, before any nudge."""
+    if result:
+        return _body_hint(result, detail)
+    hint = ""
+    if len(query.split()) > 2:
+        hint = (
+            " This is FTS5 keyword search, not semantic: the words are"
+            " AND-ed. Retry with 1-3 core keywords instead of a"
+            " sentence."
+        )
+    return f"{MISS_PREFIX}{query}'.{hint}"
+
+
 def _staleness_tag(age_days: float | None, last_hit_age_days: float | None, pinned: bool) -> str:
     if pinned or age_days is None:
         return ""
@@ -655,13 +669,17 @@ def _search_all_scopes(
     include_archived: bool = False,
     detail: DetailLevel = "summary",
     ids_out: list | None = None,
+    blocks_out: dict | None = None,
 ) -> str:
+    """``blocks_out`` receives the rendered hits per kind."""
     blocks = _collect_scopes(
         search_backend, storage, counters, query, limit,
         min_rank=min_rank, project=project, entity_types=entity_types,
         include_archived=include_archived, detail=detail, ids_out=ids_out,
     )
     results: list[str] = [hit for etype in _SCOPE_ORDER for hit in blocks.get(etype, [])]
+    if blocks_out is not None:
+        blocks_out.update({et.value: list(hits) for et, hits in blocks.items() if hits})
 
     # Plugin search scopes route through the SearchBackend (MCM2-07).
     # Only included in the "all" scope, since `scope=` targets engine-managed
@@ -692,9 +710,11 @@ def error_matches(
     limit: int = 5,
     min_rank: float | None = None,
     ids_out: list | None = None,
+    blocks_out: dict | None = None,
 ) -> str:
     """The matches report_error hands back: error hits at full detail, every
-    other kind as a summary, cut to one byte budget. Error hits are never cut."""
+    other kind as a summary, cut to one byte budget. Error hits are never cut.
+    ``blocks_out`` receives the kept hits per kind."""
     blocks = _collect_scopes(
         search_backend, storage, counters, query, limit,
         min_rank=RANK_THRESHOLD if min_rank is None else min_rank, project=project,
@@ -702,6 +722,7 @@ def error_matches(
     )
     budget = _report_error_budget()
     kept: list[str] = list(blocks.get(EntityType.ERROR, []))
+    by_kind: dict[str, list[str]] = {EntityType.ERROR.value: list(kept)} if kept else {}
     used = sum(len(h.encode()) for h in kept)
     dropped = 0
     for etype in _ERROR_MATCH_ORDER[1:]:
@@ -711,7 +732,10 @@ def error_matches(
                 dropped += 1
                 continue
             kept.append(hit)
+            by_kind.setdefault(etype.value, []).append(hit)
             used += size
+    if blocks_out is not None:
+        blocks_out.update(by_kind)
     if not kept:
         return ""
     text = "\n\n".join(kept)
@@ -796,15 +820,6 @@ def register_search_tools(
         )
         # issue #156: record topic coverage (resident=true) for this session.
         tracker.record_coverage(query, query, ids)
-        if not result:
-            hint = ""
-            if len(query.split()) > 2:
-                hint = (
-                    " This is FTS5 keyword search, not semantic: the words are"
-                    " AND-ed. Retry with 1-3 core keywords instead of a"
-                    " sentence."
-                )
-            return _with_nudge(f"{MISS_PREFIX}{query}'.{hint}", tracker, query)
-        return _with_nudge(_body_hint(result, detail), tracker, query)
+        return _with_nudge(search_response(result, query, detail), tracker, query)
 
     return search_all

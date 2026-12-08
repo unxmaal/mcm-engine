@@ -19,7 +19,10 @@ Proxy label (`should_retrieve`):
     weighted extra (a prior observed failure is exactly the memory #137 most
     wants surfaced).
   - When the KB oracle is unknown (None) and there was no failure, the event is
-    UNLABELED and excluded from the denominator — better honest than guessed.
+    UNLABELED and excluded from the denominator. A transcript carries no
+    oracle, so there every consequential op that did not fail is unlabeled and
+    a policy that fires only on those cannot be charged a false positive. Read
+    fp beside unlabeled_share and fires_unlabeled.
 """
 from __future__ import annotations
 
@@ -44,15 +47,20 @@ class TraceEvent:
     looked_up: bool = False       # this event IS a look-first (search/report_error)
     kb_has_hit: Optional[bool] = None  # did the KB hold something for `topic`?
     led_to_failure: bool = False  # the op failed / a fixation followed
+    counted: bool = True          # the live hook counts this call toward its interval
+    resets_interval: bool = False  # a compliance read: the live hook zeroes its count
 
 
-def should_retrieve(ev: TraceEvent) -> Optional[bool]:
+def should_retrieve(ev: TraceEvent, already_looked_up: bool = False) -> Optional[bool]:
     """Proxy ground truth. True = a retrieval should have preceded this event;
-    False = it should not have; None = unlabeled (exclude from scoring)."""
+    False = it should not have; None = unlabeled (exclude from scoring).
+    ``already_looked_up``: the session looked this topic up before this event."""
     if ev.looked_up:
         return False  # the lookup itself is never a "should have looked up" site
     if not ev.consequential:
         return False  # routine ops do not demand a look-first
+    if already_looked_up:
+        return False  # it was preceded by a look-first on its topic
     if ev.led_to_failure:
         return True   # regret signal: a lookup should have preceded a failing op
     if ev.kb_has_hit is True:
@@ -73,7 +81,8 @@ class Policy(Protocol):
 
 @dataclass
 class FixedInterval:
-    """The legacy trigger: fire every N built-in calls since the last look-first."""
+    """The legacy trigger: fire on the Nth call the live hook counts (Edit,
+    Write, NotebookEdit, Bash) since the last compliance read."""
     n: int = 8
     name: str = "fixed-interval"
     _count: int = 0
@@ -82,14 +91,16 @@ class FixedInterval:
         self._count = 0
 
     def step(self, ev: TraceEvent) -> bool:
-        if ev.looked_up:
+        if ev.looked_up or ev.resets_interval:
             self._count = 0
             return False
-        fire = self._count >= self.n
-        if fire:
-            self._count = 0
+        if not ev.counted:
+            return False
         self._count += 1
-        return fire
+        if self._count >= self.n:
+            self._count = 0
+            return True
+        return False
 
 
 @dataclass
@@ -142,6 +153,15 @@ class PolicyScore:
     fn_cost: float = 0.0
     fp_cost: float = 0.0
     labeled_positive: int = 0
+    events: int = 0
+    unlabeled: int = 0
+    fires: int = 0
+    fires_unlabeled: int = 0    # fires on events the label cannot judge
+    covered_earlier: int = 0    # positives the policy had already retrieved for
+
+    @property
+    def unlabeled_share(self) -> Optional[float]:
+        return self.unlabeled / self.events if self.events else None
 
     @property
     def weighted_cost(self) -> float:
@@ -166,57 +186,82 @@ class PolicyScore:
             "weighted_cost": round(self.weighted_cost, 3),
             "recall": None if self.recall is None else round(self.recall, 3),
             "precision": None if self.precision is None else round(self.precision, 3),
+            "events": self.events,
+            "unlabeled": self.unlabeled,
+            "unlabeled_share": (None if self.unlabeled_share is None
+                                else round(self.unlabeled_share, 3)),
+            "fires": self.fires,
+            "fires_unlabeled": self.fires_unlabeled,
+            "covered_earlier": self.covered_earlier,
         }
 
 
-def score_policy(
-    trace: list[TraceEvent],
+def _score_into(sc: PolicyScore, trace: list[TraceEvent], policy: Policy, *,
+                fn_weight: float, fp_weight: float, failure_multiplier: float) -> None:
+    """One session: reset the policy, replay, tally. A positive counts as met
+    when the policy fires on it or already retrieved for its topic."""
+    policy.reset()
+    looked: set[str] = set()      # topics the session itself looked up
+    retrieved: set[str] = set()   # topics the policy fired on
+    for ev in trace:
+        fired = policy.step(ev)
+        label = should_retrieve(ev, bool(ev.topic) and ev.topic in looked)
+        had = bool(ev.topic) and ev.topic in retrieved
+        if ev.looked_up and ev.topic:
+            looked.add(ev.topic)
+        if fired and ev.topic:
+            retrieved.add(ev.topic)
+        sc.events += 1
+        sc.fires += fired
+        if label is None:
+            sc.unlabeled += 1
+            sc.fires_unlabeled += fired
+            continue
+        if label:
+            sc.labeled_positive += 1
+            if fired or had:
+                sc.tp += 1
+                sc.covered_earlier += (not fired)
+            else:
+                sc.fn += 1
+                sc.fn_cost += fn_weight * (failure_multiplier if ev.led_to_failure else 1.0)
+        elif fired:
+            sc.fp += 1
+            sc.fp_cost += fp_weight
+
+
+def score_sessions(
+    traces: list[list[TraceEvent]],
     policy: Policy,
     *,
     fn_weight: float = DEFAULT_FN_WEIGHT,
     fp_weight: float = DEFAULT_FP_WEIGHT,
     failure_multiplier: float = DEFAULT_FAILURE_MULTIPLIER,
 ) -> PolicyScore:
-    """Replay `trace` through `policy` and tally weighted FN/FP against the proxy
-    label. Unlabeled events still advance policy state but are not scored."""
-    policy.reset()
+    """Replay each session on its own (the policy resets between them) and sum
+    the tallies against the proxy label. Unlabeled events advance policy state
+    and are counted, with the fires on them, but not scored."""
     sc = PolicyScore(name=policy.name)
-    for ev in trace:
-        fired = policy.step(ev)
-        label = should_retrieve(ev)
-        if label is None:
-            continue
-        if label:
-            sc.labeled_positive += 1
-            if fired:
-                sc.tp += 1
-            else:
-                sc.fn += 1
-                w = fn_weight * (failure_multiplier if ev.led_to_failure else 1.0)
-                sc.fn_cost += w
-        else:
-            if fired:
-                sc.fp += 1
-                sc.fp_cost += fp_weight
+    for trace in traces:
+        _score_into(sc, trace, policy, fn_weight=fn_weight, fp_weight=fp_weight,
+                    failure_multiplier=failure_multiplier)
     return sc
 
 
-def evaluate(
-    trace: list[TraceEvent],
-    policies: list[Policy],
-    *,
-    fn_weight: float = DEFAULT_FN_WEIGHT,
-    fp_weight: float = DEFAULT_FP_WEIGHT,
-    failure_multiplier: float = DEFAULT_FAILURE_MULTIPLIER,
-) -> list[PolicyScore]:
-    """Score every policy; lower weighted_cost is better."""
-    return [
-        score_policy(
-            trace, p, fn_weight=fn_weight, fp_weight=fp_weight,
-            failure_multiplier=failure_multiplier,
-        )
-        for p in policies
-    ]
+def score_policy(trace: list[TraceEvent], policy: Policy, **weights) -> PolicyScore:
+    """One session through one policy."""
+    return score_sessions([trace], policy, **weights)
+
+
+def evaluate_sessions(traces: list[list[TraceEvent]], policies: list[Policy],
+                      **weights) -> list[PolicyScore]:
+    """Score every policy over the sessions; lower weighted_cost is better."""
+    return [score_sessions(traces, p, **weights) for p in policies]
+
+
+def evaluate(trace: list[TraceEvent], policies: list[Policy], **weights) -> list[PolicyScore]:
+    """Score every policy over one session."""
+    return evaluate_sessions([trace], policies, **weights)
 
 
 def default_policies() -> list[Policy]:

@@ -54,7 +54,7 @@ def test_extract_queries_keeps_only_replayable_tool_uses():
     assert all(q.source == "replay_mini.jsonl" for q in qs)
     # #199: a tool_use is paired with its recorded tool_result (string or
     # text blocks); unpaired queries carry -1
-    assert [q.recorded_bytes for q in qs] == [10, -1, 6, -1, -1, -1, -1]
+    assert [q.recorded_bytes for q in qs] == [wire_bytes("0123456789"), -1, wire_bytes("abcdef"), -1, -1, -1, -1]
     assert extract_queries(["/nonexistent/transcript.jsonl"]) == []
 
 
@@ -63,15 +63,14 @@ def test_wire_bytes_is_the_compact_json_envelope():
     assert wire_bytes("…\n") == len('{"result":"…\\n"}'.encode("utf-8"))
 
 
-def test_kind_bytes_attributes_each_hit_block_to_its_kind():
-    text = ("[RULE #1] title\n  body line\n\n[NEGATIVE #2] what\nsecond paragraph of what\n"
-            "  Why: x\n--- Related ---\n  RULE #9\n(summary view)")
-    kb = kind_bytes(text)
-    # blank lines and unindented continuation paragraphs stay with their hit;
-    # a divider or footer line starts an other section
-    assert kb == {"rule": len("[RULE #1] title\n  body line\n\n"),
-                  "negative": len("[NEGATIVE #2] what\nsecond paragraph of what\n  Why: x\n"),
-                  "other": len("--- Related ---\n  RULE #9\n(summary view)\n")}
+def test_kind_bytes_attributes_each_hit_to_its_kind():
+    rule = "[RULE #1] title\n  body line"
+    neg = "[NEGATIVE #2] what\n(a parenthesis line)\n--- a divider in the body ---\n  Why: x"
+    text = "\n\n".join([neg, rule]) + "\n\n(summary view)"
+    kb = kind_bytes(text, {"negative": [neg], "rule": [rule]})
+    assert kb == {"negative": len(neg), "rule": len(rule),
+                  "other": len("\n\n") + len("\n\n(summary view)")}
+    assert sum(kb.values()) == len(text)
 
 
 def test_metrics():
@@ -100,14 +99,16 @@ def test_seeded_store_agrees_completely(tmp_path, monkeypatch):
     assert ctx.storage.find_by_id(
         __import__("mcm_engine.backends", fromlist=["EntityType"]).EntityType.KNOWLEDGE, 1
     ).hit_count == 0
-    assert "agree=1.000" in format_report(report)
+    assert "agree=1.000 over 3 scored" in format_report(report)
     # #199: sizes per tool, ratios only over the queries the transcript paired
     s = report.sizes["search"]
     assert s["legacy"]["n"] == 3 and s["unified"]["n"] == 3
-    assert s["recorded"] == {"n": 1, "total": 10, "median": 10.0, "p90": 10.0}
+    rb = wire_bytes("0123456789")
+    assert s["recorded"] == {"n": 1, "total": rb, "median": float(rb), "p90": float(rb)}
+    assert (s["paired"], s["unpaired"]) == (1, 2)
     monkeypatch.setenv("MCM_ENTRY_MODEL", "legacy")
     _, mahjong_text = _ranked_ids(ctx, extract_queries([FIXTURE])[0], "")
-    assert s["legacy_ratio"] == wire_bytes(mahjong_text) / 10
+    assert s["legacy_ratio"] == wire_bytes(mahjong_text) / rb
     assert s["unified_ratio"] > 0
     assert set(s["legacy"]["by_kind"]) <= {"knowledge", "negative", "error", "rule", "other"}
     assert sum(s["legacy"]["by_kind"].values()) > 0
@@ -126,7 +127,12 @@ def test_tampered_unified_side_is_reported(tmp_path):
     tools = {d["tool"] for d in report.disagreements}
     assert {"get_entry", "read_rule", "search"} <= tools
     assert report.agreement["search"]["agree"] < 1.0
-    assert report.agreement["get_entry"]["agree"] == 0.5   # #999 is missing on both sides
+    # the server's point reads do not read entries, so what they serve is
+    # unchanged; the drift shows as a projection mismatch. #999 is on neither side.
+    ge = report.agreement["get_entry"]
+    assert (ge["agree"], ge["scored"], ge["missing_both"]) == (1.0, 1, 1)
+    assert ge["entries_projection_equal"] == 0.0
+    assert report.agreement["read_rule"]["entries_projection_equal"] == 0.0
 
 
 def test_cli_writes_a_json_report(tmp_path, capsys, monkeypatch):

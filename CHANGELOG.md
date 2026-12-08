@@ -28,6 +28,19 @@ versioning.
   `import_rules` or `scripts/import_rules.py`. `add_rule(file_path=...)` with
   no `content` is refused instead of reading the file.
 ### Fixed
+- **The replay harnesses count what they claim to count** (#244).
+  `replay-queries`: a query that returns nothing on both sides, or a point
+  read missing on both, is counted and printed but left out of the agreement
+  numbers; only calls to a server matching `--server` (default `mcm`) are
+  read; a call copied into two transcript files is read once; the byte
+  comparison sets the tool's whole answer on both sides, nudge removed, so a
+  build replaying its own output scores 1.0; bytes per kind come from the
+  renderer, not from parsing the text. Point reads are compared as the server
+  serves them, and `entries_projection_equal` reports the entries copy apart.
+  `replay-eval`: each transcript is its own session; the fixed interval
+  counts the calls the live hook counts; a topic the session or the policy
+  already looked up is not a miss; the report prints the share of events the
+  label cannot judge and each policy's fires on them.
 - **A tool that only reads is never refused** (#245). The nudge escalation
   and the mandatory stop refused `search`, so an agent told not to write was
   locked out, and subagents sharing the parent's session locked the parent
@@ -175,10 +188,16 @@ working, and the default read path is the one 3.16 used.
   `mcm-engine corpus-verify-entries --store "$DSN"` (or
   `select kind, count(*) from entries group by kind` against the four legacy
   counts). The full cutover runbook is in the README under "Upgrade: 4.0".
-- Measured agreement between the two read paths on the reference corpus
-  (1,454 real searches, 187 report_errors): point reads identical; search
-  mean Jaccard 0.955 on SQLite and 0.911 on Postgres with top-5 agreement
-  0.96; the residual is rank-tail churn from the uniform index weighting.
+- Measured agreement between the two read paths on the reference corpus.
+  The figures first printed here (search mean Jaccard 0.955 on SQLite and
+  0.911 on Postgres) counted empty-on-both queries as agreement and counted
+  repeated transcript content twice (#244). Re-measured 2026-12-08 at main
+  with those left out (2,298 searches, 286 report_errors, 848 duplicate
+  calls dropped): search mean Jaccard 0.949 on SQLite (16.0% empty on both,
+  not scored) and 0.978 on Postgres natural mode (7.8%); report_error 0.735
+  on SQLite and 0.976 on Postgres. Point reads do not read `entries` at all,
+  so they cannot differ; the entries copy matched the legacy row on every
+  row found (36 of 71; the rest are newer than the corpus copy).
   4.1 flips the default to `unified`; 5.0 drops the legacy tables.
 
 ## [3.16.0] — 2026-10-16

@@ -1,11 +1,12 @@
 """Characterization replay of the legacy vs unified read paths (issue #182,
 4.0 program #176).
 
-Extract every search / report_error / get_entry / read_rule call from Claude
-Code JSONL transcripts, replay each against one store under
-``MCM_ENTRY_MODEL=legacy`` and ``unified`` in the same process, and report
-agreement: exact row equality for get_entry / read_rule, Jaccard on the
-returned id set plus rank-prefix agreement for search / report_error. The
+Extract every search / report_error / get_entry / read_rule call this server
+answered from Claude Code JSONL transcripts, replay each against one store
+under ``MCM_ENTRY_MODEL=legacy`` and ``unified`` in the same process, and
+report agreement: the served text for get_entry / read_rule, Jaccard on the
+returned id set plus rank-prefix agreement for search / report_error. A query
+that returns nothing on both sides is counted and left out of the means. The
 replay is read-only: counter bumps are disabled while it runs.
 """
 from __future__ import annotations
@@ -21,11 +22,17 @@ from .backends import EntityType
 from .entries import from_entry
 from .eval.trace_transcript import _content_blocks
 from .hooks.mcp_enforcement import _CLAUDE_MCP_TOOL_RE
+from .sanitize import clean_error, wrap_untrusted
 from .tools import search as search_mod
-from .tools.knowledge import error_query
+from .tools.corpus import _TEXT_FIELDS, _render_entry
+from .tools.knowledge import error_query, error_response
+from .tracker import strip_nudge
 from .wiring import Context
 
 REPLAYED = ("search", "report_error", "get_entry", "read_rule")
+# Which MCP servers' tools are replayed: a regex searched in the server part
+# of ``mcp__<server>__<tool>``. A bare tool name has no server and is skipped.
+DEFAULT_SERVER = r"mcm"
 
 
 @dataclass
@@ -34,38 +41,44 @@ class ReplayQuery:
     args: dict
     source: str
     seq: int
-    recorded_bytes: int = -1   # bytes of the tool_result the client received; -1 = not in the transcript
+    # Wire bytes of the recorded answer with the tracker nudge removed (a nudge
+    # is session state, which a replay does not have); -1 = not in the transcript.
+    recorded_bytes: int = -1
+    recorded_raw_bytes: int = -1   # as the client received it, nudge included
+    recorded_text: Optional[str] = None
 
 
-def _tool_suffix(name: str) -> str:
+def _tool_of(name: str, server: str) -> str:
+    """The tool name when ``name`` is a tool of a matching server, else ""."""
     m = _CLAUDE_MCP_TOOL_RE.match(name or "")
-    return m.group(2) if m else (name or "")
+    if not m or not re.search(server, m.group(1)):
+        return ""
+    return m.group(2)
 
 
-def _result_bytes(block: dict) -> int:
+def _result_text(block: dict) -> str:
+    """The text of a recorded tool_result, out of its JSON envelope if it has one."""
     c = block.get("content")
     if isinstance(c, list):
         c = "".join(x.get("text", "") for x in c if isinstance(x, dict))
-    return len(str(c or "").encode("utf-8"))
+    text = str(c or "")
+    if text.startswith("{"):
+        try:
+            inner = json.loads(text)
+        except json.JSONDecodeError:
+            return text
+        if isinstance(inner, dict) and isinstance(inner.get("result"), str):
+            return inner["result"]
+    return text
 
 
-_HIT_HEAD = re.compile(r"^\[(KNOWLEDGE|NEGATIVE|ERROR|RULE)\b")
-_SECTION = re.compile(r"^(\(|---|===)")
-
-
-def kind_bytes(text: str) -> dict[str, int]:
-    """Rendered bytes per hit kind. A hit block starts with ``[KIND`` and runs
-    to the next hit or section line (footer, divider); a multi-paragraph field
-    therefore stays with its hit. Everything else counts as other."""
-    out: dict[str, int] = {}
-    current = "other"
-    for line in text.split("\n"):
-        m = _HIT_HEAD.match(line)
-        if m:
-            current = m.group(1).lower()
-        elif _SECTION.match(line):
-            current = "other"
-        out[current] = out.get(current, 0) + len(line.encode("utf-8")) + 1
+def kind_bytes(text: str, blocks: dict[str, list[str]]) -> dict[str, int]:
+    """Rendered bytes per hit kind, from the hits the renderer produced.
+    What is left of ``text`` (separators, headers, footers) is ``other``."""
+    out = {kind: sum(len(h.encode("utf-8")) for h in hits) for kind, hits in blocks.items() if hits}
+    rest = len(text.encode("utf-8")) - sum(out.values())
+    if rest:
+        out["other"] = rest
     return out
 
 
@@ -75,15 +88,26 @@ def wire_bytes(text: str) -> int:
     return len(json.dumps({"result": text}, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
 
 
-def extract_queries(paths: Iterable[str | Path]) -> list[ReplayQuery]:
-    """Every replayable tool_use across the transcripts, in file order, each
-    paired with the byte size of its recorded tool_result when the transcript
-    holds one. Unparseable lines are skipped, never raised."""
-    out: list[ReplayQuery] = []
+@dataclass
+class Extraction:
+    queries: list = field(default_factory=list)
+    duplicates: int = 0       # tool_use ids already seen (a session copied into two files)
+    other_servers: int = 0    # same tool names on a server that did not match
+    unreadable: list = field(default_factory=list)
+
+
+def extract(paths: Iterable[str | Path], *, server: str = DEFAULT_SERVER) -> Extraction:
+    """Every replayable tool_use of a matching server across the transcripts,
+    in file order, each paired with its recorded tool_result when the
+    transcript holds one. A tool_use id is counted once across all files.
+    Unparseable lines are skipped, never raised."""
+    out = Extraction()
+    seen: set[str] = set()
     for path in paths:
         try:
             text = Path(path).read_text(encoding="utf-8", errors="replace")
         except OSError:
+            out.unreadable.append(str(path))
             continue
         seq = 0
         pending: dict[str, ReplayQuery] = {}
@@ -103,52 +127,77 @@ def extract_queries(paths: Iterable[str | Path]) -> list[ReplayQuery]:
                 if block.get("type") == "tool_result":
                     q = pending.pop(str(block.get("tool_use_id")), None)
                     if q is not None:
-                        q.recorded_bytes = _result_bytes(block)
+                        raw = _result_text(block)
+                        q.recorded_text = strip_nudge(raw)
+                        q.recorded_bytes = wire_bytes(q.recorded_text)
+                        q.recorded_raw_bytes = wire_bytes(raw)
                     continue
                 if block.get("type") != "tool_use":
                     continue
-                suffix = _tool_suffix(block.get("name", "") or "")
-                if suffix not in REPLAYED:
+                name = block.get("name", "") or ""
+                tool = _tool_of(name, server)
+                if tool not in REPLAYED:
+                    m = _CLAUDE_MCP_TOOL_RE.match(name)
+                    if m and m.group(2) in REPLAYED:
+                        out.other_servers += 1
                     continue
+                tid = str(block["id"]) if block.get("id") else ""
+                if tid:
+                    if tid in seen:
+                        out.duplicates += 1
+                        continue
+                    seen.add(tid)
                 args = block.get("input") if isinstance(block.get("input"), dict) else {}
-                q = ReplayQuery(tool=suffix, args=dict(args), source=Path(path).name, seq=seq)
-                out.append(q)
-                if block.get("id"):
-                    pending[str(block["id"])] = q
+                q = ReplayQuery(tool=tool, args=dict(args), source=Path(path).name, seq=seq)
+                out.queries.append(q)
+                if tid:
+                    pending[tid] = q
                 seq += 1
     return out
 
 
+def extract_queries(paths: Iterable[str | Path], *, server: str = DEFAULT_SERVER) -> list[ReplayQuery]:
+    return extract(paths, server=server).queries
+
+
 # ---- one query, one read path -----------------------------------------------------
 
-def _ranked_ids(ctx: Context, q: ReplayQuery, project_name: str, *, gate: bool = True) -> tuple[list, str]:
-    """(ranked ids, rendered text) for a search-shaped query, the way the tool
-    computes them (search: no quality gate; report_error: gated, keyword query)."""
+def _ranked_ids(ctx: Context, q: ReplayQuery, project_name: str, *, gate: bool = True,
+                blocks_out: dict | None = None) -> tuple[list, str]:
+    """(ranked ids, the tool's whole answer before any nudge) for a
+    search-shaped query, computed the way the tool computes it (search: no
+    quality gate; report_error: gated, keyword query, the server's project)."""
     a = q.args
     ids: list = []
     if q.tool == "search":
         scope = a.get("scope") or "all"
-        text = search_mod._search_all_scopes(
-            ctx.search, ctx.storage, ctx.counters, str(a.get("query") or ""),
+        query = str(a.get("query") or "")
+        detail = a.get("detail") or "summary"
+        matches = search_mod._search_all_scopes(
+            ctx.search, ctx.storage, ctx.counters, query,
             int(a.get("limit") or 10), [],
             min_rank=0.0, project=str(a.get("project") or ""),
             entity_types=search_mod._SCOPE_MAP.get(scope, search_mod._SCOPE_MAP["all"]),
             include_archived=bool(a.get("include_archived", False)),
-            detail=a.get("detail") or "summary", ids_out=ids,
+            detail=detail, ids_out=ids, blocks_out=blocks_out,
         )
+        text = search_mod.search_response(matches, query, detail)
     else:
-        query = error_query(str(a.get("error_text") or ""))
-        text = search_mod.error_matches(
+        error_text = str(a.get("error_text") or "")
+        pattern, _, _, _, trimmed = clean_error(error_text, a.get("context") or None, None, None)
+        query = error_query(error_text)
+        matches = search_mod.error_matches(
             ctx.search, ctx.storage, ctx.counters, query,
-            project=str(a.get("project") or project_name),
-            min_rank=(None if gate else 0.0), ids_out=ids,
+            project=project_name,
+            min_rank=(None if gate else 0.0), ids_out=ids, blocks_out=blocks_out,
         ) if query else ""
+        text = error_response(pattern, trimmed, query, matches)
     return [list(i) for i in ids], text
 
 
-def _point_read(ctx: Context, q: ReplayQuery) -> Any:
-    """The legacy row (projected through Entry so both paths compare equal
-    when they agree) for get_entry / read_rule, or None."""
+def _point_read(ctx: Context, q: ReplayQuery) -> Optional[str]:
+    """What get_entry / read_rule answer on the server for this call, before
+    any nudge, or None when the row is not there."""
     a = q.args
     if q.tool == "get_entry":
         try:
@@ -156,17 +205,32 @@ def _point_read(ctx: Context, q: ReplayQuery) -> Any:
             eid = int(a.get("entry_id"))
         except (ValueError, TypeError):
             return None
-        if search_mod.use_unified():
-            e = ctx.storage.find_entry(etype.value, eid)
-            return from_entry(e) if e else None
-        return ctx.storage.find_by_id(etype, eid)
-    # read_rule resolves by file path on the legacy table (no unified lookup
-    # by path exists); the unified side must hold the identical projection.
+        row = ctx.storage.find_by_id(etype, eid)
+        return None if row is None else _render_entry(etype, row, _TEXT_FIELDS[etype])
     row = ctx.storage.find_rule_by_file_path(str(a.get("file_path") or ""))
-    if row is None or not search_mod.use_unified():
-        return row
-    e = ctx.storage.find_entry("rule", row.id)
-    return from_entry(e) if e else None
+    if row is None or not row.content:
+        return None
+    return wrap_untrusted(row.content)
+
+
+def _projection_equal(ctx: Context, q: ReplayQuery) -> Optional[bool]:
+    """Does the entries row project back to the legacy row this call reads?
+    None when there is no legacy row. Not a read path: neither tool reads
+    entries today."""
+    a = q.args
+    if q.tool == "get_entry":
+        try:
+            etype = EntityType(str(a.get("entity_type")))
+            row = ctx.storage.find_by_id(etype, int(a.get("entry_id")))
+        except (ValueError, TypeError):
+            return None
+    else:
+        etype = EntityType.RULE
+        row = ctx.storage.find_rule_by_file_path(str(a.get("file_path") or ""))
+    if row is None:
+        return None
+    e = ctx.storage.find_entry(etype.value, row.id)
+    return e is not None and from_entry(e) == row
 
 
 # ---- agreement ------------------------------------------------------------------
@@ -215,6 +279,9 @@ class QueryResult:
     unified_bytes: int = -1
     legacy_kind_bytes: dict = field(default_factory=dict)   # rendered bytes per hit kind
     unified_kind_bytes: dict = field(default_factory=dict)
+    empty_both: bool = False       # search-shaped: neither side returned an id
+    missing_both: bool = False     # point read: the row is on neither side
+    projection_equal: Optional[bool] = None   # point read: entries row == legacy row
 
 
 @dataclass
@@ -225,6 +292,7 @@ class ReplayReport:
     sizes: dict = field(default_factory=dict)
     disagreements: list = field(default_factory=list)
     ranked: list = field(default_factory=list)   # unified ids per search-shaped query, for compare_reports
+    extraction: dict = field(default_factory=dict)   # duplicates dropped, other servers' calls skipped
 
     def as_dict(self) -> dict:
         return asdict(self)
@@ -249,9 +317,19 @@ def _strip_match(text: str) -> str:
     return "\n".join(l for l in text.split("\n") if not l.startswith("  Match: "))
 
 
+def _share(flags: list) -> Optional[float]:
+    return sum(bool(f) for f in flags) / len(flags) if flags else None
+
+
+def _mean(values: list) -> Optional[float]:
+    return sum(values) / len(values) if values else None
+
+
 def replay(ctx: Context, queries: list[ReplayQuery], *, store: str = "",
-           project_name: str = "", jaccard_threshold: float = 0.9) -> ReplayReport:
-    """Run every query under both read paths and score the agreement."""
+           project_name: str = "", jaccard_threshold: float = 0.9,
+           extraction: Optional[Extraction] = None) -> ReplayReport:
+    """Run every query under both read paths and score the agreement. A query
+    where neither side returns anything is counted and reported, not scored."""
     # read-only: never let the replay move hit counts
     ctx.counters.increment = lambda *a, **k: None  # type: ignore[method-assign]
     results: list[QueryResult] = []
@@ -259,10 +337,12 @@ def replay(ctx: Context, queries: list[ReplayQuery], *, store: str = "",
     try:
         for q in queries:
             if q.tool in ("search", "report_error"):
+                l_blocks: dict = {}
+                u_blocks: dict = {}
                 _with_model("legacy")
-                l_ids, l_text = _ranked_ids(ctx, q, project_name)
+                l_ids, l_text = _ranked_ids(ctx, q, project_name, blocks_out=l_blocks)
                 _with_model("unified")
-                u_ids, u_text = _ranked_ids(ctx, q, project_name)
+                u_ids, u_text = _ranked_ids(ctx, q, project_name, blocks_out=u_blocks)
                 j = jaccard(l_ids, u_ids)
                 p = prefix_agreement(l_ids, u_ids)
                 same_text = _strip_match(l_text) == _strip_match(u_text)
@@ -284,37 +364,60 @@ def replay(ctx: Context, queries: list[ReplayQuery], *, store: str = "",
                     legacy_ids=l_ids, unified_ids=u_ids,
                     recorded_bytes=q.recorded_bytes,
                     legacy_bytes=wire_bytes(l_text), unified_bytes=wire_bytes(u_text),
-                    legacy_kind_bytes=kind_bytes(l_text), unified_kind_bytes=kind_bytes(u_text)))
+                    legacy_kind_bytes=kind_bytes(l_text, l_blocks),
+                    unified_kind_bytes=kind_bytes(u_text, u_blocks),
+                    empty_both=(not l_ids and not u_ids)))
             else:
                 _with_model("legacy")
                 l_row = _point_read(ctx, q)
                 _with_model("unified")
                 u_row = _point_read(ctx, q)
-                results.append(QueryResult(q.tool, q.args, q.source, q.seq,
-                                           agree=(l_row == u_row)))
+                results.append(QueryResult(
+                    q.tool, q.args, q.source, q.seq, agree=(l_row == u_row),
+                    missing_both=(l_row is None and u_row is None),
+                    projection_equal=_projection_equal(ctx, q)))
     finally:
         _restore(prev)
 
     report = ReplayReport(store=store)
+    if extraction is not None:
+        report.extraction = {"duplicates": extraction.duplicates,
+                             "other_servers": extraction.other_servers,
+                             "unreadable": list(extraction.unreadable)}
     for tool in REPLAYED:
         rs = [r for r in results if r.tool == tool]
         report.counts[tool] = len(rs)
         if not rs:
             continue
-        agg: dict[str, Any] = {"agree": sum(r.agree for r in rs) / len(rs)}
         if tool in ("search", "report_error"):
-            agg["mean_jaccard"] = sum(r.jaccard for r in rs) / len(rs)
-            agg["exact_order"] = sum(r.prefix == 1.0 for r in rs) / len(rs)
-            agg["text_identical"] = sum(r.text_identical for r in rs) / len(rs)
-            agg["top5_jaccard"] = sum(r.top5 for r in rs) / len(rs)
-            agg["empty_both"] = sum(not r.legacy_ids and not r.unified_ids for r in rs) / len(rs)
+            scored = [r for r in rs if not r.empty_both]
+            agg: dict[str, Any] = {
+                "agree": _share([r.agree for r in scored]),
+                "scored": len(scored),
+                "empty_both": len(rs) - len(scored),
+                "empty_both_share": (len(rs) - len(scored)) / len(rs),
+                "mean_jaccard": _mean([r.jaccard for r in scored]),
+                "exact_order": _share([r.prefix == 1.0 for r in scored]),
+                "text_identical": _share([r.text_identical for r in scored]),
+                "top5_jaccard": _mean([r.top5 for r in scored]),
+            }
             if tool == "report_error":
                 agg["gate_flips"] = sum(r.gate_flip for r in rs)
-                agg["mean_ungated_jaccard"] = sum(r.ungated_jaccard for r in rs) / len(rs)
-        report.agreement[tool] = agg
-        if tool in ("search", "report_error"):
+                agg["mean_ungated_jaccard"] = _mean([r.ungated_jaccard for r in scored])
             report.sizes[tool] = size_stats(rs)
-    report.disagreements = [asdict(r) for r in results if not r.agree]
+        else:
+            scored = [r for r in rs if not r.missing_both]
+            proj = [r.projection_equal for r in rs if r.projection_equal is not None]
+            agg = {
+                "agree": _share([r.agree for r in scored]),
+                "scored": len(scored),
+                "missing_both": len(rs) - len(scored),
+                "missing_both_share": (len(rs) - len(scored)) / len(rs),
+                "entries_projection_equal": _share(proj),
+            }
+        report.agreement[tool] = agg
+    report.disagreements = [asdict(r) for r in results
+                            if not r.agree or r.projection_equal is False]
     report.ranked = [{"tool": r.tool, "source": r.source, "seq": r.seq, "ids": r.unified_ids}
                      for r in results if r.tool in ("search", "report_error")]
     return report
@@ -372,10 +475,13 @@ def _quantiles(values: list[int]) -> dict[str, float]:
 
 def size_stats(rs: list[QueryResult]) -> dict:
     """Bytes per response, replayed under both read paths, against what the
-    transcript recorded (#199). The ratios are over the paired queries only,
+    transcript recorded (#199). Both sides are the tool's whole answer with no
+    nudge, in the wire envelope. The ratios are over the paired queries only,
     so a transcript without results gives sizes but no ratio."""
     out = {"legacy": _quantiles([r.legacy_bytes for r in rs]),
            "unified": _quantiles([r.unified_bytes for r in rs])}
+    out["paired"] = sum(r.recorded_bytes >= 0 for r in rs)
+    out["unpaired"] = len(rs) - out["paired"]
     for side in ("legacy", "unified"):
         totals: dict[str, int] = {}
         for r in rs:
@@ -436,20 +542,34 @@ def open_context(store: str, *, query_mode: str = "strict", ensure: bool = True)
                    search=SqliteSearch(db=db), session=InMemorySession())
 
 
+def _fmt(v: Any) -> str:
+    if v is None:
+        return "n/a"
+    return f"{v:.3f}" if isinstance(v, float) else str(v)
+
+
 def format_report(report: ReplayReport) -> str:
     lines = [f"store: {report.store}"]
+    ex = report.extraction
+    if ex:
+        lines.append(f"  extraction: duplicates dropped={ex.get('duplicates', 0)}  "
+                     f"other servers skipped={ex.get('other_servers', 0)}  "
+                     f"unreadable files={len(ex.get('unreadable', []))}")
     for tool in REPLAYED:
         n = report.counts.get(tool, 0)
         agg = report.agreement.get(tool) or {}
         if not n:
             lines.append(f"  {tool:13s} n=0")
             continue
-        extra = "  ".join(f"{k}={v:.3f}" if isinstance(v, float) else f"{k}={v}"
-                          for k, v in agg.items() if k != "agree")
-        lines.append(f"  {tool:13s} n={n:<5d} agree={agg['agree']:.3f}  {extra}")
+        left = "empty_both" if "empty_both" in agg else "missing_both"
+        extra = "  ".join(f"{k}={_fmt(v)}" for k, v in agg.items()
+                          if k not in ("agree", "scored", left, left + "_share"))
+        lines.append(
+            f"  {tool:13s} n={n:<5d} agree={_fmt(agg['agree'])} over {agg['scored']} scored; "
+            f"{left}={agg[left]} ({agg[left + '_share']:.1%}) not scored  {extra}")
     lines.append(f"  disagreements: {len(report.disagreements)}")
     for tool, s in report.sizes.items():
-        lines.append(f"  bytes/{tool}:")
+        lines.append(f"  bytes/{tool}: paired={s.get('paired', 0)} unpaired={s.get('unpaired', 0)}")
         for side in ("recorded", "legacy", "unified"):
             q = s[side]
             ratio = s.get(f"{side}_ratio")

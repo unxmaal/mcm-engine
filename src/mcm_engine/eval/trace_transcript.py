@@ -17,7 +17,12 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from ..hooks.mcp_enforcement import _CLAUDE_MCP_TOOL_RE, _consequential_op
+from ..hooks.mcp_enforcement import (
+    _CLAUDE_MCP_TOOL_RE,
+    _consequential_op,
+    _is_compliance_mcp_tool,
+    _normalize_builtin_tool,
+)
 from .replay import TraceEvent
 
 
@@ -38,9 +43,11 @@ def _content_blocks(record: dict) -> list:
     return []
 
 
-def load_transcript(path: str | Path) -> list[TraceEvent]:
+def load_transcript(path: str | Path, seen_ids: set | None = None) -> list[TraceEvent]:
     """Parse a transcript JSONL file into an ordered trace. Raises OSError when
-    the file cannot be read."""
+    the file cannot be read. A tool_use whose id is in ``seen_ids`` is skipped
+    and every id read is added to it, so a session copied into a second file
+    is counted once."""
     records: list[dict] = []
     text = Path(path).read_text(encoding="utf-8", errors="replace")
     for line in text.splitlines():
@@ -75,14 +82,22 @@ def load_transcript(path: str | Path) -> list[TraceEvent]:
             tool = block.get("name", "") or ""
             tool_input = block.get("input") if isinstance(block.get("input"), dict) else {}
             tid = block.get("id")
+            if seen_ids is not None and tid:
+                if tid in seen_ids:
+                    continue
+                seen_ids.add(tid)
+            resets = _is_compliance_mcp_tool(tool)
+            counted = _normalize_builtin_tool(tool) is not None
             if _is_lookup(tool):
                 topic = (tool_input.get("query") or tool_input.get("error_text") or "")
                 ev = TraceEvent(seq=seq, tool=tool, looked_up=True,
-                                topic=str(topic).lower().strip())
+                                topic=str(topic).lower().strip(),
+                                counted=False, resets_interval=True)
             else:
                 conseq, topic = _consequential_op(tool, {"tool_input": tool_input})
                 ev = TraceEvent(seq=seq, tool=tool, consequential=conseq, topic=topic,
-                                led_to_failure=bool(errored.get(tid, False)))
+                                led_to_failure=bool(errored.get(tid, False)),
+                                counted=counted, resets_interval=resets)
             trace.append(ev)
             seq += 1
     return trace

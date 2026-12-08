@@ -292,10 +292,10 @@ def cmd_replay_queries(args):
     """Legacy vs unified read-path agreement over real transcript queries
     (issue #182)."""
     import json as _json
-    from .replay_queries import (
-        extract_queries, format_report, open_context, redact_store, replay)
+    from .replay_queries import extract, format_report, open_context, redact_store, replay
 
-    queries = extract_queries(args.transcript)
+    extraction = extract(args.transcript, server=args.server)
+    queries = extraction.queries
     # #237: read the store as it is. --prepare migrates and repairs it first,
     # which is only right for a copy.
     ctx = open_context(args.store, query_mode=args.query_mode, ensure=args.prepare)
@@ -307,7 +307,7 @@ def cmd_replay_queries(args):
               file=sys.stderr)
         sys.exit(2)
     report = replay(ctx, queries, store=redact_store(args.store), project_name=args.project,
-                    jaccard_threshold=args.jaccard)
+                    jaccard_threshold=args.jaccard, extraction=extraction)
     if args.out:
         with open(args.out, "w", encoding="utf-8") as fh:
             _json.dump(report.as_dict(), fh, indent=2, default=str)
@@ -327,30 +327,38 @@ def cmd_replay_eval(args):
     """Replay Claude Code transcripts through candidate retrieval-trigger
     policies and print a weighted FN/FP report (issue #160)."""
     import json as _json
-    from .eval.replay import default_policies, evaluate
+    from .eval.replay import default_policies, evaluate_sessions, should_retrieve
     from .eval.trace_transcript import load_transcript
 
-    trace = []
+    sessions, seen = [], set()
     for path in args.transcript:
         try:
-            trace.extend(load_transcript(path))
+            sessions.append(load_transcript(path, seen))
         except OSError as e:
             print(f"error: cannot read transcript {path}: {e}", file=sys.stderr)
             sys.exit(2)
+    trace = [e for s in sessions for e in s]
     if not trace:
         print(_json.dumps({"error": "no tool-call events parsed", "events": 0}))
         return
 
-    scores = evaluate(
-        trace, default_policies(),
+    scores = evaluate_sessions(
+        sessions, default_policies(),
         fn_weight=args.fn_weight, fp_weight=args.fp_weight,
         failure_multiplier=args.failure_multiplier,
     )
+    unlabeled = scores[0].unlabeled
+    conseq = [e for e in trace if e.consequential]
     report = {
+        "sessions": len(sessions),
         "events": len(trace),
-        "consequential": sum(1 for e in trace if e.consequential),
+        "consequential": len(conseq),
+        "consequential_unlabeled": sum(1 for e in conseq if should_retrieve(e) is None),
         "lookups": sum(1 for e in trace if e.looked_up),
         "failures": sum(1 for e in trace if e.led_to_failure),
+        "unlabeled": unlabeled,
+        "unlabeled_share": round(unlabeled / len(trace), 3),
+        "note": "fp counts fires on labeled events only; fires_unlabeled is not judged",
         "fn_weight": args.fn_weight,
         "policies": [s.as_dict() for s in scores],
         "best_by_weighted_cost": min(scores, key=lambda s: s.weighted_cost).name,
@@ -1251,6 +1259,9 @@ def main():
     rq_parser.add_argument("--query-mode", default="strict", choices=["strict", "natural"],
                            help="Postgres search query_mode to replay under (match the "
                                 "deployment's MCM_BACKENDS_SEARCH_OPTIONS).")
+    rq_parser.add_argument("--server", default="mcm",
+                           help="Regex searched in the MCP server name of each tool call; "
+                                "only matching servers' calls are replayed (default: mcm).")
     rq_parser.add_argument("--jaccard", type=float, default=0.9,
                            help="Agreement threshold on returned-id Jaccard (default 0.9).")
     rq_parser.set_defaults(func=cmd_replay_queries)
