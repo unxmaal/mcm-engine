@@ -138,7 +138,7 @@ def test_counter_increments_are_mirrored(store):
 
 
 def test_failed_mirror_rolls_back_the_legacy_write(store, monkeypatch):
-    def boom(self, entry, *, if_absent=False):
+    def boom(self, entry, **kw):
         raise RuntimeError("mirror down")
     monkeypatch.setattr(SqliteStorage, "insert_entry", boom)
     with pytest.raises(RuntimeError, match="mirror down"):

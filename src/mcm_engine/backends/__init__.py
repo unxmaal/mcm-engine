@@ -696,10 +696,14 @@ class StorageBackend(Protocol):
         ...
 
     # ---- Unified entries (issue #179; expand step of #176) ----
-    def insert_entry(self, entry: Entry, *, if_absent: bool = False) -> Optional[int]:
+    def insert_entry(
+        self, entry: Entry, *, if_absent: bool = False, keep_id: bool = False,
+    ) -> Optional[int]:
         """Insert one unified entry. ``entry.id`` <= 0 draws the next id for
-        its kind. With ``if_absent`` an existing ``(kind, id)`` is left alone
-        and None is returned (idempotent backfill); otherwise returns the id."""
+        its kind, unless ``keep_id`` (a copy of a legacy row keeps its id
+        whatever it is). With ``if_absent`` an existing ``(kind, id)`` is left
+        alone and None is returned (idempotent backfill); otherwise returns
+        the id."""
         ...
 
     def update_entry(self, kind: str, entry_id: int, **fields: Any) -> None: ...
@@ -724,7 +728,17 @@ class StorageBackend(Protocol):
         ...
 
     def backfill_entries(self) -> dict:
-        """Run ``mcm_engine.entries.backfill`` inside one transaction."""
+        """Run ``mcm_engine.entries.backfill`` inside one transaction, with
+        the legacy tables closed to other writers where the store has any."""
+        ...
+
+    def iter_legacy_raw(self, entity_type: EntityType) -> Iterator[dict]:
+        """Every row of a legacy table as stored, column name to value, id
+        ascending. What the entries verify compares against (#240)."""
+        ...
+
+    def entries_facets_text(self, kind: str) -> dict[int, Optional[str]]:
+        """The stored ``facets_text`` of every entry of ``kind``, by id."""
         ...
 
     def iter_sessions(

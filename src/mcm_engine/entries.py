@@ -27,6 +27,7 @@ from .backends import (
     NegativeRow,
     RuleRow,
 )
+from .refs import load_refs
 
 KINDS: tuple[str, ...] = ("knowledge", "negative", "error", "rule")
 
@@ -52,7 +53,7 @@ def _knowledge_to_entry(r: KnowledgeRow) -> Entry:
         facets={k: v for k, v in {
             "rationale": r.rationale, "alternatives": r.alternatives,
             "references": r.references,
-        }.items() if v},
+        }.items() if v is not None},
     )
 
 
@@ -63,8 +64,8 @@ def _negative_to_entry(r: NegativeRow) -> Entry:
         source_classification=r.source_classification,
         facets={k: v for k, v in {
             "why_failed": r.why_failed, "correct_approach": r.correct_approach,
-            "severity": r.severity if r.severity != "normal" else None,
-        }.items() if v},
+            "severity": r.severity if r.severity not in ("", "normal") else None,
+        }.items() if v is not None},
     )
 
 
@@ -75,7 +76,7 @@ def _error_to_entry(r: ErrorRow) -> Entry:
         source_classification=r.source_classification,
         facets={k: v for k, v in {
             "context": r.context, "root_cause": r.root_cause, "fix": r.fix,
-        }.items() if v},
+        }.items() if v is not None},
     )
 
 
@@ -84,7 +85,7 @@ def _rule_to_entry(r: RuleRow) -> Entry:
         "file_path": r.file_path, "category": r.category,
         "content_hash": r.content_hash, "created_by": r.created_by,
         "updated_by": r.updated_by, "archived_at": _dt(r.archived_at),
-    }.items() if v}
+    }.items() if v is not None}
     if r.archived:
         facets["archived"] = True
     if r.correct_count:
@@ -93,7 +94,7 @@ def _rule_to_entry(r: RuleRow) -> Entry:
         facets["incorrect_count"] = r.incorrect_count
     if r.importance:
         facets["importance"] = r.importance
-    if r.scope != "conditional":
+    if r.scope and r.scope != "conditional":
         facets["scope"] = r.scope
     return Entry(
         kind="rule", id=r.id, subkind=r.kind, title=r.title,
@@ -236,7 +237,8 @@ class EntriesBackfillError(RuntimeError):
 def backfill(storage, *, verify: bool = True) -> dict[str, dict[str, int]]:
     """Copy every legacy row into ``entries`` (ids preserved; existing
     ``(kind, id)`` rows are left alone so a rerun is a no-op) and, with
-    ``verify``, prove per-kind counts and per-row ``entry_hash`` agree. Run
+    ``verify``, prove per-kind counts agree and every raw legacy column comes
+    back from its entries row (``lossy_columns``). Run
     inside ``storage.transaction()`` so a failed verify leaves nothing behind.
     Returns {kind: {legacy, entries, inserted}}."""
     report: dict[str, dict[str, int]] = {}
@@ -244,7 +246,7 @@ def backfill(storage, *, verify: bool = True) -> dict[str, dict[str, int]]:
         kind = et.value
         inserted = 0
         for row in storage.iter_entries(et):
-            if storage.insert_entry(to_entry(et, row), if_absent=True):
+            if storage.insert_entry(to_entry(et, row), if_absent=True, keep_id=True) is not None:
                 inserted += 1
         legacy = storage.count_by_type(et)
         unified = storage.count_entries(kind)
@@ -254,15 +256,98 @@ def backfill(storage, *, verify: bool = True) -> dict[str, dict[str, int]]:
         if legacy != unified:
             raise EntriesBackfillError(
                 f"{kind}: legacy rows {legacy} != entries rows {unified}")
-        for row in storage.iter_entries(et):
-            want = to_entry(et, row)
-            got = storage.find_entry(kind, row.id)
-            if got is None or entry_hash(got) != entry_hash(want):
+        for raw in storage.iter_legacy_raw(et):
+            got = storage.find_entry(kind, raw["id"])
+            lost = ["the whole row"] if got is None else lossy_columns(et, raw, got)
+            if lost:
                 raise EntriesBackfillError(
-                    f"{kind} #{row.id}: entries row does not reproduce the legacy row")
+                    f"{kind} #{raw['id']}: entries row does not reproduce the legacy row"
+                    f" ({', '.join(lost)})")
     for kind in KINDS:
         storage.seed_entry_ids(kind)
     return report
+
+
+# ---- raw legacy row check (#240) -----------------------------------------------
+
+# How the engine reads an absent ('' or NULL) legacy value. These, the two
+# flag columns, timestamps (compared as instants; text that does not parse
+# reads as none) and refs_json (anything but a JSON list reads as none) are
+# the only coercions; every other column must come back exactly.
+LEGACY_DEFAULTS: dict[str, dict[str, Any]] = {
+    "knowledge": {"kind": "finding", "status": "active", "hit_count": 0,
+                  "reinforcement_count": 0},
+    "negative": {"severity": "normal"},
+    "error": {},
+    "rule": {"status": "active", "scope": "conditional", "kind": "fact",
+             "hit_count": 0, "reinforcement_count": 0, "correct_count": 0,
+             "incorrect_count": 0, "importance": 0},
+}
+_FLAG_COLUMNS = frozenset({"pinned", "archived"})
+_TIMESTAMP_COLUMNS = frozenset({
+    "valid_until", "last_hit_at", "created_at", "updated_at", "archived_at"})
+# Built from the other columns, so there is nothing to carry.
+_DERIVED_COLUMNS = frozenset({"tsv"})
+# Legacy columns entries has no home for yet (#251).
+UNCARRIED_COLUMNS: dict[str, frozenset] = {
+    "knowledge": frozenset({"subject_keys", "governance_tags", "scope", "provenance"}),
+}
+
+
+def legacy_reading(kind: str, raw: dict) -> tuple[dict[str, Any], list[str]]:
+    """A raw legacy row as the engine reads it, by the listed coercions and
+    nothing else, plus the columns whose stored text it cannot read."""
+    defaults = LEGACY_DEFAULTS[kind]
+    out: dict[str, Any] = {}
+    unread: list[str] = []
+    for col, v in raw.items():
+        if col in _DERIVED_COLUMNS or col in UNCARRIED_COLUMNS.get(kind, ()):
+            continue
+        if col == "refs_json":
+            out["references"] = v if isinstance(v, list) else load_refs(v)
+            if v and out["references"] is None:
+                unread.append(col)
+        elif col in _TIMESTAMP_COLUMNS:
+            out[col] = _parse_dt(v)
+            if v is not None and out[col] is None:
+                unread.append(col)
+        elif col in _FLAG_COLUMNS:
+            out[col] = bool(v)
+        elif col in defaults and v in (None, ""):
+            out[col] = defaults[col]
+        else:
+            out[col] = v
+    return out, unread
+
+
+def lossy_columns(etype: EntityType, raw: dict, entry: Entry) -> list[str]:
+    """Legacy columns of ``raw`` that do not come back from ``entry``."""
+    kind = etype.value
+    want, _ = legacy_reading(kind, raw)
+    got = asdict(from_entry(entry))
+    lost = []
+    for col, v in want.items():
+        name = "refs_json" if col == "references" else col
+        if col not in got:
+            lost.append(f"{name} (not carried)")
+        elif got[col] != v:
+            lost.append(name)
+    lost.extend(f"{c} (not carried)" for c in sorted(UNCARRIED_COLUMNS.get(kind, ()))
+                if raw.get(c) not in (None, "", [], {}))
+    return lost
+
+
+def unreadable(storage) -> list[str]:
+    """Legacy values the engine has never been able to read (a timestamp that
+    does not parse, a refs_json that is not a list). They read as none on both
+    sides, so they are not a divergence; they would not survive #193."""
+    out: list[str] = []
+    for et in EntityType:
+        for raw in storage.iter_legacy_raw(et):
+            _, unread = legacy_reading(et.value, raw)
+            if unread:
+                out.append(f"{et.value} #{raw['id']}: {', '.join(unread)}")
+    return out
 
 
 def needs_backfill(storage) -> bool:
@@ -308,7 +393,7 @@ def mirror_entry(storage, etype: EntityType, entry_id: int) -> str:
     want = to_entry(etype, row)
     got = storage.find_entry(kind, entry_id)
     if got is None:
-        storage.insert_entry(want)
+        storage.insert_entry(want, keep_id=True)
         storage.seed_entry_ids(kind)
         return "inserted"
     if entry_hash(got) != entry_hash(want):
@@ -363,7 +448,9 @@ def insert_legacy(storage, etype: EntityType, row: Any) -> int:
 
 def divergence(storage) -> list[str]:
     """Every way ``entries`` disagrees with the legacy tables; [] when the two
-    sides are identical row for row."""
+    sides are identical row for row: the entries row is the projection of the
+    legacy row, the projection keeps every raw legacy column, and the indexed
+    ``facets_text`` is the one derived from the row."""
     out: list[str] = []
     for et in EntityType:
         kind = et.value
@@ -371,12 +458,21 @@ def divergence(storage) -> list[str]:
         unified = storage.count_entries(kind)
         if legacy != unified:
             out.append(f"{kind}: legacy rows {legacy} != entries rows {unified}")
+        raws = {r["id"]: r for r in storage.iter_legacy_raw(et)}
+        indexed = storage.entries_facets_text(kind)
         for row in storage.iter_entries(et):
             got = storage.find_entry(kind, row.id)
             if got is None:
                 out.append(f"{kind} #{row.id}: missing from entries")
-            elif entry_hash(got) != entry_hash(to_entry(et, row)):
+                continue
+            if entry_hash(got) != entry_hash(to_entry(et, row)):
                 out.append(f"{kind} #{row.id}: entries row differs")
+            elif row.id in raws:
+                lost = lossy_columns(et, raws[row.id], got)
+                if lost:
+                    out.append(f"{kind} #{row.id}: entries does not keep {', '.join(lost)}")
+            if (indexed.get(row.id) or "") != facets_text(got.subkind, got.facets, kind=kind):
+                out.append(f"{kind} #{row.id}: facets_text is stale")
     return out
 
 

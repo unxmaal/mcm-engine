@@ -1231,8 +1231,10 @@ class PostgresStorage:
 
     # ---- Unified entries (issue #179) ----
 
-    def insert_entry(self, entry: Entry, *, if_absent: bool = False) -> Optional[int]:
-        new = not (entry.id and entry.id > 0)
+    def insert_entry(
+        self, entry: Entry, *, if_absent: bool = False, keep_id: bool = False,
+    ) -> Optional[int]:
+        new = not keep_id and not (entry.id and entry.id > 0)
         eid = self.next_entry_id(entry.kind) if new else entry.id
         created, updated = entry.created_at, entry.updated_at
         if new:
@@ -1356,7 +1358,24 @@ class PostgresStorage:
 
     def backfill_entries(self) -> dict:
         with self.transaction():
+            # Copy, count and verify read one state: no writer until commit (#240).
+            with self._conn.cursor() as cur:
+                cur.execute(
+                    "LOCK TABLE " + ", ".join(_ENTITY_TABLE.values())
+                    + " IN SHARE ROW EXCLUSIVE MODE")
             return _backfill_entries(self)
+
+    def iter_legacy_raw(self, entity_type: EntityType) -> Iterator[dict]:
+        with _borrow(self) as conn:
+            with conn.cursor(name="iter_legacy_raw") as cur:
+                cur.execute(f"SELECT * FROM {_ENTITY_TABLE[entity_type]} ORDER BY id")
+                for r in cur:
+                    yield dict(r)
+
+    def entries_facets_text(self, kind: str) -> dict[int, Optional[str]]:
+        with self._conn.cursor() as cur:
+            cur.execute("SELECT id, facets_text FROM entries WHERE kind = %s", (kind,))
+            return {r["id"]: r["facets_text"] for r in cur.fetchall()}
 
     # ---- Rules ----
 

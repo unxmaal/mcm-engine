@@ -16,6 +16,9 @@ versioning.
   and never the disk. `sync_rules` stays as a tool name and refuses.
 
 ### Migration
+- The first start re-copies entries whose legacy row holds an empty string in
+  an optional column (#240), and SQLite rewrites entries timestamps to one
+  text shape. Both are automatic.
 - Postgres rebuilds the `entries.tsv` generated column and its index once at
   startup (#239). SQLite needs nothing.
 - A config with `source_of_truth: files` (or `MCM_SOURCE_OF_TRUTH=files`) now
@@ -25,6 +28,19 @@ versioning.
   `import_rules` or `scripts/import_rules.py`. `add_rule(file_path=...)` with
   no `content` is refused instead of reading the file.
 ### Fixed
+- **The entries verify reads the raw legacy row** (#240). It compared the
+  projection with a stored copy of itself, so a projection that dropped a
+  column passed. The backfill and `corpus-verify-entries` now compare every
+  raw legacy column with what comes back from `entries`. An empty string in an
+  optional column is kept (it came back as none). The remaining coercions are
+  listed in `entries.LEGACY_DEFAULTS`: an absent kind, status, severity, scope
+  or counter reads as its default, a timestamp is compared as an instant, and
+  a timestamp or `refs_json` that does not parse reads as none;
+  `corpus-verify-entries` lists those under `unreadable`. `divergence` also
+  reports a stale `facets_text` and a legacy column with no home in `entries`
+  (#251). A legacy row with id 0 backfills. SQLite entries hold one timestamp
+  text shape. On Postgres the backfill locks the legacy tables against writers
+  until it commits.
 - **Unified search ranks like legacy search on Postgres** (#239). The unified
   index weighted every kind the same, so rules ranked differently
   (keywords B to D, description D to B) and `report_error`'s score gate

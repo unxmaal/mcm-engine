@@ -81,7 +81,8 @@ def _is_fts_query_error(e: sqlite3.OperationalError) -> bool:
 def _iso(v: Any) -> Optional[str]:
     if v is None:
         return None
-    return v.isoformat() if isinstance(v, datetime) else str(v)
+    # A space, like the legacy tables' datetime('now'): one text shape (#240).
+    return v.isoformat(sep=" ") if isinstance(v, datetime) else str(v)
 
 
 def _now_text() -> str:
@@ -319,10 +320,19 @@ class SqliteStorage:
         # Issue #179 expand step: populate entries from the legacy tables once,
         # verified row by row; a mismatch raises (legacy tables untouched).
         self._backfill_facets_text()
+        self._one_timestamp_shape()
         if _needs_backfill(self):
             self.backfill_entries()
         else:
             _reconcile(self)
+
+    def _one_timestamp_shape(self) -> None:
+        # Entries copied before #240 hold 'T'-separated timestamps.
+        for col in ("valid_until", "last_hit_at", "created_at", "updated_at"):
+            self._db.execute_write(
+                f"UPDATE entries SET {col} = replace({col}, 'T', ' ') "
+                f"WHERE {col} LIKE '____-__-__T%'")
+        self._db.commit()
 
     def _backfill_facets_text(self) -> None:
         # facets_text is derived: re-derive any row that no longer matches, so a
@@ -568,8 +578,10 @@ class SqliteStorage:
 
     # ---- Unified entries (issue #179) ----
 
-    def insert_entry(self, entry: Entry, *, if_absent: bool = False) -> Optional[int]:
-        new = not (entry.id and entry.id > 0)
+    def insert_entry(
+        self, entry: Entry, *, if_absent: bool = False, keep_id: bool = False,
+    ) -> Optional[int]:
+        new = not keep_id and not (entry.id and entry.id > 0)
         eid = self.next_entry_id(entry.kind) if new else entry.id
         created = _iso(entry.created_at)
         updated = _iso(entry.updated_at)
@@ -696,6 +708,17 @@ class SqliteStorage:
     def backfill_entries(self) -> dict:
         with self.transaction():
             return _backfill_entries(self)
+
+    def iter_legacy_raw(self, entity_type: EntityType) -> Iterator[dict]:
+        rows = self._db.execute(
+            f"SELECT * FROM {_ENTITY_TABLE[entity_type]} ORDER BY id").fetchall()
+        for r in rows:
+            yield dict(r)
+
+    def entries_facets_text(self, kind: str) -> dict[int, Optional[str]]:
+        rows = self._db.execute(
+            "SELECT id, facets_text FROM entries WHERE kind = ?", (kind,)).fetchall()
+        return {r["id"]: r["facets_text"] for r in rows}
 
     # ---- Rules ----
 
