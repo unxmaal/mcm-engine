@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import pytest
 
-from mcm_engine.backends import RuleRow
 from mcm_engine.config import NudgeConfig
 from mcm_engine.db import KnowledgeDB
 from mcm_engine.schema import migrate_core
@@ -46,10 +45,7 @@ def wired(tmp_path):
         store_reminder_turns=100, checkpoint_turns=100,
         mandatory_stop_turns=100000, nudge_escalation_threshold=3,
     ))
-    register_rules_tools(
-        mcp, db, tracker, project_name="t",
-        rules_paths=[rules_dir], project_root=tmp_path,
-    )
+    register_rules_tools(mcp, db, tracker, project_name="t")
     return {
         "import_rules": mcp["import_rules"],
         "add_rule": mcp["add_rule"],

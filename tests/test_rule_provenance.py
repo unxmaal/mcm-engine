@@ -44,10 +44,7 @@ def wired(tmp_path):
     tracker = SessionTracker(NudgeConfig(
         store_reminder_turns=100, checkpoint_turns=100, mandatory_stop_turns=200,
     ))
-    register_rules_tools(
-        mcp, db, tracker, project_name="t",
-        rules_paths=[rules_dir], project_root=tmp_path,
-    )
+    register_rules_tools(mcp, db, tracker, project_name="t")
     return {
         "mcp": mcp,
         "storage": SqliteStorage(db=db),
@@ -136,48 +133,6 @@ def _write_rule(rules_dir, name, title, body="body text here"):
     )
 
 
-def test_sync_created_events_propagate_source(wired):
-    _write_rule(wired["rules_dir"], "a.md", "Rule A")
-    wired["mcp"]["sync_rules"](
-        actor="loader", source_repo="repo", source_ref="main",
-        source_commit="c0ffee",
-    )
-    row = wired["storage"].find_rule_by_title("Rule A")
-    ev = _events(wired["storage"], row.id)[0]
-    assert ev.event_type == "created"
-    assert ev.actor == "loader"
-    assert (ev.source_repo, ev.source_ref, ev.source_commit) == ("repo", "main", "c0ffee")
-
-
-def test_sync_modified_file_emits_updated(wired):
-    _write_rule(wired["rules_dir"], "b.md", "Rule B", body="first")
-    wired["mcp"]["sync_rules"](actor="loader")
-    row = wired["storage"].find_rule_by_title("Rule B")
-    _write_rule(wired["rules_dir"], "b.md", "Rule B", body="second edit")
-    wired["mcp"]["sync_rules"](actor="loader")
-    assert "updated" in _types(wired["storage"], row.id)
-
-
-def test_sync_deleted_file_emits_archived(wired):
-    _write_rule(wired["rules_dir"], "c.md", "Rule C")
-    wired["mcp"]["sync_rules"](actor="loader")
-    row = wired["storage"].find_rule_by_title("Rule C")
-    (wired["rules_dir"] / "c.md").unlink()
-    wired["mcp"]["sync_rules"](actor="loader")
-    assert "archived" in _types(wired["storage"], row.id)
-
-
-def test_sync_reappeared_file_emits_restored(wired):
-    _write_rule(wired["rules_dir"], "d.md", "Rule D")
-    wired["mcp"]["sync_rules"](actor="loader")
-    row = wired["storage"].find_rule_by_title("Rule D")
-    (wired["rules_dir"] / "d.md").unlink()
-    wired["mcp"]["sync_rules"](actor="loader")
-    _write_rule(wired["rules_dir"], "d.md", "Rule D")
-    wired["mcp"]["sync_rules"](actor="loader")
-    assert "restored" in _types(wired["storage"], row.id)
-
-
 # ---- reinforce + promote -------------------------------------------------
 
 
@@ -205,15 +160,6 @@ def test_promote_emits_promoted_with_note(wired):
 
 
 # ---- read_rule DB fallback (issue #10 pod case) -------------------------
-
-
-def test_read_rule_prefers_file_on_disk(wired):
-    wired["mcp"]["add_rule"](title="OnDisk", keywords="kw", content="disk body")
-    row = wired["storage"].find_rule_by_title("OnDisk")
-    out = wired["mcp"]["read_rule"](row.file_path)
-    # The on-disk file carries the generated markdown (title header + body).
-    assert "# OnDisk" in out
-    assert "disk body" in out
 
 
 def test_read_rule_falls_back_to_db_content_when_file_absent(wired):

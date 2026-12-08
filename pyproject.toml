@@ -35,7 +35,6 @@ dependencies = [
     # starlette>=0.27 (no upper cap), so this does not disturb the mcp pin.
     "starlette>=1.0.1",
     "pyyaml>=6.0",
-    "watchdog>=4.0",
 ]
 
 [project.optional-dependencies]

@@ -2,10 +2,7 @@
 
 The default ``mcm-engine run`` uses stdio for Claude Code's
 spawn-engine flow. The daemon deployment serves over HTTP/SSE, which
-lets a single long-lived engine answer many short-lived agents and
-unlocks the watcher cascade (MCM2-23): file changes that happen while
-no tool call is in flight still get picked up because the daemon is
-already running.
+lets a single long-lived engine answer many short-lived agents.
 
 This module wires FastMCP's SSE app behind a Starlette router that
 adds operational endpoints:
@@ -21,7 +18,6 @@ Token-auth additive surface:
 """
 from __future__ import annotations
 
-import contextlib
 import json
 from typing import Any
 
@@ -285,30 +281,7 @@ def build_asgi_app(server: Any, *, transport: str = "sse") -> Starlette:
         getattr(mcp_app, "router", None), "lifespan_context", None
     )
 
-    @contextlib.asynccontextmanager
-    async def lifespan(app):
-        # Daemon-mode startup: bring the DB current with disk and start
-        # the file watcher (MCM2-23). Wrapped to be no-op-safe when the
-        # server has no .watcher attribute (e.g., test doubles).
-        if hasattr(server, "start_watcher"):
-            try:
-                server.start_watcher()
-            except Exception:
-                pass
-        try:
-            if inner_lifespan is not None:
-                async with inner_lifespan(app):
-                    yield
-            else:
-                yield
-        finally:
-            if hasattr(server, "stop_watcher"):
-                try:
-                    server.stop_watcher()
-                except Exception:
-                    pass
-
-    return Starlette(routes=routes, middleware=middleware, lifespan=lifespan)
+    return Starlette(routes=routes, middleware=middleware, lifespan=inner_lifespan)
 
 
 _LOCALHOST_HOST_PATTERNS = ["127.0.0.1:*", "localhost:*", "[::1]:*"]

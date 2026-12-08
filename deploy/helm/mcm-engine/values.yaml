@@ -22,7 +22,6 @@ fullnameOverride: ""
 # container reads (see the image ENV block and README "Configuration").
 mcm:
   projectName: mcm
-  sourceOfTruth: database        # DB authoritative; no filesystem rules sync
   # 4.0 read path: legacy (the four tables) or unified (the entries table the
   # 4.0 expand step keeps in lockstep). Flip to unified only after the soak
   # described in the README cutover runbook; flip back is instant.

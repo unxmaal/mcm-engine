@@ -2,19 +2,16 @@
 
 recall_entry itself is postgres-only, but the enforcement of the terminal
 status it sets is backend-agnostic and lives in three places tested here on
-SQLite: list_rules excludes it, search (_score_and_format_rule) drops it, and
-the watcher cascade never revives it from its file.
+SQLite: list_rules excludes it and search (_score_and_format_rule) drops it.
 """
 from __future__ import annotations
 
-from pathlib import Path
 
 import pytest
 
 from mcm_engine.adapters.sqlite.counters import SqliteCounters
 from mcm_engine.adapters.sqlite.storage import SqliteStorage
 from mcm_engine.backends import EntityType, RuleRow, SearchHit
-from mcm_engine.files.watcher import RulesWatcher
 from mcm_engine.tools.search import _score_and_format_rule
 
 
@@ -52,28 +49,3 @@ def test_search_drops_recalled_even_with_include_archived(storage, tmp_path):
     assert _score_and_format_rule(hit, storage, counters, include_archived=False) is None
 
 
-def test_watcher_does_not_revive_recalled_rule(tmp_path):
-    s = SqliteStorage(db_path=str(tmp_path / "w.db"))
-    s.ensure_schema()
-    rules_dir = tmp_path / "rules"
-    rules_dir.mkdir()
-    w = RulesWatcher(s, rules_dir, tmp_path, debounce_ms=50)
-    try:
-        f = rules_dir / "r.md"
-        f.write_text("# Rule R\n\n**Keywords:** kw\n\nbody\n", encoding="utf-8")
-        w.sync_once()
-        row = s.find_rule_by_file_path("rules/r.md")
-        assert row is not None
-        _recall(s, row.id)
-
-        # Edit the file (would normally re-mirror) and re-sync.
-        f.write_text("# Rule R\n\n**Keywords:** kw\n\nEDITED body\n", encoding="utf-8")
-        w.sync_once()
-
-        after = s.find_by_id(EntityType.RULE, row.id)
-        # Still recalled, not revived; the file present means it isn't archived
-        # as an orphan either.
-        assert after.status == "recalled"
-        assert not after.archived
-    finally:
-        w.stop()

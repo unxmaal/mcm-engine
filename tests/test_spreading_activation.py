@@ -38,7 +38,7 @@ def _wire(tmp_path):
     tracker = SessionTracker(NudgeConfig(
         store_reminder_turns=100, checkpoint_turns=100, mandatory_stop_turns=200))
     register_search_tools(mcp, db, tracker, [])
-    register_rules_tools(mcp, db, tracker, "test", [tmp_path / "rules"], tmp_path)
+    register_rules_tools(mcp, db, tracker, "test")
     return mcp, SqliteStorage(db=db)
 
 

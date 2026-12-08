@@ -90,8 +90,7 @@ def env(tmp_path):
     search_all = register_search_tools(mcp, db, tracker, [])
     register_knowledge_tools(mcp, db, tracker, "proj", search_all)
     register_session_tools(mcp, db, tracker, "proj", [])
-    register_rules_tools(mcp, db, tracker, "proj", [root / "rules"], root,
-                         files_authoritative=False)
+    register_rules_tools(mcp, db, tracker, "proj")
     register_relations_tools(mcp, db, tracker)
     mcp.tools["link_knowledge"](source_type="rule", source_id=ids["r1"], target_type="rule",
                                 target_id=ids["r5"], relation="supports")

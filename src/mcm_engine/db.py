@@ -118,7 +118,7 @@ class KnowledgeDB:
         # One re-entrant lock serializes ALL access to the single shared
         # connection (issue #83 hardening). Post-#79 one connection is shared
         # across every embedded adapter, and it is also driven by real
-        # background threads (the watcher cascade's Timer threads). Without this
+        # request threads. Without this
         # lock, `_tx_depth`, the implicit transaction, and `_reconnect`'s
         # connection swap are read-modify-written from multiple threads: a
         # concurrent write's commit() no-ops inside another thread's open
@@ -132,9 +132,7 @@ class KnowledgeDB:
         """Open a fresh SQLite connection with correct pragmas.
 
         ``check_same_thread=False`` lets the HTTP/SSE daemon (MCM2-20)
-        and the watcher cascade (MCM2-23) share a single connection
-        across uvicorn worker threads and the watchdog Observer
-        thread. SQLite still serializes writes internally via WAL +
+        share a single connection across uvicorn worker threads. SQLite still serializes writes internally via WAL +
         busy_timeout — the disabled guard only matters for read-only
         contention which WAL handles correctly.
         """
@@ -223,7 +221,7 @@ class KnowledgeDB:
     def transaction(self):
         """Group writes into one atomic unit, holding the connection lock for the
         ENTIRE block. This is what makes a multi-write batch safe against other
-        threads (the watcher cascade; any future threaded dispatch): no other
+        threads: no other
         thread can execute a write, commit, or reconnect while the transaction is
         open, so a sibling write can't be folded into — and lost with — this
         block. Re-entrant, so nested transaction()/execute_write on the same

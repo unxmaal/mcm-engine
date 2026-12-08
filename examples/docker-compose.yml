@@ -1,7 +1,6 @@
 # Example deployment stack for mcm-engine: Postgres + the daemon.
 #
-# This is the "database is authoritative" posture (MCM_SOURCE_OF_TRUTH=database):
-# the DB holds every rule, and no rules/ filesystem tree is synced. All durable
+# The DB holds every rule. All durable
 # state (rules, knowledge, errors, sessions, snapshots) lives in Postgres, so the
 # app container needs no volume of its own.
 #
@@ -36,7 +35,6 @@ services:
         condition: service_healthy
     environment:
       MCM_PROJECT_NAME: mcm
-      MCM_SOURCE_OF_TRUTH: database          # DB is authoritative; no filesystem rules sync
       MCM_TRANSPORT: streamable-http          # clients hit /mcp (image default is sse)
       MCM_ALLOWED_HOSTS: ${ALLOWED_HOSTS:?set ALLOWED_HOSTS in .env}
       MCM_HOST: 0.0.0.0
@@ -68,7 +66,6 @@ services:
     command: ["sh", "-c", "exec mcm-engine admin --host 0.0.0.0 --port 8090"]
     environment:
       MCM_PROJECT_NAME: mcm
-      MCM_SOURCE_OF_TRUTH: database
       MCM_BACKENDS_STORAGE: postgres
       MCM_BACKENDS_COUNTERS: postgres
       MCM_BACKENDS_SEARCH: postgres

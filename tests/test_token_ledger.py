@@ -59,8 +59,7 @@ def env(tmp_path):
     mcp = FakeMCP()
     tr = SessionTracker(NudgeConfig(
         store_reminder_turns=100, checkpoint_turns=100, mandatory_stop_turns=200))
-    register_rules_tools(mcp, db, tr, project_name="t", rules_paths=[rules_dir],
-                         project_root=tmp_path, files_authoritative=False)
+    register_rules_tools(mcp, db, tr, project_name="t")
     register_knowledge_tools(mcp, db, tr, "t", [])
     register_session_tools(mcp, db, tr, "t", [])
     return mcp, s

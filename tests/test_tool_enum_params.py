@@ -7,7 +7,6 @@ reverting a promoted param back to `str`.
 """
 from __future__ import annotations
 
-from pathlib import Path
 from typing import get_args, get_type_hints
 
 from mcm_engine.backends import EntityTypeLiteral
@@ -38,7 +37,7 @@ def _register_all(tmp_path) -> dict:
     tracker = SessionTracker(NudgeConfig())
     register_search_tools(mcp, db, tracker, [], "proj")
     register_knowledge_tools(mcp, db, tracker, "proj", lambda *a, **k: [])
-    register_rules_tools(mcp, db, tracker, "proj", [tmp_path], tmp_path)
+    register_rules_tools(mcp, db, tracker, "proj")
     return mcp.tools
 
 

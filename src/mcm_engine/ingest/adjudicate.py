@@ -33,7 +33,7 @@ from enum import Enum
 from typing import Callable, Iterable, Optional, Protocol, runtime_checkable
 
 from ..backends import EntityType, RuleRow
-from ..files.watcher import compute_content_hash
+from ..hashing import compute_content_hash
 from ..sanitize import scan_injection, wrap_untrusted
 from .rulesift import Band, RuleCandidate
 

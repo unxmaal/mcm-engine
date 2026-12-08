@@ -8,7 +8,6 @@ while the server was down is reconciled at the next boot.
 """
 from __future__ import annotations
 
-from pathlib import Path
 
 import pytest
 
@@ -62,8 +61,7 @@ def env(tmp_path):
     search_all = register_search_tools(mcp, db, tracker, [])
     register_knowledge_tools(mcp, db, tracker, "proj", search_all)
     register_session_tools(mcp, db, tracker, "proj", [])
-    register_rules_tools(mcp, db, tracker, "proj", [root / "rules"], root,
-                         files_authoritative=False)
+    register_rules_tools(mcp, db, tracker, "proj")
     register_relations_tools(mcp, db, tracker)
     register_decisions_tools(mcp, db, tracker, "proj")
     register_corpus_tools(mcp, db, tracker)

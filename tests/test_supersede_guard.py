@@ -33,8 +33,7 @@ def env(tmp_path):
     migrate_core(db)
     s = SqliteStorage(db=db)  # shares the connection with the tools' context
     mcp = _FakeMCP()
-    register_rules_tools(mcp, db, SessionTracker(NudgeConfig()), "proj",
-                         [tmp_path], tmp_path)
+    register_rules_tools(mcp, db, SessionTracker(NudgeConfig()), "proj")
     a = s.insert_rule(RuleRow(id=0, title="Rule A", keywords="a"))
     b = s.insert_rule(RuleRow(id=0, title="Rule B", keywords="b"))
     return mcp.tools, s, a, b

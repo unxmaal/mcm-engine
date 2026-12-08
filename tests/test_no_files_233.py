@@ -3,7 +3,6 @@ the watcher and the mirror are gone, and sync_rules refuses."""
 from __future__ import annotations
 
 import importlib
-import inspect
 import tomllib
 from pathlib import Path
 
@@ -44,10 +43,7 @@ def wired(tmp_path, monkeypatch):
         store_reminder_turns=1000, checkpoint_turns=1000,
         mandatory_stop_turns=100000,
     ))
-    if "project_root" in inspect.signature(register_rules_tools).parameters:
-        register_rules_tools(mcp, db, tracker, "t", [tmp_path / "rules"], tmp_path)
-    else:
-        register_rules_tools(mcp, db, tracker, "t")
+    register_rules_tools(mcp, db, tracker, "t")
     return mcp, SqliteStorage(db=db), tmp_path
 
 

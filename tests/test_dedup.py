@@ -101,8 +101,7 @@ def rules_env(db, project_root):
     tracker = SessionTracker(NudgeConfig(store_reminder_turns=100,
                                          checkpoint_turns=100,
                                          mandatory_stop_turns=200))
-    register_rules_tools(mcp, db, tracker, "test-project",
-                         [project_root / "rules"], project_root)
+    register_rules_tools(mcp, db, tracker, "test-project")
     from mcm_engine.adapters.sqlite.storage import SqliteStorage
     return mcp, SqliteStorage(db=db)
 

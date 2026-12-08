@@ -38,9 +38,8 @@ mcm-engine makes different design choices, tuned for coding agents.
 - **Truth decays without destruction.** `supersede_rule` soft-expires a rule when a newer
   one replaces it (`valid_until`, `superseded_by`, `status`). Nothing is hard-deleted, and
   history stays inspectable.
-- **Reviewable.** Rules are authoritative Markdown files, or a source-of-authority
-  database. A one-way `export-mirror` renders the DB to a git repo, giving `git blame`,
-  diff, and PR review over what agents have learned.
+- **One store.** Every rule and finding lives in the database. `export_rules` pages
+  the active rules out for review; nothing is read from or written to rule files.
 - **Built for coding agents rather than chat.** Rules-as-instructions, error-to-fix
   recall, session handoff across compaction, project-scoped knowledge.
 - **Multi-backend and pluggable.** Start on SQLite. Swap any of four axes to Postgres,
@@ -137,14 +136,10 @@ weighted knowledge encodes what the team has verified works.
   changes) plus a node-graph structure view (rules colored by importance, clustered by
   category, edges from relations). Reads go direct; writes go through the audited
   `set_rule_metadata` path. No external dependencies (stdlib server, self-contained page).
-- **DB→git review mirror.** `export-mirror` renders active rules to a git repo (one-way,
-  read-only) for diffable review.
-- **Source-of-authority axis.** `source_of_truth: files` (Markdown files win; the DB is a
-  cache) or `database` (the DB is authoritative; for fleet and multi-client pods).
 - **Multi-backend.** Four independent axes (`storage`, `counters`, `search`, `session`)
   over SQLite, Postgres, Redis, or OpenSearch.
-- **Bulk I/O.** `import_rules` (payload to DB), `sync_rules` (Markdown tree to and from
-  the DB), `ingest` (import from external corpora).
+- **Bulk I/O.** `import_rules` (payload to DB), `export_rules` (active rules out, paged),
+  `ingest` (import from external corpora).
 - **Token ledger.** Estimates tokens saved by recall against tokens spent on stores; the
   net is shown in `session_start`.
 - **Pluggable, with a conformance suite.** Third-party adapters and plugins that pass the
@@ -187,10 +182,10 @@ Initialize a project:
 
 ```bash
 cd /path/to/your-project
-mcm-engine init --project myproject   # writes mcm-engine.yaml, .claude/knowledge.db, rules/
+mcm-engine init --project myproject   # writes mcm-engine.yaml, .claude/knowledge.db
 ```
 
-### As an HTTP/SSE daemon (long-lived, shared, enables the watcher)
+### As an HTTP/SSE daemon (long-lived, shared)
 
 ```bash
 mcm-engine serve --project-root /path/to/project \
@@ -222,7 +217,6 @@ docker run -d -p 8080:8080 \
   -e MCM_ALLOWED_HOSTS=192.168.8.88 \
   -e MCM_BACKENDS_STORAGE=postgres \
   -e MCM_POSTGRES_DSN='postgresql://user:pass@host/db' \
-  -e MCM_SOURCE_OF_TRUTH=database \
   mcm-engine:latest
 ```
 
@@ -272,7 +266,7 @@ old→new finding) · `unsupersede_knowledge` (revive it)
 
 **Rules.** `add_rule` (create/index a rule; flags injection markers) · `read_rule` ·
 `reinforce_rule` · `promote_to_rule` (DB entry → persistent rule) · `import_rules`
-(bulk payload) · `sync_rules` (re-index the Markdown tree) · `restore_rule` (un-archive) ·
+(bulk payload) · `sync_rules` (removed in #233; refuses and changes nothing) · `restore_rule` (un-archive) ·
 `report_outcome` (correctness; author≠judge) · `supersede_rule` (soft-expire old→new) ·
 `find_duplicate_rules` · `find_conflicting_rules`
 
@@ -316,7 +310,7 @@ find_duplicate_rules / find_conflicting_rules   →   review   →   supersede_r
 | `mcm-engine run` | Run the MCP server over **stdio** (the spawn flow). |
 | `mcm-engine serve` | Run the **HTTP/SSE** daemon (`--host/--port/--transport/--allowed-host`). |
 | `mcm-engine admin` | Serve the **admin tuning UI** — editable rules grid + structure graph (`--host/--port`). |
-| `mcm-engine init --project NAME` | Scaffold `mcm-engine.yaml`, `.claude/knowledge.db`, `rules/`. |
+| `mcm-engine init --project NAME` | Scaffold `mcm-engine.yaml` and `.claude/knowledge.db`. |
 | `mcm-engine hook` | The PreToolUse enforcement hook (reads one event on stdin). |
 | `mcm-engine session-start` | The SessionStart hook (prints resume context as `additionalContext`). |
 | `mcm-engine session-end` | The SessionEnd hook (records per-session efficiency telemetry; always exits 0). |
@@ -324,15 +318,13 @@ find_duplicate_rules / find_conflicting_rules   →   review   →   supersede_r
 | `mcm-engine migrate --from DSN --to DSN` | Copy every row between backends, IDs preserved. |
 | `mcm-engine ingest SOURCE` | Import from an external corpus (e.g. a Markdown vault). |
 | `mcm-engine ingest SOURCE --remote` | Sift a **local** codebase against a **remote** KB over MCP — spans (not files) go to `sift_candidates`; no direct DB access. Add `--remote-loose` to also surface descriptive facts (architecture, "X does Y") that carry no normative marker. |
-| `mcm-engine export-mirror --from DSN --out DIR` | One-way DB→git review mirror of active rules. |
 | `mcm-engine consolidate --from DSN [--max-age-days N]` | Print the KB-hygiene report (cron-friendly). |
 | `mcm-engine mint-token --principal NAME` | Mint a bearer token (Postgres storage; HTTP auth). |
 
-**Nightly hygiene and audit (cron / k8s CronJob):**
+**Nightly hygiene (cron / k8s CronJob):**
 
 ```bash
 mcm-engine consolidate    --from "$DSN"                 # merge/conflict/stale candidates
-mcm-engine export-mirror  --from "$DSN" --out /srv/kb-mirror   # git-diffable snapshot
 ```
 
 ### Making agents use it
@@ -489,8 +481,6 @@ Call `session_start` at the top of a session and `session_handoff` before ending
 ```yaml
 project_name: myproject
 db_path: .claude/knowledge.db
-rules_path: rules/
-source_of_truth: files      # or 'database' (DB authoritative; for pods with no rules tree)
 plugins: []
 nudges:
   store_reminder_turns: 10
@@ -535,8 +525,8 @@ re-indexes on every query (O(N)), so it is not suitable for production query loa
 | Variable | Effect |
 |----------|--------|
 | `MCM_PROJECT_NAME` | project name |
-| `MCM_DB_PATH` / `MCM_RULES_PATH` | db path / rules path (`:`-separated for multi-path) |
-| `MCM_SOURCE_OF_TRUTH` | `files` or `database` |
+| `MCM_DB_PATH` | db path |
+| `MCM_SOURCE_OF_TRUTH` | legacy; only `database` is accepted. The files mode was removed (#233) and any other value refuses to start |
 | `MCM_BACKENDS_{STORAGE,COUNTERS,SEARCH,SESSION}` | per-axis adapter |
 | `MCM_POSTGRES_DSN` / `MCM_REDIS_URL` / `MCM_OPENSEARCH_URL` | adapter connection |
 | `MCM_SEARCH_QUERY_MODE` | Postgres search: `strict` (default) or `natural` (forgiving phrase search) |
@@ -564,23 +554,6 @@ re-indexes on every query (O(N)), so it is not suitable for production query loa
 | `MCM_SCORE_*` | ranking weights and saturations, unvalidated guesses kept sweepable: `W_RELEVANCE` 2.0, `W_HIT` 0.1, `W_REINFORCEMENT` 0.3, `W_CORRECTNESS` 0.5, `W_RECENCY` 0.3, `W_IMPORTANCE` 0.5, `W_SCOPE` 0.1, `PINNED_WEIGHT` 2.0, `HIT_SATURATION` 10, `REINFORCEMENT_SATURATION` 3, `CORRECTNESS_SCALE` 2, `RECENCY_WINDOW_DAYS` 30, `RECENCY_MAX_BONUS` 1 |
 | `MCM_DEDUP_*` | duplicate detection: `TOPIC_THRESHOLD` 0.5, `BODY_THRESHOLD` 0.4, `SUBSUME_THRESHOLD` 0.8, `MIN_ENTROPY` 1.5 |
 | `MCM_RULESIFT_*` | ingest sifting: `KNOWN_THRESHOLD` 0.9, `NOVEL_THRESHOLD` 0.5, `MIN_TOKENS` 3, `MIN_SUBSTANCE_TOKENS` 6 |
-
-**Shared rules across projects.** `rules_path` accepts a list. The first is where new rules
-are written; all are scanned and indexed:
-
-```yaml
-rules_path:
-  - rules/                          # project-specific (primary)
-  - /home/you/shared-rules/infra/   # shared, read across projects
-```
-
-### Daemon mode and the watcher cascade
-
-In daemon mode with `source_of_truth: files`, the engine watches `rules/*.md` and mirrors
-edits into storage within ~500ms (files win; the DB is a cache). External edits update
-rows; deletions soft-delete (`archived`); recreations un-archive. Stdio mode runs a
-one-shot `sync_rules` at startup instead. Full spec:
-[`docs/watcher-cascade.md`](docs/watcher-cascade.md).
 
 ### Plugins
 
@@ -813,7 +786,6 @@ destination unless `--force`.
 | [`CHANGELOG.md`](CHANGELOG.md) | Version history and changes |
 | [`examples/docker-compose.yml`](examples/docker-compose.yml) | Compose deployment example (Postgres + daemon) |
 | [`deploy/helm/mcm-engine/`](deploy/helm/mcm-engine/) | Helm chart for Kubernetes |
-| `docs/watcher-cascade.md` | Files-win conflict resolution, debounce, atomic-rename handling |
 | `docs/capabilities.md` | Adapter capability flags + honest degradation |
 | `docs/contract-versioning.md` | When to bump `CONTRACT_VERSION` |
 | `docs/seam-inventory.md` | Every SQL site in the engine, by file |
