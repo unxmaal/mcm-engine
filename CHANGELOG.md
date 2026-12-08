@@ -6,6 +6,8 @@ versioning.
 
 ## [Unreleased]
 
+## [4.0.1] — 2026-12-08
+
 ### Removed
 - **Rule files, the watcher and the mirror** (#233). The database is the only
   store. Gone: the `files` source-of-authority mode, the file watcher and its
