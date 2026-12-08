@@ -81,6 +81,21 @@ def _scrub_dsn(dsn: str) -> str:
 # DDL — mirrors docs/schema-migration-v6-to-postgres.md exactly.
 # ---------------------------------------------------------------------------
 
+# The unified index reproduces the legacy per-table weights (#239), so a kind
+# ranks the same under either entry model: a rule weighs keywords (tags) B and
+# description (summary) D and does not index its category; every other kind
+# weighs summary B, facets C, tags D.
+_ENTRIES_TSV = """
+            setweight(to_tsvector('english', coalesce(title, '')), 'A') ||
+            setweight(to_tsvector('english', coalesce(summary, '')),
+                      CASE WHEN kind = 'rule' THEN 'D'::"char" ELSE 'B'::"char" END) ||
+            setweight(to_tsvector('english', coalesce(body, '')), 'C') ||
+            setweight(to_tsvector('english',
+                      CASE WHEN kind = 'rule' THEN '' ELSE coalesce(facets_text, '') END), 'C') ||
+            setweight(to_tsvector('english', coalesce(tags, '')),
+                      CASE WHEN kind = 'rule' THEN 'B'::"char" ELSE 'D'::"char" END)
+        """
+
 _DDL_STATEMENTS: list[str] = [
     """
     CREATE TABLE IF NOT EXISTS knowledge (
@@ -612,13 +627,7 @@ _DDL_STATEMENTS: list[str] = [
         source_classification TEXT,
         facets_json          TEXT,
         facets_text          TEXT,
-        tsv  tsvector GENERATED ALWAYS AS (
-            setweight(to_tsvector('english', coalesce(title, '')),   'A') ||
-            setweight(to_tsvector('english', coalesce(summary, '')), 'B') ||
-            setweight(to_tsvector('english', coalesce(body, '')),    'C') ||
-            setweight(to_tsvector('english', coalesce(facets_text, '')), 'C') ||
-            setweight(to_tsvector('english', coalesce(tags, '')),    'D')
-        ) STORED,
+        tsv  tsvector GENERATED ALWAYS AS (""" + _ENTRIES_TSV + """) STORED,
         PRIMARY KEY (kind, id)
     )
     """,
@@ -647,13 +656,22 @@ _DDL_STATEMENTS: list[str] = [
                        WHERE table_name = 'entries' AND column_name = 'facets_text') THEN
             ALTER TABLE entries ADD COLUMN facets_text TEXT;
             ALTER TABLE entries DROP COLUMN tsv;
-            ALTER TABLE entries ADD COLUMN tsv tsvector GENERATED ALWAYS AS (
-                setweight(to_tsvector('english', coalesce(title, '')),   'A') ||
-                setweight(to_tsvector('english', coalesce(summary, '')), 'B') ||
-                setweight(to_tsvector('english', coalesce(body, '')),    'C') ||
-                setweight(to_tsvector('english', coalesce(facets_text, '')), 'C') ||
-                setweight(to_tsvector('english', coalesce(tags, '')),    'D')
-            ) STORED;
+            ALTER TABLE entries ADD COLUMN tsv tsvector GENERATED ALWAYS AS (""" + _ENTRIES_TSV + """) STORED;
+        END IF;
+    END$$
+    """,
+    # #239: per-kind weights. An entries table built before this has the
+    # uniform expression; a generated column is replaced, not altered.
+    """
+    DO $$
+    BEGIN
+        IF NOT EXISTS (
+            SELECT 1 FROM pg_attrdef d
+            JOIN pg_attribute a ON a.attrelid = d.adrelid AND a.attnum = d.adnum
+            WHERE d.adrelid = 'entries'::regclass AND a.attname = 'tsv'
+              AND pg_get_expr(d.adbin, d.adrelid) LIKE '%CASE%') THEN
+            ALTER TABLE entries DROP COLUMN tsv;
+            ALTER TABLE entries ADD COLUMN tsv tsvector GENERATED ALWAYS AS (""" + _ENTRIES_TSV + """) STORED;
         END IF;
     END$$
     """,
@@ -1001,19 +1019,22 @@ class PostgresStorage:
             _reconcile(self)
 
     def _backfill_facets_text(self) -> None:
-        # #181: rows written before facets_text existed get the derived column once.
+        # facets_text is derived: re-derive any row that no longer matches, so a
+        # change to the derivation reaches rows already stored (#181, #239).
         with self._conn.cursor() as cur:
-            cur.execute("SELECT kind, id, subkind, facets_json FROM entries WHERE facets_text IS NULL")
+            cur.execute("SELECT kind, id, subkind, facets_json, facets_text FROM entries")
             rows = cur.fetchall()
             for r in rows:
                 try:
                     facets = _json.loads(r["facets_json"]) if r["facets_json"] else {}
                 except ValueError:
                     facets = {}
-                cur.execute(
-                    "UPDATE entries SET facets_text = %s WHERE kind = %s AND id = %s",
-                    (_facets_text(r["subkind"], facets), r["kind"], r["id"]),
-                )
+                want = _facets_text(r["subkind"], facets, kind=r["kind"])
+                if r["facets_text"] != want:
+                    cur.execute(
+                        "UPDATE entries SET facets_text = %s WHERE kind = %s AND id = %s",
+                        (want, r["kind"], r["id"]),
+                    )
         self._commit()
 
     def truncate_all(self) -> None:
@@ -1233,7 +1254,7 @@ class PostgresStorage:
                  entry.superseded_by, entry.valid_until, entry.hit_count or 0,
                  entry.last_hit_at, entry.reinforcement_count or 0, created, updated,
                  entry.source_classification, _dump_facets(entry.facets),
-                 _facets_text(entry.subkind, entry.facets)),
+                 _facets_text(entry.subkind, entry.facets, kind=entry.kind)),
             )
             inserted = cur.rowcount
         self._commit()
@@ -1251,7 +1272,7 @@ class PostgresStorage:
                 cur = self.find_entry(kind, entry_id)
             facets = fields["facets"] if "facets" in fields else (cur.facets if cur else {})
             subkind = fields["subkind"] if "subkind" in fields else (cur.subkind if cur else None)
-            fields["facets_text"] = _facets_text(subkind, facets)
+            fields["facets_text"] = _facets_text(subkind, facets, kind=kind)
         if "facets" in fields:
             fields["facets_json"] = _dump_facets(fields.pop("facets"))
         stamp = "" if "updated_at" in fields else ", updated_at = now()"

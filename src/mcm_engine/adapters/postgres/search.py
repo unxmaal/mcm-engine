@@ -185,7 +185,8 @@ class PostgresSearch:
             with self._conn.cursor() as cur:
                 cur.execute(
                     "SELECT kind, id, pinned, 0.5::float8 AS rank, NULL::text AS snip "
-                    f"FROM entries WHERE ({conditions}) AND kind = ANY(%s) {proj_clause} LIMIT %s",
+                    f"FROM entries WHERE ({conditions}) AND kind = ANY(%s) {proj_clause} "
+                    "ORDER BY id DESC LIMIT %s",
                     (*(like_pattern for _ in like_cols), targets, *proj_params, limit),
                 )
                 rows = cur.fetchall()

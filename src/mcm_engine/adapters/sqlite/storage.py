@@ -325,21 +325,24 @@ class SqliteStorage:
             _reconcile(self)
 
     def _backfill_facets_text(self) -> None:
-        # #181: rows written before facets_text existed get the derived column
-        # once; the entries_au trigger re-indexes them.
+        # facets_text is derived: re-derive any row that no longer matches, so a
+        # change to the derivation reaches rows already stored (#181, #239). The
+        # entries_au trigger re-indexes them.
         rows = self._db.execute(
-            "SELECT rowid AS rid, subkind, facets_json FROM entries WHERE facets_text IS NULL"
+            "SELECT rowid AS rid, kind, subkind, facets_json, facets_text FROM entries"
         ).fetchall()
+        changed = False
         for r in rows:
             try:
                 facets = _json.loads(r["facets_json"]) if r["facets_json"] else {}
             except ValueError:
                 facets = {}
-            self._db.execute_write(
-                "UPDATE entries SET facets_text = ? WHERE rowid = ?",
-                (_facets_text(r["subkind"], facets), r["rid"]),
-            )
-        if rows:
+            want = _facets_text(r["subkind"], facets, kind=r["kind"])
+            if r["facets_text"] != want:
+                self._db.execute_write(
+                    "UPDATE entries SET facets_text = ? WHERE rowid = ?", (want, r["rid"]))
+                changed = True
+        if changed:
             self._db.commit()
 
     # ---- Transactions ----
@@ -585,7 +588,7 @@ class SqliteStorage:
              entry.superseded_by, _iso(entry.valid_until), entry.hit_count or 0,
              _iso(entry.last_hit_at), entry.reinforcement_count or 0, created, updated,
              entry.source_classification, _dump_facets(entry.facets),
-             _facets_text(entry.subkind, entry.facets)),
+             _facets_text(entry.subkind, entry.facets, kind=entry.kind)),
         )
         self._db.commit()
         return None if (if_absent and cur.rowcount == 0) else eid
@@ -602,7 +605,7 @@ class SqliteStorage:
                 cur = self.find_entry(kind, entry_id)
             facets = fields["facets"] if "facets" in fields else (cur.facets if cur else {})
             subkind = fields["subkind"] if "subkind" in fields else (cur.subkind if cur else None)
-            fields["facets_text"] = _facets_text(subkind, facets)
+            fields["facets_text"] = _facets_text(subkind, facets, kind=kind)
         if "facets" in fields:
             fields["facets_json"] = _dump_facets(fields.pop("facets"))
         stamp = "" if "updated_at" in fields else ", updated_at = datetime('now')"

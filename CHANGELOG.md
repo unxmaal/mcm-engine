@@ -16,6 +16,8 @@ versioning.
   and never the disk. `sync_rules` stays as a tool name and refuses.
 
 ### Migration
+- Postgres rebuilds the `entries.tsv` generated column and its index once at
+  startup (#239). SQLite needs nothing.
 - A config with `source_of_truth: files` (or `MCM_SOURCE_OF_TRUTH=files`) now
   refuses to start. Remove the setting or set it to `database`. `rules_path`
   in a config is ignored with a log line.
@@ -23,6 +25,15 @@ versioning.
   `import_rules` or `scripts/import_rules.py`. `add_rule(file_path=...)` with
   no `content` is refused instead of reading the file.
 ### Fixed
+- **Unified search ranks like legacy search on Postgres** (#239). The unified
+  index weighted every kind the same, so rules ranked differently
+  (keywords B to D, description D to B) and `report_error`'s score gate
+  passed different rows. It now reproduces the legacy per-kind weights. On
+  the reference corpus the gate disagreed on 21 shared rule hits before and
+  on none after. A rule's hierarchy kind (`fact`, `directive`) is no longer
+  searchable text, which matched every rule. Stored `facets_text` is
+  re-derived at startup when the derivation changes. The substring fallback
+  returns newest first instead of in no order.
 - **`corpus-snapshot` copies the whole corpus or fails** (#241). It stopped
   early when its page size was above the server's cap, let a rule body that
   looked like a page footer or an entry header end or derail the walk, and
