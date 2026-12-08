@@ -21,7 +21,7 @@ from ..backends import (
     parse_valid_until,
 )
 from ..refs import dump_refs, validate_refs
-from ..sanitize import clean_error, clean_negative, clean_summary_detail
+from ..sanitize import TRIMMED_NOTE, clean_error, clean_negative, clean_summary_detail
 from ..tracker import SessionTracker
 from ..wiring import Context, coerce_context
 
@@ -107,7 +107,7 @@ def register_knowledge_tools(
         tracker.record_call("add_knowledge", topic=topic)
         tracker.record_store()
         # #142 guard: reject a serialized-entry blob leaking into summary/detail.
-        summary, detail, _ = clean_summary_detail(summary, detail)
+        summary, detail, trimmed = clean_summary_detail(summary, detail)
         refs_provided = references is not None
         try:
             validated_refs = validate_refs(references) if refs_provided else None
@@ -141,7 +141,8 @@ def register_knowledge_tools(
                 update_fields["valid_until"] = valid_until_dt
             storage.update_knowledge(existing.id, **update_fields)
             return _with_nudge(
-                f"Updated existing {kind}: {topic} (was: {existing.summary[:80]})",
+                f"Updated existing {kind}: {topic} (was: {existing.summary[:80]})"
+                + (TRIMMED_NOTE if trimmed else ""),
                 tracker, topic,
             )
 
@@ -171,7 +172,7 @@ def register_knowledge_tools(
         msg = f"Stored {kind}: {topic} — {summary}"
         if warning:
             msg += warning
-        return _with_nudge(msg, tracker, topic)
+        return _with_nudge(msg + (TRIMMED_NOTE if trimmed else ""), tracker, topic)
 
     @mcp.tool()
     def add_negative(
@@ -191,7 +192,7 @@ def register_knowledge_tools(
         tracker.record_store()
         # #170 guard: a serialized-entry blob leaking into what_failed is split
         # back into its proper columns at write time so it can never re-enter.
-        what_failed, why_failed, correct_approach, _ = clean_negative(
+        what_failed, why_failed, correct_approach, trimmed = clean_negative(
             what_failed, why_failed, correct_approach
         )
         storage.insert_negative(NegativeRow(
@@ -205,7 +206,8 @@ def register_knowledge_tools(
             source_classification=source_classification or None,
         ))
         return _with_nudge(
-            f"Stored negative knowledge: {category} — {what_failed}",
+            f"Stored negative knowledge: {category} — {what_failed}"
+            + (TRIMMED_NOTE if trimmed else ""),
             tracker, category,
         )
 
@@ -228,7 +230,7 @@ def register_knowledge_tools(
         # #170 guard: split a serialized-entry blob leaking into the error
         # pattern back into its proper columns at write time. Keep the original
         # error_text for keyword extraction / coverage below.
-        pattern, ctx, root_cause, fix, _ = clean_error(
+        pattern, ctx, root_cause, fix, trimmed = clean_error(
             error_text, context or None, None, None
         )
         storage.insert_error(ErrorRow(
@@ -242,7 +244,7 @@ def register_knowledge_tools(
             source_classification=source_classification or None,
         ))
 
-        parts = [f"Error logged: {error_text[:100]}"]
+        parts = [f"Error logged: {(pattern or '')[:100]}" + (TRIMMED_NOTE if trimmed else "")]
 
         query = error_query(error_text)
         if query:
