@@ -97,13 +97,13 @@ def env(tmp_path):
     return mcp.tools, s, ids
 
 
-def test_flag_defaults_to_legacy(monkeypatch):
+def test_flag_defaults_to_unified(monkeypatch):
     monkeypatch.delenv("MCM_ENTRY_MODEL", raising=False)
+    assert entry_model() == "unified" and use_unified()
+    monkeypatch.setenv("MCM_ENTRY_MODEL", "LEGACY")
     assert entry_model() == "legacy" and not use_unified()
-    monkeypatch.setenv("MCM_ENTRY_MODEL", "UNIFIED")
-    assert use_unified()
     monkeypatch.setenv("MCM_ENTRY_MODEL", "bogus")
-    assert entry_model() == "legacy"
+    assert entry_model() == "unified"
 
 
 QUERIES = [

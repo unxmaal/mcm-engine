@@ -961,6 +961,7 @@ def _local_recall(query: str, cwd: Path):
     """Ambient recall against a local embedded store (stdio / no-server case).
     Reads the AUTHORITATIVE local KB directly — legitimate on the machine that
     owns it. Guarded by stray-db (authoritative_store) via build_verified_context."""
+    from .. import reads
     from ..backends import EntityType
     from ..config import load_config
     from ..wiring import build_verified_context
@@ -970,7 +971,7 @@ def _local_recall(query: str, cwd: Path):
     hits = ctx.search.search(query, entity_types={EntityType.RULE}, limit=1)
     if not hits:
         return None
-    row = ctx.storage.find_by_id(EntityType.RULE, hits[0].entity_id)
+    row = reads.find_by_id(ctx.storage, EntityType.RULE, hits[0].entity_id)
     if row is None:
         return None
     return (row.title, row.file_path)

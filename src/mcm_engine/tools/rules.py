@@ -18,6 +18,7 @@ from ..principal import resolve_actor
 from ..sanitize import TRIMMED_NOTE, scan_injection, strip_tool_call_fragments, wrap_untrusted
 from ..tracker import SessionTracker
 from ..wiring import coerce_context
+from .. import reads
 
 __all__ = ["register_rules_tools"]
 
@@ -199,7 +200,7 @@ def _active_conflict_items(storage):
     items = []
     titles = {}
     importances = {}
-    for row in storage.iter_entries(EntityType.RULE):
+    for row in reads.iter_rows(storage, EntityType.RULE):
         if getattr(row, "archived", False):
             continue
         if getattr(row, "status", "active") == "superseded":
@@ -467,7 +468,7 @@ def register_rules_tools(
         restored: list[int] = []
         with storage.transaction():
             for rid in targets:
-                row = storage.find_by_id(EntityType.RULE, rid)
+                row = reads.find_by_id(storage, EntityType.RULE, rid)
                 if row is None or not row.archived:
                     continue
                 storage.restore_rule(rid)
@@ -640,7 +641,7 @@ def register_rules_tools(
         created_by stays unchanged (issue #10)."""
         tracker.record_call("reinforce_rule")
         who = resolve_actor(actor)
-        row = storage.find_by_id(EntityType.RULE, rule_id)
+        row = reads.find_by_id(storage, EntityType.RULE, rule_id)
         if row is None:
             return _with_nudge(f"Rule {rule_id} not found.", tracker)
 
@@ -664,7 +665,7 @@ def register_rules_tools(
 
         titles: dict[int, str] = {}
         items: list[tuple[int, str]] = []
-        for row in storage.iter_entries(EntityType.RULE):
+        for row in reads.iter_rows(storage, EntityType.RULE):
             if getattr(row, "archived", False):
                 continue
             if getattr(row, "status", "active") == "superseded":
@@ -764,7 +765,7 @@ def register_rules_tools(
         off = max(0, int(offset or 0))
 
         active = [
-            r for r in storage.iter_entries(EntityType.RULE) if _is_active_rule(r)
+            r for r in reads.iter_rows(storage, EntityType.RULE) if _is_active_rule(r)
         ]
         active.sort(key=lambda r: r.id)
         page = active[off:off + eff_limit]
@@ -853,7 +854,7 @@ def register_rules_tools(
         who = resolve_actor(actor)
         results: list[str] = []
         for rid in rule_ids:
-            row = storage.find_by_id(EntityType.RULE, rid)
+            row = reads.find_by_id(storage, EntityType.RULE, rid)
             if row is None:
                 results.append(f"{rid}: not found")
                 continue
@@ -879,7 +880,7 @@ def register_rules_tools(
                 f"Refused: a rule cannot supersede itself (old_id == new_id == "
                 f"{old_id}). That would hide it with no successor.", tracker,
             )
-        old = storage.find_by_id(EntityType.RULE, old_id)
+        old = reads.find_by_id(storage, EntityType.RULE, old_id)
         if old is None:
             return _with_nudge(f"Rule {old_id} not found.", tracker)
         if getattr(old, "status", "active") == "superseded":
@@ -888,7 +889,7 @@ def register_rules_tools(
                 f"nothing changed. Revive it with unsupersede_rule first to "
                 f"point it at another rule.", tracker,
             )
-        new = storage.find_by_id(EntityType.RULE, new_id)
+        new = reads.find_by_id(storage, EntityType.RULE, new_id)
         if new is None:
             return _with_nudge(f"Superseding rule {new_id} not found.", tracker)
         if getattr(new, "status", "active") == "superseded":
@@ -917,7 +918,7 @@ def register_rules_tools(
         currently 'superseded'. (issue #100)"""
         tracker.record_call("unsupersede_rule")
         who = resolve_actor(actor)
-        row = storage.find_by_id(EntityType.RULE, rule_id)
+        row = reads.find_by_id(storage, EntityType.RULE, rule_id)
         if row is None:
             return _with_nudge(f"Rule {rule_id} not found.", tracker)
         status = getattr(row, "status", "active")

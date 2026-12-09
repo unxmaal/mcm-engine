@@ -6,6 +6,22 @@ versioning.
 
 ## [Unreleased]
 
+### Changed
+- **`unified` is the default read path** (#192). With `MCM_ENTRY_MODEL` unset
+  the server reads from `entries`. Search and `report_error` already did under
+  `unified`; now `get_entry`, `scroll_entries`, the pinned lists and counts of
+  `session_start`, the duplicate and conflict finders, `export_rules`,
+  `consolidation_report` and every by-id check before a write do too. Lookups
+  by title, file path or content hash, `list_rules` and `read_rule` still read
+  the old tables until those are dropped (#193). Writes are unchanged: the old
+  tables first, `entries` in the same transaction.
+- **SQLite: one search index per kind over `entries`** (#192). The single
+  index pooled word statistics across kinds, so multi-word queries ranked
+  differently from the old per-table indexes (`report_error` agreement 0.735
+  on the 2026-10-20 corpus). With one index per kind the full-text results
+  are the same ids, order and scores as the old path. The substring fallback
+  still differs by design: newest first, and it also looks in rule bodies.
+
 ### Fixed
 - **The claim columns are carried in `entries`** (#251). `POST /v1/claims`
   writes `subject_keys`, `governance_tags`, `scope` and `provenance` on a
@@ -16,6 +32,12 @@ versioning.
   through the storage layer, so it also works on SQLite.
 
 ### Migration
+- To keep the old read path set `MCM_ENTRY_MODEL=legacy`; it stays supported
+  until the old tables are dropped (#193). A deployment that already sets
+  `MCM_ENTRY_MODEL=unified` sees no change on Postgres.
+- SQLite schema v22 replaces the pooled `entries_fts` index with four
+  per-kind indexes and rebuilds them. Automatic at startup.
+- Helm: `mcm.entryModel` defaults to `unified`.
 - SQLite schema v21 adds the four claim columns to `knowledge`. Automatic at
   startup; an older build ignores them. Postgres already had the columns and
   re-copies only the entries of rows that hold a value in one.

@@ -23,6 +23,7 @@ from ...backends import (
 )
 from ...db import KnowledgeDB, build_fts_queries, build_like_patterns, sanitize_fts
 from ...entries import KINDS
+from ...schema import entries_fts_table
 
 # Per-entity FTS table mapping. The adapter knows the SQLite-specific
 # FTS5 virtual-table layout; the abstract score (higher = better) lives
@@ -97,9 +98,18 @@ class SqliteSearch:
         project: Optional[str] = None,
         caller: Optional[str] = None,
     ) -> list[SearchHit]:
-        """Issue #181: one FTS5 query over entries_fts, kind-filtered."""
-        targets = sorted(kinds) if kinds else list(KINDS)
-        ph = ", ".join("?" * len(targets))
+        """One FTS5 query per kind over that kind's entries index (#192)."""
+        hits: list[SearchHit] = []
+        for kind in (sorted(kinds) if kinds else list(KINDS)):
+            hits.extend(self._search_kind(kind, query, limit=limit, project=project))
+        if kinds is None or len(kinds) > 1:
+            hits.sort(key=lambda h: h.score, reverse=True)
+        return hits[:limit]
+
+    def _search_kind(
+        self, kind: str, query: str, *, limit: int, project: Optional[str],
+    ) -> list[SearchHit]:
+        fts = entries_fts_table(kind)
         proj_clause = ""
         proj_params: tuple = ()
         if project is not None:
@@ -109,12 +119,12 @@ class SqliteSearch:
         for fts_q in build_fts_queries(query):
             try:
                 rows = self._db.execute(
-                    "SELECT e.kind AS kind, e.id AS id, e.pinned AS pinned, rank AS fts_rank, "
-                    "snippet(entries_fts, -1, '', '', '…', 10) AS snip "
-                    "FROM entries_fts f JOIN entries e ON f.rowid = e.rowid "
-                    f"WHERE entries_fts MATCH ? AND e.kind IN ({ph}) {proj_clause} "
+                    "SELECT e.id AS id, e.pinned AS pinned, rank AS fts_rank, "
+                    f"snippet({fts}, -1, '', '', '…', 10) AS snip "
+                    f"FROM {fts} f JOIN entries e ON e.kind = ? AND e.id = f.rowid "
+                    f"WHERE {fts} MATCH ? {proj_clause} "
                     "ORDER BY rank LIMIT ?",
-                    (fts_q, *targets, *proj_params, limit),
+                    (kind, fts_q, *proj_params, limit),
                 ).fetchall()
                 if rows:
                     break
@@ -129,17 +139,17 @@ class SqliteSearch:
                 clauses.append("(" + " OR ".join(f"e.{c} LIKE ?" for c in like_cols) + ")")
                 params.extend([pat] * len(like_cols))
             rows = self._db.execute(
-                "SELECT e.kind AS kind, e.id AS id, e.pinned AS pinned, NULL AS fts_rank, "
+                "SELECT e.id AS id, e.pinned AS pinned, NULL AS fts_rank, "
                 f"NULL AS snip FROM entries e WHERE ({' OR '.join(clauses)}) "
-                f"AND e.kind IN ({ph}) {proj_clause} ORDER BY e.id DESC LIMIT ?",
-                (*params, *targets, *proj_params, limit),
+                f"AND e.kind = ? {proj_clause} ORDER BY e.id DESC LIMIT ?",
+                (*params, kind, *proj_params, limit),
             ).fetchall()
         hits: list[SearchHit] = []
         for r in rows:
             raw_rank = r["fts_rank"]
             snip = r["snip"]
             hits.append(SearchHit(
-                entity_type=EntityType(r["kind"]),
+                entity_type=EntityType(kind),
                 entity_id=r["id"],
                 score=(-float(raw_rank)) if raw_rank is not None else 0.5,
                 is_pinned=bool(r["pinned"]),
@@ -157,7 +167,9 @@ class SqliteSearch:
             fts = _FTS[et]["fts_table"]
             self._db.execute_write(f"INSERT INTO {fts}({fts}) VALUES('rebuild')")
         if entity_type is None:
-            self._db.execute_write("INSERT INTO entries_fts(entries_fts) VALUES('rebuild')")
+            for kind in KINDS:
+                fts = entries_fts_table(kind)
+                self._db.execute_write(f"INSERT INTO {fts}({fts}) VALUES('rebuild')")
         self._db.commit()
 
     def search_plugin(

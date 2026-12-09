@@ -17,6 +17,7 @@ from ..db import KnowledgeDB
 from ..principal import get_transport_principal
 from ..tracker import SessionTracker
 from ..wiring import Context, coerce_context
+from .. import reads
 
 
 def _with_nudge(result: str, tracker: SessionTracker, topic: str | None = None) -> str:
@@ -152,9 +153,9 @@ def register_session_tools(
 
         # Per-table totals with optional project breakdown.
         for _label_key, (etype, label) in _ENTITY_BY_NAME.items():
-            total = storage.count_by_type(etype)
+            total = reads.count_by_type(storage, etype)
             if project_name:
-                proj_count = storage.count_by_type(etype, project=project_name)
+                proj_count = reads.count_by_type(storage, etype, project=project_name)
                 global_count = total - proj_count
                 parts.append(
                     f"{label}: {total} (project={proj_count}, global={global_count})"
@@ -164,7 +165,7 @@ def register_session_tools(
 
         # Rules — try is intentional: old DBs without the rules table fall through.
         try:
-            parts.append(f"Rules indexed: {storage.count_by_type(EntityType.RULE)}")
+            parts.append(f"Rules indexed: {reads.count_by_type(storage, EntityType.RULE)}")
         except Exception:
             pass
 
@@ -228,7 +229,7 @@ def register_session_tools(
         try:
             pinned_parts: list[str] = []
             for etype, label in _PINNED_LABELS:
-                rows = storage.list_pinned(etype)
+                rows = reads.list_pinned(storage, etype)
                 if rows:
                     pinned_parts.append(f"  {label}: {len(rows)}")
             if pinned_parts:
@@ -488,7 +489,7 @@ def register_session_tools(
 
         # Pinned items per entity type (each capped by max_pinned).
         try:
-            pinned_k, extra_k = _capped(storage.list_pinned(EntityType.KNOWLEDGE))
+            pinned_k, extra_k = _capped(reads.list_pinned(storage, EntityType.KNOWLEDGE))
             if pinned_k:
                 parts.append("\n--- Pinned Knowledge ---")
                 for r in pinned_k:
@@ -499,7 +500,7 @@ def register_session_tools(
             pass
 
         try:
-            pinned_n, extra_n = _capped(storage.list_pinned(EntityType.NEGATIVE))
+            pinned_n, extra_n = _capped(reads.list_pinned(storage, EntityType.NEGATIVE))
             if pinned_n:
                 parts.append("\n--- Pinned Negative Knowledge ---")
                 for r in pinned_n:
@@ -510,7 +511,7 @@ def register_session_tools(
             pass
 
         try:
-            pinned_e, extra_e = _capped(storage.list_pinned(EntityType.ERROR))
+            pinned_e, extra_e = _capped(reads.list_pinned(storage, EntityType.ERROR))
             if pinned_e:
                 parts.append("\n--- Pinned Errors ---")
                 for r in pinned_e:
@@ -524,7 +525,7 @@ def register_session_tools(
             pass
 
         try:
-            pinned_r, extra_r = _capped(storage.list_pinned(EntityType.RULE))
+            pinned_r, extra_r = _capped(reads.list_pinned(storage, EntityType.RULE))
             if pinned_r:
                 parts.append("\n--- Pinned Rules ---")
                 for r in pinned_r:
