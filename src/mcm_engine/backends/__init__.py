@@ -180,6 +180,11 @@ class KnowledgeRow:
     # the past, search tags the row [EXPIRED] and sinks its rank ("expired by
     # validity", distinct from the recency [STALE] tag). None = never expires.
     valid_until: Optional[datetime] = None
+    # Claim axes (#251), written by POST /v1/claims. None = not a claim.
+    subject_keys: Optional[list] = None
+    governance_tags: Optional[list] = None
+    scope: Optional[str] = None
+    provenance: Optional[list] = None
 
 
 @dataclass

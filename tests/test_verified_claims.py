@@ -166,7 +166,7 @@ def test_v19_to_v20_adds_claims_columns(tmp_path):
     assert "claims" in _cols(db, "sessions")
     assert "claims" in _cols(db, "snapshots")
     ver = db.execute("SELECT version FROM _mcm_versions WHERE component='core'").fetchone()
-    assert ver["version"] == CORE_VERSION == 20
+    assert ver["version"] == CORE_VERSION == 21
 
 
 def _storage_round_trip(store):

@@ -558,11 +558,9 @@ CONTRACT_VERSION bump — same precedent as the Phase 1 `iter_*` additions).
 - `revoke_token` — `UPDATE tokens SET revoked_at = now() WHERE token_hash = ?
   AND revoked_at IS NULL`
 
-`src/mcm_engine/transport.py` — 1 site
-- `_make_claims_endpoint` — `INSERT INTO knowledge (topic, kind, summary,
-  detail, tags, project, subject_keys, governance_tags, scope, status,
-  provenance) VALUES (...) RETURNING id`. The `/v1/claims` REST shim the
-  sieve POSTs to after the regex pass clears.
+`src/mcm_engine/transport.py` — 0 sites
+- `_make_claims_endpoint` had one raw `INSERT INTO knowledge` until #251. It
+  now calls `storage.insert_knowledge`, which writes the claim axes.
 
 `src/mcm_engine/tools/knowledge.py` — 3 sites (token-auth additions only;
 the rest of the file is rewired through `ctx.storage`)
@@ -886,3 +884,12 @@ reads `entries` and consults it for visibility, rank terms and the hit text.
 - `adapters/sqlite/storage.py`: 87 → 88. `get_last_snapshot` gains one scoped
   SELECT branch (snapshots LEFT JOIN sessions), ranked like `get_last_session`.
 - `adapters/postgres/storage.py`: 88 → 89. Same, as `cur.execute`.
+
+## Addendum: claim axes (issue #251)
+
+- `schema.py`: 73 → 74. v20→v21 adds `subject_keys`, `governance_tags`,
+  `scope` and `provenance` to SQLite `knowledge` (one `execute_write` site
+  looped over the four). Postgres already had the columns.
+- `transport.py`: 1 → 0. The claims endpoint uses `storage.insert_knowledge`;
+  both adapters' knowledge inserts carry the four columns through existing
+  sites.

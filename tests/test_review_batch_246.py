@@ -75,6 +75,10 @@ def _full_source(tmp_path):
                 state[col] = row.id
             elif col == "scope":
                 state[col] = "universal"
+            elif col in ("subject_keys", "governance_tags"):
+                state[col] = '["a", "b"]'
+            elif col == "provenance":
+                state[col] = '[{"source": "sieve"}]'
             elif col in ("content_hash", "created_by", "updated_by"):
                 state[col] = "x" + col
             elif col == "kind" and et is EntityType.RULE:

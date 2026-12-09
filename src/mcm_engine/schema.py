@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from .db import KnowledgeDB, log
 
-CORE_VERSION = 20
+CORE_VERSION = 21
 
 # Unified entries (issue #179, 4.0 program #176): additive expand-step tables
 # beside the four legacy tables. One row per (kind, id); facets_json carries
@@ -97,7 +97,12 @@ CREATE TABLE IF NOT EXISTS knowledge (
     -- row [EXPIRED] and sinks its rank (distinct from the recency [STALE] tag:
     -- "expired by validity" vs "stale by disuse"). Mirrors rules.valid_until.
     -- Not FTS-indexed.
-    valid_until TEXT
+    valid_until TEXT,
+    -- v21: claim axes (issue #251), JSON text except scope. Not FTS-indexed.
+    subject_keys TEXT,
+    governance_tags TEXT,
+    scope TEXT,
+    provenance TEXT
 );
 
 -- What doesn't work
@@ -869,6 +874,15 @@ def _migrate_v19_to_v20(db: KnowledgeDB) -> None:
     db.commit()
 
 
+def _migrate_v20_to_v21(db: KnowledgeDB) -> None:
+    """v20 -> v21: the claim axes Postgres already has on knowledge (issue #251)."""
+    for col in ("subject_keys", "governance_tags", "scope", "provenance"):
+        if not _has_column(db, "knowledge", col):
+            db.execute_write(f"ALTER TABLE knowledge ADD COLUMN {col} TEXT")
+            log(f"Migration v20->v21: added knowledge.{col}")
+    db.commit()
+
+
 _MIGRATIONS = [
     # (from_version, to_version, function)
     (1, 2, _migrate_v1_to_v2),
@@ -890,6 +904,7 @@ _MIGRATIONS = [
     (17, 18, _migrate_v17_to_v18),
     (18, 19, _migrate_v18_to_v19),
     (19, 20, _migrate_v19_to_v20),
+    (20, 21, _migrate_v20_to_v21),
 ]
 
 

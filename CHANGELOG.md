@@ -6,6 +6,20 @@ versioning.
 
 ## [Unreleased]
 
+### Fixed
+- **The claim columns are carried in `entries`** (#251). `POST /v1/claims`
+  writes `subject_keys`, `governance_tags`, `scope` and `provenance` on a
+  knowledge row. Nothing read them back and `entries` had no place for them,
+  so dropping the legacy tables (#193) would have lost them. They are now
+  fields of the knowledge row and facets of its entry, on both backends, and
+  the entries check compares them like any other column. The endpoint writes
+  through the storage layer, so it also works on SQLite.
+
+### Migration
+- SQLite schema v21 adds the four claim columns to `knowledge`. Automatic at
+  startup; an older build ignores them. Postgres already had the columns and
+  re-copies only the entries of rows that hold a value in one.
+
 ## [4.0.1] — 2026-12-08
 
 ### Removed
