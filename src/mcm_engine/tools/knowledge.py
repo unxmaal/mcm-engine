@@ -24,6 +24,7 @@ from ..refs import dump_refs, validate_refs
 from ..sanitize import TRIMMED_NOTE, clean_error, clean_negative, clean_summary_detail
 from ..tracker import SessionTracker
 from ..wiring import Context, coerce_context
+from .. import reads
 
 
 def _extract_keywords(error_text: str) -> list[str]:
@@ -272,7 +273,7 @@ def register_knowledge_tools(
     def reinforce_knowledge(entry_id: int) -> str:
         """Deliberately reinforce a knowledge entry — signals "still correct"."""
         tracker.record_call("reinforce_knowledge")
-        row = storage.find_by_id(EntityType.KNOWLEDGE, entry_id)
+        row = reads.find_by_id(storage, EntityType.KNOWLEDGE, entry_id)
         if row is None:
             return _with_nudge(f"Knowledge entry {entry_id} not found.", tracker)
 
@@ -307,7 +308,7 @@ def register_knowledge_tools(
                 f"Refused: a finding cannot supersede itself "
                 f"(old_id == new_id == {old_id}).", tracker,
             )
-        old = storage.find_by_id(EntityType.KNOWLEDGE, old_id)
+        old = reads.find_by_id(storage, EntityType.KNOWLEDGE, old_id)
         if old is None:
             return _with_nudge(
                 f"NOT_FOUND: no knowledge with id={old_id}.", tracker,
@@ -319,7 +320,7 @@ def register_knowledge_tools(
                 f"unsupersede_knowledge first to point it at another finding.",
                 tracker,
             )
-        new = storage.find_by_id(EntityType.KNOWLEDGE, new_id)
+        new = reads.find_by_id(storage, EntityType.KNOWLEDGE, new_id)
         if new is None:
             return _with_nudge(
                 f"NOT_FOUND: no knowledge with id={new_id}.", tracker,
@@ -358,7 +359,7 @@ def register_knowledge_tools(
         accidental supersede. Only acts on a finding currently 'superseded'."""
         tracker.record_call("unsupersede_knowledge")
 
-        row = storage.find_by_id(EntityType.KNOWLEDGE, knowledge_id)
+        row = reads.find_by_id(storage, EntityType.KNOWLEDGE, knowledge_id)
         if row is None:
             return _with_nudge(
                 f"NOT_FOUND: no knowledge with id={knowledge_id}.", tracker,
@@ -398,7 +399,7 @@ def register_knowledge_tools(
             return _with_nudge(
                 f"Invalid entry_type '{entry_type}'. Use: {valid}", tracker,
             )
-        if not storage.entry_exists(etype, entry_id):
+        if not reads.entry_exists(storage, etype, entry_id):
             return _with_nudge(f"{entry_type} entry {entry_id} not found.", tracker)
         storage.set_pinned(etype, entry_id, True)
         return _with_nudge(f"Pinned {entry_type} #{entry_id}.", tracker)
@@ -414,7 +415,7 @@ def register_knowledge_tools(
             return _with_nudge(
                 f"Invalid entry_type '{entry_type}'. Use: {valid}", tracker,
             )
-        if not storage.entry_exists(etype, entry_id):
+        if not reads.entry_exists(storage, etype, entry_id):
             return _with_nudge(f"{entry_type} entry {entry_id} not found.", tracker)
         storage.set_pinned(etype, entry_id, False)
         return _with_nudge(f"Unpinned {entry_type} #{entry_id}.", tracker)

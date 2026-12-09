@@ -3,11 +3,11 @@ from __future__ import annotations
 
 from .db import KnowledgeDB, log
 
-CORE_VERSION = 21
+CORE_VERSION = 22
 
 # Unified entries (issue #179, 4.0 program #176): additive expand-step tables
 # beside the four legacy tables. One row per (kind, id); facets_json carries
-# the kind-specific named fields; one FTS5 index over the common text columns.
+# the kind-specific named fields; one FTS5 index per kind over the common text columns.
 # Executed on fresh installs and by the v17->v18 migration (idempotent).
 ENTRIES_SCHEMA = """
 CREATE TABLE IF NOT EXISTS entries (
@@ -38,30 +38,57 @@ CREATE TABLE IF NOT EXISTS entry_ids (
     kind TEXT PRIMARY KEY,
     next_id INTEGER NOT NULL
 );
+"""
 
-CREATE VIRTUAL TABLE IF NOT EXISTS entries_fts USING fts5(
-    kind UNINDEXED, title, summary, body, tags, facets_text,
-    content='entries',
-    content_rowid='rowid',
+ENTRY_KINDS = ("knowledge", "negative", "error", "rule")
+_FTS_COLS = "title, summary, body, tags, facets_text"
+_FTS_NEW = ", ".join(f"new.{c}" for c in _FTS_COLS.split(", "))
+_FTS_OLD = ", ".join(f"old.{c}" for c in _FTS_COLS.split(", "))
+
+
+def entries_fts_table(kind: str) -> str:
+    return f"entries_{kind}_fts"
+
+
+# One FTS5 index per kind (#192): bm25 uses whole-index term statistics, so a
+# single index over all kinds ranks differently from the per-table indexes.
+def _kind_index_sql(kind: str) -> str:
+    fts = entries_fts_table(kind)
+    return f"""
+CREATE VIEW IF NOT EXISTS entries_{kind} AS
+    SELECT id, {_FTS_COLS} FROM entries WHERE kind = '{kind}';
+
+CREATE VIRTUAL TABLE IF NOT EXISTS {fts} USING fts5(
+    {_FTS_COLS},
+    content='entries_{kind}',
+    content_rowid='id',
     tokenize='porter unicode61'
 );
 
-CREATE TRIGGER IF NOT EXISTS entries_ai AFTER INSERT ON entries BEGIN
-    INSERT INTO entries_fts(rowid, kind, title, summary, body, tags, facets_text)
-    VALUES (new.rowid, new.kind, new.title, new.summary, new.body, new.tags, new.facets_text);
+CREATE TRIGGER IF NOT EXISTS entries_{kind}_ai AFTER INSERT ON entries WHEN new.kind = '{kind}' BEGIN
+    INSERT INTO {fts}(rowid, {_FTS_COLS}) VALUES (new.id, {_FTS_NEW});
 END;
 
-CREATE TRIGGER IF NOT EXISTS entries_ad AFTER DELETE ON entries BEGIN
-    INSERT INTO entries_fts(entries_fts, rowid, kind, title, summary, body, tags, facets_text)
-    VALUES ('delete', old.rowid, old.kind, old.title, old.summary, old.body, old.tags, old.facets_text);
+CREATE TRIGGER IF NOT EXISTS entries_{kind}_ad AFTER DELETE ON entries WHEN old.kind = '{kind}' BEGIN
+    INSERT INTO {fts}({fts}, rowid, {_FTS_COLS}) VALUES ('delete', old.id, {_FTS_OLD});
 END;
 
-CREATE TRIGGER IF NOT EXISTS entries_au AFTER UPDATE ON entries BEGIN
-    INSERT INTO entries_fts(entries_fts, rowid, kind, title, summary, body, tags, facets_text)
-    VALUES ('delete', old.rowid, old.kind, old.title, old.summary, old.body, old.tags, old.facets_text);
-    INSERT INTO entries_fts(rowid, kind, title, summary, body, tags, facets_text)
-    VALUES (new.rowid, new.kind, new.title, new.summary, new.body, new.tags, new.facets_text);
+CREATE TRIGGER IF NOT EXISTS entries_{kind}_au AFTER UPDATE ON entries WHEN old.kind = '{kind}' BEGIN
+    INSERT INTO {fts}({fts}, rowid, {_FTS_COLS}) VALUES ('delete', old.id, {_FTS_OLD});
+    INSERT INTO {fts}(rowid, {_FTS_COLS}) VALUES (new.id, {_FTS_NEW});
 END;
+"""
+
+
+ENTRIES_SCHEMA += "".join(_kind_index_sql(k) for k in ENTRY_KINDS)
+ENTRIES_FTS_REBUILD = "".join(
+    f"INSERT INTO {entries_fts_table(k)}({entries_fts_table(k)}) VALUES('rebuild');" for k in ENTRY_KINDS
+)
+_DROP_POOLED_FTS = """
+    DROP TRIGGER IF EXISTS entries_ai;
+    DROP TRIGGER IF EXISTS entries_ad;
+    DROP TRIGGER IF EXISTS entries_au;
+    DROP TABLE IF EXISTS entries_fts;
 """
 
 # Full schema for fresh installs (creates everything at latest version)
@@ -853,14 +880,8 @@ def _migrate_v18_to_v19(db: KnowledgeDB) -> None:
     fills facets_text for existing rows at ensure_schema."""
     cols = {r[1] for r in db.execute("PRAGMA table_info(entries)").fetchall()}
     add = "ALTER TABLE entries ADD COLUMN facets_text TEXT;" if "facets_text" not in cols else ""
-    db.executescript(f"""
-        {add}
-        DROP TRIGGER IF EXISTS entries_ai;
-        DROP TRIGGER IF EXISTS entries_ad;
-        DROP TRIGGER IF EXISTS entries_au;
-        DROP TABLE IF EXISTS entries_fts;
-    """)
-    db.executescript(ENTRIES_SCHEMA + "INSERT INTO entries_fts(entries_fts) VALUES('rebuild');")
+    db.executescript(add + _DROP_POOLED_FTS)
+    db.executescript(ENTRIES_SCHEMA + ENTRIES_FTS_REBUILD)
     db.commit()
     log("Migration v18->v19: entries.facets_text + entries_fts rebuilt")
 
@@ -881,6 +902,14 @@ def _migrate_v20_to_v21(db: KnowledgeDB) -> None:
             db.execute_write(f"ALTER TABLE knowledge ADD COLUMN {col} TEXT")
             log(f"Migration v20->v21: added knowledge.{col}")
     db.commit()
+
+
+def _migrate_v21_to_v22(db: KnowledgeDB) -> None:
+    """v21 -> v22: one entries FTS index per kind replaces the pooled one (issue #192)."""
+    db.executescript(_DROP_POOLED_FTS)
+    db.executescript(ENTRIES_SCHEMA + ENTRIES_FTS_REBUILD)
+    db.commit()
+    log("Migration v21->v22: per-kind entries FTS indexes built")
 
 
 _MIGRATIONS = [
@@ -905,6 +934,7 @@ _MIGRATIONS = [
     (18, 19, _migrate_v18_to_v19),
     (19, 20, _migrate_v19_to_v20),
     (20, 21, _migrate_v20_to_v21),
+    (21, 22, _migrate_v21_to_v22),
 ]
 
 

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from typing import Any, Optional
+from . import reads
 
 
 def _age_days(ts: Any, now: datetime) -> Optional[float]:
@@ -48,7 +49,7 @@ def consolidation_report(
         now = datetime.now()
 
     rules = [
-        r for r in storage.iter_entries(EntityType.RULE)
+        r for r in reads.iter_rows(storage, EntityType.RULE)
         if not getattr(r, "archived", False)
         and getattr(r, "status", "active") != "superseded"
     ]

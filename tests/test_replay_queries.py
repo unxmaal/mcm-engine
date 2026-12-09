@@ -89,12 +89,10 @@ def test_seeded_store_agrees_completely(tmp_path, monkeypatch):
         assert report.agreement[tool]["agree"] == 1.0, tool
     assert report.agreement["search"]["exact_order"] == 1.0
     assert report.agreement["search"]["text_identical"] == 1.0
-    # report_error is gated on an absolute raw FTS score; on a six-row store the
-    # two indexes sit on different scales, so the harness must report the flip
-    # rather than hide it, and show the paths agree with the gate off.
+    # #192: both paths score on one scale, so the raw-score gate cannot flip
     re = report.agreement["report_error"]
-    assert re["agree"] == 1.0 or (re["gate_flips"] == 1 and re["mean_ungated_jaccard"] == 1.0)
-    assert [d["tool"] for d in report.disagreements] in ([], ["report_error"])
+    assert re["gate_flips"] == 0 and re["agree"] in (None, 1.0)
+    assert report.disagreements == []
     # the replay is read-only: no hit counts moved
     assert ctx.storage.find_by_id(
         __import__("mcm_engine.backends", fromlist=["EntityType"]).EntityType.KNOWLEDGE, 1
@@ -127,10 +125,10 @@ def test_tampered_unified_side_is_reported(tmp_path):
     tools = {d["tool"] for d in report.disagreements}
     assert {"get_entry", "read_rule", "search"} <= tools
     assert report.agreement["search"]["agree"] < 1.0
-    # the server's point reads do not read entries, so what they serve is
-    # unchanged; the drift shows as a projection mismatch. #999 is on neither side.
+    # get_entry reads entries under unified (#192), so the drift is served;
+    # read_rule still reads the rules table. #999 is on neither side.
     ge = report.agreement["get_entry"]
-    assert (ge["agree"], ge["scored"], ge["missing_both"]) == (1.0, 1, 1)
+    assert (ge["agree"], ge["scored"], ge["missing_both"]) == (0.0, 1, 1)
     assert ge["entries_projection_equal"] == 0.0
     assert report.agreement["read_rule"]["entries_projection_equal"] == 0.0
 

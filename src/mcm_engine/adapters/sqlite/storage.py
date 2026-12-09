@@ -94,6 +94,17 @@ def _dump_facets(facets: Any) -> str:
     return _json.dumps(facets or {}, sort_keys=True, default=str)
 
 
+def _entries_where(kind, project, pinned, mark: str) -> tuple[str, tuple]:
+    clauses: list[str] = []
+    params: list[Any] = []
+    for col, val in (("kind", kind), ("project", project),
+                     ("pinned", None if pinned is None else int(pinned))):
+        if val is not None:
+            clauses.append(f"{col} = {mark}")
+            params.append(val)
+    return (" WHERE " + " AND ".join(clauses)) if clauses else "", tuple(params)
+
+
 def _entry_from_row(r: sqlite3.Row) -> Entry:
     raw = _col(r, "facets_json")
     try:
@@ -665,22 +676,21 @@ class SqliteStorage:
         )
         self._db.commit()
 
-    def count_entries(self, kind: Optional[str] = None) -> int:
-        if kind is None:
-            r = self._db.execute("SELECT COUNT(*) AS cnt FROM entries").fetchone()
-        else:
-            r = self._db.execute(
-                "SELECT COUNT(*) AS cnt FROM entries WHERE kind = ?", (kind,)
-            ).fetchone()
+    def count_entries(
+        self, kind: Optional[str] = None, *,
+        project: Optional[str] = None, pinned: Optional[bool] = None,
+    ) -> int:
+        where, params = _entries_where(kind, project, pinned, "?")
+        r = self._db.execute(f"SELECT COUNT(*) AS cnt FROM entries{where}", params).fetchone()
         return r["cnt"]
 
-    def iter_entries_unified(self, kind: Optional[str] = None) -> Iterator[Entry]:
-        if kind is None:
-            rows = self._db.execute("SELECT * FROM entries ORDER BY kind, id").fetchall()
-        else:
-            rows = self._db.execute(
-                "SELECT * FROM entries WHERE kind = ? ORDER BY id", (kind,)
-            ).fetchall()
+    def iter_entries_unified(
+        self, kind: Optional[str] = None, *, pinned: Optional[bool] = None,
+    ) -> Iterator[Entry]:
+        where, params = _entries_where(kind, None, pinned, "?")
+        rows = self._db.execute(
+            f"SELECT * FROM entries{where} ORDER BY kind, id", params
+        ).fetchall()
         for r in rows:
             yield _entry_from_row(r)
 

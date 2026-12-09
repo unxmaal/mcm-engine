@@ -22,10 +22,9 @@ fullnameOverride: ""
 # container reads (see the image ENV block and README "Configuration").
 mcm:
   projectName: mcm
-  # 4.0 read path: legacy (the four tables) or unified (the entries table the
-  # 4.0 expand step keeps in lockstep). Flip to unified only after the soak
-  # described in the README cutover runbook; flip back is instant.
-  entryModel: legacy
+  # Read path: unified (the entries table, the default) or legacy (the four
+  # old tables). Switching back is an environment change and a restart.
+  entryModel: unified
   transport: streamable-http     # clients hit /mcp (image default is sse)
   port: 8080
   # Host values clients reach the daemon by. REQUIRED past the DNS-rebinding

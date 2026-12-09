@@ -22,11 +22,12 @@ from .refs import format_refs
 from .tunables import env_int
 
 ENTRY_MODELS = ("legacy", "unified")
+DEFAULT_ENTRY_MODEL = "unified"
 
 
 def entry_model() -> str:
-    v = (os.environ.get("MCM_ENTRY_MODEL") or "legacy").strip().lower()
-    return v if v in ENTRY_MODELS else "legacy"
+    v = (os.environ.get("MCM_ENTRY_MODEL") or DEFAULT_ENTRY_MODEL).strip().lower()
+    return v if v in ENTRY_MODELS else DEFAULT_ENTRY_MODEL
 
 
 def use_unified() -> bool:

@@ -540,7 +540,7 @@ re-indexes on every query (O(N)), so it is not suitable for production query loa
 | `MCM_HOST` / `MCM_PORT` / `MCM_TRANSPORT` | container bind address, port and transport (read by the image's start command) |
 | `MCM_METRICS_ENABLED` | `1` turns the metrics endpoint on (YAML `metrics.enabled` wins) |
 | `MCM_ADMIN_HOST` / `MCM_ADMIN_PORT` | bind of `mcm-engine admin` (default `127.0.0.1:8090`) |
-| `MCM_ENTRY_MODEL` | `legacy` or `unified`, see the 4.0 runbook below |
+| `MCM_ENTRY_MODEL` | `unified` (default) or `legacy`, see the 4.0 runbook below |
 | `MCM_MCP_URL` / `MCM_MCP_TOKEN` | MCP endpoint and bearer token the hooks, `ingest --remote` and the scripts call |
 | `MCM_RULES_DIR` | rules tree `scripts/import_rules.py` reads (default `~/projects/rules`) |
 | `MCM_COVERAGE_GATE` | `0` turns off the hook's look-first gate on consequential operations |
@@ -620,9 +620,10 @@ truth: every write goes to them first and is copied into `entries` in the same
 transaction. The server can answer reads from either side, chosen by one
 environment variable:
 
-- `MCM_ENTRY_MODEL=legacy` (the default, and what you get if the variable is
-  unset): reads come from the four old tables, exactly as 3.16 did.
-- `MCM_ENTRY_MODEL=unified`: reads come from `entries`.
+- `MCM_ENTRY_MODEL=unified` (the default from the release after 4.0.1, and
+  what you get if the variable is unset): reads come from `entries`.
+- `MCM_ENTRY_MODEL=legacy` (the default in 4.0.0 and 4.0.1): reads come from
+  the four old tables, exactly as 3.16 did.
 
 Nothing a client calls changes: every tool name, argument and id works the same
 under both settings. Switching is an environment change and a restart; no data
@@ -657,7 +658,7 @@ docker compose up -d
 **Step 2. Point the compose file at 4.0.1.** Edit `docker-compose.yml` and change
 the `image:` line of both the `mcm-engine` and the `mcm-admin` service from the
 version you run now to `ghcr.io/unxmaal/mcm-engine:4.0.1`. Do not add
-`MCM_ENTRY_MODEL` yet; leaving it out means `legacy`.
+`MCM_ENTRY_MODEL` yet; in 4.0.1 leaving it out means `legacy`.
 
 **Step 3. Start 4.0.1.**
 
@@ -737,8 +738,9 @@ repairs `entries` from the four old tables. Re-run step 4 whenever you like.
 
 **Step 6. Switch reads to `entries`.** In `docker-compose.yml`, set this line
 under `environment:` of the `mcm-engine` service (and of `mcm-admin`, so the
-admin page reads the same side). The example compose file already has the
-line set to `legacy`; change the value. If your file has no such line, add it:
+admin page reads the same side). If your file has the line set to `legacy`,
+change the value; if it has no such line, add it. From the release after
+4.0.1 `unified` is the default and this step is already done:
 
 ```yaml
       MCM_ENTRY_MODEL: unified
@@ -763,8 +765,8 @@ mcm-engine replay-queries ~/.claude/projects/<your-project-dir>/*.jsonl --store 
 The command only reads the store. `--prepare` makes it migrate and repair the
 store first, which writes: use that on a copy, never on the live database.
 
-**Backing out.** At any point, remove the `MCM_ENTRY_MODEL` line (or set it to
-`legacy`) and run `docker compose up -d`: reads return to the four old tables.
+**Backing out.** At any point, set `MCM_ENTRY_MODEL: legacy` and run
+`docker compose up -d`: reads return to the four old tables.
 To leave 4.0 entirely, change the two `image:` lines back to the previous
 version and `docker compose up -d`; 3.16 ignores the extra `entries` table and
 nothing in the four old tables was changed by 4.0.

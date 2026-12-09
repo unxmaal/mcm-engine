@@ -241,7 +241,7 @@ def test_point_reads_are_what_the_server_serves(tmp_path, monkeypatch):
     ctx.storage.update_entry("knowledge", 1, title="drifted")
     report = replay(ctx, queries, store="k.db")
     ge = report.agreement["get_entry"]
-    assert ge["agree"] == 1.0 and ge["entries_projection_equal"] == 0.5
+    assert ge["agree"] == 0.5 and ge["entries_projection_equal"] == 0.5
     assert [d["args"] for d in report.disagreements] == [calls[0][1]]
 
 

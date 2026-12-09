@@ -731,6 +731,16 @@ def _dump_facets(facets: Any) -> str:
     return _json.dumps(facets or {}, sort_keys=True, default=str)
 
 
+def _entries_where(kind, project, pinned) -> tuple[str, tuple]:
+    clauses: list[str] = []
+    params: list[Any] = []
+    for col, val in (("kind", kind), ("project", project), ("pinned", pinned)):
+        if val is not None:
+            clauses.append(f"{col} = %s")
+            params.append(val)
+    return (" WHERE " + " AND ".join(clauses)) if clauses else "", tuple(params)
+
+
 def _entry_from_row(r: dict[str, Any]) -> Entry:
     raw = r.get("facets_json")
     try:
@@ -1311,22 +1321,23 @@ class PostgresStorage:
             cur.execute("DELETE FROM entries WHERE kind = %s AND id = %s", (kind, entry_id))
         self._commit()
 
-    def count_entries(self, kind: Optional[str] = None) -> int:
+    def count_entries(
+        self, kind: Optional[str] = None, *,
+        project: Optional[str] = None, pinned: Optional[bool] = None,
+    ) -> int:
+        where, params = _entries_where(kind, project, pinned)
         with self._conn.cursor() as cur:
-            if kind is None:
-                cur.execute("SELECT COUNT(*) AS cnt FROM entries")
-            else:
-                cur.execute("SELECT COUNT(*) AS cnt FROM entries WHERE kind = %s", (kind,))
+            cur.execute(f"SELECT COUNT(*) AS cnt FROM entries{where}", params)
             return cur.fetchone()["cnt"]
 
-    def iter_entries_unified(self, kind: Optional[str] = None) -> Iterator[Entry]:
+    def iter_entries_unified(
+        self, kind: Optional[str] = None, *, pinned: Optional[bool] = None,
+    ) -> Iterator[Entry]:
         # Generator: borrows its own connection (see iter_entries).
+        where, params = _entries_where(kind, None, pinned)
         with _borrow(self) as conn:
             with conn.cursor(name="iter_entries_unified") as cur:
-                if kind is None:
-                    cur.execute("SELECT * FROM entries ORDER BY kind, id")
-                else:
-                    cur.execute("SELECT * FROM entries WHERE kind = %s ORDER BY id", (kind,))
+                cur.execute(f"SELECT * FROM entries{where} ORDER BY kind, id", params)
                 for r in cur:
                     yield _entry_from_row(r)
 
