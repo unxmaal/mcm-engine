@@ -98,6 +98,11 @@ def _is_destination_empty(dest: StorageBackend) -> bool:
     return True
 
 
+# Columns whose stored form differs by backend (JSON text, array, jsonb); the
+# insert writes them from the typed row, so the raw value is not carried.
+_WRITTEN_BY_INSERT = frozenset({"id", "refs_json", "subject_keys", "governance_tags", "provenance"})
+
+
 class MigrationError(Exception):
     """The destination does not hold what the source held."""
 
@@ -121,8 +126,7 @@ def _copy_kind(source: StorageBackend, dest: StorageBackend, et: EntityType) -> 
     for row in source.iter_entries(et):
         insert_legacy(dest, et, row)
         dest.set_legacy_columns(et, row.id, {
-            c: v for c, v in raws[row.id].items()
-            if c != "id" and not isinstance(v, (list, dict))})
+            c: v for c, v in raws[row.id].items() if c not in _WRITTEN_BY_INSERT})
     copies = {r["id"]: r for r in dest.iter_legacy_raw(et)}
     for rid, raw in raws.items():
         want = _reading(kind, raw)

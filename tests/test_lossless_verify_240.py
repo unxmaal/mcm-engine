@@ -32,7 +32,9 @@ FULL = {
         references=[{"type": "file", "target": "x.py:1"}], hit_count=3,
         last_hit_at=T + timedelta(days=1), reinforcement_count=2, pinned=True, created_at=T,
         updated_at=T + timedelta(days=2), source_classification="internal", status="superseded",
-        superseded_by=9, valid_until=T + timedelta(days=90)),
+        superseded_by=9, valid_until=T + timedelta(days=90),
+        subject_keys=["python", "uv"], governance_tags=["internal"], scope="team",
+        provenance=[{"source": "sieve", "ref": "msg-1"}]),
     "negative": NegativeRow(
         id=7, category="build", what_failed="what", why_failed="why", correct_approach="fix",
         severity="high", project="proj", pinned=True, created_at=T, source_classification="internal"),
@@ -68,7 +70,14 @@ def _put(execute, mark: str, table: str, values: dict) -> None:
 
 
 def _sqlite_text(values: dict) -> dict:
-    return {k: (v.isoformat(sep=" ") if isinstance(v, datetime) else int(v) if isinstance(v, bool) else v)
+    return {k: (v.isoformat(sep=" ") if isinstance(v, datetime) else int(v) if isinstance(v, bool)
+                else json.dumps(v) if isinstance(v, (list, dict)) else v)
+            for k, v in values.items()}
+
+
+def _pg_binds(values: dict) -> dict:
+    """provenance is jsonb: bind it as JSON text. The key lists are arrays."""
+    return {k: (json.dumps(v) if k == "provenance" and v is not None else v)
             for k, v in values.items()}
 
 
@@ -304,7 +313,7 @@ def _pg_legacy_only(storage) -> None:
         for kind, row in FULL.items():
             values = {k: (v.replace(tzinfo=timezone.utc) if isinstance(v, datetime) else v)
                       for k, v in _raw(row).items()}
-            _put(conn.execute, "%s", TABLE[kind], values)
+            _put(conn.execute, "%s", TABLE[kind], _pg_binds(values))
         conn.execute("DELETE FROM entries")
         conn.execute("DELETE FROM entry_ids")
 
@@ -339,7 +348,8 @@ def test_postgres_a_projection_that_changes_one_column_fails_the_backfill(monkey
         storage.close()
 
 
-def test_postgres_divergence_reports_a_claim_axis_that_holds_a_value():
+def test_postgres_divergence_reports_a_claim_axis_entries_does_not_hold():
+    """#251: the axes are carried, so a value entries lacks is a difference."""
     storage = _pg()
     import psycopg
     try:
@@ -347,8 +357,7 @@ def test_postgres_divergence_reports_a_claim_axis_that_holds_a_value():
         assert divergence(storage) == []
         with psycopg.connect(PG_DSN, autocommit=True) as conn:
             conn.execute("UPDATE knowledge SET subject_keys = %s WHERE id = %s", (["python"], kid))
-        assert divergence(storage) == [
-            f"knowledge #{kid}: entries does not keep subject_keys (not carried)"]
+        assert divergence(storage) == [f"knowledge #{kid}: entries row differs"]
     finally:
         storage.close()
 

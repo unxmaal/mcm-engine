@@ -772,7 +772,17 @@ def _knowledge_from_row(r: dict[str, Any]) -> KnowledgeRow:
         status=r.get("status") or "active",
         superseded_by=r.get("superseded_by"),
         valid_until=_as_dt(r.get("valid_until")),
+        subject_keys=r.get("subject_keys"),
+        governance_tags=r.get("governance_tags"),
+        scope=r.get("scope"),
+        provenance=r.get("provenance"),
     )
+
+
+def _claim_axes(row: KnowledgeRow) -> tuple:
+    """The four claim columns as Postgres binds them (#251)."""
+    return (row.subject_keys, row.governance_tags, row.scope,
+            None if row.provenance is None else _json.dumps(row.provenance))
 
 
 def _negative_from_row(r: dict[str, Any]) -> NegativeRow:
@@ -1080,20 +1090,24 @@ class PostgresStorage:
             if row.id:
                 cur.execute(
                     "INSERT INTO knowledge "
-                    "(id, topic, kind, summary, detail, tags, project, rationale, alternatives, refs_json, source_classification, valid_until, status) "
-                    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
+                    "(id, topic, kind, summary, detail, tags, project, rationale, alternatives, refs_json, source_classification, valid_until, status, "
+                    "subject_keys, governance_tags, scope, provenance) "
+                    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
                     (row.id, row.topic, row.kind, row.summary, row.detail, row.tags,
                      row.project, row.rationale, row.alternatives, dump_refs(row.references),
-                     row.source_classification, row.valid_until, row.status or "active"),
+                     row.source_classification, row.valid_until, row.status or "active",
+                     *_claim_axes(row)),
                 )
             else:
                 cur.execute(
                     "INSERT INTO knowledge "
-                    "(topic, kind, summary, detail, tags, project, rationale, alternatives, refs_json, source_classification, valid_until) "
-                    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
+                    "(topic, kind, summary, detail, tags, project, rationale, alternatives, refs_json, source_classification, valid_until, status, "
+                    "subject_keys, governance_tags, scope, provenance) "
+                    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
                     (row.topic, row.kind, row.summary, row.detail, row.tags,
                      row.project, row.rationale, row.alternatives, dump_refs(row.references),
-                     row.source_classification, row.valid_until),
+                     row.source_classification, row.valid_until, row.status or "active",
+                     *_claim_axes(row)),
                 )
             new_id = cur.fetchone()["id"]
         self._commit()

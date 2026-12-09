@@ -52,7 +52,9 @@ def _knowledge_to_entry(r: KnowledgeRow) -> Entry:
         source_classification=r.source_classification,
         facets={k: v for k, v in {
             "rationale": r.rationale, "alternatives": r.alternatives,
-            "references": r.references,
+            "references": r.references, "subject_keys": r.subject_keys,
+            "governance_tags": r.governance_tags, "scope": r.scope,
+            "provenance": r.provenance,
         }.items() if v is not None},
     )
 
@@ -142,6 +144,8 @@ def _entry_to_knowledge(e: Entry) -> KnowledgeRow:
         pinned=e.pinned, created_at=e.created_at, updated_at=e.updated_at,
         source_classification=e.source_classification, status=e.status,
         superseded_by=e.superseded_by, valid_until=e.valid_until,
+        subject_keys=f.get("subject_keys"), governance_tags=f.get("governance_tags"),
+        scope=f.get("scope"), provenance=f.get("provenance"),
     )
 
 
@@ -288,10 +292,10 @@ _TIMESTAMP_COLUMNS = frozenset({
     "valid_until", "last_hit_at", "created_at", "updated_at", "archived_at"})
 # Built from the other columns, so there is nothing to carry.
 _DERIVED_COLUMNS = frozenset({"tsv"})
-# Legacy columns entries has no home for yet (#251).
-UNCARRIED_COLUMNS: dict[str, frozenset] = {
-    "knowledge": frozenset({"subject_keys", "governance_tags", "scope", "provenance"}),
-}
+# Stored as an array or JSON on Postgres and as JSON text on SQLite (#251).
+_JSON_COLUMNS = frozenset({"subject_keys", "governance_tags", "provenance"})
+# Legacy columns entries has no home for. None today.
+UNCARRIED_COLUMNS: dict[str, frozenset] = {}
 
 
 def legacy_reading(kind: str, raw: dict) -> tuple[dict[str, Any], list[str]]:
@@ -307,6 +311,14 @@ def legacy_reading(kind: str, raw: dict) -> tuple[dict[str, Any], list[str]]:
             out["references"] = v if isinstance(v, list) else load_refs(v)
             if v and out["references"] is None:
                 unread.append(col)
+        elif col in _JSON_COLUMNS:
+            out[col] = v
+            if isinstance(v, str):
+                try:
+                    out[col] = json.loads(v)
+                except ValueError:
+                    out[col] = None
+                    unread.append(col)
         elif col in _TIMESTAMP_COLUMNS:
             out[col] = _parse_dt(v)
             if v is not None and out[col] is None:

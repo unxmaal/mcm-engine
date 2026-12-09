@@ -134,7 +134,26 @@ def _knowledge_from_row(r: sqlite3.Row) -> KnowledgeRow:
         status=_col(r, "status", "active") or "active",
         superseded_by=_col(r, "superseded_by"),
         valid_until=_parse_dt(_col(r, "valid_until")),
+        subject_keys=_from_json(_col(r, "subject_keys")),
+        governance_tags=_from_json(_col(r, "governance_tags")),
+        scope=_col(r, "scope"),
+        provenance=_from_json(_col(r, "provenance")),
     )
+
+
+def _from_json(v: Any) -> Any:
+    if v is None or v == "":
+        return None
+    try:
+        return _json.loads(v)
+    except ValueError:
+        return None
+
+
+def _claim_axes(row: KnowledgeRow) -> tuple:
+    """The four claim columns as SQLite stores them: JSON text (#251)."""
+    j = lambda v: None if v is None else _json.dumps(v)  # noqa: E731
+    return (j(row.subject_keys), j(row.governance_tags), row.scope, j(row.provenance))
 
 
 def _negative_from_row(r: sqlite3.Row) -> NegativeRow:
@@ -434,20 +453,22 @@ class SqliteStorage:
         if row.id:
             cur = self._db.execute_write(
                 "INSERT INTO knowledge "
-                "(id, topic, kind, summary, detail, tags, project, rationale, alternatives, refs_json, source_classification, valid_until, status) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "(id, topic, kind, summary, detail, tags, project, rationale, alternatives, refs_json, source_classification, valid_until, status, "
+                "subject_keys, governance_tags, scope, provenance) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (row.id, row.topic, row.kind, row.summary, row.detail, row.tags,
                  row.project, row.rationale, row.alternatives, dump_refs(row.references),
-                 row.source_classification, vu, row.status or "active"),
+                 row.source_classification, vu, row.status or "active", *_claim_axes(row)),
             )
         else:
             cur = self._db.execute_write(
                 "INSERT INTO knowledge "
-                "(topic, kind, summary, detail, tags, project, rationale, alternatives, refs_json, source_classification, valid_until) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "(topic, kind, summary, detail, tags, project, rationale, alternatives, refs_json, source_classification, valid_until, status, "
+                "subject_keys, governance_tags, scope, provenance) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (row.topic, row.kind, row.summary, row.detail, row.tags,
                  row.project, row.rationale, row.alternatives, dump_refs(row.references),
-                 row.source_classification, vu),
+                 row.source_classification, vu, row.status or "active", *_claim_axes(row)),
             )
         self._db.commit()
         return cur.lastrowid

@@ -206,39 +206,21 @@ def _make_claims_endpoint(server: Any):
         principal = getattr(request.state, "principal", None) or "anonymous"
 
         try:
-            # Own connection (issue #83 / audit H3): the request context has no
-            # tool transaction, so transaction() checks one out for this insert
-            # and its entries mirror (#180); commits on clean exit, rolls back
-            # on error.
-            with storage.transaction():
-                conn = storage._conn
-                with conn.cursor() as cur:
-                    cur.execute(
-                        """
-                        INSERT INTO knowledge
-                            (topic, kind, summary, detail, tags, project,
-                             subject_keys, governance_tags, scope, status, provenance)
-                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                        RETURNING id
-                        """,
-                        (
-                            topic, kind, summary, detail, tags, project,
-                            subject_keys, governance_tags, scope, status,
-                            json.dumps(provenance),
-                        ),
-                    )
-                    row = cur.fetchone()
-                from .backends import EntityType
-                from .entries import mirror_entry
-                mirror_entry(storage, EntityType.KNOWLEDGE,
-                             row["id"] if hasattr(row, "keys") else row[0])
+            # One storage call on every backend (#251): the row and its entries
+            # mirror commit together, or neither does.
+            from .backends import KnowledgeRow
+            new_id = storage.insert_knowledge(KnowledgeRow(
+                id=0, topic=topic, summary=summary, kind=kind, detail=detail,
+                tags=tags, project=project, status=status,
+                subject_keys=subject_keys, governance_tags=governance_tags,
+                scope=scope, provenance=provenance,
+            ))
         except Exception as e:
             return JSONResponse(
                 {"error": f"insert failed: {type(e).__name__}: {e}"},
                 status_code=500,
             )
 
-        new_id = row["id"] if hasattr(row, "keys") else row[0]
         return JSONResponse(
             {"id": new_id, "principal": principal},
             status_code=201,
