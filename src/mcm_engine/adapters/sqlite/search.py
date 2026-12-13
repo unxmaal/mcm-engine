@@ -123,7 +123,7 @@ class SqliteSearch:
                     f"snippet({fts}, -1, '', '', '…', 10) AS snip "
                     f"FROM {fts} f JOIN entries e ON e.kind = ? AND e.id = f.rowid "
                     f"WHERE {fts} MATCH ? {proj_clause} "
-                    "ORDER BY rank LIMIT ?",
+                    "ORDER BY rank, e.id DESC LIMIT ?",
                     (kind, fts_q, *proj_params, limit),
                 ).fetchall()
                 if rows:
@@ -254,7 +254,7 @@ class SqliteSearch:
                     f"snippet({fts_table}, -1, '', '', '…', 10) AS snip "
                     f"FROM {fts_table} f JOIN {base_table} b ON f.rowid = b.id "
                     f"WHERE {fts_table} MATCH ? {proj_clause} "
-                    f"ORDER BY rank LIMIT ?",
+                    f"ORDER BY rank, b.id DESC LIMIT ?",
                     (fts_q, *proj_params, limit),
                 ).fetchall()
                 if rows:

@@ -30,11 +30,12 @@ versioning.
   matches 200 rows or fewer ranks exactly as before. On replayed transcripts
   the two-step result equals the exact one for 99.9% of searches and 94.4% of
   `report_error` calls.
-- **Rows with equal scores have a fixed order on Postgres: oldest first**
-  (#264). They came back in heap order, which any update to a row changes,
-  so the result among ties was accidental and differed between the old tables
-  and `entries`. Expect a different pick among equally ranked rows after
-  upgrading.
+- **Rows with equal scores come back newest first, on both backends**
+  (#264). On Postgres they came back in heap order, which any update to a
+  row changes, so the result among ties was accidental and differed between
+  the old tables and `entries`. On SQLite they came back oldest first. Things
+  change over time, so the newer entry is the better default. Expect a
+  different pick among equally ranked rows after upgrading.
 
 ### Added
 - `mcm-engine lessons-report [--since DAYS] [--events PATH] [--json]` counts

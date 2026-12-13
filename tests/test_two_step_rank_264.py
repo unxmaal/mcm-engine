@@ -52,7 +52,7 @@ def _exact(dsn, tsq_fn, text, n, among=None):
         rows = c.execute(
             f"SELECT id, ts_rank_cd(tsv, {tsq_fn}('english', %s)) AS r FROM entries "
             f"WHERE tsv @@ {tsq_fn}('english', %s) AND kind = 'rule' {clause} "
-            "ORDER BY r DESC, id LIMIT %s", params).fetchall()
+            "ORDER BY r DESC, id DESC LIMIT %s", params).fetchall()
     return [(r[0], round(float(r[1]), 6)) for r in rows]
 
 
@@ -80,7 +80,7 @@ def test_the_costly_rank_orders_only_the_candidates(pg, monkeypatch):
     with psycopg.connect(dsn) as c:
         cheap = [r[0] for r in c.execute(
             "SELECT id FROM entries WHERE tsv @@ plainto_tsquery('english', 'alpha beta') "
-            "AND kind = 'rule' ORDER BY ts_rank(tsv, plainto_tsquery('english', 'alpha beta')) DESC, id "
+            "AND kind = 'rule' ORDER BY ts_rank(tsv, plainto_tsquery('english', 'alpha beta')) DESC, id DESC "
             "LIMIT 3").fetchall()]
     monkeypatch.setattr(PS, "RANK_CANDIDATES", 3)
     want = _exact(dsn, "plainto_tsquery", "alpha beta", 2, among=cheap)
@@ -96,17 +96,17 @@ def test_a_limit_above_the_candidate_count_is_still_filled(pg, monkeypatch):
     assert len(search.search("alpha beta", entity_types={EntityType.RULE}, limit=6)) == 6
 
 
-def test_equal_scores_come_back_oldest_first_whatever_was_touched_last(pg):
+def test_equal_scores_come_back_newest_first_whatever_was_touched_last(pg):
     storage, search, PS, dsn = pg
     ids = [_rule(storage, "gamma delta", "same body gamma") for _ in range(6)]
     # An UPDATE moves the row in the heap; scan order must not decide the result.
-    storage.set_pinned(EntityType.RULE, ids[0], True)
-    storage.set_pinned(EntityType.RULE, ids[0], False)
+    storage.set_pinned(EntityType.RULE, ids[-1], True)
+    storage.set_pinned(EntityType.RULE, ids[-1], False)
     for q in ("gamma delta", "gamma zzznomatch"):
         unified = [h.entity_id for h in search.search_entries(q, kinds={"rule"}, limit=4)]
         legacy = [h.entity_id for h in search.search(q, entity_types={EntityType.RULE}, limit=4)]
-        assert unified == ids[:4]
-        assert legacy == ids[:4]
+        assert unified == ids[::-1][:4]
+        assert legacy == ids[::-1][:4]
 
 
 def _events(tmp_path, rows):
@@ -146,3 +146,16 @@ def test_lessons_report_cli_prints_the_shares(tmp_path, capsys, monkeypatch):
     monkeypatch.setattr(sys, "argv", ["mcm-engine", "lessons-report", "--events", str(p), "--json"])
     cli.main()
     assert json.loads(capsys.readouterr().out)["by_status"]["timeout"]["n"] == 1
+
+
+def test_sqlite_equal_scores_come_back_newest_first(tmp_path):
+    from mcm_engine.adapters.sqlite.search import SqliteSearch
+    from mcm_engine.adapters.sqlite.storage import SqliteStorage
+    storage = SqliteStorage(db_path=str(tmp_path / "k.db"))
+    storage.ensure_schema()
+    ids = [_rule(storage, "gamma delta", "same body gamma") for _ in range(6)]
+    search = SqliteSearch(db=storage._db)
+    unified = [h.entity_id for h in search.search_entries("gamma delta", kinds={"rule"}, limit=4)]
+    legacy = [h.entity_id for h in search.search("gamma delta", entity_types={EntityType.RULE}, limit=4)]
+    assert unified == ids[::-1][:4]
+    assert legacy == ids[::-1][:4]

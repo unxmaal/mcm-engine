@@ -61,10 +61,10 @@ def _ranked_sql(table: str, cols: str, tsquery_fn: str, where: str, doc_expr: st
     return (
         f"WITH q AS (SELECT {tsquery_fn}('english', %s) AS q), "
         f"cand AS (SELECT t.* FROM {table} t, q WHERE t.tsv @@ q.q {where} "
-        "ORDER BY ts_rank(t.tsv, q.q) DESC, t.id LIMIT %s) "
+        "ORDER BY ts_rank(t.tsv, q.q) DESC, t.id DESC LIMIT %s) "
         f"SELECT {cols}, ts_rank_cd(cand.tsv, q.q) AS rank, "
         f"ts_headline('english', {doc_expr}, q.q, %s) AS snip "
-        "FROM cand, q ORDER BY rank DESC, id LIMIT %s"
+        "FROM cand, q ORDER BY rank DESC, id DESC LIMIT %s"
     )
 
 
