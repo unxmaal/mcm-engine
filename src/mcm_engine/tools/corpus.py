@@ -24,7 +24,6 @@ from ..db import log
 from ..sanitize import clean_error, clean_negative, clean_summary_detail
 from ..tracker import SessionTracker
 from ..wiring import coerce_context
-from .. import reads
 
 _DEFAULT_SCROLL_PAGE_MAX = 100
 
@@ -187,7 +186,7 @@ def _sanitize_table(storage, etype: EntityType, dry_run: bool, limit: int) -> di
     polluted: list[int] = []
     applied: list[int] = []
     replaced: dict[int, dict] = {}
-    for row in reads.iter_rows(storage, etype):
+    for row in storage.iter_entries(etype):
         scanned += 1
         fields = _sanitize_plan(etype, row)
         if fields is None:
@@ -244,7 +243,7 @@ def register_corpus_tools(
         n = limit if limit > 0 else _DEFAULT_SCROLL_PAGE_MAX
         n = min(n, cap)
 
-        rows = reads.page_rows(storage, etype, after_id=after_id, limit=n)
+        rows = storage.page_entries(etype, after_id=after_id, limit=n)
         return render_scroll_page(etype, rows, after_id=after_id, n=n, cap=cap)
 
     def _format_table_result(
@@ -356,7 +355,7 @@ def register_corpus_tools(
         tracker.record_call("get_entry")
 
         etype = EntityType(entity_type)
-        row = reads.find_by_id(storage, etype, entry_id)
+        row = storage.find_by_id(etype, entry_id)
         if row is None:
             return _with_nudge(
                 f"NOT_FOUND: no {entity_type} with id={entry_id}.", tracker,
@@ -552,7 +551,7 @@ def register_corpus_tools(
         fields = _TEXT_FIELDS[etype]
         heads: dict[int, str] = {}
         items: list[tuple[int, str]] = []
-        for row in reads.iter_rows(storage, etype):
+        for row in storage.iter_entries(etype):
             if _is_hidden(row):
                 continue
             heads[row.id] = _headline(row, fields)
@@ -598,7 +597,7 @@ def register_corpus_tools(
         fields = _TEXT_FIELDS[etype]
         heads: dict[int, str] = {}
         items: list[tuple[int, str, str]] = []
-        for row in reads.iter_rows(storage, etype):
+        for row in storage.iter_entries(etype):
             if _is_hidden(row):
                 continue
             heads[row.id] = _headline(row, fields)

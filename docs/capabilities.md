@@ -23,7 +23,7 @@ if Capability.VECTOR_SEARCH in search.capabilities:
     hits = search.search_vector(embedding, limit=10)
 else:
     # Honest degradation — fall back to lexical search and tell the user.
-    hits = search.search(query, limit=10)
+    hits = search.search_entries(query, limit=10)
     if user_requested_semantic_match:
         log.warning("vector search not available; using lexical fallback")
 ```

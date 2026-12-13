@@ -90,6 +90,32 @@ class _TypedWriteConformance:
         assert got.facets == {"importance": 2, "scope": "universal", "updated_by": "t",
                               "correct_count": 1}
 
+    def test_a_row_that_breaks_a_rule_is_refused(self, storage):
+        # Contract 2 (#272): the store itself refuses these, whatever the caller.
+        r = storage.insert_rule(RuleRow(id=0, title="r", keywords="k"))
+        for bad in ({"status": "bogus"}, {"superseded_by": r + 1000}):
+            with pytest.raises(Exception):
+                storage.update_entry("rule", r, touch=False, **bad)
+        with pytest.raises(Exception):
+            storage.insert_relation(RelationRow(
+                id=0, source_type=EntityType.RULE, source_id=r,
+                target_type=EntityType.KNOWLEDGE, target_id=r + 1000, relation="related"))
+        got = storage.find_entry("rule", r)
+        assert (got.status, got.superseded_by) == ("active", None)
+        assert storage.count_relations() == 0
+
+    def test_deleting_an_entry_takes_its_relations_and_pointers(self, storage):
+        a, b, c = (storage.insert_rule(RuleRow(id=0, title=t, keywords="k")) for t in "abc")
+        for src, tgt in ((a, b), (b, c), (a, c)):
+            storage.insert_relation(RelationRow(
+                id=0, source_type=EntityType.RULE, source_id=src,
+                target_type=EntityType.RULE, target_id=tgt, relation="related"))
+        assert storage.supersede_rule(a, b, "t")
+        storage.delete_entry("rule", b)
+        assert [(x.source_id, x.target_id) for x in storage.iter_relations()] == [(a, c)]
+        got = storage.find_entry("rule", a)
+        assert (got.status, got.superseded_by) == ("superseded", None)
+
     def test_insert_with_explicit_id_keeps_it_and_ids_advance(self, storage):
         storage.insert_rule(RuleRow(id=40, title="r", keywords="k", content="b"))
         assert storage.find_entry("rule", 40) is not None
@@ -569,7 +595,7 @@ class SearchConformance:
         storage.insert_knowledge(KnowledgeRow(
             id=0, topic="postgres tsvector setup", summary="how-to", kind="finding",
         ))
-        hits = search.search("tsvector")
+        hits = search.search_entries("tsvector")
         assert len(hits) >= 1
         assert hits[0].entity_type == EntityType.KNOWLEDGE
         assert hits[0].score > 0  # higher = better
@@ -578,7 +604,7 @@ class SearchConformance:
         storage.insert_knowledge(KnowledgeRow(
             id=0, topic="A", summary="hello world", kind="finding",
         ))
-        hits = search.search("hello")
+        hits = search.search_entries("hello")
         assert all(isinstance(h, SearchHit) for h in hits)
 
     def test_search_respects_entity_types(self, storage, search):
@@ -588,20 +614,20 @@ class SearchConformance:
         storage.insert_negative(NegativeRow(
             id=0, category="C", what_failed="alpha unique-token",
         ))
-        hits_k = search.search("unique-token", entity_types={EntityType.KNOWLEDGE})
-        hits_n = search.search("unique-token", entity_types={EntityType.NEGATIVE})
+        hits_k = search.search_entries("unique-token", kinds={"knowledge"})
+        hits_n = search.search_entries("unique-token", kinds={"negative"})
         assert all(h.entity_type == EntityType.KNOWLEDGE for h in hits_k)
         assert all(h.entity_type == EntityType.NEGATIVE for h in hits_n)
 
     def test_search_empty_result_for_unknown_query(self, search):
-        assert search.search("zzqqxxnotanything") == []
+        assert search.search_entries("zzqqxxnotanything") == []
 
     def test_search_pinned_flag_propagates(self, storage, search):
         k = storage.insert_knowledge(KnowledgeRow(
             id=0, topic="A", summary="pinned-tag", kind="finding",
         ))
         storage.set_pinned(EntityType.KNOWLEDGE, k, True)
-        hits = search.search("pinned-tag")
+        hits = search.search_entries("pinned-tag")
         assert hits
         assert hits[0].is_pinned is True
 
@@ -612,7 +638,7 @@ class SearchConformance:
         storage.insert_knowledge(KnowledgeRow(
             id=0, topic="alpha", summary="x", kind="finding",
         ))
-        hits = search.search("alpha")
+        hits = search.search_entries("alpha")
         scores = [h.score for h in hits]
         assert scores == sorted(scores, reverse=True)
 
@@ -622,7 +648,7 @@ class SearchConformance:
         ))
         search.reindex()
         search.reindex(EntityType.KNOWLEDGE)
-        assert search.search("t")
+        assert search.search_entries("t")
 
     def test_search_hit_carries_match_snippet(self, storage, search):
         # Issue #135: a matching hit carries a short highlight of WHY it
@@ -634,7 +660,7 @@ class SearchConformance:
             id=0, topic="A", summary="the distinctivetoken lives here",
             kind="finding",
         ))
-        hits = search.search("distinctivetoken")
+        hits = search.search_entries("distinctivetoken")
         assert hits
         assert hits[0].snippet
         assert "distinctivetoken" in hits[0].snippet.lower()
@@ -645,7 +671,7 @@ class SearchConformance:
         storage.insert_knowledge(KnowledgeRow(
             id=0, topic="A", summary="the dual-write mirror kept up", kind="finding",
         ))
-        for hits in (search.search("dual"),
+        for hits in (search.search_entries("dual"),
                      search.search_entries("dual", kinds={"knowledge"}, limit=5)):
             assert hits and hits[0].snippet
             assert "dual-write" in hits[0].snippet
@@ -654,7 +680,7 @@ class SearchConformance:
         # backend must answer this query through it; any backend that answers
         # must answer with clean markers.
         loose = "dual zzqqnothing"
-        for hits in (search.search(loose),
+        for hits in (search.search_entries(loose),
                      search.search_entries(loose, kinds={"knowledge"}, limit=5)):
             if getattr(search, "query_mode", None) == "natural":
                 assert hits, "the OR fallback returned nothing"

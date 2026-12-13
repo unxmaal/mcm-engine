@@ -947,3 +947,12 @@ reads `entries` and consults it for visibility, rank terms and the hit text.
   text of its two reads is in `schema.py`, shared by both adapters.
 - `schema.py`: 77, unchanged in count. `INTEGRITY_TRIGGERS` is text the SQLite
   adapter applies after the repair step.
+
+## Addendum: the bridges go (issue #193, last step)
+
+- `reads.py` is deleted. The typed reads are storage methods
+  (`typed.TypedEntries`).
+- `SearchBackend.search` is removed; `search_entries` is the one search
+  method. SQL-site counts are unchanged: the removed methods held no SQL of
+  their own.
+- `corpus_snapshot.py` inserts through `storage.insert_row`.

@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from mcm_engine import policies, reads, replay_queries
+from mcm_engine import policies, replay_queries
 from mcm_engine.backends import EntityType, ErrorRow, KnowledgeRow, NegativeRow, RuleRow
 from mcm_engine.replay_queries import ReplayQuery, open_context
 from mcm_engine.tools import search as search_mod
@@ -143,11 +143,11 @@ def test_knowledge_counts_read_entries(ctx):
 def test_the_env_var_no_longer_selects_a_read_path(ctx, monkeypatch):
     s, ids = ctx.storage, _seed(ctx.storage)
     monkeypatch.setenv("MCM_ENTRY_MODEL", "legacy")
-    assert reads.find_by_id(s, EntityType.RULE, ids["r1"]).title == "Nudge deadlock fix"
-    assert reads.entry_exists(s, EntityType.ERROR, ids["e1"])
-    assert [r.id for r in reads.iter_rows(s, EntityType.ERROR)] == [ids["e1"]]
-    assert [r.id for r in reads.page_rows(s, EntityType.ERROR)] == [ids["e1"]]
-    assert reads.count_by_type(s, EntityType.ERROR) == 1
+    assert s.find_by_id(EntityType.RULE, ids["r1"]).title == "Nudge deadlock fix"
+    assert s.entry_exists(EntityType.ERROR, ids["e1"])
+    assert [r.id for r in s.iter_entries(EntityType.ERROR)] == [ids["e1"]]
+    assert [r.id for r in s.page_entries(EntityType.ERROR)] == [ids["e1"]]
+    assert s.count_by_type(EntityType.ERROR) == 1
     assert policies.read_entry(s, EntityType.RULE, ids["r1"]).title == "Nudge deadlock fix"
 
 
@@ -179,7 +179,6 @@ def test_related_rules_read_entries(ctx, monkeypatch):
 def test_removed_names():
     for name in ("use_unified", "entry_model", "ENTRY_MODELS", "DEFAULT_ENTRY_MODEL"):
         assert not hasattr(policies, name), name
-    assert not hasattr(reads, "LEGACY_ONLY_READS")
     for kind in ("knowledge", "rule", "negative", "error"):
         assert not hasattr(search_mod, f"_score_and_format_{kind}"), kind
 

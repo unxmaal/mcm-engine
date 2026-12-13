@@ -66,16 +66,16 @@ def test_or_tsquery_text_empty_on_no_words():
 def test_strict_phrase_with_missing_term_returns_nothing():
     kid = _seed()
     strict = PostgresSearch(DSN)  # default query_mode='strict'
-    hits = strict.search("token portal authenticate entra saml",
-                         entity_types={EntityType.KNOWLEDGE})
+    hits = strict.search_entries("token portal authenticate entra saml",
+                         kinds={"knowledge"})
     assert all(h.entity_id != kid for h in hits)  # 'saml' absent -> AND yields nothing
 
 
 def test_strict_all_terms_present_matches():
     kid = _seed()
     strict = PostgresSearch(DSN)
-    hits = strict.search("token portal entra",
-                         entity_types={EntityType.KNOWLEDGE})
+    hits = strict.search_entries("token portal entra",
+                         kinds={"knowledge"})
     assert any(h.entity_id == kid for h in hits)
 
 
@@ -84,16 +84,16 @@ def test_strict_all_terms_present_matches():
 def test_natural_phrase_with_missing_term_returns_best_row():
     kid = _seed()
     natural = PostgresSearch(DSN, query_mode="natural")
-    hits = natural.search("how does the token portal authenticate to entra saml",
-                          entity_types={EntityType.KNOWLEDGE})
+    hits = natural.search_entries("how does the token portal authenticate to entra saml",
+                          kinds={"knowledge"})
     assert any(h.entity_id == kid for h in hits), "natural mode should OR-recall the row"
 
 
 def test_natural_precise_query_still_matches():
     kid = _seed()
     natural = PostgresSearch(DSN, query_mode="natural")
-    hits = natural.search("token portal entra",
-                          entity_types={EntityType.KNOWLEDGE})
+    hits = natural.search_entries("token portal entra",
+                          kinds={"knowledge"})
     assert any(h.entity_id == kid for h in hits)
 
 
@@ -102,8 +102,8 @@ def test_unknown_mode_coerces_to_strict():
     coerced = PostgresSearch(DSN, query_mode="banana")
     assert coerced._query_mode == "strict"
     # Behaves strict: the missing-term phrase yields nothing.
-    hits = coerced.search("token portal authenticate entra saml",
-                          entity_types={EntityType.KNOWLEDGE})
+    hits = coerced.search_entries("token portal authenticate entra saml",
+                          kinds={"knowledge"})
     assert all(h.entity_id != kid for h in hits)
 
 
@@ -116,9 +116,9 @@ def test_natural_search_without_fallback_stays_strict():
     kid = _seed()
     natural = PostgresSearch(DSN, query_mode="natural")
     assert natural.query_mode == "natural"
-    held = natural.search(_PHRASE, entity_types={EntityType.KNOWLEDGE}, fallback=False)
+    held = natural.search_entries(_PHRASE, kinds={"knowledge"}, fallback=False)
     assert all(h.entity_id != kid for h in held)
-    loose = natural.search(_PHRASE, entity_types={EntityType.KNOWLEDGE}, fallback=True)
+    loose = natural.search_entries(_PHRASE, kinds={"knowledge"}, fallback=True)
     assert any(h.entity_id == kid for h in loose)
 
 

@@ -15,7 +15,6 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
-from . import reads
 from .backends import EntityType
 from .eval.trace_transcript import _content_blocks
 from .hooks.mcp_enforcement import _CLAUDE_MCP_TOOL_RE
@@ -202,7 +201,7 @@ def _point_read(ctx: Context, q: ReplayQuery) -> Optional[str]:
             eid = int(a.get("entry_id"))
         except (ValueError, TypeError):
             return None
-        row = reads.find_by_id(ctx.storage, etype, eid)
+        row = ctx.storage.find_by_id(etype, eid)
         return None if row is None else _render_entry(etype, row, _TEXT_FIELDS[etype])
     row = ctx.storage.find_rule_by_file_path(str(a.get("file_path") or ""))
     if row is None or not row.content:

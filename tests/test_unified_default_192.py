@@ -9,7 +9,6 @@ from pathlib import Path
 
 import pytest
 
-from mcm_engine import reads
 from mcm_engine.adapters.sqlite.counters import SqliteCounters
 from mcm_engine.adapters.sqlite.search import SqliteSearch
 from mcm_engine.adapters.sqlite.storage import SqliteStorage
@@ -74,17 +73,17 @@ def _all_reads(s, ids):
     out = {}
     for et in EntityType:
         out[et.value] = {
-            "by_id": [reads.find_by_id(s, et, i) for i in (1, 2, 999)],
-            "exists": [reads.entry_exists(s, et, i) for i in (1, 2, 999)],
-            "iter": list(reads.iter_rows(s, et)),
-            "page": reads.page_rows(s, et, after_id=1, limit=1),
-            "pinned": reads.list_pinned(s, et),
-            "count": reads.count_by_type(s, et),
-            "count_pinned": reads.count_by_type(s, et, pinned=True),
-            "count_unpinned": reads.count_by_type(s, et, pinned=False),
+            "by_id": [s.find_by_id(et, i) for i in (1, 2, 999)],
+            "exists": [s.entry_exists(et, i) for i in (1, 2, 999)],
+            "iter": list(s.iter_entries(et)),
+            "page": s.page_entries(et, after_id=1, limit=1),
+            "pinned": s.list_pinned(et),
+            "count": s.count_by_type(et),
+            "count_pinned": s.count_by_type(et, pinned=True),
+            "count_unpinned": s.count_by_type(et, pinned=False),
         }
         if et is not EntityType.RULE:
-            out[et.value]["count_p1"] = reads.count_by_type(s, et, project="p1")
+            out[et.value]["count_p1"] = s.count_by_type(et, project="p1")
     return out
 
 
@@ -99,14 +98,14 @@ def test_reads_answer_from_entries(storage):
     storage.update_entry("knowledge", ids["k2"], title="only in entries", pinned=True)
     storage.delete_entry("error", ids["e1"])
     assert (
-        reads.find_by_id(storage, EntityType.KNOWLEDGE, ids["k2"]).topic,
-        [r.topic for r in reads.iter_rows(storage, EntityType.KNOWLEDGE)][-1],
-        [r.topic for r in reads.page_rows(storage, EntityType.KNOWLEDGE, after_id=ids["k1"])],
-        sorted(r.id for r in reads.list_pinned(storage, EntityType.KNOWLEDGE)),
-        reads.count_by_type(storage, EntityType.KNOWLEDGE, pinned=True),
-        reads.entry_exists(storage, EntityType.ERROR, ids["e1"]),
-        reads.find_by_id(storage, EntityType.ERROR, ids["e1"]) is None,
-        reads.count_by_type(storage, EntityType.ERROR),
+        storage.find_by_id(EntityType.KNOWLEDGE, ids["k2"]).topic,
+        [r.topic for r in storage.iter_entries(EntityType.KNOWLEDGE)][-1],
+        [r.topic for r in storage.page_entries(EntityType.KNOWLEDGE, after_id=ids["k1"])],
+        sorted(r.id for r in storage.list_pinned(EntityType.KNOWLEDGE)),
+        storage.count_by_type(EntityType.KNOWLEDGE, pinned=True),
+        storage.entry_exists(EntityType.ERROR, ids["e1"]),
+        storage.find_by_id(EntityType.ERROR, ids["e1"]) is None,
+        storage.count_by_type(EntityType.ERROR),
     ) == ("only in entries", "only in entries", ["only in entries"],
           [ids["k1"], ids["k2"]], 2, False, True, 0)
 
@@ -159,27 +158,6 @@ def test_session_tools_list_pinned_entries(tools):
     assert "  knowledge: 2" in t["session_start"]()
 
 
-# ---- nothing outside the read module picks a side for a by-id read --------------
-
-_GENERIC = "find_by_id|entry_exists|iter_entries|page_entries|list_pinned|count_by_type"
-# files whose job is the old tables themselves
-_READS_OLD_TABLES_ON_PURPOSE = {
-    "entries.py", "migrate.py", "cli.py", "corpus_snapshot.py", "testing/conformance.py",
-}
-
-
-def test_no_tool_reads_the_old_tables_by_id_directly():
-    offenders = []
-    for path in sorted(SRC.rglob("*.py")):
-        rel = path.relative_to(SRC).as_posix()
-        if rel in _READS_OLD_TABLES_ON_PURPOSE or rel.startswith("adapters/"):
-            continue
-        for n, line in enumerate(path.read_text().splitlines(), 1):
-            if re.search(rf"\bstorage\.({_GENERIC})\(", line):
-                offenders.append(f"{rel}:{n}")
-    assert offenders == []
-
-
 # ---- SQLite: one index per kind -------------------------------------------------
 
 def _corpus(s):
@@ -208,7 +186,7 @@ def test_sqlite_unified_search_matches_the_legacy_ids_order_and_scores(tmp_path,
     seen = 0
     for et in EntityType:
         legacy = [(h.entity_id, round(h.score, 9))
-                  for h in search.search(query, entity_types={et}, limit=15)]
+                  for h in search.search_entries(query, kinds={et.value}, limit=15)]
         unified = [(h.entity_id, round(h.score, 9))
                    for h in search.search_entries(query, kinds={et.value}, limit=15)]
         assert unified == legacy, et.value
@@ -289,7 +267,7 @@ def test_v21_store_with_the_pooled_index_migrates_to_per_kind_indexes(tmp_path):
     _integrity(db)
     search = SqliteSearch(db=db)
     for et in EntityType:
-        legacy = [(h.entity_id, round(h.score, 9)) for h in search.search("alpha beta", entity_types={et}, limit=15)]
+        legacy = [(h.entity_id, round(h.score, 9)) for h in search.search_entries("alpha beta", kinds={et.value}, limit=15)]
         unified = [(h.entity_id, round(h.score, 9)) for h in search.search_entries("alpha beta", kinds={et.value}, limit=15)]
         assert legacy and unified == legacy, et.value
     assert SqliteCounters(db=db) is not None

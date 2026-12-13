@@ -249,12 +249,6 @@ def snapshot(
     storage.ensure_schema()
     report = SnapshotReport()
     page_size = page
-    inserters = {
-        EntityType.KNOWLEDGE: storage.insert_knowledge,
-        EntityType.NEGATIVE: storage.insert_negative,
-        EntityType.ERROR: storage.insert_error,
-        EntityType.RULE: storage.insert_rule,
-    }
     for et in (EntityType.KNOWLEDGE, EntityType.NEGATIVE, EntityType.ERROR, EntityType.RULE):
         after = 0
         n = 0
@@ -269,7 +263,7 @@ def snapshot(
                     or not all(e.verified for e in entries)):
                 entries = _one_by_one(call_tool, et, after, last_id)
             for e in entries:
-                inserters[et](_row_from_parsed(e))
+                storage.insert_row(et, _row_from_parsed(e))
                 n += 1
             after = last_id
         report.counts[et.value] = n

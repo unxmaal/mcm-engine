@@ -324,9 +324,9 @@ def test_the_typed_search_answers_from_entries(ctx):
     s = ctx.storage
     r = s.insert_rule(RuleRow(id=0, title="numbat rule", keywords="k", content="body"))
     s.insert_knowledge(KnowledgeRow(id=0, topic="numbat note", summary="s"))
-    hits = ctx.search.search("numbat", entity_types={EntityType.RULE})
+    hits = ctx.search.search_entries("numbat", kinds={"rule"})
     assert [(h.entity_type, h.entity_id) for h in hits] == [(EntityType.RULE, r)]
-    assert len(ctx.search.search("numbat")) == 2
+    assert len(ctx.search.search_entries("numbat")) == 2
     ctx.search.reindex()
 
 

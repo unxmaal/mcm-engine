@@ -12,7 +12,7 @@ A single module-level integer:
 
 ```python
 # mcm_engine/backends/__init__.py
-CONTRACT_VERSION = 1
+CONTRACT_VERSION = 2
 ```
 
 This integer is bumped **only** when a change to the four Protocol classes (or
@@ -117,7 +117,7 @@ Every adapter class declares the version it was built against:
 
 ```python
 class PostgresStorage:
-    CONTRACT_VERSION = 1
+    CONTRACT_VERSION = 2
     capabilities = {Capability.BULK_INSERT}
 
     def find_knowledge(self, ...): ...
@@ -164,3 +164,4 @@ When you intend to bump `CONTRACT_VERSION`:
 | Version | Date       | Change |
 |---------|------------|--------|
 | 1       | Phase 0    | Initial contract: StorageBackend, CounterStore, SearchBackend, SessionStore. |
+| 2       | 2026-12-13 | 5.0 (#193, #272): every row is an `Entry`. `StorageBackend` gains `insert_entry`, `update_entry(touch=)`, `find_entry(lock=)`, `delete_entry`, `iter_entries_unified`, `page_entries_unified`, `count_entries`, `next_entry_id`, `seed_entry_ids`, `old_tables` and loses the per-kind SQL (the typed methods come from `typed.TypedEntries`). `SearchBackend.search` is removed; `search_entries(query, kinds=...)` is the one search method. A storage adapter must refuse an entry whose kind, status, timestamps, `superseded_by` or relation ends break the rules in the README. |

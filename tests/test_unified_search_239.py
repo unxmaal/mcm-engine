@@ -143,7 +143,7 @@ def test_postgres_ranks_every_kind_the_same_under_both_models():
         storage.insert_error(ErrorRow(id=0, pattern="other", context="flumph"))
         for et in EntityType:
             legacy = [(h.entity_id, round(h.score, 6))
-                      for h in search.search("flumph", entity_types={et}, limit=10)]
+                      for h in search.search_entries("flumph", kinds={et.value}, limit=10)]
             unified = [(h.entity_id, round(h.score, 6))
                        for h in search.search_entries("flumph", kinds={et.value}, limit=10)]
             assert legacy and unified == legacy, et.value

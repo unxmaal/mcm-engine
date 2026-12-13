@@ -69,7 +69,7 @@ def _make_readyz(server: Any):
         # Search — an empty-query search either returns [] or raises;
         # we accept either as "responsive."
         try:
-            server.ctx.search.search("", limit=1)
+            server.ctx.search.search_entries("", limit=1)
             checks["search"] = "ok"
         except Exception as e:
             checks["search"] = f"error: {type(e).__name__}"

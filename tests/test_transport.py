@@ -59,7 +59,7 @@ def test_readyz_reports_per_adapter_failure(server):
     while other adapters still appear in the body."""
 
     class _BrokenSearch:
-        def search(self, *args, **kwargs):
+        def search_entries(self, *args, **kwargs):
             raise RuntimeError("synthetic search failure")
 
     server.ctx.search = _BrokenSearch()

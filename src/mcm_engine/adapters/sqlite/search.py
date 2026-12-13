@@ -34,18 +34,6 @@ class SqliteSearch:
     def __init__(self, db_path: str | Any = ":memory:", db: Optional[KnowledgeDB] = None):
         self._db = db if db is not None else KnowledgeDB(db_path)
 
-    def search(
-        self,
-        query: str,
-        *,
-        entity_types: Optional[set[EntityType]] = None,
-        limit: int = 10,
-        project: Optional[str] = None,
-        caller: Optional[str] = None,
-    ) -> list[SearchHit]:
-        kinds = None if entity_types is None else {et.value for et in entity_types}
-        return self.search_entries(query, kinds=kinds, limit=limit, project=project)
-
     def search_entries(
         self,
         query: str,
