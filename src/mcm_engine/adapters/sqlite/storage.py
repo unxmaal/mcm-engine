@@ -303,10 +303,10 @@ class SqliteStorage(TypedEntries):
     def _now(self) -> datetime:
         return datetime.now(_timezone.utc).replace(microsecond=0, tzinfo=None)
 
-    def _insert_rule_outcome(self, rule_id: int, actor: str, passed: bool) -> None:
+    def _insert_outcome(self, kind: str, entry_id: int, actor: str, passed: bool) -> None:
         self._db.execute_write(
-            "INSERT INTO rule_outcomes (rule_id, actor, passed) VALUES (?, ?, ?)",
-            (rule_id, actor, 1 if passed else 0))
+            "INSERT INTO rule_outcomes (kind, rule_id, actor, passed) VALUES (?, ?, ?, ?)",
+            (kind, entry_id, actor, 1 if passed else 0))
         self._db.commit()
 
     def _one_timestamp_shape(self) -> None:
@@ -599,11 +599,11 @@ class SqliteStorage(TypedEntries):
             totals[r["kind"]] = int(r["total"])
         return totals
 
-    def list_rule_outcomes(self, rule_id: int) -> list:
-        """Issue #36 — (actor, passed) rows for a rule, oldest first."""
+    def list_outcomes(self, kind: str, entry_id: int) -> list:
+        """(actor, passed) rows for one entry, oldest first (#36, #232)."""
         rows = self._db.execute(
-            "SELECT actor, passed FROM rule_outcomes WHERE rule_id = ? ORDER BY id",
-            (rule_id,),
+            "SELECT actor, passed FROM rule_outcomes WHERE kind = ? AND rule_id = ? ORDER BY id",
+            (kind, entry_id),
         ).fetchall()
         return [(r["actor"], bool(r["passed"])) for r in rows]
 

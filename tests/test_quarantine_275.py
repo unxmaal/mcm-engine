@@ -313,7 +313,7 @@ def test_a_rule_recalled_before_this_version_moves_to_quarantine_at_start(backen
     before = _state(store)
     report = preflight(store)
     assert _state(store) == before
-    assert report.ok and report.to_version == CORE_VERSION == 25
+    assert report.ok and report.to_version == CORE_VERSION
     assert report.summary["recalled rule moved to quarantine"] == 1
     assert any("rule #4" in line for line in report.named)
     ctx = open_context(store)

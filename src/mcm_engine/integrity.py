@@ -149,6 +149,16 @@ def repair_log(report: Report) -> list[str]:
             + [f"integrity (#272): {r}" for r in report.named])
 
 
+def schema_version(storage) -> Optional[int]:
+    """The schema version a store says it has, or None if it has none."""
+    try:
+        with storage.transaction():
+            rows = storage._select(VERSION_SQL)
+    except Exception:
+        return None
+    return rows[0]["version"] if rows else None
+
+
 # ---- the dry run ------------------------------------------------------------------
 
 @dataclass
@@ -211,12 +221,7 @@ def _preflight_postgres(dsn: str) -> Preflight:
     out = Preflight()
     storage = PostgresStorage(dsn=dsn, pool=make_pool(dsn))
     try:
-        try:
-            with storage.transaction():
-                rows = storage._select(VERSION_SQL)
-            out.from_version = rows[0]["version"] if rows else None
-        except Exception:
-            out.from_version = None
+        out.from_version = schema_version(storage)
 
         def start():
             seen: dict[str, Any] = {}

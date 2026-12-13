@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from .db import KnowledgeDB, log
 
-CORE_VERSION = 25
+CORE_VERSION = 26
 
 # Unified entries (issue #179, 4.0 program #176): additive expand-step tables
 # beside the four legacy tables. One row per (kind, id); facets_json carries
@@ -484,12 +484,15 @@ CREATE INDEX IF NOT EXISTS idx_rule_events_rule_at ON rule_events (rule_id, at D
 
 -- v9: append-only per-outcome ledger (issue #21). Stores (actor, passed)
 -- only — trust weight is applied at rank time (late-binding), never persisted.
+-- v26 (#232): kind says which kind of entry rule_id names; the column keeps
+-- its name so a store written by an earlier version needs no rewrite.
 CREATE TABLE IF NOT EXISTS rule_outcomes (
     id INTEGER PRIMARY KEY,
     rule_id INTEGER NOT NULL,
     actor TEXT NOT NULL DEFAULT 'nobody',
     passed INTEGER NOT NULL,
-    at TEXT NOT NULL DEFAULT (datetime('now'))
+    at TEXT NOT NULL DEFAULT (datetime('now')),
+    kind TEXT NOT NULL DEFAULT 'rule'
 );
 CREATE INDEX IF NOT EXISTS idx_rule_outcomes_rule ON rule_outcomes (rule_id);
 
@@ -1047,6 +1050,15 @@ def _migrate_v22_to_v23(db: KnowledgeDB) -> None:
     log("Migration v22->v23: old tables are retired by the storage adapter")
 
 
+def _migrate_v25_to_v26(db: KnowledgeDB) -> None:
+    """v25 -> v26: an outcome can be about an entry of any kind (issue #232)."""
+    cols = {r[1] for r in db.execute("PRAGMA table_info(rule_outcomes)").fetchall()}
+    if "kind" not in cols:
+        db.execute_write("ALTER TABLE rule_outcomes ADD COLUMN kind TEXT NOT NULL DEFAULT 'rule'")
+    db.commit()
+    log("Migration v25->v26: rule_outcomes.kind")
+
+
 def _migrate_v24_to_v25(db: KnowledgeDB) -> None:
     """v24 -> v25: the quarantine table (issue #275), applied via CORE_SCHEMA. The
     storage adapter moves any recalled rule into it and renews the triggers."""
@@ -1085,6 +1097,7 @@ _MIGRATIONS = [
     (22, 23, _migrate_v22_to_v23),
     (23, 24, _migrate_v23_to_v24),
     (24, 25, _migrate_v24_to_v25),
+    (25, 26, _migrate_v25_to_v26),
 ]
 
 
@@ -1135,6 +1148,10 @@ def migrate_core(db: KnowledgeDB) -> None:
             f"(v{CORE_VERSION}); running without migrating")
     else:
         log(f"Core schema at version {CORE_VERSION}")
+    # After the migrations: on an older store the column is only there now.
+    db.execute_write(
+        "CREATE INDEX IF NOT EXISTS idx_rule_outcomes_entry ON rule_outcomes (kind, rule_id)")
+    db.commit()
 
 
 def migrate_plugin(db: KnowledgeDB, plugin_name: str, schema_sql: str, version: int) -> None:

@@ -90,13 +90,15 @@ def test_a_fix_that_failed_ranks_below_one_that_did_not(env, kind):
         out = tools["search"](query="numbat", scope=scope)
         return sorted((first, second), key=lambda i: out.index(f"#{i}]"))
 
+    # reported through storage: the ranking is what is under test, and the
+    # server's own nudges would count this many tool calls
     for actor in ("j1", "j2", "j3"):
-        tools["report_outcome"](rule_ids=[first], passed=False, actor=actor, entity_type=kind)
+        s.record_outcome(first, actor, False, kind=kind)
     assert order() == [second, first]
     for actor in ("j1", "j2", "j3"):
-        tools["report_outcome"](rule_ids=[second], passed=False, actor=actor, entity_type=kind)
-        tools["report_outcome"](rule_ids=[first], passed=True, actor=actor + "b", entity_type=kind)
-        tools["report_outcome"](rule_ids=[first], passed=True, actor=actor + "c", entity_type=kind)
+        s.record_outcome(second, actor, False, kind=kind)
+        s.record_outcome(first, actor + "b", True, kind=kind)
+        s.record_outcome(first, actor + "c", True, kind=kind)
     assert order() == [first, second]
 
 

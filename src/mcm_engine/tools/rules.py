@@ -10,7 +10,7 @@ from typing import Literal
 
 from mcp.server.fastmcp import FastMCP
 
-from ..backends import EntityType, RuleRow, parse_valid_until
+from ..backends import EntityType, EntityTypeLiteral, RuleRow, parse_valid_until
 from ..hierarchy import KindLiteral, ScopeLiteral
 from ..db import log
 from ..entries import same_text
@@ -837,22 +837,33 @@ def register_rules_tools(
                            tracker)
 
     @mcp.tool()
-    def report_outcome(rule_ids: list[int], passed: bool, actor: str = "") -> str:
-        """Record whether acting on rule(s) actually worked — a correctness
-        signal, separate from popularity (hit/reinforcement). A report whose actor
-        is the rule's own author is self-certification: it is still logged but does
-        NOT move the correctness counters; only an independent actor's report
-        does."""
+    def report_outcome(
+        rule_ids: list[int], passed: bool, actor: str = "",
+        entity_type: EntityTypeLiteral = "rule",
+    ) -> str:
+        """Record whether acting on an entry actually worked: a correctness
+        signal, separate from popularity (hit/reinforcement). Search shows it
+        on the hit and ranks a net-failed entry lower.
+
+        rule_ids: the ids, of the kind named by entity_type (default "rule";
+            the name is kept from when only rules took outcomes).
+        entity_type: knowledge, negative, error or rule. A fix recorded with
+            report_error is an "error".
+
+        A report whose actor is the entry's own author (rules record one) is
+        self-certification: it is still logged but does NOT move the
+        correctness counters; only an independent actor's report does."""
         tracker.record_call("report_outcome")
         who = resolve_actor(actor)
         results: list[str] = []
         for rid in rule_ids:
-            row = storage.find_by_id(EntityType.RULE, rid)
-            if row is None:
+            e = storage.find_entry(entity_type, rid)
+            if e is None:
                 results.append(f"{rid}: not found")
                 continue
-            is_self = bool(row.created_by) and who == row.created_by
-            storage.record_outcome(rid, who, passed, count=not is_self)
+            author = e.facets.get("created_by")
+            is_self = bool(author) and who == author
+            storage.record_outcome(rid, who, passed, count=not is_self, kind=entity_type)
             if is_self:
                 results.append(f"{rid}: recorded (self-report by {who}, uncounted)")
             else:

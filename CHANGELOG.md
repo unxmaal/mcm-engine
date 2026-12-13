@@ -7,6 +7,12 @@ versioning.
 ## [Unreleased]
 
 ### Added
+- **An outcome on any entry** (#232). `report_outcome` takes
+  `entity_type` (knowledge, negative, error or rule; default rule) and stores
+  the pass or fail on that entry. Search shows `[worked N, failed M]` on a hit
+  that has outcomes and applies the correctness term to every kind, so a fix
+  that failed ranks below one that did not. An entry made by a changed re-add
+  starts with no outcome.
 - **Recalled entries move to a quarantine table** (#275). `recall_entry` (and
   `kb_recall`) move the entry, its relations and the pointers to it out of
   `entries` in one transaction, on both backends. No read path looks at
@@ -44,6 +50,9 @@ versioning.
   `--prepare`, says to prepare a copy; it used to end in a traceback.
 
 ### Changed
+- `replay-queries` without `--prepare` refuses a store whose schema version
+  is not this build's, on both backends, and says what to do (#232). It used
+  to read an older SQLite store as it was.
 - **An entry is never overwritten** (#231). `add_knowledge` on an existing
   topic and kind, `add_rule` and `import_rules` on an existing title, and the
   CLI bulk import now store a new entry that supersedes the earlier one; the
@@ -78,6 +87,9 @@ versioning.
   tables are gone, the `entries` counts only.
 
 ### Migration
+- **Schema 26 (#232).** `rule_outcomes` gains `kind` (default `rule`), so
+  existing outcomes stay with their rules. The table and its `rule_id` column
+  keep their names.
 - **Schema 25 (#275), same start, same transaction.** A rule recalled under
   4.x moves to quarantine with `recalled_by = 'upgrade'`; `corpus-preflight`
   names each one.

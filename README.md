@@ -267,7 +267,7 @@ old→new finding) · `unsupersede_knowledge` (revive it)
 **Rules.** `add_rule` (create a rule; the same title again supersedes the earlier rule; flags injection markers) · `read_rule` ·
 `reinforce_rule` · `promote_to_rule` (DB entry → persistent rule) · `import_rules`
 (bulk payload) · `sync_rules` (removed in #233; refuses and changes nothing) · `restore_rule` (un-archive) ·
-`report_outcome` (correctness; author≠judge) · `supersede_rule` (soft-expire old→new) ·
+`report_outcome` (did it work; any kind of entry via `entity_type`; author≠judge) · `supersede_rule` (soft-expire old→new) ·
 `find_duplicate_rules` · `find_conflicting_rules`
 
 **Relationships.** `link_knowledge` (typed edges) · `unlink_knowledge` (retract one edge) ·
@@ -637,6 +637,14 @@ relations follow the new entry. Adding the same content again changes nothing.
 What does change on an existing entry: its counters, its pin, its status, a
 rule's hierarchy settings (`set_rule_metadata`, logged in `rule_events`), and
 the sanitizer's removal of tool-call fragments.
+
+**Did it work.** `report_outcome(rule_ids, passed, entity_type=...)` records
+whether acting on an entry worked, for any kind: a fix logged with
+`report_error` is an `error`. Search shows the count on the hit, as
+`[worked 2, failed 1]`, and ranks an entry that mostly failed lower. Each
+report is kept with who made it; a rule's own author is recorded but not
+counted. A changed re-add starts with no outcome, since the new wording has
+not been tried.
 
 **Recall.** `recall_entry` moves an entry out of `entries` into the
 `quarantine` table, with its relations and the pointers to it, in one

@@ -12,7 +12,7 @@ from datetime import datetime
 from typing import Any, Callable, Iterator, Optional
 
 from .backends import EntityType, Entry, QuarantineRow, RelationRow, RuleRow
-from .entries import ENTRY_COLUMNS, entry_from_doc, entry_to_doc, from_entry, to_entry
+from .entries import ENTRY_COLUMNS, FACET_COUNTERS, entry_from_doc, entry_to_doc, from_entry, to_entry
 from .hierarchy import validated_metadata_updates
 from .policies import policy_for
 from .refs import load_refs
@@ -35,7 +35,7 @@ class TypedEntries:
     """Mixin. The adapter supplies ``transaction``, ``find_entry(lock=)``,
     ``insert_entry``, ``update_entry(touch=)``, ``iter_entries_unified``,
     ``page_entries_unified``, ``count_entries``, ``insert_rule_event``,
-    ``_insert_rule_outcome``, ``_now``, and for the quarantine ``_select``,
+    ``_insert_outcome``, ``list_outcomes``, ``_now``, and for the quarantine ``_select``,
     ``_exec`` and ``_mark`` (its parameter mark)."""
 
     # ---- one write path --------------------------------------------------------
@@ -144,6 +144,8 @@ class TypedEntries:
             e = to_entry(etype, replace(new_row, id=0))
             e.status, e.superseded_by = "active", None
             e.created_at = e.updated_at = now
+            for count in FACET_COUNTERS:  # a new wording has not been judged yet
+                e.facets.pop(count, None)
             e.pinned, e.hit_count = old.pinned, old.hit_count
             e.last_hit_at, e.reinforcement_count = old.last_hit_at, old.reinforcement_count
             new_id = self.insert_entry(e)
@@ -237,21 +239,31 @@ class TypedEntries:
             return from_entry(e)
 
     def record_outcome(
-        self, rule_id: int, actor: str, passed: bool, *, count: bool = True,
+        self, entry_id: int, actor: str, passed: bool, *, count: bool = True,
+        kind: str = "rule",
     ) -> None:
-        """One outcome report (#21): a ledger row and an event always; the
-        correct/incorrect count only when ``count`` (a self-report is logged
-        but does not move the signal). Atomic."""
+        """One outcome report on an entry of any kind (#21, #232): a ledger row
+        always; the entry's correct/incorrect count only when ``count`` (a
+        self-report is logged but does not move the signal); for a rule, an
+        event too. Atomic. The entry's text and ``updated_at`` are untouched."""
         who = actor or "nobody"
         field = "correct_count" if passed else "incorrect_count"
         with self.transaction():
-            self._insert_rule_outcome(rule_id, who, passed)
+            e = self.find_entry(kind, entry_id, lock=True)
+            if e is None:
+                return
+            self._insert_outcome(kind, entry_id, who, passed)
             if count:
-                self._edit(EntityType.RULE, rule_id,
-                           lambda r: replace(r, **{field: getattr(r, field) + 1}), touch=False)
-            note = ("passed" if passed else "failed") + (
-                "" if count else " (self-report, uncounted)")
-            self.insert_rule_event(rule_id, "outcome", who, note=note)
+                facets = dict(e.facets)
+                facets[field] = int(facets.get(field) or 0) + 1
+                self.update_entry(kind, entry_id, touch=False, facets=facets)
+            if policy_for(kind).governed:
+                note = ("passed" if passed else "failed") + (
+                    "" if count else " (self-report, uncounted)")
+                self.insert_rule_event(entry_id, "outcome", who, note=note)
+
+    def list_rule_outcomes(self, rule_id: int) -> list:
+        return self.list_outcomes("rule", rule_id)
 
     def set_pinned(self, entity_type: EntityType, entity_id: int, value: bool) -> None:
         self._edit(entity_type, entity_id, lambda r: replace(r, pinned=bool(value)), touch=False)
