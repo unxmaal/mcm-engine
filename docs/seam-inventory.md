@@ -936,3 +936,14 @@ reads `entries` and consults it for visibility, rank terms and the hit text.
 - `tools/corpus.py`: 6 → 2 and `tools/knowledge.py`: 3 → 1. The recall tools
   go through storage and keep only the `recall_log` insert.
 
+## Addendum: the database enforces entries and relations (issue #272)
+
+- `adapters/sqlite/storage.py`: 49 → 53 and `adapters/postgres/storage.py`:
+  50 → 54. `_select` (one read that `integrity.inspect` drives),
+  `_delete_relation_id`, the statement that adds the triggers (SQLite) or the
+  constraints (Postgres), and one more each: the version read in
+  `private_copy` (SQLite) and the dry run's `lock_timeout` (Postgres).
+- `integrity.py`: 0 SQL. It holds the check, the repairs and the dry run; the
+  text of its two reads is in `schema.py`, shared by both adapters.
+- `schema.py`: 77, unchanged in count. `INTEGRITY_TRIGGERS` is text the SQLite
+  adapter applies after the repair step.

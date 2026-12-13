@@ -15,6 +15,7 @@ from ...entries import (
     facets_text as _facets_text,
     from_entry,
 )
+from ...integrity import Report as _Report, enforce as _enforce, repair_log as _repair_log
 from ...legacy import contract as _contract
 from ...typed import TypedEntries
 from .legacy import OldTables
@@ -38,8 +39,8 @@ from ...backends import (
     SnapshotRow,
     StorageIdentity,
 )
-from ...db import KnowledgeDB
-from ...schema import migrate_core
+from ...db import KnowledgeDB, log
+from ...schema import INTEGRITY_TRIGGERS, VERSION_SQL, migrate_core
 
 
 def _parse_dt(s: Optional[str]) -> Optional[datetime]:
@@ -89,12 +90,35 @@ def _entries_where(kind, project, pinned, mark: str) -> tuple[str, tuple]:
     return (" WHERE " + " AND ".join(clauses)) if clauses else "", tuple(params)
 
 
-def _entry_from_row(r: sqlite3.Row) -> Entry:
-    raw = _col(r, "facets_json")
+def private_copy(path: str, to: str) -> Optional[int]:
+    """Copy a store to ``to`` through a read-only connection (the source is
+    not written, #272). Returns the source's schema version."""
+    src = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
     try:
-        facets = _json.loads(raw) if raw else {}
-    except ValueError:
-        facets = {}
+        dst = sqlite3.connect(to)
+        try:
+            src.backup(dst)
+        finally:
+            dst.close()
+        try:
+            row = src.execute(VERSION_SQL).fetchone()
+        except sqlite3.OperationalError:
+            row = None
+        return row[0] if row else None
+    finally:
+        src.close()
+
+
+def _load_facets(raw: Any) -> dict:
+    try:
+        got = _json.loads(raw) if raw else {}
+    except (TypeError, ValueError):
+        return {}
+    return got if isinstance(got, dict) else {}
+
+
+def _entry_from_row(r: sqlite3.Row) -> Entry:
+    facets = _load_facets(_col(r, "facets_json"))
     return Entry(
         kind=r["kind"], id=r["id"], subkind=r["subkind"], title=r["title"],
         summary=r["summary"], body=r["body"], tags=r["tags"], project=r["project"],
@@ -237,6 +261,24 @@ class SqliteStorage(TypedEntries):
             if state == "tables":
                 _contract(self, old)
             old.settle()
+            # #272: rows the triggers would reject are repaired or stop the start.
+            self.integrity_report = _Report()
+            if not self._constrained():
+                self.integrity_report = _enforce(self)
+                for line in _repair_log(self.integrity_report):
+                    log(line)
+                for name, body in INTEGRITY_TRIGGERS.items():
+                    self._db.execute_write(f"CREATE TRIGGER {name} {body}")
+
+    def _select(self, sql: str, params: tuple = ()) -> list[dict]:
+        return [dict(r) for r in self._db.execute(sql, params).fetchall()]
+
+    def _delete_relation_id(self, relation_id: int) -> None:
+        self._db.execute_write("DELETE FROM relations WHERE id = ?", (relation_id,))
+
+    def _constrained(self) -> bool:
+        return bool(self._select(
+            "SELECT 1 FROM sqlite_master WHERE type = 'trigger' AND name = 'entries_check_bi'"))
 
     def old_tables(self) -> Optional[OldTables]:
         """The reader for the four old tables, while a 4.x store still has them."""
@@ -269,10 +311,7 @@ class SqliteStorage(TypedEntries):
         ).fetchall()
         changed = False
         for r in rows:
-            try:
-                facets = _json.loads(r["facets_json"]) if r["facets_json"] else {}
-            except ValueError:
-                facets = {}
+            facets = _load_facets(r["facets_json"])
             want = _facets_text(r["subkind"], facets, kind=r["kind"])
             if r["facets_text"] != want:
                 self._db.execute_write(
@@ -367,7 +406,7 @@ class SqliteStorage(TypedEntries):
         eid = self.next_entry_id(entry.kind) if new else entry.id
         created = _iso(entry.created_at)
         updated = _iso(entry.updated_at)
-        if new:
+        if not keep_id:  # keep_id carries a row over as it is
             created = created or _now_text()
             updated = updated or created
         verb = "INSERT OR IGNORE" if if_absent else "INSERT"
@@ -613,9 +652,10 @@ class SqliteStorage(TypedEntries):
                 )
             self._db.commit()
             return cur.lastrowid
-        except sqlite3.IntegrityError:
-            # UNIQUE constraint violation — relation already exists.
-            return None
+        except sqlite3.IntegrityError as e:
+            if "UNIQUE" not in str(e):
+                raise
+            return None  # the relation already exists
 
     def delete_relation(
         self, source_type: EntityType, source_id: int,

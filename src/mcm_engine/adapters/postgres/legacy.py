@@ -20,47 +20,29 @@ from ...legacy import OLD_TABLE as TABLES
 VIEWS: dict[str, str] = {
     "knowledge": (
         "SELECT id, title AS topic, subkind AS kind, summary, body AS detail, tags, project, "
-        "(NULLIF(facets_json, '')::jsonb ->> 'rationale') AS rationale, (NULLIF(facets_json, "
-        "'')::jsonb ->> 'alternatives') AS alternatives, (NULLIF(facets_json, "
-        "'')::jsonb -> 'references')::text AS refs_json, hit_count, last_hit_at, "
+        "(facets_json ->> 'rationale') AS rationale, (facets_json ->> 'alternatives') AS alternatives, (facets_json -> 'references')::text AS refs_json, hit_count, last_hit_at, "
         "reinforcement_count, pinned, created_at, updated_at, source_classification, status, "
-        "superseded_by, valid_until, (NULLIF(facets_json, "
-        "'')::jsonb -> 'subject_keys') AS subject_keys, (NULLIF(facets_json, "
-        "'')::jsonb -> 'governance_tags') AS governance_tags, (NULLIF(facets_json, "
-        "'')::jsonb ->> 'scope') AS scope, (NULLIF(facets_json, "
-        "'')::jsonb -> 'provenance') AS provenance FROM entries WHERE kind = 'knowledge'"
+        "superseded_by, valid_until, (facets_json -> 'subject_keys') AS subject_keys, (facets_json -> 'governance_tags') AS governance_tags, (facets_json ->> 'scope') AS scope, (facets_json -> 'provenance') AS provenance FROM entries WHERE kind = 'knowledge'"
     ),
     "negative_knowledge": (
-        "SELECT id, title AS category, summary AS what_failed, (NULLIF(facets_json, "
-        "'')::jsonb ->> 'why_failed') AS why_failed, (NULLIF(facets_json, "
-        "'')::jsonb ->> 'correct_approach') AS correct_approach, "
-        "COALESCE(NULLIF(facets_json, '')::jsonb ->> 'severity', 'normal') AS severity, "
+        "SELECT id, title AS category, summary AS what_failed, (facets_json ->> 'why_failed') AS why_failed, (facets_json ->> 'correct_approach') AS correct_approach, "
+        "COALESCE(facets_json ->> 'severity', 'normal') AS severity, "
         "project, pinned, created_at, "
         "source_classification FROM entries WHERE kind = 'negative'"
     ),
     "errors": (
-        "SELECT id, title AS pattern, (NULLIF(facets_json, "
-        "'')::jsonb ->> 'context') AS context, (NULLIF(facets_json, "
-        "'')::jsonb ->> 'root_cause') AS root_cause, (NULLIF(facets_json, "
-        "'')::jsonb ->> 'fix') AS fix, tags, project, pinned, created_at, "
+        "SELECT id, title AS pattern, (facets_json ->> 'context') AS context, (facets_json ->> 'root_cause') AS root_cause, (facets_json ->> 'fix') AS fix, tags, project, pinned, created_at, "
         "source_classification FROM entries WHERE kind = 'error'"
     ),
     "rules": (
-        "SELECT id, title, tags AS keywords, (NULLIF(facets_json, "
-        "'')::jsonb ->> 'file_path') AS file_path, summary AS description, "
-        "(NULLIF(facets_json, '')::jsonb ->> 'category') AS category, hit_count, "
-        "last_hit_at, reinforcement_count, pinned, (NULLIF(facets_json, "
-        "'')::jsonb ->> 'content_hash') AS content_hash, COALESCE((NULLIF(facets_json, "
-        "'')::jsonb ->> 'archived')::boolean, FALSE) AS archived, (NULLIF(facets_json, "
-        "'')::jsonb ->> 'archived_at') AS archived_at, created_at, updated_at, "
-        "body AS content, (NULLIF(facets_json, '')::jsonb ->> 'created_by') AS created_by, "
-        "(NULLIF(facets_json, '')::jsonb ->> 'updated_by') AS updated_by, "
-        "COALESCE((NULLIF(facets_json, '')::jsonb ->> 'correct_count')::int, "
-        "0) AS correct_count, COALESCE((NULLIF(facets_json, "
-        "'')::jsonb ->> 'incorrect_count')::int, 0) AS incorrect_count, valid_until, "
-        "superseded_by, status, COALESCE((NULLIF(facets_json, "
-        "'')::jsonb ->> 'importance')::int, 0) AS importance, COALESCE(NULLIF(facets_json, "
-        "'')::jsonb ->> 'scope', 'conditional') AS scope, subkind AS kind, "
+        "SELECT id, title, tags AS keywords, (facets_json ->> 'file_path') AS file_path, summary AS description, "
+        "(facets_json ->> 'category') AS category, hit_count, "
+        "last_hit_at, reinforcement_count, pinned, (facets_json ->> 'content_hash') AS content_hash, COALESCE((facets_json ->> 'archived')::boolean, FALSE) AS archived, (facets_json ->> 'archived_at') AS archived_at, created_at, updated_at, "
+        "body AS content, (facets_json ->> 'created_by') AS created_by, "
+        "(facets_json ->> 'updated_by') AS updated_by, "
+        "COALESCE((facets_json ->> 'correct_count')::int, "
+        "0) AS correct_count, COALESCE((facets_json ->> 'incorrect_count')::int, 0) AS incorrect_count, valid_until, "
+        "superseded_by, status, COALESCE((facets_json ->> 'importance')::int, 0) AS importance, COALESCE(facets_json ->> 'scope', 'conditional') AS scope, subkind AS kind, "
         "source_classification FROM entries WHERE kind = 'rule'"
     ),
 }
@@ -102,6 +84,12 @@ class OldTables:
     def drop(self) -> None:
         for name in TABLES.values():
             self._run(f"DROP TABLE {name}")
+
+    def unsettle(self) -> None:
+        """Drop the views, so the column they read can change type (#272)."""
+        if self.state() == "views":
+            for name in VIEWS:
+                self._run(f"DROP VIEW {name}")
 
     def settle(self) -> None:
         """Leave the views in place."""

@@ -171,6 +171,15 @@ def test_deleting_an_entry_removes_its_relations_and_clears_pointers_to_it(ctx):
     assert s.list_rule_events(a)
 
 
+def test_a_refused_write_does_not_hold_the_store_against_other_connections(ctx):
+    s = ctx.storage
+    rid = _rule(s)
+    with pytest.raises(_db_errors()):
+        s.update_entry("rule", rid, touch=False, status="bogus")
+    other = open_context(ctx.store)
+    assert _rule(other.storage, "from another connection") == rid + 1
+
+
 def test_postgres_facets_are_jsonb(ctx):
     if ctx.backend != "postgres":
         pytest.skip("SQLite has no jsonb")
@@ -193,6 +202,8 @@ def _seed_repairable(store: str) -> None:
                 "VALUES ('error', 999, 'rule', 1, 'related')")
     _raw(store, "UPDATE entries SET superseded_by = 999 WHERE kind = 'rule' AND id = 3")
     _raw(store, "UPDATE entries SET created_at = NULL WHERE kind = 'knowledge' AND id = 3")
+    _raw(store, "UPDATE entries SET created_at = NULL, updated_at = NULL "
+                "WHERE kind = 'negative' AND id = 1")
 
 
 def test_a_schema_23_store_is_repaired_and_every_repair_is_reported(v23):
@@ -203,8 +214,15 @@ def test_a_schema_23_store_is_repaired_and_every_repair_is_reported(v23):
     assert _version(store) == 24
     got = "\n".join(s.integrity_report.repairs)
     for want in ("knowledge #999", "error #999", "rule #3: superseded_by 999",
-                 "knowledge #3: created_at", "error #1: updated_at", "negative #2: updated_at"):
+                 "knowledge #3: created_at", "error #1: updated_at", "negative #2: updated_at",
+                 "negative #1: no created_at and no updated_at"):
         assert want in got, (want, got)
+    assert s.integrity_report.summary == {
+        "relation deleted": 2, "superseded_by cleared": 1, "created_at set to updated_at": 1,
+        "updated_at set to created_at": 3,
+        "created_at and updated_at set to the time of the upgrade": 1}
+    n1 = s.find_entry("negative", 1)
+    assert n1.created_at is not None and n1.updated_at is not None
     assert s.count_relations() == 2
     r3 = s.find_entry("rule", 3)
     assert (r3.status, r3.superseded_by) == ("superseded", None)
@@ -228,8 +246,6 @@ REFUSALS = {
                       "source type 'plugin'"),
     "facets": ("UPDATE entries SET facets_json = '[1]' WHERE kind = 'error' AND id = 2",
                "error #2: facets"),
-    "no timestamp": ("UPDATE entries SET created_at = NULL, updated_at = NULL "
-                     "WHERE kind = 'knowledge' AND id = 2", "knowledge #2: no created_at"),
 }
 
 
@@ -310,10 +326,14 @@ def test_preflight_reports_a_failed_last_check_of_the_old_tables(backend, tmp_pa
     from mcm_engine.integrity import preflight
     store = _store_4_1(backend, tmp_path)
     _raw(store, "DROP TABLE errors")
-    before = _state(store)
-    report = preflight(store)
-    assert _state(store) == before
-    assert not report.ok and report.error
+    try:
+        before = _state(store)
+        report = preflight(store)
+        assert _state(store) == before
+        assert not report.ok and report.error
+    finally:
+        if backend == "postgres":  # the database is shared with every other test
+            _pg_exec("DROP SCHEMA public CASCADE; CREATE SCHEMA public")
 
 
 def test_preflight_cli_prints_the_report_and_exits_by_it(tmp_path, capsys, monkeypatch):
@@ -323,10 +343,30 @@ def test_preflight_cli_prints_the_report_and_exits_by_it(tmp_path, capsys, monke
     cli_main()
     data = json.loads(capsys.readouterr().out)
     assert data["ok"] is True and data["from_version"] == 23 and data["to_version"] == 24
-    assert any("updated_at" in r for r in data["repairs"])
+    assert data["summary"] == {"updated_at set to created_at": 4} and data["repairs"] == 4
+    assert data["named"] == []
+    monkeypatch.setattr(sys, "argv", ["mcm-engine", "corpus-preflight", "--store", store,
+                                      "--verbose"])
+    cli_main()
+    assert "error #1: updated_at missing; set to created_at" in json.loads(
+        capsys.readouterr().out)["repairs"]
+    monkeypatch.setattr(sys, "argv", ["mcm-engine", "corpus-preflight", "--store", store])
     _raw(store, REFUSALS["status"][0])
     with pytest.raises(SystemExit) as exc:
         cli_main()
     assert exc.value.code == 1
     data = json.loads(capsys.readouterr().out)
     assert data["ok"] is False and data["refusals"]
+
+
+def test_replay_of_an_older_postgres_store_as_it_is_says_to_prepare_a_copy(tmp_path, capsys, monkeypatch):
+    from mcm_engine.cli import main as cli_main
+    store = _store_v23("postgres", tmp_path)
+    before = _state(store)
+    monkeypatch.setattr(sys, "argv", ["mcm-engine", "replay-queries",
+                                      str(FIXTURES / "replay_mini.jsonl"), "--store", store])
+    with pytest.raises(SystemExit) as exc:
+        cli_main()
+    assert exc.value.code == 2
+    assert "--prepare on a COPY" in capsys.readouterr().err
+    assert _state(store) == before

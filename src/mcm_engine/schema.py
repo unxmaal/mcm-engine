@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from .db import KnowledgeDB, log
 
-CORE_VERSION = 23
+CORE_VERSION = 24
 
 # Unified entries (issue #179, 4.0 program #176): additive expand-step tables
 # beside the four legacy tables. One row per (kind, id); facets_json carries
@@ -96,6 +96,54 @@ _DROP_POOLED_FTS = """
 # column shape (#193). A query written against an old table still reads, and
 # a 4.x build pointed at this store fails on the view before it can rebuild
 # `entries` from tables that are no longer there.
+ENTRY_STATUSES = ("active", "superseded", "recalled")
+
+
+def _quoted(values: tuple[str, ...]) -> str:
+    return ", ".join(f"'{v}'" for v in values)
+
+
+# What the database enforces about entries and relations (#272). Triggers, not
+# table constraints: SQLite cannot add a constraint to a table that exists, and
+# a new store and a migrated one must have the same shape.
+_ENTRY_CHECKS = f"""
+    SELECT RAISE(ABORT, 'entries: kind is not an entry kind')
+        WHERE NEW.kind NOT IN ({_quoted(ENTRY_KINDS)});
+    SELECT RAISE(ABORT, 'entries: status is not a known status')
+        WHERE NEW.status IS NULL OR NEW.status NOT IN ({_quoted(ENTRY_STATUSES)});
+    SELECT RAISE(ABORT, 'entries: facets_json is not a JSON object')
+        WHERE NEW.facets_json IS NOT NULL AND CASE WHEN json_valid(NEW.facets_json)
+            THEN json_type(NEW.facets_json) != 'object' ELSE 1 END;
+    SELECT RAISE(ABORT, 'entries: created_at and updated_at are required')
+        WHERE NEW.created_at IS NULL OR NEW.updated_at IS NULL;
+    SELECT RAISE(ABORT, 'entries: superseded_by names no entry of this kind')
+        WHERE NEW.superseded_by IS NOT NULL AND NEW.superseded_by != NEW.id AND NOT EXISTS (
+            SELECT 1 FROM entries WHERE kind = NEW.kind AND id = NEW.superseded_by);
+"""
+_RELATION_CHECKS = """
+    SELECT RAISE(ABORT, 'relations: source names no entry') WHERE NOT EXISTS (
+        SELECT 1 FROM entries WHERE kind = NEW.source_type AND id = NEW.source_id);
+    SELECT RAISE(ABORT, 'relations: target names no entry') WHERE NOT EXISTS (
+        SELECT 1 FROM entries WHERE kind = NEW.target_type AND id = NEW.target_id);
+"""
+# What integrity.inspect reads, the same text on both backends.
+INTEGRITY_ENTRIES_SQL = ("SELECT kind, id, status, superseded_by, created_at, updated_at, "
+                         "facets_json FROM entries ORDER BY kind, id")
+INTEGRITY_RELATIONS_SQL = ("SELECT id, source_type, source_id, target_type, target_id "
+                           "FROM relations ORDER BY id")
+VERSION_SQL = "SELECT version FROM _mcm_versions WHERE component = 'core'"
+INTEGRITY_TRIGGERS: dict[str, str] = {
+    "entries_check_bi": f"BEFORE INSERT ON entries BEGIN {_ENTRY_CHECKS} END",
+    "entries_check_bu": f"BEFORE UPDATE ON entries BEGIN {_ENTRY_CHECKS} END",
+    "relations_check_bi": f"BEFORE INSERT ON relations BEGIN {_RELATION_CHECKS} END",
+    "relations_check_bu": f"BEFORE UPDATE ON relations BEGIN {_RELATION_CHECKS} END",
+    "entries_refs_ad": """AFTER DELETE ON entries BEGIN
+    UPDATE entries SET superseded_by = NULL WHERE kind = OLD.kind AND superseded_by = OLD.id;
+    DELETE FROM relations WHERE (source_type = OLD.kind AND source_id = OLD.id)
+        OR (target_type = OLD.kind AND target_id = OLD.id);
+    END""",
+}
+
 OLD_SHAPE_VIEWS: dict[str, str] = {
     "knowledge": (
         "SELECT id, title AS topic, subkind AS kind, summary, body AS detail, tags, project, "
@@ -971,6 +1019,12 @@ def _migrate_v22_to_v23(db: KnowledgeDB) -> None:
     log("Migration v22->v23: old tables are retired by the storage adapter")
 
 
+def _migrate_v23_to_v24(db: KnowledgeDB) -> None:
+    """v23 -> v24: the database enforces entries and relations (issue #272).
+    The storage adapter repairs or refuses, then adds the triggers."""
+    log("Migration v23->v24: integrity triggers are added by the storage adapter")
+
+
 _MIGRATIONS = [
     # (from_version, to_version, function)
     (1, 2, _migrate_v1_to_v2),
@@ -995,6 +1049,7 @@ _MIGRATIONS = [
     (20, 21, _migrate_v20_to_v21),
     (21, 22, _migrate_v21_to_v22),
     (22, 23, _migrate_v22_to_v23),
+    (23, 24, _migrate_v23_to_v24),
 ]
 
 

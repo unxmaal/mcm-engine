@@ -171,6 +171,12 @@ class KnowledgeDB:
                     self._reconnect()
                     return self.conn.execute(sql, params)
                 raise
+            except sqlite3.IntegrityError:
+                # A refused write must not leave its transaction open: that
+                # holds the write lock against every other connection (#272).
+                if self._tx_depth == 0:
+                    self.conn.rollback()
+                raise
 
     def commit(self):
         """Commit with one retry on readonly/locked errors.

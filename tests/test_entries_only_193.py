@@ -3,6 +3,7 @@ store never has the four old tables, and the first start on a 4.x store checks
 ``entries`` against them one last time and drops them."""
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import shutil
@@ -100,8 +101,16 @@ def old(request, tmp_path):
     return _store_4_1(request.param, tmp_path), request.param
 
 
+def _as_4_1_held_it(e):
+    # #272 gives an error or negative row the updated_at its old table never had.
+    if e.kind in ("error", "negative") and e.updated_at == e.created_at:
+        return dataclasses.replace(e, updated_at=None)
+    return e
+
+
 def _hashes(storage) -> dict[str, str]:
-    return {f"{e.kind}:{e.id}": entry_hash(e) for e in storage.iter_entries_unified()}
+    return {f"{e.kind}:{e.id}": entry_hash(_as_4_1_held_it(e))
+            for e in storage.iter_entries_unified()}
 
 
 # ---- a new store ---------------------------------------------------------------
@@ -235,13 +244,14 @@ def test_an_update_keeps_what_only_the_entry_holds(ctx):
     s = ctx.storage
     n = s.insert_negative(NegativeRow(id=0, category="c", what_failed="w", why_failed="y"))
     e = s.insert_error(ErrorRow(id=0, pattern="p", tags="t"))
-    s.update_entry("negative", n, status="superseded", superseded_by=7, tags="kept", hit_count=4)
+    n2 = s.insert_negative(NegativeRow(id=0, category="c2", what_failed="w2"))
+    s.update_entry("negative", n, status="superseded", superseded_by=n2, tags="kept", hit_count=4)
     s.update_entry("error", e, status="superseded", body="kept body")
     s.update_negative(n, why_failed="new", project="p2")
     s.update_error(e, fix="f")
     got = s.find_entry("negative", n)
     assert (got.status, got.superseded_by, got.tags, got.hit_count, got.project) == (
-        "superseded", 7, "kept", 4, "p2")
+        "superseded", n2, "kept", 4, "p2")
     assert got.facets["why_failed"] == "new"
     got = s.find_entry("error", e)
     assert (got.status, got.body, got.tags, got.facets["fix"]) == ("superseded", "kept body", "t", "f")
