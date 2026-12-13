@@ -21,6 +21,8 @@ from mcp.server.fastmcp import FastMCP
 
 from ..backends import EntityType, EntityTypeLiteral
 from ..db import log
+from ..policies import policy_for
+from ..recall import recall
 from ..sanitize import clean_error, clean_negative, clean_summary_detail
 from ..tracker import SessionTracker
 from ..wiring import coerce_context
@@ -94,12 +96,12 @@ def _topic_body(row, fields: tuple[str, ...]) -> tuple[str, str]:
 
 def _is_hidden(row) -> bool:
     """A row a hygiene sweep should ignore: soft-deleted (archived) or in a
-    non-live status (superseded / recalled). Knowledge/negative/error carry
+    non-live status (superseded). Knowledge/negative/error carry
     none of these today and so are never hidden; once knowledge gains a
     status column (#111) its superseded rows fall out here automatically."""
     if getattr(row, "archived", False):
         return True
-    return getattr(row, "status", "active") in ("superseded", "recalled")
+    return getattr(row, "status", "active") == "superseded"
 
 
 def _render_entry(etype: EntityType, row, fields: tuple[str, ...]) -> str:
@@ -349,7 +351,7 @@ def register_corpus_tools(
         mutating call (`supersede_rule`, `supersede_knowledge`, `link_knowledge`,
         `recall_entry`) — the guard whose absence has caused wrong-id supersedes
         and stray links. Cheaper than re-paging the corpus for a single id.
-        Reaches superseded/recalled rows too (unlike search), so it doubles as
+        Reaches superseded rows too (unlike search), so it doubles as
         an audit point-read.
         """
         tracker.record_call("get_entry")
@@ -368,68 +370,117 @@ def register_corpus_tools(
         entry_id: int,
         reason: str = "",
         principal: str = "governance",
+        chain: bool = False,
     ) -> str:
-        """Remove one flagged entry by (entity_type, id), with an audit row in
-        recall_log (postgres backend only) — the act half of the corpus-audit
-        surface, generalizing kb_recall to all four entity types.
+        """Recall one flagged entry by (entity_type, id): it leaves the store
+        for the quarantine table, so no search or read returns it, and stays
+        readable there (`list_quarantine`) until it is filed and erased.
 
         entity_type MUST be given explicitly and is never inferred: knowledge
-        and rule id spaces overlap, and mis-typing an id has silently destroyed
-        live rules before. knowledge/negative/error are hard-deleted; a rule is
-        moved to a terminal status='recalled' instead (a hard delete would be
-        resurrected from its file by the next sync), invisible to search and to
-        session_start but still inspectable for audit. Returns NOT_FOUND on a
-        missing id, never a silent no-op; the recall_log row persists.
+        and rule id spaces overlap. chain: also recall every entry this one
+        superseded, which is likely the same text in an earlier wording; the
+        reply names that chain either way. Returns NOT_FOUND on a missing id,
+        never a silent no-op. `restore_entry` undoes a recall that has not
+        been erased.
         """
         tracker.record_call("recall_entry")
+        etype = entity_type
+        who = principal or "governance"
+        postgres = getattr(storage.identity, "kind", None) == "postgres"
 
-        if getattr(storage.identity, "kind", None) != "postgres":
-            return _with_nudge(
-                "recall_entry requires the postgres storage backend.", tracker,
-            )
-
-        etype = entity_type  # the literal value doubles as the recall_log tag
-
-        try:
-            with storage.transaction():
-                e = storage.find_entry(etype, entry_id, lock=True)
-                if e is None:
-                    return _with_nudge(
-                        f"NOT_FOUND: no {entity_type} with id={entry_id}.",
-                        tracker,
-                    )
-                label = e.title
-                if etype == "rule" and e.status == "recalled":
-                    return _with_nudge(
-                        f"Rule #{entry_id} ('{label}') is already "
-                        f"recalled; nothing changed.", tracker,
-                    )
+        def audit(i: int) -> None:
+            if postgres:  # recall_log is a Postgres-only table
                 with storage._conn.cursor() as cur:
                     cur.execute(
                         "INSERT INTO recall_log (claim_id, entity_type, principal, reason) "
-                        "VALUES (%s, %s, %s, %s)",
-                        (entry_id, etype, principal or "governance", reason or None),
-                    )
-                if etype == "rule":
-                    # Terminal recall: keep the row (audit) but make it
-                    # invisible. Never a hard delete.
-                    storage.update_entry("rule", entry_id, status="recalled")
-                    storage.insert_rule_event(
-                        entry_id, "recalled", principal or "governance", note=reason or None)
-                    verb = "Recalled (terminal status)"
-                else:
-                    storage.delete_entry(etype, entry_id)
-                    verb = "Hard-deleted"
-        except Exception as e:
-            return _with_nudge(
-                f"recall_entry failed: {type(e).__name__}: {e}", tracker,
-            )
+                        "VALUES (%s, %s, %s, %s)", (i, etype, who, reason or None))
 
+        try:
+            state, moved, older = recall(storage, etype, entry_id, by=who, reason=reason,
+                                         chain=chain, audit=audit)
+        except Exception as e:
+            return _with_nudge(f"recall_entry failed: {type(e).__name__}: {e}", tracker)
+        if state == "not_found":
+            return _with_nudge(f"NOT_FOUND: no {entity_type} with id={entry_id}.", tracker)
+        if state == "already":
+            return _with_nudge(
+                f"{entity_type} #{entry_id} is already in quarantine; nothing changed.", tracker)
+        msg = (f"Recalled {', '.join(f'{entity_type} #{i}' for i in moved)}: moved to "
+               f"quarantine by {who!r}. No read returns it now.")
+        if older and not chain:
+            msg += (f"\nIt superseded {', '.join(f'{entity_type} #{i}' for i in older)}, which "
+                    f"may hold the same text. Recall those too with chain=True, or one by one.")
+        return _with_nudge(msg, tracker)
+
+    @mcp.tool()
+    def list_quarantine(unfiled_only: bool = True, limit: int = 50) -> str:
+        """Read the quarantine: recalled entries with their text, for the loop
+        that files a fix for each. unfiled_only (default) leaves out entries
+        already stamped with an issue. An erased entry shows its audit fields
+        only."""
+        tracker.record_call("list_quarantine")
+        rows = storage.list_quarantine(unfiled_only=unfiled_only, limit=max(1, limit))
+        if not rows:
+            return _with_nudge("Quarantine: nothing" + (" unfiled." if unfiled_only else "."),
+                               tracker)
+        out = [f"Quarantine: {len(rows)} entr{'y' if len(rows) == 1 else 'ies'}"]
+        for q in rows:
+            out.append(
+                f"\n{q.kind} #{q.id} | recalled {q.recalled_at} by {q.recalled_by} | "
+                f"reason: {q.reason or '-'} | issue: {q.issue_ref or 'not filed'}")
+            if q.entry is None:
+                out.append(f"  (erased {q.erased_at})")
+                continue
+            e = q.entry
+            for label, value in (("title", e.title), ("summary", e.summary), ("body", e.body),
+                                 ("tags", e.tags), ("project", e.project)):
+                if value:
+                    out.append(f"  {label}: {value}")
+            if e.facets:
+                out.append(f"  facets: {json.dumps(e.facets, ensure_ascii=False, default=str)}")
+        return _with_nudge("\n".join(out), tracker)
+
+    @mcp.tool()
+    def mark_quarantine_filed(
+        entity_type: EntityTypeLiteral,
+        entry_id: int,
+        issue_ref: str,
+        erase: bool = True,
+    ) -> str:
+        """Stamp a quarantined entry with the issue filed for it. erase
+        (default) then drops its text for good and keeps only who recalled it,
+        when, why and the issue; pass erase=False to keep the text, which
+        leaves it restorable."""
+        tracker.record_call("mark_quarantine_filed")
+        try:
+            q = storage.mark_quarantine_filed(entity_type, entry_id, issue_ref, erase=erase)
+        except Exception as e:
+            return _with_nudge(f"mark_quarantine_filed failed: {type(e).__name__}: {e}", tracker)
+        if q is None:
+            return _with_nudge(
+                f"NOT_FOUND: {entity_type} #{entry_id} is not in quarantine.", tracker)
         return _with_nudge(
-            f"{verb} {entity_type} #{entry_id} ('{label}'). "
-            f"recall_log row written for principal={principal!r}.",
-            tracker,
-        )
+            f"Filed {entity_type} #{entry_id} as {issue_ref}."
+            + (" Its text is erased." if q.entry is None else " Its text is kept."), tracker)
+
+    @mcp.tool()
+    def restore_entry(entity_type: EntityTypeLiteral, entry_id: int) -> str:
+        """Undo a recall: put a quarantined entry back under its old id, with
+        the relations and supersede pointers whose other end still exists.
+        Refused once the entry has been erased."""
+        tracker.record_call("restore_entry")
+        try:
+            e = storage.restore_quarantined(entity_type, entry_id)
+        except ValueError as err:
+            return _with_nudge(f"Not restored: {err}.", tracker)
+        except Exception as err:
+            return _with_nudge(f"restore_entry failed: {type(err).__name__}: {err}", tracker)
+        if e is None:
+            return _with_nudge(
+                f"NOT_FOUND: {entity_type} #{entry_id} is not in quarantine.", tracker)
+        if policy_for(entity_type).governed:
+            storage.insert_rule_event(entry_id, "restored", "governance", note="from quarantine")
+        return _with_nudge(f"Restored {entity_type} #{entry_id} from quarantine.", tracker)
 
     @mcp.tool()
     def recall_events(

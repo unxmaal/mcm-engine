@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from .db import KnowledgeDB, log
 
-CORE_VERSION = 24
+CORE_VERSION = 25
 
 # Unified entries (issue #179, 4.0 program #176): additive expand-step tables
 # beside the four legacy tables. One row per (kind, id); facets_json carries
@@ -96,7 +96,7 @@ _DROP_POOLED_FTS = """
 # column shape (#193). A query written against an old table still reads, and
 # a 4.x build pointed at this store fails on the view before it can rebuild
 # `entries` from tables that are no longer there.
-ENTRY_STATUSES = ("active", "superseded", "recalled")
+ENTRY_STATUSES = ("active", "superseded")
 
 
 def _quoted(values: tuple[str, ...]) -> str:
@@ -126,6 +126,20 @@ _RELATION_CHECKS = """
     SELECT RAISE(ABORT, 'relations: target names no entry') WHERE NOT EXISTS (
         SELECT 1 FROM entries WHERE kind = NEW.target_type AND id = NEW.target_id);
 """
+# The quarantine statements (#275), the same text on both backends; {p} is the
+# adapter's parameter mark.
+QUARANTINE_PUT = ("INSERT INTO quarantine (kind, id, doc, recalled_at, recalled_by, reason) "
+                  "VALUES ({p}, {p}, {p}, {p}, {p}, {p})")
+QUARANTINE_ONE = "SELECT * FROM quarantine WHERE kind = {p} AND id = {p}"
+QUARANTINE_ALL = "SELECT * FROM quarantine ORDER BY recalled_at, kind, id"
+QUARANTINE_FILED = "UPDATE quarantine SET issue_ref = {p}, filed_at = {p} WHERE kind = {p} AND id = {p}"
+QUARANTINE_ERASE = "UPDATE quarantine SET doc = NULL, erased_at = {p} WHERE kind = {p} AND id = {p}"
+QUARANTINE_DROP = "DELETE FROM quarantine WHERE kind = {p} AND id = {p}"
+PREDECESSORS_SQL = "SELECT id FROM entries WHERE kind = {p} AND superseded_by = {p} ORDER BY id"
+RELATIONS_OF_SQL = ("SELECT source_type, source_id, target_type, target_id, relation, note "
+                    "FROM relations WHERE (source_type = {p} AND source_id = {p}) "
+                    "OR (target_type = {p} AND target_id = {p}) ORDER BY id")
+
 # What integrity.inspect reads, the same text on both backends.
 INTEGRITY_ENTRIES_SQL = ("SELECT kind, id, status, superseded_by, created_at, updated_at, "
                          "facets_json FROM entries ORDER BY kind, id")
@@ -485,6 +499,20 @@ CREATE TABLE IF NOT EXISTS token_ledger (
     kind TEXT NOT NULL,
     tokens INTEGER NOT NULL,
     at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Recalled entries, out of entries (#275). doc is NULL once erased.
+CREATE TABLE IF NOT EXISTS quarantine (
+    kind TEXT NOT NULL,
+    id INTEGER NOT NULL,
+    doc TEXT,
+    recalled_at TEXT NOT NULL,
+    recalled_by TEXT NOT NULL DEFAULT 'nobody',
+    reason TEXT,
+    issue_ref TEXT,
+    filed_at TEXT,
+    erased_at TEXT,
+    PRIMARY KEY (kind, id)
 );
 
 -- Typed relationships between knowledge entries
@@ -1019,6 +1047,12 @@ def _migrate_v22_to_v23(db: KnowledgeDB) -> None:
     log("Migration v22->v23: old tables are retired by the storage adapter")
 
 
+def _migrate_v24_to_v25(db: KnowledgeDB) -> None:
+    """v24 -> v25: the quarantine table (issue #275), applied via CORE_SCHEMA. The
+    storage adapter moves any recalled rule into it and renews the triggers."""
+    log("Migration v24->v25: quarantine table (applied via CORE_SCHEMA)")
+
+
 def _migrate_v23_to_v24(db: KnowledgeDB) -> None:
     """v23 -> v24: the database enforces entries and relations (issue #272).
     The storage adapter repairs or refuses, then adds the triggers."""
@@ -1050,6 +1084,7 @@ _MIGRATIONS = [
     (21, 22, _migrate_v21_to_v22),
     (22, 23, _migrate_v22_to_v23),
     (23, 24, _migrate_v23_to_v24),
+    (24, 25, _migrate_v24_to_v25),
 ]
 
 

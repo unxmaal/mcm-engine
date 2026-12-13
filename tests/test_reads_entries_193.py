@@ -123,7 +123,7 @@ def test_rule_lists_read_entries(ctx):
 
 def test_list_rules_never_lists_a_recalled_rule(ctx):
     s, ids = ctx.storage, _seed(ctx.storage)
-    s.update_entry("rule", ids["r1"], status="recalled")
+    s.quarantine_entry("rule", ids["r1"], by="t")
     assert [r.id for r in s.list_rules(include_archived=True)] == [ids["r2"]]
 
 

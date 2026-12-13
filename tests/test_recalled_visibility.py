@@ -1,8 +1,5 @@
-"""Terminal 'recalled' status is invisible and sync-proof (issue #103).
-
-recall_entry itself is postgres-only, but the enforcement of the terminal
-status it sets is backend-agnostic and lives in three places tested here on
-SQLite: list_rules excludes it and search (_score_and_format_entry) drops it.
+"""A recalled rule is not in the store at all (#103, #275): list_rules and
+search have nothing to hide.
 """
 from __future__ import annotations
 
@@ -23,9 +20,7 @@ def storage(tmp_path):
 
 
 def _recall(storage, rid):
-    """Set the terminal status directly (the pg-only recall_entry tool isn't
-    exercised here — this test targets the enforcement, not the write path)."""
-    storage.update_entry("rule", rid, status="recalled")
+    storage.quarantine_entry("rule", rid, by="t", reason="test")
 
 
 def test_list_rules_excludes_recalled(storage):

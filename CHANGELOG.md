@@ -7,6 +7,15 @@ versioning.
 ## [Unreleased]
 
 ### Added
+- **Recalled entries move to a quarantine table** (#275). `recall_entry` (and
+  `kb_recall`) move the entry, its relations and the pointers to it out of
+  `entries` in one transaction, on both backends. No read path looks at
+  `quarantine`, so nothing can serve a recalled entry by forgetting a filter.
+  New tools: `list_quarantine` (the fix loop reads it), `mark_quarantine_filed`
+  (stamps the issue; erases the text unless `erase=False`) and `restore_entry`
+  (undoes a recall that was not erased). `recall_entry(chain=True)` also takes
+  every entry the recalled one superseded, and the reply names that chain
+  either way.
 - **The database enforces `entries` and `relations`** (#272). `kind` and
   `status` take only their known values; facets are a JSON object, `jsonb` on
   Postgres; `created_at` and `updated_at` are always set; `superseded_by` and
@@ -35,6 +44,11 @@ versioning.
   `--prepare`, says to prepare a copy; it used to end in a traceback.
 
 ### Changed
+- **Recall no longer hard-deletes knowledge, negative and error entries, and
+  no longer leaves a rule in place with `status = 'recalled'`** (#275). Both
+  become a move to quarantine. `recalled` is not a status any more; the status
+  rule allows `active` and `superseded`. `recall_entry` and `kb_recall` work on
+  SQLite too.
 - **`entries` is the only place a row is written, and the four old tables are
   dropped** (#193, second step). The typed storage methods (`insert_rule`,
   `update_knowledge`, the supersede, archive, pin, outcome and metadata calls)
@@ -52,6 +66,9 @@ versioning.
   tables are gone, the `entries` counts only.
 
 ### Migration
+- **Schema 25 (#275), same start, same transaction.** A rule recalled under
+  4.x moves to quarantine with `recalled_by = 'upgrade'`; `corpus-preflight`
+  names each one.
 - **Schema 24 (#272), in the same first start as the step below and in the
   same transaction.** Rows that break a new rule are repaired the way the rule
   would have acted (a relation with a missing end is deleted, a dangling

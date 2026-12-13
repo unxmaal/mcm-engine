@@ -57,10 +57,6 @@ def storage(request, tmp_path):
         s.close()
 
 
-def _force_rule_status(storage, rule_id, status):
-    storage.update_entry("rule", rule_id, touch=False, status=status)
-
-
 def _rules(storage, n=3):
     return [storage.insert_rule(RuleRow(id=0, title=f"Rule {i}", keywords="k")) for i in range(n)]
 
@@ -86,18 +82,14 @@ def test_supersede_rule_moves_only_an_active_rule(storage):
     assert storage.supersede_rule(a, c, "t") is False
     assert _rule(storage, a).superseded_by == b
     assert len(_events(storage, a, "superseded")) == 1
-    _force_rule_status(storage, c, "recalled")
-    assert storage.supersede_rule(c, b, "t") is False
-    assert _rule(storage, c).status == "recalled"
 
 
 def test_unsupersede_rule_moves_only_a_superseded_rule(storage):
     a, b, c = _rules(storage)
     assert storage.unsupersede_rule(a, "t") is False
     assert _events(storage, a, "unsuperseded") == []
-    _force_rule_status(storage, c, "recalled")
     assert storage.unsupersede_rule(c, "t") is False
-    assert _rule(storage, c).status == "recalled"
+    assert _rule(storage, c).status == "active"
     storage.supersede_rule(a, b, "t")
     assert storage.unsupersede_rule(a, "t") is True
     row = _rule(storage, a)

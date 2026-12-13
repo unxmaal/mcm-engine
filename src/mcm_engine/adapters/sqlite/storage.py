@@ -263,11 +263,13 @@ class SqliteStorage(TypedEntries):
             old.settle()
             # #272: rows the triggers would reject are repaired or stop the start.
             self.integrity_report = _Report()
-            if not self._constrained():
+            state = self._constrained()
+            if state != "current":
                 self.integrity_report = _enforce(self)
                 for line in _repair_log(self.integrity_report):
                     log(line)
                 for name, body in INTEGRITY_TRIGGERS.items():
+                    self._db.execute_write(f"DROP TRIGGER IF EXISTS {name}")
                     self._db.execute_write(f"CREATE TRIGGER {name} {body}")
 
     def _select(self, sql: str, params: tuple = ()) -> list[dict]:
@@ -276,9 +278,22 @@ class SqliteStorage(TypedEntries):
     def _delete_relation_id(self, relation_id: int) -> None:
         self._db.execute_write("DELETE FROM relations WHERE id = ?", (relation_id,))
 
-    def _constrained(self) -> bool:
-        return bool(self._select(
-            "SELECT 1 FROM sqlite_master WHERE type = 'trigger' AND name = 'entries_check_bi'"))
+    def _exec(self, sql: str, params: tuple = ()) -> None:
+        self._db.execute_write(
+            sql, tuple(_iso(v) if isinstance(v, datetime) else v for v in params))
+        self._db.commit()
+
+    _mark = "?"
+
+    def _constrained(self) -> str:
+        """``none`` (no triggers yet), ``old`` (triggers of an earlier version)
+        or ``current``."""
+        have = {r["name"]: r["sql"] for r in self._select(
+            "SELECT name, sql FROM sqlite_master WHERE type = 'trigger'")}
+        if "entries_check_bi" not in have:
+            return "none"
+        want = {name: f"CREATE TRIGGER {name} {body}" for name, body in INTEGRITY_TRIGGERS.items()}
+        return "current" if all(have.get(n) == s for n, s in want.items()) else "old"
 
     def old_tables(self) -> Optional[OldTables]:
         """The reader for the four old tables, while a 4.x store still has them."""
@@ -555,8 +570,8 @@ class SqliteStorage(TypedEntries):
         limit: Optional[int] = None, caller: Optional[str] = None,
     ) -> list[RuleRow]:
         """Rules for the hierarchy tuning surface (#64), highest importance first.
-        A recalled rule (#103) is never listed."""
-        where = "COALESCE(json_extract(facets_json, '$.importance'), 0) >= ? AND status != 'recalled'"
+        A recalled rule is in quarantine, not here (#275)."""
+        where = "COALESCE(json_extract(facets_json, '$.importance'), 0) >= ?"
         if not include_archived:
             where += " AND NOT COALESCE(json_extract(facets_json, '$.archived'), 0)"
         return self._rows("rule", where, (min_importance,),

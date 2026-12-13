@@ -20,6 +20,7 @@ from .schema import (
 )
 
 STATUSES: tuple[str, ...] = ENTRY_STATUSES
+RECALLED = "recalled"  # a status until #275; such a row is moved, not refused
 
 class IntegrityRefused(Exception):
     """Rows with no single right repair. Nothing was changed."""
@@ -55,7 +56,10 @@ def inspect(storage) -> tuple[Report, list[Callable[[], None]]]:
     repairs as calls to make."""
     report, fixes, what = Report(), [], Counter()
     entries = storage._select(ENTRIES_SQL)
-    keys = {(e["kind"], e["id"]) for e in entries}
+    # A row recalled before #275 moves to quarantine, so it counts as absent:
+    # what points at it is repaired like any other dangling reference.
+    recalled = [(e["kind"], e["id"]) for e in entries if e["status"] == RECALLED]
+    keys = {(e["kind"], e["id"]) for e in entries} - set(recalled)
 
     def repair(label: str, text: str, fix: Callable[[], None], *, named: bool = False) -> None:
         report.repairs.append(text)
@@ -64,9 +68,18 @@ def inspect(storage) -> tuple[Report, list[Callable[[], None]]]:
         what[label] += 1
         fixes.append(fix)
 
+    for kind, eid in recalled:
+        repair("recalled rule moved to quarantine",
+               f"{kind} #{eid}: recalled before this version; moved to quarantine",
+               lambda k=kind, i=eid: storage.quarantine_entry(
+                   k, i, by="upgrade", reason="recalled before the quarantine table existed"),
+               named=True)
+
     for e in entries:
         kind, eid = e["kind"], e["id"]
         name = f"{kind} #{eid}"
+        if (kind, eid) in recalled:
+            continue
         if kind not in ENTRY_KINDS:
             report.refusals.append(f"{name}: kind {kind!r} is not one of {', '.join(ENTRY_KINDS)}")
             continue

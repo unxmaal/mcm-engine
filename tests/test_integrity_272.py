@@ -189,7 +189,7 @@ def test_postgres_facets_are_jsonb(ctx):
 
 
 def test_a_new_store_is_at_the_current_schema_with_nothing_to_repair(ctx):
-    assert CORE_VERSION == 24 and _version(ctx.store) == 24
+    assert _version(ctx.store) == CORE_VERSION
     assert ctx.storage.integrity_report.repairs == []
 
 
@@ -211,7 +211,7 @@ def test_a_schema_23_store_is_repaired_and_every_repair_is_reported(v23):
     _seed_repairable(store)
     c = open_context(store)
     s = c.storage
-    assert _version(store) == 24
+    assert _version(store) == CORE_VERSION
     got = "\n".join(s.integrity_report.repairs)
     for want in ("knowledge #999", "error #999", "rule #3: superseded_by 999",
                  "knowledge #3: created_at", "error #1: updated_at", "negative #2: updated_at",
@@ -279,7 +279,7 @@ def test_a_4_1_store_reaches_the_current_schema_in_one_start(old):
     _raw(store, "INSERT INTO relations (source_type, source_id, target_type, target_id, relation) "
                 "VALUES ('rule', 1, 'knowledge', 999, 'related')")
     c = open_context(store)
-    assert _version(store) == 24
+    assert _version(store) == CORE_VERSION
     got = "\n".join(c.storage.integrity_report.repairs)
     assert "knowledge #999" in got and "error #1: updated_at" in got
     assert c.storage.count_relations() == 2
@@ -301,7 +301,7 @@ def test_preflight_reports_what_a_start_would_do_and_changes_nothing(backend, or
     assert _state(store) == before
     assert report.ok and report.refusals == [] and report.error is None
     assert report.from_version == (22 if origin == "4.1" else 23)
-    assert report.to_version == 24
+    assert report.to_version == CORE_VERSION
     assert any("knowledge #999" in r for r in report.repairs)
     assert report.counts == {"knowledge": 3, "negative": 2, "error": 2, "rule": 4}
     # the real start then does what the dry run said
@@ -342,7 +342,7 @@ def test_preflight_cli_prints_the_report_and_exits_by_it(tmp_path, capsys, monke
     monkeypatch.setattr(sys, "argv", ["mcm-engine", "corpus-preflight", "--store", store])
     cli_main()
     data = json.loads(capsys.readouterr().out)
-    assert data["ok"] is True and data["from_version"] == 23 and data["to_version"] == 24
+    assert data["ok"] is True and data["from_version"] == 23 and data["to_version"] == CORE_VERSION
     assert data["summary"] == {"updated_at set to created_at": 4} and data["repairs"] == 4
     assert data["named"] == []
     monkeypatch.setattr(sys, "argv", ["mcm-engine", "corpus-preflight", "--store", store,

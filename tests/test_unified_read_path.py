@@ -57,7 +57,7 @@ def _seed(s: SqliteStorage) -> dict[str, int]:
                                       content="b", description="d"))
     s.soft_delete_rule(ids["r2"])
     ids["r3"] = s.insert_rule(RuleRow(id=0, title="Recalled nudge", keywords="nudge", content="b"))
-    s.update_entry("rule", ids["r3"], status="recalled")
+    s.quarantine_entry("rule", ids["r3"], by="t")
     ids["r4"] = s.insert_rule(RuleRow(id=0, title="Superseded nudge", keywords="nudge", content="b"))
     s.supersede_rule(ids["r4"], ids["r1"], "t")
     ids["r5"] = s.insert_rule(RuleRow(id=0, title="Linked rule", keywords="unrelatedword",
