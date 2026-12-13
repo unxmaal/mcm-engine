@@ -711,8 +711,16 @@ class StorageBackend(Protocol):
         the id."""
         ...
 
-    def update_entry(self, kind: str, entry_id: int, **fields: Any) -> None: ...
-    def find_entry(self, kind: str, entry_id: int) -> Optional[Entry]: ...
+    def update_entry(self, kind: str, entry_id: int, *, touch: bool = True, **fields: Any) -> None:
+        """Set columns of one entry. ``updated_at`` is stamped unless it is
+        among ``fields`` or ``touch`` is false (bookkeeping: a pin, a count)."""
+        ...
+
+    def find_entry(self, kind: str, entry_id: int, *, lock: bool = False) -> Optional[Entry]:
+        """One entry. ``lock`` holds the row against other writers until the
+        enclosing transaction ends, where the store has row locks."""
+        ...
+
     def delete_entry(self, kind: str, entry_id: int) -> None: ...
     def count_entries(
         self, kind: Optional[str] = None, *,
@@ -735,23 +743,12 @@ class StorageBackend(Protocol):
         ...
 
     def seed_entry_ids(self, kind: str) -> None:
-        """Advance ``kind``'s sequence past max(id) over legacy and unified rows."""
+        """Advance ``kind``'s id sequence past the highest id in ``entries``."""
         ...
 
-    def backfill_entries(self) -> dict:
-        """Run ``mcm_engine.entries.backfill`` inside one transaction, with
-        the legacy tables closed to other writers where the store has any."""
-        ...
-
-    def set_legacy_columns(self, entity_type: EntityType, entry_id: int, values: dict) -> None:
-        """Write ``values`` (column name to value) onto one legacy row as they
-        are, and re-project it into ``entries``. Names the table does not have
-        are ignored. For a copy between stores (#246), not for a tool."""
-        ...
-
-    def iter_legacy_raw(self, entity_type: EntityType) -> Iterator[dict]:
-        """Every row of a legacy table as stored, column name to value, id
-        ascending. What the entries verify compares against (#240)."""
+    def old_tables(self) -> Optional[Any]:
+        """The reader for the four old tables while a 4.x store still has
+        them (``mcm_engine.legacy``), else None."""
         ...
 
     def entries_facets_text(self, kind: str) -> dict[int, Optional[str]]:

@@ -51,14 +51,21 @@ def _raw(store: str, sql: str, *, fetch: bool = False):
         return cur.fetchall() if fetch else None
 
 
-def _tables(store: str) -> set[str]:
+def _relations(store: str, what: str) -> set[str]:
     if store.startswith("postgresql"):
+        kind = {"table": "BASE TABLE", "view": "VIEW"}[what]
         rows = _raw(store, "SELECT table_name FROM information_schema.tables "
-                           "WHERE table_schema = 'public'", fetch=True)
+                           f"WHERE table_schema = 'public' AND table_type = '{kind}'", fetch=True)
     else:
-        rows = _raw(store, "SELECT name FROM sqlite_master WHERE type IN ('table', 'view')",
-                    fetch=True)
+        rows = _raw(store, f"SELECT name FROM sqlite_master WHERE type = '{what}'", fetch=True)
     return {r[0] for r in rows}
+
+
+def _tables(store: str) -> set[str]:
+    return _relations(store, "table")
+
+
+OLD_NAMES = {"knowledge", "negative_knowledge", "errors", "rules"}
 
 
 def _new_store(backend: str, tmp_path) -> str:
@@ -101,6 +108,36 @@ def _hashes(storage) -> dict[str, str]:
 def test_a_new_store_has_no_old_tables(ctx):
     tables = _tables(ctx.store)
     assert "entries" in tables and not (OLD_TABLES & tables)
+
+
+def test_a_4_x_build_cannot_start_on_this_store(ctx):
+    """4.x rebuilds entries from its own tables at start, so on a store without
+    them it would empty entries. A view under each old name makes the first
+    statement 4.x runs against that name fail."""
+    assert _relations(ctx.store, "view") >= OLD_NAMES
+    r = ctx.storage.insert_rule(RuleRow(id=0, title="kept", keywords="k"))
+    if ctx.backend == "sqlite":
+        # 4.x: CREATE TABLE IF NOT EXISTS (skipped), then the FTS triggers
+        statements = ["CREATE TABLE IF NOT EXISTS rules (id INTEGER PRIMARY KEY)",
+                      "CREATE TRIGGER rules_ai AFTER INSERT ON rules BEGIN SELECT 1; END"]
+    else:
+        statements = ["CREATE TABLE IF NOT EXISTS rules (id BIGINT PRIMARY KEY)",
+                      "CREATE INDEX IF NOT EXISTS idx_rules_archived ON rules (archived)"]
+    _raw(ctx.store, statements[0])
+    with pytest.raises(Exception, match="view|not a table|does not exist"):
+        _raw(ctx.store, statements[1])
+    assert ctx.storage.find_entry("rule", r).title == "kept"
+
+
+def test_what_a_refused_4_x_start_leaves_behind_is_cleared(ctx):
+    if ctx.backend != "sqlite":
+        pytest.skip("Postgres runs its schema statements in one transaction; nothing is left")
+    r = ctx.storage.insert_rule(RuleRow(id=0, title="kept", keywords="k"))
+    _raw(ctx.store, "CREATE VIRTUAL TABLE knowledge_fts USING fts5(topic, content='knowledge')")
+    c = open_context(ctx.store)
+    assert "knowledge_fts" not in _tables(ctx.store)
+    assert c.storage.find_entry("rule", r).title == "kept"
+    assert _relations(ctx.store, "view") >= OLD_NAMES
 
 
 def test_every_typed_write_works_without_the_old_tables(ctx):
@@ -286,9 +323,9 @@ def test_the_typed_search_answers_from_entries(ctx):
 
 def test_first_start_on_a_4_1_store_drops_the_old_tables_and_keeps_every_entry(old):
     store, backend = old
-    assert OLD_TABLES & _tables(store) >= {"knowledge", "negative_knowledge", "errors", "rules"}
+    assert _tables(store) >= OLD_NAMES
     c = open_context(store)
-    assert not (OLD_TABLES & _tables(store))
+    assert not (OLD_TABLES & _tables(store)) and _relations(store, "view") >= OLD_NAMES
     assert _hashes(c.storage) == HASHES[backend]
     s = c.storage
     r = s.find_by_id(EntityType.RULE, 1)
@@ -347,7 +384,7 @@ def test_a_store_that_fails_the_last_check_is_left_as_it_was(old):
     _raw(store, "UPDATE entries SET title = 'drifted' WHERE kind = 'rule' AND id = 1")
     with pytest.raises(entries_mod.EntriesBackfillError, match=r"error #1.*extra"):
         open_context(store)
-    assert _tables(store) >= {"knowledge", "negative_knowledge", "errors", "rules"}
+    assert _tables(store) >= OLD_NAMES and not (_relations(store, "view") & OLD_NAMES)
     # the repair was rolled back with the rest
     assert _raw(store, "SELECT title FROM entries WHERE kind = 'rule' AND id = 1",
                 fetch=True)[0][0] == "drifted"

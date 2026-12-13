@@ -17,7 +17,7 @@ from mcm_engine.backends import (
     EntityType, ErrorRow, KnowledgeRow, NegativeRow, RuleRow, StorageBackend,
 )
 from mcm_engine.db import KnowledgeDB
-from mcm_engine.entries import KINDS, divergence
+from mcm_engine.entries import KINDS
 from mcm_engine.schema import CORE_VERSION, entries_fts_table, migrate_core
 from mcm_engine.tools.corpus import register_corpus_tools
 from mcm_engine.tools.session import register_session_tools
@@ -111,12 +111,10 @@ def test_reads_answer_from_entries(storage):
           [ids["k1"], ids["k2"]], 2, False, True, 0)
 
 
-def test_storage_by_id_methods_still_read_the_old_tables(storage):
-    """The mirror and the verify read the old tables through these."""
+def test_storage_by_id_methods_read_entries(storage):
     ids = _seed(storage)
     storage.update_entry("knowledge", ids["k2"], title="only in entries")
-    assert storage.find_by_id(EntityType.KNOWLEDGE, ids["k2"]).topic == "mahjong scoring"
-    assert any("knowledge" in d for d in divergence(storage))
+    assert storage.find_by_id(EntityType.KNOWLEDGE, ids["k2"]).topic == "only in entries"
 
 
 # ---- the tools, by default ------------------------------------------------------
@@ -294,5 +292,4 @@ def test_v21_store_with_the_pooled_index_migrates_to_per_kind_indexes(tmp_path):
         legacy = [(h.entity_id, round(h.score, 9)) for h in search.search("alpha beta", entity_types={et}, limit=15)]
         unified = [(h.entity_id, round(h.score, 9)) for h in search.search_entries("alpha beta", kinds={et.value}, limit=15)]
         assert legacy and unified == legacy, et.value
-    assert divergence(s2) == []
     assert SqliteCounters(db=db) is not None

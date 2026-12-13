@@ -203,8 +203,7 @@ def test_rule_events_survive_hard_delete(wired):
     storage.insert_rule_event(rid, "created", "alice")
     # Hard-delete the rule row directly. rule_events.rule_id is deliberately
     # not a foreign key, so the delete must not cascade or error.
-    storage._db.execute_write("DELETE FROM rules WHERE id = ?", (rid,))
-    storage._db.commit()
+    storage.delete_entry("rule", rid)
     assert storage.find_by_id(EntityType.RULE, rid) is None
     events = storage.list_rule_events(rid)
     assert len(events) == 1

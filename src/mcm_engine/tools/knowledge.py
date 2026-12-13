@@ -447,26 +447,19 @@ def register_knowledge_tools(
             # transaction() binds it (so storage._conn resolves inside the
             # block), commits on clean exit, and rolls back on any exception.
             with storage.transaction():
-                conn = storage._conn
-                with conn.cursor() as cur:
-                    cur.execute(
-                        "SELECT id, topic FROM knowledge WHERE id = %s",
-                        (claim_id,),
+                e = storage.find_entry("knowledge", claim_id, lock=True)
+                if e is None:
+                    return _with_nudge(
+                        f"NOT_FOUND: no claim with id={claim_id}.", tracker,
                     )
-                    row = cur.fetchone()
-                    if row is None:
-                        return _with_nudge(
-                            f"NOT_FOUND: no claim with id={claim_id}.", tracker,
-                        )
-                    topic = row["topic"] if hasattr(row, "keys") else row[1]
-
+                topic = e.title
+                with storage._conn.cursor() as cur:
                     cur.execute(
                         "INSERT INTO recall_log (claim_id, principal, reason) "
                         "VALUES (%s, %s, %s)",
                         (claim_id, principal or "governance", reason or None),
                     )
-                    cur.execute("DELETE FROM knowledge WHERE id = %s", (claim_id,))
-                storage.delete_entry("knowledge", claim_id)  # #180 mirror
+                storage.delete_entry("knowledge", claim_id)
         except Exception as e:
             return _with_nudge(
                 f"kb_recall failed: {type(e).__name__}: {e}", tracker,

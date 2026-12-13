@@ -24,8 +24,10 @@ from ...backends import (
     EntityType,
     MissingDependencyError,
 )
+from ...entries import FACET_COUNTERS as _FACET_COUNTERS
 
 
+# The name each kind's counters were documented under; kept for error text.
 _TABLE: dict[EntityType, str] = {
     EntityType.KNOWLEDGE: "knowledge",
     EntityType.NEGATIVE:  "negative_knowledge",
@@ -40,6 +42,11 @@ _COUNTER_COLUMNS: dict[str, set[str]] = {
     "negative_knowledge": {"pinned"},
     "errors":             {"pinned"},
 }
+_FACETS = "COALESCE(NULLIF(facets_json, ''), '{}')::jsonb"
+
+
+def _value_sql(col: str) -> str:
+    return f"COALESCE(({_FACETS} ->> '{col}')::int, 0)" if col in _FACET_COUNTERS else col
 
 
 @pooled_adapter
@@ -88,61 +95,34 @@ class PostgresCounters:
         by: int = 1,
     ) -> None:
         col = self._resolve_column(entity_type, counter_name)
-        table = _TABLE[entity_type]
+        key = (entity_type.value, entity_id)
         with self._conn.cursor() as cur:
             if col == "last_hit_at":
-                cur.execute(
-                    f"UPDATE {table} SET last_hit_at = now() WHERE id = %s",
-                    (entity_id,),
-                )
+                cur.execute("UPDATE entries SET last_hit_at = now() WHERE kind = %s AND id = %s", key)
             elif col == "pinned":
-                # pinned is BOOLEAN — increment-by-1 is "set true".
+                # pinned is BOOLEAN: increment-by-1 is "set true".
+                cur.execute("UPDATE entries SET pinned = TRUE WHERE kind = %s AND id = %s", key)
+            elif col in _FACET_COUNTERS:
                 cur.execute(
-                    f"UPDATE {table} SET pinned = TRUE WHERE id = %s",
-                    (entity_id,),
-                )
+                    f"UPDATE entries SET facets_json = jsonb_set({_FACETS}, %s, "
+                    f"to_jsonb({_value_sql(col)} + %s))::text WHERE kind = %s AND id = %s",
+                    ([col], by, *key))
             else:
                 cur.execute(
-                    f"UPDATE {table} SET {col} = {col} + %s WHERE id = %s",
-                    (by, entity_id),
-                )
-            # #180 dual-write: copy the legacy value through to entries in the
-            # same transaction.
-            if col in ("correct_count", "incorrect_count"):
-                cur.execute(
-                    "UPDATE entries e SET facets_json = jsonb_set("
-                    "COALESCE(e.facets_json, '{}')::jsonb, %s, "
-                    f"to_jsonb(t.{col}))::text FROM {table} t "
-                    "WHERE t.id = %s AND e.kind = %s AND e.id = t.id",
-                    ([col], entity_id, entity_type.value),
-                )
-            else:
-                cur.execute(
-                    f"UPDATE entries e SET {col} = t.{col} FROM {table} t "
-                    "WHERE t.id = %s AND e.kind = %s AND e.id = t.id",
-                    (entity_id, entity_type.value),
-                )
+                    f"UPDATE entries SET {col} = {col} + %s WHERE kind = %s AND id = %s",
+                    (by, *key))
         self._conn.commit()
 
     def get(self, entity_type: EntityType, entity_id: int) -> dict[str, Any]:
-        table = _TABLE[entity_type]
-        cols = sorted(_COUNTER_COLUMNS[table])
+        cols = sorted(_COUNTER_COLUMNS[_TABLE[entity_type]])
+        select = ", ".join(f"{_value_sql(c)} AS {c}" for c in cols)
         with self._conn.cursor() as cur:
-            cur.execute(
-                f"SELECT {', '.join(cols)} FROM {table} WHERE id = %s",
-                (entity_id,),
-            )
+            cur.execute(f"SELECT {select} FROM entries WHERE kind = %s AND id = %s",
+                        (entity_type.value, entity_id))
             row = cur.fetchone()
         if row is None:
             return {}
-        out: dict[str, Any] = {}
-        for c in cols:
-            v = row[c]
-            if c == "pinned":
-                out[c] = bool(v)
-            else:
-                out[c] = v
-        return out
+        return {c: bool(row[c]) if c == "pinned" else row[c] for c in cols}
 
     def top_by(
         self,
@@ -151,13 +131,11 @@ class PostgresCounters:
         k: int,
     ) -> list[tuple[int, float]]:
         col = self._resolve_column(entity_type, counter_name)
-        table = _TABLE[entity_type]
         with self._conn.cursor() as cur:
             cur.execute(
-                f"SELECT id, {col} AS value FROM {table} "
-                f"ORDER BY {col} DESC NULLS LAST LIMIT %s",
-                (k,),
-            )
+                f"SELECT id, {_value_sql(col)} AS value FROM entries WHERE kind = %s "
+                "ORDER BY value DESC NULLS LAST, id LIMIT %s",
+                (entity_type.value, k))
             rows = cur.fetchall()
         return [(r["id"], float(r["value"] or 0)) for r in rows]
 

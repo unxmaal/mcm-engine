@@ -8,14 +8,7 @@ from mcm_engine.tools.rules import register_rules_tools
 from mcm_engine.tools.search import register_search_tools
 from mcm_engine.tools.session import register_session_tools
 from mcm_engine.adapters.sqlite.storage import SqliteStorage
-from mcm_engine.entries import reconcile
-
-
-def _sync_entries(db):
-    """These tests seed legacy rows with raw SQL, which bypasses the #180
-    adapter mirror; reconcile so the unified read path (#181) sees them."""
-    reconcile(SqliteStorage(db=db))
-
+from mcm_engine.testing.seed import seed_knowledge
 
 
 class FakeMCP:
@@ -132,12 +125,8 @@ class TestPinnedNeverStale:
         """Pinned entries should never be tagged [STALE] even if old."""
         mcp, db, tracker = pin_env
         # Insert with old created_at
-        db.execute_write(
-            "INSERT INTO knowledge (topic, summary, created_at, pinned) "
-            "VALUES ('ancient pinned', 'very old but pinned', datetime('now', '-200 days'), 1)"
-        )
+        seed_knowledge(db, 'ancient pinned', 'very old but pinned', days_old=200, pinned=True)
         db.commit()
-        _sync_entries(db)
 
         result = mcp["search"](query="ancient pinned")
         assert "STALE" not in result
@@ -146,12 +135,8 @@ class TestPinnedNeverStale:
     def test_unpinned_old_entry_is_stale(self, pin_env):
         """Unpinned old entries should still be tagged [STALE]."""
         mcp, db, tracker = pin_env
-        db.execute_write(
-            "INSERT INTO knowledge (topic, summary, created_at, pinned) "
-            "VALUES ('ancient unpinned', 'very old not pinned', datetime('now', '-200 days'), 0)"
-        )
+        seed_knowledge(db, 'ancient unpinned', 'very old not pinned', days_old=200, pinned=False)
         db.commit()
-        _sync_entries(db)
 
         result = mcp["search"](query="ancient unpinned")
         assert "STALE" in result
@@ -177,16 +162,9 @@ class TestPinnedInSessionStart:
         """Session start's stale count should not include pinned items."""
         mcp, db, tracker = pin_env
         # Insert old entries: one pinned, one not
-        db.execute_write(
-            "INSERT INTO knowledge (topic, summary, created_at, pinned) "
-            "VALUES ('old-pinned', 'pinned old', datetime('now', '-200 days'), 1)"
-        )
-        db.execute_write(
-            "INSERT INTO knowledge (topic, summary, created_at, pinned) "
-            "VALUES ('old-unpinned', 'unpinned old', datetime('now', '-200 days'), 0)"
-        )
+        seed_knowledge(db, 'old-pinned', 'pinned old', days_old=200, pinned=True)
+        seed_knowledge(db, 'old-unpinned', 'unpinned old', days_old=200, pinned=False)
         db.commit()
-        _sync_entries(db)
 
         result = mcp["session_start"]()
         # Should show 1 stale (only the unpinned one)

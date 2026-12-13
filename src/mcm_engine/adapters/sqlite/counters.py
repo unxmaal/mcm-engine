@@ -12,6 +12,7 @@ from typing import Any, Optional
 
 from ...backends import CONTRACT_VERSION, Capability, EntityType
 from ...db import KnowledgeDB
+from ...entries import FACET_COUNTERS as _FACET_COUNTERS
 
 
 _TABLE: dict[EntityType, str] = {
@@ -30,6 +31,12 @@ _COUNTER_COLUMNS: dict[str, set[str]] = {
     "negative_knowledge": {"pinned"},
     "errors":             {"pinned"},
 }
+
+
+def _value_sql(col: str) -> str:
+    if col in _FACET_COUNTERS:
+        return f"COALESCE(json_extract(facets_json, '$.{col}'), 0)"
+    return col
 
 
 class SqliteCounters:
@@ -64,49 +71,33 @@ class SqliteCounters:
         by: int = 1,
     ) -> None:
         col = self._resolve_column(entity_type, counter_name)
-        table = _TABLE[entity_type]
-        # Both sides commit together or not at all (#246).
+        key = (entity_type.value, entity_id)
         with self._db.transaction():
             if col == "last_hit_at":
                 self._db.execute_write(
-                    f"UPDATE {table} SET last_hit_at = datetime('now') WHERE id = ?",
-                    (entity_id,),
-                )
-            else:
+                    "UPDATE entries SET last_hit_at = datetime('now') WHERE kind = ? AND id = ?", key)
+            elif col == "pinned":
                 self._db.execute_write(
-                    f"UPDATE {table} SET {col} = {col} + ? WHERE id = ?",
-                    (by, entity_id),
-                )
-            # #180 dual-write: copy the legacy value through to entries so the two
-            # sides commit together.
-            if col in ("correct_count", "incorrect_count"):
+                    "UPDATE entries SET pinned = 1 WHERE kind = ? AND id = ?", key)
+            elif col in _FACET_COUNTERS:
                 self._db.execute_write(
                     "UPDATE entries SET facets_json = json_set(COALESCE(facets_json, '{}'), ?, "
-                    f"(SELECT {col} FROM {table} WHERE id = ?)) WHERE kind = ? AND id = ?",
-                    (f"$.{col}", entity_id, entity_type.value, entity_id),
-                )
+                    f"{_value_sql(col)} + ?) WHERE kind = ? AND id = ?",
+                    (f"$.{col}", by, *key))
             else:
                 self._db.execute_write(
-                    f"UPDATE entries SET {col} = (SELECT {col} FROM {table} WHERE id = ?) "
-                    "WHERE kind = ? AND id = ?",
-                    (entity_id, entity_type.value, entity_id),
-                )
+                    f"UPDATE entries SET {col} = COALESCE({col}, 0) + ? WHERE kind = ? AND id = ?",
+                    (by, *key))
 
     def get(self, entity_type: EntityType, entity_id: int) -> dict[str, Any]:
-        table = _TABLE[entity_type]
-        cols = sorted(_COUNTER_COLUMNS[table])
-        sql = f"SELECT {', '.join(cols)} FROM {table} WHERE id = ?"
-        row = self._db.execute(sql, (entity_id,)).fetchone()
+        cols = sorted(_COUNTER_COLUMNS[_TABLE[entity_type]])
+        select = ", ".join(f"{_value_sql(c)} AS {c}" for c in cols)
+        row = self._db.execute(
+            f"SELECT {select} FROM entries WHERE kind = ? AND id = ?",
+            (entity_type.value, entity_id)).fetchone()
         if row is None:
             return {}
-        out: dict[str, Any] = {}
-        for c in cols:
-            v = row[c]
-            if c == "pinned":
-                out[c] = bool(v)
-            else:
-                out[c] = v
-        return out
+        return {c: bool(row[c]) if c == "pinned" else row[c] for c in cols}
 
     def top_by(
         self,
@@ -115,11 +106,10 @@ class SqliteCounters:
         k: int,
     ) -> list[tuple[int, float]]:
         col = self._resolve_column(entity_type, counter_name)
-        table = _TABLE[entity_type]
         rows = self._db.execute(
-            f"SELECT id, {col} AS value FROM {table} "
-            f"ORDER BY {col} DESC LIMIT ?",
-            (k,),
+            f"SELECT id, {_value_sql(col)} AS value FROM entries WHERE kind = ? "
+            "ORDER BY value DESC, id LIMIT ?",
+            (entity_type.value, k),
         ).fetchall()
         return [(r["id"], float(r["value"] or 0)) for r in rows]
 

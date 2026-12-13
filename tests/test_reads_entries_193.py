@@ -1,7 +1,8 @@
 """#193, first step: every read comes from ``entries`` and MCM_ENTRY_MODEL is gone.
 
-Each test makes the old table disagree with ``entries`` by raw SQL and checks
-which side answers."""
+Written while the old tables were still there, each test made one disagree
+with ``entries`` and checked which side answered. The tables are gone now
+(second step), so what is left is that each read answers from ``entries``."""
 from __future__ import annotations
 
 import os
@@ -63,7 +64,6 @@ def _seed(s) -> dict[str, int]:
 
 def test_topic_and_kind_lookup_reads_entries(ctx):
     s, ids = ctx.storage, _seed(ctx.storage)
-    _raw(ctx, f"UPDATE knowledge SET topic = 'legacy topic' WHERE id = {ids['k1']}")
     assert s.find_knowledge_by_topic_kind("mahjong timer", "finding").id == ids["k1"]
     assert s.find_knowledge_by_topic_kind("legacy topic", "finding") is None
     assert s.find_knowledge_by_topic_kind("mahjong timer", "decision") is None
@@ -71,7 +71,6 @@ def test_topic_and_kind_lookup_reads_entries(ctx):
 
 def test_similar_knowledge_reads_entries(ctx):
     s, ids = ctx.storage, _seed(ctx.storage)
-    _raw(ctx, "DELETE FROM knowledge")
     got = s.find_similar_knowledge("mahjong timer")
     assert got is not None and got.id == ids["k1"] and got.topic == "mahjong timer"
     assert s.find_similar_knowledge("zzqqxx") is None
@@ -90,8 +89,6 @@ def test_similar_knowledge_takes_the_newest_of_equal_matches(ctx):
 
 def test_rule_lookups_read_entries(ctx):
     s, ids = ctx.storage, _seed(ctx.storage)
-    _raw(ctx, "UPDATE rules SET title = 'legacy title', content_hash = 'hash-legacy', "
-              f"file_path = 'rules/legacy.md' WHERE id = {ids['r1']}")
     assert s.find_rule_by_title("Nudge deadlock fix").id == ids["r1"]
     assert s.find_rule_by_title("legacy title") is None
     assert s.find_rule_by_file_path("rules/x.md").id == ids["r1"]
@@ -117,9 +114,6 @@ def test_rule_lists_read_entries(ctx):
     s, ids = ctx.storage, _seed(ctx.storage)
     s.set_rule_metadata(ids["r2"], importance=2)
     s.soft_delete_rule(ids["r1"])
-    TRUE = "TRUE" if ctx.backend == "postgres" else "1"
-    _raw(ctx, f"UPDATE rules SET importance = 0, archived = {TRUE} WHERE id = {ids['r2']}")
-    _raw(ctx, f"UPDATE rules SET importance = 2, archived = NOT {TRUE} WHERE id = {ids['r1']}")
     assert [r.id for r in s.list_rules()] == [ids["r2"]]
     assert [r.id for r in s.list_rules(min_importance=2)] == [ids["r2"]]
     assert [r.id for r in s.list_rules(include_archived=True)] == [ids["r2"], ids["r1"]]
@@ -141,7 +135,6 @@ def test_knowledge_counts_read_entries(ctx):
     assert s.count_stale_knowledge(90) == 1
     _raw(ctx, f"UPDATE entries SET pinned = (1 = 1) WHERE kind = 'knowledge' AND id = {ids['k2']}")
     assert s.count_stale_knowledge(90) == 0
-    _raw(ctx, "DELETE FROM knowledge")
     assert s.count_recent_knowledge(7) == 1
 
 
@@ -150,8 +143,6 @@ def test_knowledge_counts_read_entries(ctx):
 def test_the_env_var_no_longer_selects_a_read_path(ctx, monkeypatch):
     s, ids = ctx.storage, _seed(ctx.storage)
     monkeypatch.setenv("MCM_ENTRY_MODEL", "legacy")
-    _raw(ctx, f"UPDATE rules SET title = 'legacy title' WHERE id = {ids['r1']}")
-    _raw(ctx, "DELETE FROM errors")
     assert reads.find_by_id(s, EntityType.RULE, ids["r1"]).title == "Nudge deadlock fix"
     assert reads.entry_exists(s, EntityType.ERROR, ids["e1"])
     assert [r.id for r in reads.iter_rows(s, EntityType.ERROR)] == [ids["e1"]]
@@ -163,8 +154,6 @@ def test_the_env_var_no_longer_selects_a_read_path(ctx, monkeypatch):
 def test_search_reads_entries_whatever_the_env_says(ctx, monkeypatch):
     ids = _seed(ctx.storage)
     monkeypatch.setenv("MCM_ENTRY_MODEL", "legacy")
-    for table in ("knowledge", "negative_knowledge", "errors", "rules"):
-        _raw(ctx, f"DELETE FROM {table}")
     for word, want in (("mahjong", ("KNOWLEDGE", ids["k1"])), ("quokka", ("NEGATIVE", ids["n1"])),
                        ("wombat", ("ERROR", ids["e1"])), ("numbat", ("RULE", ids["r1"]))):
         got: list = []
@@ -181,7 +170,6 @@ def test_related_rules_read_entries(ctx, monkeypatch):
     s.insert_relation(RelationRow(
         id=0, source_type=EntityType.RULE, source_id=ids["r1"],
         target_type=EntityType.RULE, target_id=ids["r2"], relation="related"))
-    _raw(ctx, "DELETE FROM rules")
     monkeypatch.setenv("MCM_ENTRY_MODEL", "legacy")
     out = search_mod._spread_related_rules(
         [(1.0, "x", ids["r1"])], s, ctx.counters, include_archived=False, cap=3)
@@ -213,7 +201,6 @@ def test_local_recall_reads_entries(ctx, monkeypatch, tmp_path):
     from mcm_engine.hooks import mcp_enforcement as enf
 
     ids = _seed(ctx.storage)
-    _raw(ctx, "DELETE FROM rules")
     monkeypatch.setenv("MCM_PROJECT_NAME", "t")
     monkeypatch.setattr(wiring, "build_verified_context", lambda config: ctx)
     assert enf._local_recall("numbat", tmp_path) == ("Nudge deadlock fix", "rules/x.md")

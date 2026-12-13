@@ -138,9 +138,8 @@ def test_recall_not_found_is_explicit_no_audit():
     (EntityType.ERROR, ErrorRow(id=0, pattern="secret-e")),
 ])
 def test_a_recalled_row_is_gone_from_entries(etype, row):
-    from mcm_engine.entries import insert_legacy
     tools, s = _pg_tools()
-    eid = insert_legacy(s, etype, row)
+    eid = s.insert_row(etype, row)
     assert s.find_entry(etype.value, eid) is not None
     tools["recall_entry"](etype.value, eid, reason="pii", principal="gov")
     assert s.find_entry(etype.value, eid) is None

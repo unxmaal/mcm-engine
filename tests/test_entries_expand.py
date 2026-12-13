@@ -1,9 +1,5 @@
-"""Unified entries expand step (issue #179, 4.0 program #176).
-
-The outside check: a legacy row projected to Entry and back is equal, and the
-backfill proves it per row with entry_hash; a tampered entries row makes the
-verify raise. Embedded SQLite here; the Postgres adapter runs the same
-contract through the conformance suite.
+"""The entry model (issue #179): a typed row projected to Entry and back is
+equal, and the entries primitives insert, read, update, page and delete.
 """
 from __future__ import annotations
 
@@ -13,14 +9,7 @@ import pytest
 
 from mcm_engine.adapters.sqlite.storage import SqliteStorage
 from mcm_engine.backends import EntityType, ErrorRow, KnowledgeRow, NegativeRow, RuleRow
-from mcm_engine.entries import (
-    EntriesBackfillError,
-    backfill,
-    entry_hash,
-    from_entry,
-    needs_backfill,
-    to_entry,
-)
+from mcm_engine.entries import entry_hash, from_entry, to_entry
 
 T = datetime(2026, 7, 3, 21, 25, 7, tzinfo=timezone.utc)
 
@@ -74,69 +63,15 @@ def store(tmp_path):
     return s
 
 
-def _seed_legacy(s: SqliteStorage) -> None:
-    """Legacy rows with no entries mirror: what a pre-4.0 store looks like.
-    The dual-write (#180) mirrors every insert, so the mirror is stripped."""
-    s.insert_knowledge(KnowledgeRow(id=0, topic="t1", summary="s1", detail="d1", tags="x"))
-    s.insert_knowledge(KnowledgeRow(id=0, topic="t2", summary="s2"))
-    s.insert_negative(NegativeRow(id=0, category="c", what_failed="w", why_failed="y"))
-    s.insert_error(ErrorRow(id=0, pattern="p", context="c"))
-    s.insert_rule(RuleRow(id=0, title="r", keywords="k", content="body", description="d"))
-    for e in list(s.iter_entries_unified()):
-        s.delete_entry(e.kind, e.id)
-
-
-def test_fresh_store_has_entries_schema_and_nothing_to_backfill(store):
-    assert store.count_entries() == 0
-    assert needs_backfill(store) is False
-
-
-def test_backfill_copies_and_verifies_every_legacy_row(store):
-    _seed_legacy(store)
-    assert needs_backfill(store) is True
-    report = store.backfill_entries()
-    assert report["knowledge"] == {"legacy": 2, "entries": 2, "inserted": 2}
-    assert report["rule"]["inserted"] == 1 and report["error"]["inserted"] == 1
-    assert store.count_entries() == 5
-    for et in EntityType:
-        for row in store.iter_entries(et):
-            got = store.find_entry(et.value, row.id)
-            assert got is not None
-            assert entry_hash(got) == entry_hash(to_entry(et, row))
-            assert from_entry(got) == row
-    # a rerun is a no-op (ids preserved, nothing re-inserted)
-    again = store.backfill_entries()
-    assert all(v["inserted"] == 0 for v in again.values())
-    assert needs_backfill(store) is False
-
-
-def test_ensure_schema_runs_the_backfill_on_an_existing_store(tmp_path):
-    s = SqliteStorage(db_path=str(tmp_path / "k.db"))
-    s.ensure_schema()
-    _seed_legacy(s)
-    assert needs_backfill(s)
-    s2 = SqliteStorage(db_path=str(tmp_path / "k.db"))
-    s2.ensure_schema()  # boots like the server: backfill + verify
-    assert s2.count_entries() == 5
-
-
-def test_backfill_refuses_when_entries_disagree_with_legacy(store):
-    _seed_legacy(store)
-    store.backfill_entries()
-    store.update_entry("knowledge", 1, title="tampered")
-    with pytest.raises(EntriesBackfillError):
-        backfill(store)
-
-
-def test_next_entry_id_continues_past_legacy_ids(store):
-    _seed_legacy(store)
-    store.backfill_entries()
-    assert store.next_entry_id("knowledge") == 3
-    assert store.next_entry_id("knowledge") == 4
-    assert store.next_entry_id("rule") == 2
-    # a kind with no rows at all starts at 1
-    s = store
-    assert s.count_entries("negative") == 1 and s.next_entry_id("negative") == 2
+def test_a_typed_insert_is_the_projection_of_its_row(store):
+    for et, row in ROWS:
+        store.insert_entry(to_entry(et, row), keep_id=True)
+        got = store.find_entry(et.value, row.id)
+        assert from_entry(got) == store.find_by_id(et, row.id)
+        assert entry_hash(got) == entry_hash(to_entry(et, store.find_by_id(et, row.id)))
+    assert store.count_entries() == 4
+    # each kind's next id is past the kept one
+    assert store.next_entry_id("knowledge") == 9 and store.next_entry_id("rule") == 93
 
 
 def test_insert_find_update_delete_and_paging(store):

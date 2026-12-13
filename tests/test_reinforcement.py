@@ -78,7 +78,8 @@ class TestReinforceKnowledge:
         row = db.execute("SELECT id FROM knowledge WHERE topic = 'hit-test'").fetchone()
 
         # Set some hit count
-        db.execute_write("UPDATE knowledge SET hit_count = 5 WHERE id = ?", (row["id"],))
+        db.execute_write(
+            "UPDATE entries SET hit_count = 5 WHERE kind = 'knowledge' AND id = ?", (row["id"],))
         db.commit()
 
         mcp["reinforce_knowledge"](entry_id=row["id"])

@@ -173,11 +173,9 @@ class TestPromoteToRule:
         row = db.execute("SELECT id FROM errors LIMIT 1").fetchone()
 
         # Add root_cause and fix to the error
-        db.execute_write(
-            "UPDATE errors SET root_cause = 'IRIX lacks getline', fix = 'use compat getline' WHERE id = ?",
-            (row["id"],),
-        )
-        db.commit()
+        from mcm_engine.adapters.sqlite.storage import SqliteStorage
+        SqliteStorage(db=db).update_error(
+            row["id"], root_cause="IRIX lacks getline", fix="use compat getline")
 
         result = mcp["promote_to_rule"](
             source_type="error",

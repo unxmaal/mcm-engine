@@ -32,7 +32,7 @@ class TestKnowledgeDB:
     def test_row_factory(self, db):
         migrate_core(db)
         db.execute_write(
-            "INSERT INTO knowledge (topic, kind, summary) VALUES (?, ?, ?)",
+            "INSERT INTO entries (kind, id, title, subkind, summary) VALUES ('knowledge', 1, ?, ?, ?)",
             ("test", "finding", "a summary"),
         )
         db.commit()
@@ -65,7 +65,7 @@ class TestKnowledgeDB:
         # execute_write should catch the locked error, call _reconnect (which
         # replaces db.conn with a real connection), then retry successfully
         db.execute_write(
-            "INSERT INTO knowledge (topic, kind, summary) VALUES (?, ?, ?)",
+            "INSERT INTO entries (kind, id, title, subkind, summary) VALUES ('knowledge', 1, ?, ?, ?)",
             ("retry-test", "finding", "retried"),
         )
         db.commit()

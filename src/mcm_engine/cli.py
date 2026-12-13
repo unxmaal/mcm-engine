@@ -273,23 +273,31 @@ def cmd_corpus_census(args):
 
 
 def cmd_corpus_verify_entries(args):
-    """Prove `entries` reproduces the four legacy tables on a store (issue
-    #183 runbook): per-kind counts on both sides plus every row that differs
-    or does not keep a raw legacy column. Exit 1 on any divergence.
-    `unreadable` lists legacy values no reader could ever parse (not a failure)."""
+    """On a 4.x store, prove `entries` reproduces the four old tables: per-kind
+    counts on both sides plus every row that differs or does not keep a raw
+    column. Exit 1 on any divergence. `unreadable` lists old values no reader
+    could ever parse (not a failure; they do not survive the drop). On a store
+    whose old tables are gone it prints the entries counts and exits 0."""
     import json as _json
     from .backends import EntityType
-    from .entries import divergence, unreadable
+    from .legacy import divergence, unreadable
     from .replay_queries import open_context, redact_store
 
     ctx = open_context(args.store, ensure=False)  # observe, never repair
-    counts = {et.value: {"legacy": ctx.storage.count_by_type(et),
-                         "entries": ctx.storage.count_entries(et.value)}
-              for et in EntityType}
-    problems = divergence(ctx.storage)
-    print(_json.dumps({"store": redact_store(args.store), "counts": counts,
-                       "divergence": problems,
-                       "unreadable": unreadable(ctx.storage)}, indent=2))
+    problems, unread = [], []
+    with ctx.storage.transaction():  # one connection, one state, for the whole read
+        old = ctx.storage.old_tables()
+        counts = {et.value: {"entries": ctx.storage.count_entries(et.value)}
+                  for et in EntityType}
+        if old is not None:
+            for et in EntityType:
+                counts[et.value] = {"legacy": sum(1 for _ in old.iter_raw(et.value)),
+                                    "entries": counts[et.value]["entries"]}
+            problems = divergence(ctx.storage, old)
+            unread = unreadable(old)
+    print(_json.dumps({"store": redact_store(args.store), "old_tables": old is not None,
+                       "counts": counts, "divergence": problems, "unreadable": unread},
+                      indent=2))
     if problems:
         sys.exit(1)
 
