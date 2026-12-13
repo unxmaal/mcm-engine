@@ -65,9 +65,29 @@ def test_replay_queries_does_not_migrate_the_store_it_reads(tmp_path, capsys, mo
     path = _store_4_1(tmp_path)
     monkeypatch.setattr(sys, "argv", ["mcm-engine", "replay-queries", str(FIXTURE),
                                       "--store", path])
-    cli_main()
-    assert "search" in capsys.readouterr().out
+    # An older store is refused, with what to do; reading it never migrates it.
+    with pytest.raises(SystemExit) as exc:
+        cli_main()
+    assert exc.value.code == 2
+    assert "--prepare on a COPY" in capsys.readouterr().err
     assert _has_old_tables(path)
+
+
+def test_replay_queries_refuses_a_store_newer_than_this_build(tmp_path, capsys, monkeypatch):
+    import sqlite3
+    from mcm_engine.replay_queries import open_context
+    from mcm_engine.schema import CORE_VERSION
+    path = str(tmp_path / "new.db")
+    open_context(path)
+    with sqlite3.connect(path) as conn:
+        conn.execute("UPDATE _mcm_versions SET version = ? WHERE component = 'core'",
+                     (CORE_VERSION + 1,))
+    monkeypatch.setattr(sys, "argv", ["mcm-engine", "replay-queries", str(FIXTURE),
+                                      "--store", path])
+    with pytest.raises(SystemExit) as exc:
+        cli_main()
+    assert exc.value.code == 2
+    assert "Use the build that wrote it" in capsys.readouterr().err
 
 
 def test_replay_queries_prepare_migrates(tmp_path, capsys, monkeypatch):

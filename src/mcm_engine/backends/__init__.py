@@ -543,11 +543,13 @@ class StorageBackend(Protocol):
     def restore_rule(self, rule_id: int) -> None: ...
 
     def record_outcome(
-        self, rule_id: int, actor: str, passed: bool, *, count: bool = True
+        self, entry_id: int, actor: str, passed: bool, *, count: bool = True,
+        kind: str = "rule",
     ) -> None:
-        """Record one outcome report for a rule (issue #21): append a
-        rule_outcomes ledger row + a rule_events row, and bump correct/incorrect
-        counters only when ``count`` (author!=judge self-reports pass False)."""
+        """Record one outcome report for an entry of any kind (#21, #232): a
+        ledger row always, the entry's correct/incorrect count only when
+        ``count`` (author!=judge self-reports pass False), and for a rule an
+        event."""
         ...
 
     def supersede_rule(self, old_id: int, new_id: int, actor: str) -> bool:
@@ -568,9 +570,13 @@ class StorageBackend(Protocol):
         """Return {'saved': int, 'spent': int} from the token ledger (issue #37)."""
         ...
 
+    def list_outcomes(self, kind: str, entry_id: int) -> list:
+        """Return [(actor, passed_bool), ...] for one entry's outcome ledger
+        (#36, #232) — used for late-binding trust-weighted correctness."""
+        ...
+
     def list_rule_outcomes(self, rule_id: int) -> list:
-        """Return [(actor, passed_bool), ...] for a rule's outcome ledger
-        (issue #36) — used for late-binding trust-weighted correctness."""
+        """``list_outcomes("rule", rule_id)``."""
         ...
 
     # ---- Rule provenance / audit log (issue #10) ----

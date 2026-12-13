@@ -218,29 +218,33 @@ def _score_and_format_entry(
     if project and not _project_match(e.project, project):
         return None
     policy = policy_for(e.kind)
+    # Outcomes (#21, #232), any kind: the raw counts are shown; the rank uses
+    # them weighted by each reporter's trust, the author's own left out.
+    correct = int(e.facets.get("correct_count") or 0)
+    incorrect = int(e.facets.get("incorrect_count") or 0)
+    outcome_tag = f" [worked {correct}, failed {incorrect}]" if (correct or incorrect) else ""
+    weighed: dict = {}
+    if correct or incorrect:
+        from ..trust import actor_weight
+        author = e.facets.get("created_by")
+        wc = wi = 0.0
+        for actor, passed in storage.list_outcomes(e.kind, e.id):
+            if author and actor == author:
+                continue
+            w = actor_weight(actor)
+            if passed:
+                wc += w
+            else:
+                wi += w
+        weighed = {"correct_count": wc, "incorrect_count": wi}
     if not policy.composite_rank:
-        composite = compose_rank_pinned_only(relevance=relevance, pinned=hit.is_pinned)
-        tags = _pinned_tag(hit.is_pinned)
+        composite = compose_rank_pinned_only(
+            relevance=relevance, pinned=hit.is_pinned, **weighed)
+        tags = outcome_tag + _pinned_tag(hit.is_pinned)
     else:
         snap = counters.last_flushed_snapshot(hit.entity_type, hit.entity_id)
-        extra: dict = {}
-        if policy.governed:
-            correct = snap.get("correct_count") or 0
-            incorrect = snap.get("incorrect_count") or 0
-            if correct or incorrect:
-                from ..trust import actor_weight
-                author = e.facets.get("created_by")
-                wc = wi = 0.0
-                for actor, passed in storage.list_rule_outcomes(e.id):
-                    if author and actor == author:
-                        continue
-                    w = actor_weight(actor)
-                    if passed:
-                        wc += w
-                    else:
-                        wi += w
-                correct, incorrect = wc, wi
-            extra = {"correct_count": correct, "incorrect_count": incorrect}
+        extra: dict = weighed or (
+            {"correct_count": 0, "incorrect_count": 0} if policy.governed else {})
         composite = compose_rank(
             relevance=relevance,
             hit_count=snap.get("hit_count"),
@@ -255,6 +259,7 @@ def _score_and_format_entry(
         tags = (
             _staleness_tag(_age_days(e.created_at), _age_days(e.last_hit_at), hit.is_pinned)
             + (" [EXPIRED]" if expired else "")
+            + outcome_tag
             + _pinned_tag(hit.is_pinned)
         )
     text = render_hit(

@@ -153,7 +153,12 @@ def compose_rank_pinned_only(
     *,
     relevance: float,
     pinned: bool,
+    correct_count: Optional[float] = None,
+    incorrect_count: Optional[float] = None,
 ) -> float:
-    """Reduced composite for negative + errors entities, which only track
-    `pinned` (no counters). `relevance` is the same batch-min-max [0,1] value."""
-    return W_RELEVANCE * float(relevance) + (PINNED_WEIGHT if pinned else 0.0)
+    """Reduced composite for negative + errors entities, which track `pinned`
+    and outcomes (#232) but no hit counters. `relevance` is the same
+    batch-min-max [0,1] value."""
+    return (W_RELEVANCE * float(relevance)
+            + W_CORRECTNESS * _correctness_term(correct_count, incorrect_count)
+            + (PINNED_WEIGHT if pinned else 0.0))

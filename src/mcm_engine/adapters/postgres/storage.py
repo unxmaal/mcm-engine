@@ -136,6 +136,9 @@ _DDL_STATEMENTS: list[str] = [
     )
     """,
     "CREATE INDEX IF NOT EXISTS idx_rule_outcomes_rule ON rule_outcomes (rule_id)",
+    # #232: kind says which kind of entry rule_id names.
+    "ALTER TABLE rule_outcomes ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'rule'",
+    "CREATE INDEX IF NOT EXISTS idx_rule_outcomes_entry ON rule_outcomes (kind, rule_id)",
 
     # v10: token ledger (issue #37).
     """
@@ -720,11 +723,11 @@ class PostgresStorage(TypedEntries):
     def _now(self) -> datetime:
         return datetime.now(_timezone.utc)
 
-    def _insert_rule_outcome(self, rule_id: int, actor: str, passed: bool) -> None:
+    def _insert_outcome(self, kind: str, entry_id: int, actor: str, passed: bool) -> None:
         with self._conn.cursor() as cur:
             cur.execute(
-                "INSERT INTO rule_outcomes (rule_id, actor, passed) VALUES (%s, %s, %s)",
-                (rule_id, actor, bool(passed)))
+                "INSERT INTO rule_outcomes (kind, rule_id, actor, passed) VALUES (%s, %s, %s, %s)",
+                (kind, entry_id, actor, bool(passed)))
         self._commit()
 
     def truncate_all(self) -> None:
@@ -967,13 +970,13 @@ class PostgresStorage(TypedEntries):
                 totals[r["kind"]] = int(r["total"])
         return totals
 
-    def list_rule_outcomes(self, rule_id: int) -> list:
-        """Issue #36 — (actor, passed) rows for a rule, oldest first."""
+    def list_outcomes(self, kind: str, entry_id: int) -> list:
+        """(actor, passed) rows for one entry, oldest first (#36, #232)."""
         with self._conn.cursor() as cur:
             cur.execute(
-                "SELECT actor, passed FROM rule_outcomes WHERE rule_id = %s "
+                "SELECT actor, passed FROM rule_outcomes WHERE kind = %s AND rule_id = %s "
                 "ORDER BY id",
-                (rule_id,),
+                (kind, entry_id),
             )
             return [(r["actor"], bool(r["passed"])) for r in cur.fetchall()]
 

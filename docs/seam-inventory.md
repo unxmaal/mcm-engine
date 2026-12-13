@@ -968,3 +968,11 @@ reads `entries` and consults it for visibility, rank terms and the hit text.
   `schema.py`, formatted with each adapter's parameter mark.
 - `tools/corpus.py` (2) and `tools/knowledge.py` (1): unchanged in count; each
   keeps its `recall_log` INSERT, now inside the shared recall transaction.
+
+## Addendum: an outcome on any entry (issue #232)
+
+- `schema.py`: 77 → 80. The v25→v26 migration reads `table_info` and adds
+  `rule_outcomes.kind`; `migrate_core` creates the `(kind, rule_id)` index
+  after the migrations, when the column exists on every store.
+- `adapters/sqlite/storage.py` and `adapters/postgres/storage.py`: unchanged
+  in count. The outcome INSERT and SELECT gained the `kind` column.

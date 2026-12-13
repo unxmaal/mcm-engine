@@ -331,14 +331,16 @@ def cmd_replay_queries(args):
     # #237: read the store as it is. --prepare migrates and repairs it first,
     # which is only right for a copy.
     ctx = open_context(args.store, query_mode=args.query_mode, ensure=args.prepare)
-    try:
-        ctx.storage.count_entries("rule")
-        ctx.storage.find_rule_by_file_path("")  # a facet read: fails on an older Postgres shape
-    except Exception as e:
-        print(f"error: this store cannot be replayed as it is ({type(e).__name__}: "
-              f"{str(e).splitlines()[0]}). "
-              "Run with --prepare on a COPY to migrate and backfill it first.",
-              file=sys.stderr)
+    from .integrity import schema_version
+    from .schema import CORE_VERSION
+    have = schema_version(ctx.storage)
+    if have != CORE_VERSION:
+        # This code reads its own schema only; reading never migrates.
+        fix = ("Run with --prepare on a COPY to migrate and backfill it first."
+               if have is None or have < CORE_VERSION else
+               "Use the build that wrote it.")
+        print(f"error: this store cannot be replayed as it is (its schema is version "
+              f"{have}, this build reads version {CORE_VERSION}). {fix}", file=sys.stderr)
         sys.exit(2)
     report = replay(ctx, queries, store=redact_store(args.store), project_name=args.project,
                     extraction=extraction)
