@@ -5,6 +5,7 @@ import json
 import os
 import time
 
+from dataclasses import replace
 from typing import Literal
 
 from mcp.server.fastmcp import FastMCP
@@ -12,6 +13,7 @@ from mcp.server.fastmcp import FastMCP
 from ..backends import EntityType, RuleRow, parse_valid_until
 from ..hierarchy import KindLiteral, ScopeLiteral
 from ..db import log
+from ..entries import same_text
 from ..hashing import compute_content_hash
 from ..policies import promote_body, read_entry
 from ..principal import resolve_actor
@@ -20,6 +22,31 @@ from ..tracker import SessionTracker
 from ..wiring import coerce_context
 
 __all__ = ["register_rules_tools"]
+
+
+def _revise_rule(storage, existing, *, keywords: str, content: str, category: str,
+                 file_path: str, who: str, source_repo: str = "", source_ref: str = "",
+                 source_commit: str = ""):
+    """A changed re-add of an existing title is a new rule that supersedes it
+    (#231). Returns the new id, or None when nothing would change. No body
+    given keeps the stored body."""
+    changed = replace(
+        existing, keywords=keywords,
+        description=(content[:500] if content else existing.description),
+        category=category or existing.category,
+        file_path=file_path or existing.file_path,
+        content=content or existing.content,
+        content_hash=compute_content_hash(content) if content else existing.content_hash)
+    if same_text(changed, existing):
+        return None
+    changed = replace(changed, created_by=who, updated_by=who)
+    with storage.transaction():
+        new_id = storage.revise(EntityType.RULE, existing.id, changed, actor=who)
+        storage.insert_rule_event(
+            new_id, "created", who, content_hash=changed.content_hash,
+            source_repo=source_repo or None, source_ref=source_ref or None,
+            source_commit=source_commit or None, note=f"revises #{existing.id}")
+    return new_id
 
 
 def _is_active_rule(row) -> bool:
@@ -114,31 +141,16 @@ def _apply_import_batch(
                                 "rule_id": existing.id})
                 continue
             # on_duplicate == "update" (error mode already aborted above)
-            material = content != (existing.content or "")
-            storage.update_rule(
-                existing.id,
-                keywords=it["keywords"],
-                description=content[:500],
-                category=it["category"] or existing.category,
-                file_path=it["file_path"] or existing.file_path,
-                content=content,
-                content_hash=content_hash,
-                updated_by=who,
-            )
-            if material:
-                storage.insert_rule_event(
-                    existing.id, "updated", who,
-                    content_hash=content_hash,
-                    source_repo=src_repo or None,
-                    source_ref=src_ref or None,
-                    source_commit=src_commit or None,
-                )
-                results.append({"title": title, "status": "updated",
-                                "rule_id": existing.id})
-            else:
-                # Identical re-import: row rewritten with same body, no event.
+            new_id = _revise_rule(
+                storage, existing, keywords=it["keywords"], content=content,
+                category=it["category"], file_path=it["file_path"], who=who,
+                source_repo=src_repo, source_ref=src_ref, source_commit=src_commit)
+            if new_id is None:
                 results.append({"title": title, "status": "skipped",
                                 "rule_id": existing.id})
+            else:
+                results.append({"title": title, "status": "updated",
+                                "rule_id": new_id, "supersedes": existing.id})
             continue
 
         rule_id = storage.insert_rule(RuleRow(
@@ -277,33 +289,15 @@ def register_rules_tools(
 
         existing = storage.find_rule_by_title(title)
         if existing is not None:
-            fields: dict = {
-                "keywords": keywords,
-                "description": (content[:500] if content else ""),
-                "category": category,
-                "file_path": file_path or existing.file_path,
-                "updated_by": who,
-            }
-            # Only touch the full body when the caller supplied one, so a
-            # keyword-only re-index doesn't wipe stored content. A material
-            # change (new body != stored body) emits an `updated` event;
-            # re-adding identical content is an idempotent no-op event-wise.
-            material = bool(content) and content != (existing.content or "")
-            if content:
-                fields["content"] = content
-                fields["content_hash"] = compute_content_hash(content)
-            with storage.transaction():
-                storage.update_rule(existing.id, **fields)
-                if material:
-                    storage.insert_rule_event(
-                        existing.id, "updated", who,
-                        content_hash=fields.get("content_hash"),
-                        source_repo=source_repo or None,
-                        source_ref=source_ref or None,
-                        source_commit=source_commit or None,
-                    )
+            new_id = _revise_rule(
+                storage, existing, keywords=keywords, content=content, category=category,
+                file_path=file_path, who=who, source_repo=source_repo, source_ref=source_ref,
+                source_commit=source_commit)
+            if new_id is None:
+                return _with_nudge(
+                    f"Unchanged rule: {title} (id=#{existing.id}){trimmed}", tracker, title)
             return _with_nudge(
-                f"Updated existing rule: {title} (id={existing.id}){trimmed}",
+                f"Rule revised: {title} (#{new_id} supersedes #{existing.id}){trimmed}",
                 tracker, title,
             )
 

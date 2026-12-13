@@ -14,6 +14,7 @@ from typing import Any, Callable, Iterator, Optional
 from .backends import EntityType, Entry, QuarantineRow, RelationRow, RuleRow
 from .entries import ENTRY_COLUMNS, entry_from_doc, entry_to_doc, from_entry, to_entry
 from .hierarchy import validated_metadata_updates
+from .policies import policy_for
 from .refs import load_refs
 from . import schema as _sql
 
@@ -125,6 +126,44 @@ class TypedEntries:
 
     def update_rule(self, rule_id: int, **fields: Any) -> None:
         self._update(EntityType.RULE, rule_id, fields)
+
+    # ---- a change is a new entry (#231) ------------------------------------------
+
+    def revise(self, etype: EntityType, old_id: int, new_row: Any, *,
+               actor: str = "nobody") -> int:
+        """Insert ``new_row`` as a new entry that supersedes ``old_id``, whose
+        text is left as it was. The pin, the counters and the relations follow
+        the new entry. Raises ValueError unless ``old_id`` is the current
+        (active) entry. Atomic."""
+        kind = etype.value
+        with self.transaction():
+            old = self.find_entry(kind, old_id, lock=True)
+            if old is None or old.status != "active":
+                raise ValueError(f"{kind} #{old_id} is not the current entry")
+            now = self._now()
+            e = to_entry(etype, replace(new_row, id=0))
+            e.status, e.superseded_by = "active", None
+            e.created_at = e.updated_at = now
+            e.pinned, e.hit_count = old.pinned, old.hit_count
+            e.last_hit_at, e.reinforcement_count = old.last_hit_at, old.reinforcement_count
+            new_id = self.insert_entry(e)
+            for r in self._q(_sql.RELATIONS_OF_SQL, (kind, old_id, kind, old_id)):
+                ends = [(r["source_type"], r["source_id"]), (r["target_type"], r["target_id"])]
+                if ends[0] == ends[1]:
+                    continue
+                (st, si), (tt, ti) = [(k, new_id if (k, i) == (kind, old_id) else i)
+                                      for k, i in ends]
+                self.insert_relation(RelationRow(
+                    id=0, source_type=EntityType(st), source_id=si, target_type=EntityType(tt),
+                    target_id=ti, relation=r["relation"], note=r.get("note")))
+            moved: dict[str, Any] = {"status": "superseded", "superseded_by": new_id,
+                                     "pinned": False}
+            if policy_for(kind).governed:
+                moved["valid_until"] = now
+                self.insert_rule_event(old_id, "superseded", actor or "nobody",
+                                       note=f"superseded_by:{new_id}")
+            self.update_entry(kind, old_id, touch=False, **moved)
+            return new_id
 
     # ---- lifecycle: each move is guarded by the state it leaves (#221) ---------
 

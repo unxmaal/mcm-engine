@@ -8,6 +8,8 @@ import_rules itself is adapter-agnostic tool code.
 """
 from __future__ import annotations
 
+from mcm_engine.backends import EntityType
+
 import pytest
 
 from mcm_engine.config import NudgeConfig
@@ -111,10 +113,12 @@ def test_update_mode_created_updated_and_unchanged(wired):
     status = {r["title"]: r["status"] for r in res["rules"]}
     assert status == {"Existing": "updated", "Fresh": "created"}
     assert wired["storage"].find_rule_by_title("Existing").content == "new body"
-    # created event (add_rule) + updated event (import); list_rule_events is
-    # newest-first.
-    assert [e.event_type for e in _events(wired["storage"], "Existing")] == \
-        ["updated", "created"]
+    # #231: the import made a new rule that supersedes the first one
+    assert [e.event_type for e in _events(wired["storage"], "Existing")] == ["created"]
+    new = wired["storage"].find_rule_by_title("Existing")
+    old = [r for r in wired["storage"].iter_entries(EntityType.RULE)
+           if r.title == "Existing" and r.id != new.id][0]
+    assert (old.content, old.status, old.superseded_by) == ("old body", "superseded", new.id)
 
 
 def test_update_mode_identical_content_is_noop(wired):

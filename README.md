@@ -259,12 +259,12 @@ Values are documented in [`deploy/helm/mcm-engine/README.md`](deploy/helm/mcm-en
 
 **Search.** `search(query, scope="all"|"knowledge"|"negative"|"errors"|"rules", limit, project, include_archived)`
 
-**Knowledge.** `add_knowledge` (findings/decisions; dedups on topic+kind) · `add_negative`
+**Knowledge.** `add_knowledge` (findings/decisions; the same topic+kind again supersedes the earlier entry) · `add_negative`
 (anti-patterns) · `report_error` (log + auto-recall matching fixes) · `reinforce_knowledge`
 (bump confidence) · `kb_recall` (recall a claim to quarantine) · `supersede_knowledge` (soft-expire
 old→new finding) · `unsupersede_knowledge` (revive it)
 
-**Rules.** `add_rule` (create/index a rule; flags injection markers) · `read_rule` ·
+**Rules.** `add_rule` (create a rule; the same title again supersedes the earlier rule; flags injection markers) · `read_rule` ·
 `reinforce_rule` · `promote_to_rule` (DB entry → persistent rule) · `import_rules`
 (bulk payload) · `sync_rules` (removed in #233; refuses and changes nothing) · `restore_rule` (un-archive) ·
 `report_outcome` (correctness; author≠judge) · `supersede_rule` (soft-expire old→new) ·
@@ -627,6 +627,16 @@ name an entry. Deleting an entry deletes its relations and clears any
 `rule_outcomes`, `recall_log`) are not tied to the entry, so they outlive it.
 Postgres holds these as constraints and needs version 15 or later; SQLite
 holds them as triggers.
+
+**An entry is never overwritten.** Adding knowledge under an existing topic
+and kind, or a rule under an existing title, stores a new entry and marks the
+earlier one `superseded`, pointing at the new one. The earlier text stays
+exactly as it was; `get_entry` and `scroll_entries` still return it and
+`search(include_archived=True)` shows it. The pin, the hit counts and the
+relations follow the new entry. Adding the same content again changes nothing.
+What does change on an existing entry: its counters, its pin, its status, a
+rule's hierarchy settings (`set_rule_metadata`, logged in `rule_events`), and
+the sanitizer's removal of tool-call fragments.
 
 **Recall.** `recall_entry` moves an entry out of `entries` into the
 `quarantine` table, with its relations and the pointers to it, in one

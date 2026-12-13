@@ -370,7 +370,7 @@ class SqliteStorage(TypedEntries):
             (kind, *params)).fetchone()["cnt"]
 
     def find_knowledge_by_topic_kind(self, topic: str, kind: str, *, caller: Optional[str] = None) -> Optional[KnowledgeRow]:
-        return self._one_row("knowledge", "title = ? AND subkind = ?", (topic, kind))
+        return self._one_row("knowledge", "title = ? AND subkind = ? AND status = 'active'", (topic, kind))
 
     def find_similar_knowledge(self, topic: str, *, caller: Optional[str] = None) -> Optional[KnowledgeRow]:
         from ...db import sanitize_fts
@@ -549,7 +549,7 @@ class SqliteStorage(TypedEntries):
     # ---- Rules ----
 
     def find_rule_by_title(self, title: str, *, caller: Optional[str] = None) -> Optional[RuleRow]:
-        return self._one_row("rule", "title = ?", (title,))
+        return self._one_row("rule", "title = ? AND status = 'active'", (title,))
 
     def find_rule_by_file_path(self, file_path: str, *, caller: Optional[str] = None) -> Optional[RuleRow]:
         return self._one_row("rule", "json_extract(facets_json, '$.file_path') = ?", (file_path,))

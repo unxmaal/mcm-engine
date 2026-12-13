@@ -245,6 +245,14 @@ ENTRY_COLUMNS: tuple[str, ...] = (
 )
 
 
+def same_text(a: Any, b: Any, *, ignore: tuple[str, ...] = ()) -> bool:
+    """Whether two typed rows say the same thing: every field equal, with an
+    empty string and None counted as the same, apart from ``ignore``."""
+    def norm(row):
+        return {k: (None if v == "" else v) for k, v in asdict(row).items() if k not in ignore}
+    return norm(a) == norm(b)
+
+
 _TIMES = ("valid_until", "last_hit_at", "created_at", "updated_at")
 
 

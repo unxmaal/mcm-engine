@@ -764,7 +764,7 @@ class PostgresStorage(TypedEntries):
             return cur.fetchone()["cnt"]
 
     def find_knowledge_by_topic_kind(self, topic: str, kind: str, *, caller: Optional[str] = None) -> Optional[KnowledgeRow]:
-        return self._one_row("knowledge", "title = %s AND subkind = %s", (topic, kind))
+        return self._one_row("knowledge", "title = %s AND subkind = %s AND status = 'active'", (topic, kind))
 
     def find_similar_knowledge(self, topic: str, *, caller: Optional[str] = None) -> Optional[KnowledgeRow]:
         with self._conn.cursor() as cur:
@@ -914,7 +914,7 @@ class PostgresStorage(TypedEntries):
     # ---- Rules ----
 
     def find_rule_by_title(self, title: str, *, caller: Optional[str] = None) -> Optional[RuleRow]:
-        return self._one_row("rule", "title = %s", (title,))
+        return self._one_row("rule", "title = %s AND status = 'active'", (title,))
 
     def find_rule_by_file_path(self, file_path: str, *, caller: Optional[str] = None) -> Optional[RuleRow]:
         return self._one_row("rule", "(facets_json ->> 'file_path') = %s", (file_path,))

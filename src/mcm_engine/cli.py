@@ -1027,6 +1027,9 @@ def _ensure_embedded_schema(config) -> None:
 def _ingest_bulk(window, config, *, dry_run: bool, total: int) -> None:
     """--bulk mode: write every candidate. Same path the v1 ingest used.
     For declared-authoritative corpora only."""
+    from dataclasses import replace
+    from .backends import EntityType
+    from .entries import same_text
     from .wiring import build_verified_context
 
     _ensure_embedded_schema(config)
@@ -1044,14 +1047,11 @@ def _ingest_bulk(window, config, *, dry_run: bool, total: int) -> None:
                 inserted += 1
         else:
             if existing is not None:
-                ctx.storage.update_knowledge(
-                    existing.id,
-                    summary=row.summary,
-                    detail=row.detail,
-                    tags=row.tags,
-                    project=row.project,
-                )
-                updated += 1
+                changed = replace(existing, summary=row.summary, detail=row.detail,
+                                  tags=row.tags, project=row.project)
+                if not same_text(changed, existing):  # a change is a new entry (#231)
+                    ctx.storage.revise(EntityType.KNOWLEDGE, existing.id, changed)
+                    updated += 1
             else:
                 ctx.storage.insert_knowledge(row)
                 inserted += 1

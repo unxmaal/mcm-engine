@@ -86,10 +86,11 @@ class TestAddKnowledgeDedup:
         mcp, db, tracker = tool_env
         mcp["add_knowledge"](topic="WAL mode", summary="original summary")
         result = mcp["add_knowledge"](topic="WAL mode", summary="updated summary")
-        assert "Updated existing" in result
+        assert "Revised" in result
         assert "original summary" in result  # shows old value
 
-        rows = db.execute("SELECT * FROM knowledge WHERE topic = 'WAL mode'").fetchall()
+        rows = db.execute(
+            "SELECT * FROM knowledge WHERE topic = 'WAL mode' AND status = 'active'").fetchall()
         assert len(rows) == 1
         assert rows[0]["summary"] == "updated summary"
 
@@ -120,9 +121,10 @@ class TestAddKnowledgeDedup:
         db.commit()
 
         mcp["add_knowledge"](topic="test-preserve", summary="v2")
-        row = db.execute("SELECT * FROM knowledge WHERE topic = 'test-preserve'").fetchone()
+        row = db.execute("SELECT * FROM knowledge WHERE topic = 'test-preserve' "
+                         "AND status = 'active'").fetchone()
         assert row["summary"] == "v2"
-        assert row["hit_count"] == 5  # preserved, not reset
+        assert row["hit_count"] == 5  # carried to the entry that supersedes
 
 
 class TestAddNegative:
