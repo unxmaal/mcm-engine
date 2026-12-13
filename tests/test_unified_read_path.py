@@ -140,7 +140,10 @@ _TAG = re.compile(r"^\[([A-Z]+)(?:/[A-Z]+)? #(\d+)\]", re.M)
 def test_search_returns_the_recorded_hits(env, n):
     tools, _, ids = env
     out = tools["search"](**QUERIES[n])
-    assert [f"{k}:{i}" for k, i in _TAG.findall(out)] == EXPECTED[n]
+    got = [f"{k}:{i}" for k, i in _TAG.findall(out)]
+    # The pinned, live hit leads. The order of the rest turns on row age to the
+    # second, so only their set is recorded.
+    assert got[:1] == EXPECTED[n][:1] and sorted(got) == sorted(EXPECTED[n])
 
 
 def test_search_reads_through_find_entry(env, monkeypatch):
