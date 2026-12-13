@@ -616,34 +616,61 @@ tables (`knowledge`, `negative_knowledge`, `errors`, `rules`) are gone. Each of
 those names is now a read-only view of `entries` in the old column shape, so a
 query written against an old table still reads.
 
-**Upgrading a 4.x store.** The first start of 5.0 does the last step by itself,
-in one transaction: it repairs `entries` from the old tables once more, checks
-that every column of every old row comes back from its entry, drops the four
-tables and creates the views. If the check fails the server does not start and
-the store is exactly as it was; the log line starts with
-`EntriesBackfillError`. On a copy of a 2,188-row store this took 2 seconds.
+**What the database enforces.** `kind` is one of the four kinds and `status`
+one of `active`, `superseded`, `recalled`. An entry's facets are a JSON object
+(`jsonb` on Postgres). `created_at` and `updated_at` are always set.
+`superseded_by` names an entry of the same kind, and both ends of a relation
+name an entry. Deleting an entry deletes its relations and clears any
+`superseded_by` that pointed at it. Audit rows (`rule_events`,
+`rule_outcomes`, `recall_log`) are not tied to the entry, so they outlive it.
+Postgres holds these as constraints and needs version 15 or later; SQLite
+holds them as triggers.
+
+**Upgrading a 4.x store.** The first start of 5.0 does the whole step by
+itself, in one transaction:
+
+- it repairs `entries` from the old tables once more, checks that every column
+  of every old row comes back from its entry, drops the four tables and
+  creates the views;
+- it brings every row under the rules above. A row that breaks a rule is
+  repaired the way the rule itself would have acted: a relation with a missing
+  end is deleted, a `superseded_by` that names nothing is cleared, a missing
+  `updated_at` takes `created_at` (every error and negative row, which never
+  had one). A row with no single right repair (an unknown `kind` or `status`,
+  facets that are not a JSON object, a relation to something that is not an
+  entry) stops the start.
+
+If any of it fails the server does not start and the store is exactly as it
+was, so the 4.x image starts on it again with no restore. The log line starts
+with `EntriesBackfillError` or `IntegrityRefused` and lists the rows.
 
 1. Run 4.1.0 for a while first. It is the last version that can switch the
    read path back, and it re-checks `entries` at every start.
-2. Confirm the copy is complete, on 4.1.0 or with the 5.0 image before
-   starting it. It prints per-kind `legacy` and `entries` counts and a
-   `divergence` list, and exits 1 unless the list is empty:
+2. Change the two `image:` lines to the 5.0 image and `docker compose pull`.
+   Do not run `up` yet: the 4.x containers keep serving.
+3. Rehearse the upgrade on the live database. This runs the whole start in a
+   transaction and rolls it back, so nothing is changed. It prints what the
+   start would repair, the entry counts after it, how long it took, and
+   `"ok": true` if the start would complete; it exits 1 otherwise. Writes to
+   the store wait while it runs (3 seconds on a 2,188-row store).
 
    ```bash
-   docker compose exec mcm-engine sh -c 'mcm-engine corpus-verify-entries --store "$MCM_POSTGRES_DSN"'
+   docker compose run --rm --no-deps mcm-engine sh -c 'mcm-engine corpus-preflight --store "$MCM_POSTGRES_DSN"' | tee mcm-preflight-5.0.json
    ```
 
-   `unreadable` in its output lists old values no version could ever read (a
-   date that does not parse, a reference list that is not a list). They are
-   not carried over.
-3. Take a backup. **This is the only way back.**
+   Keep the output: `named` lists every relation it would delete and every
+   pointer it would clear. `--verbose` lists every repaired row. If `ok` is
+   false, change the `image:` lines back and nothing has happened.
+4. Take a backup. After a completed upgrade **this is the only way back.**
 
    ```bash
    docker compose exec -T postgres pg_dump -U mcm -d mcm -Fc > mcm-pre-5.0.dump
    ```
 
-4. Change the two `image:` lines to the 5.0 image, then
-   `docker compose pull && docker compose up -d`.
+5. `docker compose up -d`.
+
+On SQLite the same command works on the store's path; it rehearses on a
+private copy and never opens the store for writing.
 
 **Going back to 4.x.** Stop the app containers, restore the dump, then start
 the 4.x image:

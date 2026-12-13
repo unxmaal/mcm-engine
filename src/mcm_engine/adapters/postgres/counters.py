@@ -42,7 +42,7 @@ _COUNTER_COLUMNS: dict[str, set[str]] = {
     "negative_knowledge": {"pinned"},
     "errors":             {"pinned"},
 }
-_FACETS = "COALESCE(NULLIF(facets_json, ''), '{}')::jsonb"
+_FACETS = "facets_json"
 
 
 def _value_sql(col: str) -> str:
@@ -105,7 +105,7 @@ class PostgresCounters:
             elif col in _FACET_COUNTERS:
                 cur.execute(
                     f"UPDATE entries SET facets_json = jsonb_set({_FACETS}, %s, "
-                    f"to_jsonb({_value_sql(col)} + %s))::text WHERE kind = %s AND id = %s",
+                    f"to_jsonb({_value_sql(col)} + %s)) WHERE kind = %s AND id = %s",
                     ([col], by, *key))
             else:
                 cur.execute(

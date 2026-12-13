@@ -64,14 +64,19 @@ def store(tmp_path):
 
 
 def test_a_typed_insert_is_the_projection_of_its_row(store):
+    store.insert_knowledge(KnowledgeRow(id=9, topic="the superseder", summary="s"))
     for et, row in ROWS:
-        store.insert_entry(to_entry(et, row), keep_id=True)
+        e = to_entry(et, row)
+        e.updated_at = e.updated_at or e.created_at  # required since #272
+        store.insert_entry(e, keep_id=True)
         got = store.find_entry(et.value, row.id)
         assert from_entry(got) == store.find_by_id(et, row.id)
-        assert entry_hash(got) == entry_hash(to_entry(et, store.find_by_id(et, row.id)))
-    assert store.count_entries() == 4
+        again = to_entry(et, store.find_by_id(et, row.id))
+        again.updated_at = again.updated_at or again.created_at
+        assert entry_hash(got) == entry_hash(again)
+    assert store.count_entries() == 5
     # each kind's next id is past the kept one
-    assert store.next_entry_id("knowledge") == 9 and store.next_entry_id("rule") == 93
+    assert store.next_entry_id("knowledge") == 10 and store.next_entry_id("rule") == 93
 
 
 def test_insert_find_update_delete_and_paging(store):

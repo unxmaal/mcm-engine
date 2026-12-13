@@ -302,6 +302,25 @@ def cmd_corpus_verify_entries(args):
         sys.exit(1)
 
 
+def cmd_corpus_preflight(args):
+    """Run the start this version would make on a store and keep none of it
+    (issue #272): Postgres in one rolled-back transaction, SQLite on a private
+    copy. Prints what the start would repair and what would stop it. Exit 1 if
+    the start would not complete."""
+    import json as _json
+    from dataclasses import asdict
+    from .integrity import preflight
+    from .replay_queries import redact_store
+
+    report = preflight(args.store)
+    out = {"store": redact_store(args.store), **asdict(report)}
+    if not args.verbose:  # one line per row is a long list; the counts say the same
+        out["repairs"] = len(report.repairs)
+    print(_json.dumps(out, indent=2))
+    if not report.ok:
+        sys.exit(1)
+
+
 def cmd_replay_queries(args):
     """Replay real transcript queries against one store (issue #182)."""
     import json as _json
@@ -314,8 +333,10 @@ def cmd_replay_queries(args):
     ctx = open_context(args.store, query_mode=args.query_mode, ensure=args.prepare)
     try:
         ctx.storage.count_entries("rule")
+        ctx.storage.find_rule_by_file_path("")  # a facet read: fails on an older Postgres shape
     except Exception as e:
-        print(f"error: this store cannot be replayed as it is ({type(e).__name__}: {e}). "
+        print(f"error: this store cannot be replayed as it is ({type(e).__name__}: "
+              f"{str(e).splitlines()[0]}). "
               "Run with --prepare on a COPY to migrate and backfill it first.",
               file=sys.stderr)
         sys.exit(2)
@@ -1318,6 +1339,17 @@ def main():
     )
     cv_parser.add_argument("--store", required=True, help="SQLite path or Postgres DSN.")
     cv_parser.set_defaults(func=cmd_corpus_verify_entries)
+
+    pf_parser = subparsers.add_parser(
+        "corpus-preflight",
+        help="Dry run of the upgrade (#272): run this version's start on a store, "
+             "report what it would repair or refuse, and keep none of it; exit 1 "
+             "if the start would not complete.",
+    )
+    pf_parser.add_argument("--store", required=True, help="SQLite path or Postgres DSN.")
+    pf_parser.add_argument("--verbose", action="store_true",
+                           help="List every repair, not only the count per kind of repair.")
+    pf_parser.set_defaults(func=cmd_corpus_preflight)
 
     # ingest (polymorphic bulk import)
     ingest_parser = subparsers.add_parser(

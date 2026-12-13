@@ -6,6 +6,26 @@ versioning.
 
 ## [Unreleased]
 
+### Added
+- **The database enforces `entries` and `relations`** (#272). `kind` and
+  `status` take only their known values; facets are a JSON object, `jsonb` on
+  Postgres; `created_at` and `updated_at` are always set; `superseded_by` and
+  both ends of a relation must name an entry. Deleting an entry deletes its
+  relations and clears a `superseded_by` that pointed at it. Constraints on
+  Postgres (15 or later), triggers on SQLite. Audit rows are deliberately not
+  tied to their entry.
+- **`mcm-engine corpus-preflight --store ...`** rehearses the upgrade: it runs
+  this version's whole start on the store and keeps none of it (one rolled-back
+  transaction on Postgres, a private copy on SQLite), prints what the start
+  would repair or refuse and exits 1 if it would not complete.
+
+### Fixed
+- A write the SQLite store refuses no longer leaves its transaction open,
+  which held the write lock against every other connection until the next
+  commit (#272). A duplicate relation did this before the new rules existed.
+- `replay-queries` on a Postgres store of an older schema, without
+  `--prepare`, says to prepare a copy; it used to end in a traceback.
+
 ### Changed
 - **`entries` is the only place a row is written, and the four old tables are
   dropped** (#193, second step). The typed storage methods (`insert_rule`,
@@ -24,6 +44,14 @@ versioning.
   tables are gone, the `entries` counts only.
 
 ### Migration
+- **Schema 24 (#272), in the same first start as the step below and in the
+  same transaction.** Rows that break a new rule are repaired the way the rule
+  would have acted (a relation with a missing end is deleted, a dangling
+  `superseded_by` is cleared, a missing `updated_at` takes `created_at`) or,
+  where there is no single right repair, stop the start with the list and
+  change nothing, so the previous image starts again without a restore. Every
+  error and negative row gains an `updated_at`. Rehearse with
+  `corpus-preflight` first; the README has the steps.
 - **5.0 is the one step that cannot be undone by changing the image back.**
   At its first start on a 4.x store, in one transaction, the server repairs
   `entries` from the old tables once more, checks that every column of every

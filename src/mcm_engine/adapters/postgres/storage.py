@@ -23,7 +23,7 @@ from .legacy import OldTables
 
 from contextlib import contextmanager
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Iterator, Optional
+from typing import TYPE_CHECKING, Any, Callable, Iterator, Optional
 
 if TYPE_CHECKING:
     import psycopg
@@ -44,7 +44,11 @@ from ...backends import (
     SnapshotRow,
     StorageIdentity,
 )
-from ...schema import CORE_VERSION
+from ...db import log
+from ...integrity import (
+    STATUSES, Report as _Report, enforce as _enforce, repair_log as _repair_log,
+)
+from ...schema import CORE_VERSION, ENTRY_KINDS
 
 def _scrub_dsn(dsn: str) -> str:
     """Reduce a Postgres DSN to host[:port]/dbname, dropping credentials, so a
@@ -319,20 +323,6 @@ _DDL_STATEMENTS: list[str] = [
         PRIMARY KEY (kind, id)
     )
     """,
-    # Timestamps are nullable so a legacy row without updated_at (negative,
-    # error) backfills verbatim and hashes equal; this relaxes a table created
-    # by an earlier build of this step. Idempotent catalog read afterwards.
-    """
-    DO $$
-    BEGIN
-        IF EXISTS (SELECT 1 FROM information_schema.columns
-                   WHERE table_name = 'entries' AND column_name = 'updated_at'
-                   AND is_nullable = 'NO') THEN
-            ALTER TABLE entries ALTER COLUMN created_at DROP NOT NULL;
-            ALTER TABLE entries ALTER COLUMN updated_at DROP NOT NULL;
-        END IF;
-    END$$
-    """,
     # #181: facets_text joins the unified index (why/fix, root cause, rule
     # category, knowledge kind) so it covers what the legacy per-table indexes
     # covered. A generated column cannot be altered in place: drop + re-add;
@@ -374,6 +364,36 @@ _DDL_STATEMENTS: list[str] = [
     """,
 ]
 
+def _in(values: tuple[str, ...]) -> str:
+    return ", ".join(f"'{v}'" for v in values)
+
+
+# What the database enforces about entries and relations (#272). Applied once,
+# after integrity.enforce has repaired or refused the rows that would break it.
+_CONSTRAINTS: list[str] = [
+    f"""
+    ALTER TABLE entries
+        ALTER COLUMN facets_json TYPE jsonb
+            USING COALESCE(NULLIF(facets_json, '')::jsonb, '{{}}'::jsonb),
+        ALTER COLUMN facets_json SET DEFAULT '{{}}'::jsonb,
+        ALTER COLUMN facets_json SET NOT NULL,
+        ALTER COLUMN created_at SET NOT NULL,
+        ALTER COLUMN updated_at SET NOT NULL,
+        ADD CONSTRAINT entries_kind_check CHECK (kind IN ({_in(ENTRY_KINDS)})),
+        ADD CONSTRAINT entries_status_check CHECK (status IN ({_in(STATUSES)})),
+        ADD CONSTRAINT entries_facets_object CHECK (jsonb_typeof(facets_json) = 'object'),
+        ADD CONSTRAINT entries_superseded_by_fkey FOREIGN KEY (kind, superseded_by)
+            REFERENCES entries (kind, id) ON DELETE SET NULL (superseded_by)
+    """,
+    """
+    ALTER TABLE relations
+        ADD CONSTRAINT relations_source_fkey FOREIGN KEY (source_type, source_id)
+            REFERENCES entries (kind, id) ON DELETE CASCADE,
+        ADD CONSTRAINT relations_target_fkey FOREIGN KEY (target_type, target_id)
+            REFERENCES entries (kind, id) ON DELETE CASCADE
+    """,
+]
+
 # Tables this adapter owns. Used by truncate_all() for the test fixture.
 _OWNED_TABLES: list[str] = [
     "entries",
@@ -399,6 +419,16 @@ _OWNED_TABLES: list[str] = [
 def _as_dt(v: Any) -> Optional[datetime]:
     return v if isinstance(v, datetime) else None
 
+def _load_facets(raw: Any) -> dict:
+    # jsonb arrives parsed; a store not yet converted (#272) still holds text.
+    if isinstance(raw, dict):
+        return raw
+    try:
+        got = _json.loads(raw) if raw else {}
+    except (TypeError, ValueError):
+        return {}
+    return got if isinstance(got, dict) else {}
+
 def _dump_facets(facets: Any) -> str:
     return _json.dumps(facets or {}, sort_keys=True, default=str)
 
@@ -412,11 +442,7 @@ def _entries_where(kind, project, pinned) -> tuple[str, tuple]:
     return (" WHERE " + " AND ".join(clauses)) if clauses else "", tuple(params)
 
 def _entry_from_row(r: dict[str, Any]) -> Entry:
-    raw = r.get("facets_json")
-    try:
-        facets = _json.loads(raw) if raw else {}
-    except ValueError:
-        facets = {}
+    facets = _load_facets(r.get("facets_json"))
     return Entry(
         kind=r["kind"], id=r["id"], subkind=r.get("subkind"), title=r["title"],
         summary=r.get("summary"), body=r.get("body"), tags=r.get("tags"),
@@ -579,25 +605,32 @@ class PostgresStorage(TypedEntries):
 
     # ---- Schema management ----
 
-    def ensure_schema(self) -> None:
+    def ensure_schema(self, *, dry_run: Optional[Callable[[], None]] = None) -> None:
+        """Bring the store to this version. The whole start is the one
+        transaction of this call's connection: a refusal leaves the store as it
+        was. ``dry_run`` is called once the start has run, then all of it is
+        rolled back (``integrity.preflight``)."""
         with self._conn.cursor() as cur:
+            if dry_run is not None:
+                cur.execute("SET LOCAL lock_timeout = '15s'")
             for stmt in _DDL_STATEMENTS:
                 cur.execute(stmt)
-        self._commit()
         self._backfill_facets_text()
         # #193: a 4.x store is checked against its old tables one last time and
-        # loses them; a mismatch raises, the server refuses to start and the
-        # store is as it was. The views left in their place stop a 4.x build
-        # starting on this store.
-        with self.transaction():
-            old = OldTables(self)
-            state = old.state()
-            if state == "tables":
-                old.lock()
-                _contract(self, old)
-            old.settle()
-        # Stamp the version last (#246): the row then says the DDL ran AND the
-        # entries copy passed its check. Advance only, never regress.
+        # loses them; the views left in their place stop a 4.x build starting.
+        old = OldTables(self)
+        if old.state() == "tables":
+            old.lock()
+            _contract(self, old)
+        # #272: rows the constraints would reject are repaired or stop the start.
+        self.integrity_report = _Report()
+        if not self._constrained():
+            self.integrity_report = _enforce(self)
+            for line in _repair_log(self.integrity_report):
+                log(line)
+            old.unsettle()
+            self._constrain()
+        old.settle()
         with self._conn.cursor() as cur:
             cur.execute(
                 "INSERT INTO _mcm_versions (component, version) VALUES ('core', %s) "
@@ -605,7 +638,28 @@ class PostgresStorage(TypedEntries):
                 "updated_at = now() WHERE _mcm_versions.version < EXCLUDED.version",
                 (CORE_VERSION,),
             )
-        self._commit()
+        if dry_run is not None:
+            dry_run()
+            self._conn.rollback()
+
+    def _select(self, sql: str, params: tuple = ()) -> list[dict]:
+        with self._conn.cursor() as cur:
+            cur.execute(sql, params or None)
+            return [dict(r) for r in cur.fetchall()]
+
+    def _delete_relation_id(self, relation_id: int) -> None:
+        with self._conn.cursor() as cur:
+            cur.execute("DELETE FROM relations WHERE id = %s", (relation_id,))
+
+    def _constrained(self) -> bool:
+        return bool(self._select(
+            "SELECT 1 FROM pg_constraint WHERE conname = 'entries_kind_check' "
+            "AND connamespace = current_schema()::regnamespace"))
+
+    def _constrain(self) -> None:
+        with self._conn.cursor() as cur:
+            for stmt in _CONSTRAINTS:
+                cur.execute(stmt)
 
     def _backfill_facets_text(self) -> None:
         # facets_text is derived: re-derive any row that no longer matches, so a
@@ -614,10 +668,7 @@ class PostgresStorage(TypedEntries):
             cur.execute("SELECT kind, id, subkind, facets_json, facets_text FROM entries")
             rows = cur.fetchall()
             for r in rows:
-                try:
-                    facets = _json.loads(r["facets_json"]) if r["facets_json"] else {}
-                except ValueError:
-                    facets = {}
+                facets = _load_facets(r["facets_json"])
                 want = _facets_text(r["subkind"], facets, kind=r["kind"])
                 if r["facets_text"] != want:
                     cur.execute(
@@ -702,9 +753,7 @@ class PostgresStorage(TypedEntries):
         new = not keep_id and not (entry.id and entry.id > 0)
         eid = self.next_entry_id(entry.kind) if new else entry.id
         created, updated = entry.created_at, entry.updated_at
-        if new:
-            # Legacy values pass through verbatim (the backfill hashes them);
-            # only a brand-new entry gets stamped here.
+        if not keep_id:  # keep_id carries a row over as it is
             created = created or datetime.now(_timezone.utc)
             updated = updated or created
         conflict = " ON CONFLICT (kind, id) DO NOTHING" if if_absent else ""
@@ -833,18 +882,18 @@ class PostgresStorage(TypedEntries):
         return self._one_row("rule", "title = %s", (title,))
 
     def find_rule_by_file_path(self, file_path: str, *, caller: Optional[str] = None) -> Optional[RuleRow]:
-        return self._one_row("rule", "(NULLIF(facets_json, '')::jsonb ->> 'file_path') = %s", (file_path,))
+        return self._one_row("rule", "(facets_json ->> 'file_path') = %s", (file_path,))
 
     def find_rule_by_content_hash(self, content_hash: str, *, caller: Optional[str] = None) -> Optional[RuleRow]:
         """First active rule (not archived, not superseded) with this content hash (#54)."""
         if not content_hash:
             return None
         return self._one_row(
-            "rule", "(NULLIF(facets_json, '')::jsonb ->> 'content_hash') = %s AND NOT COALESCE((NULLIF(facets_json, '')::jsonb ->> 'archived')::boolean, FALSE) AND status = 'active'",
+            "rule", "(facets_json ->> 'content_hash') = %s AND NOT COALESCE((facets_json ->> 'archived')::boolean, FALSE) AND status = 'active'",
             (content_hash,))
 
     def list_rules_with_file_paths(self, *, caller: Optional[str] = None) -> list[RuleRow]:
-        return self._rows("rule", "COALESCE((NULLIF(facets_json, '')::jsonb ->> 'file_path'), '') != ''")
+        return self._rows("rule", "COALESCE((facets_json ->> 'file_path'), '') != ''")
 
     def list_rules(
         self, *, include_archived: bool = False, min_importance: int = 0,
@@ -852,14 +901,14 @@ class PostgresStorage(TypedEntries):
     ) -> list[RuleRow]:
         """Rules for the hierarchy tuning surface (#64), highest importance first.
         A recalled rule (#103) is never listed."""
-        where = "COALESCE((NULLIF(facets_json, '')::jsonb ->> 'importance')::int, 0) >= %s AND status != 'recalled'"
+        where = "COALESCE((facets_json ->> 'importance')::int, 0) >= %s AND status != 'recalled'"
         if not include_archived:
-            where += " AND NOT COALESCE((NULLIF(facets_json, '')::jsonb ->> 'archived')::boolean, FALSE)"
+            where += " AND NOT COALESCE((facets_json ->> 'archived')::boolean, FALSE)"
         return self._rows("rule", where, (min_importance,),
-                          order="COALESCE((NULLIF(facets_json, '')::jsonb ->> 'importance')::int, 0) DESC, id", limit=limit)
+                          order="COALESCE((facets_json ->> 'importance')::int, 0) DESC, id", limit=limit)
 
     def list_archived_rules(self, *, caller: Optional[str] = None) -> list[RuleRow]:
-        return self._rows("rule", "COALESCE((NULLIF(facets_json, '')::jsonb ->> 'archived')::boolean, FALSE)")
+        return self._rows("rule", "COALESCE((facets_json ->> 'archived')::boolean, FALSE)")
 
     def record_token_event(self, kind: str, tokens: int) -> None:
         """Issue #37 — append one token-ledger row (best-effort telemetry)."""

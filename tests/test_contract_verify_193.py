@@ -189,7 +189,10 @@ def test_a_full_row_of_every_kind_comes_back_after_the_drop(old):
     c = open_context(old.store)
     assert not old.has_old_tables()
     for kind, row in FULL.items():
+        if hasattr(row, "superseded_by"):  # #9 does not exist, so #272 clears the pointer
+            row = dataclasses.replace(row, superseded_by=None)
         assert _naive(from_entry(c.storage.find_entry(kind, 7))) == row, kind
+    assert sum("superseded_by 9" in r for r in c.storage.integrity_report.repairs) == 2
     # the old-shape views read the same rows
     assert old.run("SELECT title, keywords, archived, importance, correct_count FROM rules",
                    fetch=True) == [("title", "k1,k2", True if old.backend == "postgres" else 1, 2, 4)]
