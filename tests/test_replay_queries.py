@@ -125,6 +125,8 @@ def test_cli_writes_a_json_report(tmp_path, capsys, monkeypatch):
 
 
 def test_verify_entries_cli_reports_counts_and_exit_code(tmp_path, capsys, monkeypatch):
+    import shutil
+    import sqlite3
     import pytest as _pytest
     ctx = open_context(str(tmp_path / "k.db"))
     _seed(ctx.storage)
@@ -132,14 +134,19 @@ def test_verify_entries_cli_reports_counts_and_exit_code(tmp_path, capsys, monke
                                       str(tmp_path / "k.db")])
     cli_main()
     data = json.loads(capsys.readouterr().out)
-    assert data["counts"]["rule"] == {"legacy": 2, "entries": 2}
+    assert data["old_tables"] is False and data["counts"]["rule"] == {"entries": 2}
     assert data["divergence"] == []
-    ctx.storage.delete_entry("rule", 1)
+    # a 4.x store whose entries copy lost a row
+    old = str(tmp_path / "old.db")
+    shutil.copy(FIXTURE.parent / "store_4_1.sqlite", old)
+    with sqlite3.connect(old) as c:
+        c.execute("DELETE FROM entries WHERE kind = 'rule' AND id = 1")
+    monkeypatch.setattr(sys, "argv", ["mcm-engine", "corpus-verify-entries", "--store", old])
     with _pytest.raises(SystemExit) as exc:
         cli_main()
     assert exc.value.code == 1
     data = json.loads(capsys.readouterr().out)
-    assert data["counts"]["rule"] == {"legacy": 2, "entries": 1}
+    assert data["old_tables"] is True and data["counts"]["rule"] == {"legacy": 4, "entries": 3}
     assert "rule #1: missing from entries" in data["divergence"]
 
 

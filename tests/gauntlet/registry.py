@@ -191,8 +191,6 @@ WAIVERS = {
         'src/mcm_engine/ingest/text_dir.py:_AST_UPGRADE_HINTS': 'suggestion table; an unlisted extension gets no upgrade suggestion, which is the intended answer',
     },
     'a-lifecycle-with-no-declared-state': {
-        'table:knowledge.status': _ONE_WRITER,
-        'table:rules.status': _ONE_WRITER,
     },
     'a-shared-store-query-with-no-scope-or-a-scope-with-its-own-idea-of-null': {
         'src/mcm_engine/adapters/postgres/storage.py:PostgresStorage.iter_sessions:sessions': _ALL_ROWS,
@@ -229,28 +227,9 @@ WAIVERS = {
     },
     'two-durable-writes-with-no-repair-for-the-gap': {
         'src/mcm_engine/tools/session.py:register_session_tools.session_handoff': 'the snapshot is best-effort by design: a snapshot failure must not lose the handoff (tests/test_storage_lifecycle.py::test_session_handoff_is_kept_when_its_snapshot_fails)',
-        'src/mcm_engine/testing/conformance.py:CounterConformance.test_increment_last_hit_at_sets_timestamp': _CONFORMANCE,
-        'src/mcm_engine/testing/conformance.py:CounterConformance.test_increment_then_get_returns_value': _CONFORMANCE,
-        'src/mcm_engine/testing/conformance.py:CounterConformance.test_last_flushed_snapshot_equals_live': _CONFORMANCE,
-        'src/mcm_engine/testing/conformance.py:CounterConformance.test_top_by_returns_descending': _CONFORMANCE,
-        'src/mcm_engine/testing/conformance.py:CounterConformance.test_unknown_counter_raises': _CONFORMANCE,
-        'src/mcm_engine/testing/conformance.py:SearchConformance.test_search_pinned_flag_propagates': _CONFORMANCE,
         'src/mcm_engine/testing/conformance.py:StorageConformance.test_entry_insert_find_update_delete': _CONFORMANCE,
         'src/mcm_engine/testing/conformance.py:StorageConformance.test_get_last_snapshot': _CONFORMANCE,
-        'src/mcm_engine/testing/conformance.py:StorageConformance.test_insert_and_list_rule_events': _CONFORMANCE,
-        'src/mcm_engine/testing/conformance.py:StorageConformance.test_insert_relation_and_list_outgoing_incoming': _CONFORMANCE,
-        'src/mcm_engine/testing/conformance.py:StorageConformance.test_list_archived_rules': _CONFORMANCE,
-        'src/mcm_engine/testing/conformance.py:StorageConformance.test_list_rule_events_respects_limit': _CONFORMANCE,
-        'src/mcm_engine/testing/conformance.py:StorageConformance.test_rule_event_actor_defaults_to_nobody': _CONFORMANCE,
-        'src/mcm_engine/testing/conformance.py:StorageConformance.test_set_pinned_false_restores': _CONFORMANCE,
-        'src/mcm_engine/testing/conformance.py:StorageConformance.test_set_pinned_then_list_pinned': _CONFORMANCE,
         'src/mcm_engine/testing/conformance.py:StorageConformance.test_snapshot_seq_increments_per_session': _CONFORMANCE,
-        'src/mcm_engine/testing/conformance.py:StorageConformance.test_soft_delete_and_restore_rule': _CONFORMANCE,
-        'src/mcm_engine/testing/conformance.py:StorageConformance.test_transaction_commits_on_clean_exit': _CONFORMANCE,
-        'src/mcm_engine/testing/conformance.py:StorageConformance.test_transaction_rolls_back_on_exception': _CONFORMANCE,
-        'src/mcm_engine/testing/conformance.py:StorageConformance.test_update_knowledge': _CONFORMANCE,
-        'src/mcm_engine/testing/conformance.py:StorageConformance.test_update_rule': _CONFORMANCE,
-        'src/mcm_engine/testing/conformance.py:WriteThroughCounterConformance.test_increments_are_mirrored_into_entries': _CONFORMANCE,
     },
 }
 for _cid, _sites in WAIVERS.items():

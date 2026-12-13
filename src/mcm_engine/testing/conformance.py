@@ -54,53 +54,49 @@ from ..backends import (
 # ---------------------------------------------------------------------------
 
 
-class _DualWriteConformance:
-    """#180: every legacy mutation is mirrored into ``entries`` in the same
-    transaction. Mixed into StorageConformance below."""
+class _TypedWriteConformance:
+    """#193: every typed write lands in ``entries``, the only place a row
+    lives. Mixed into StorageConformance below."""
 
-    def test_every_mutation_is_mirrored_into_entries(self, storage):
-        from ..entries import divergence
+    def test_every_typed_write_lands_in_entries(self, storage):
         k = storage.insert_knowledge(KnowledgeRow(id=0, topic="m", summary="s", kind="finding"))
         k2 = storage.insert_knowledge(KnowledgeRow(id=0, topic="m2", summary="s2", kind="finding"))
         n = storage.insert_negative(NegativeRow(id=0, category="c", what_failed="w"))
         e = storage.insert_error(ErrorRow(id=0, pattern="p"))
         r = storage.insert_rule(RuleRow(id=0, title="r", keywords="k", content="b"))
         r2 = storage.insert_rule(RuleRow(id=0, title="r2", keywords="k", content="b2"))
-        assert divergence(storage) == []
-        steps = [
-            lambda: storage.update_knowledge(k, summary="changed"),
-            lambda: storage.supersede_knowledge(k, k2),
-            lambda: storage.unsupersede_knowledge(k),
-            lambda: storage.update_negative(n, why_failed="y"),
-            lambda: storage.update_error(e, fix="f"),
-            lambda: storage.update_rule(r, content="changed"),
-            lambda: storage.set_rule_metadata(r, importance=2, scope="universal", actor="t"),
-            lambda: storage.soft_delete_rule(r),
-            lambda: storage.restore_rule(r),
-            lambda: storage.record_outcome(r, "judge", True),
-            lambda: storage.record_outcome(r, "judge", False, count=False),
-            lambda: storage.supersede_rule(r, r2, "t"),
-            lambda: storage.unsupersede_rule(r, "t"),
-            lambda: storage.set_pinned(EntityType.KNOWLEDGE, k, True),
-            lambda: storage.set_pinned(EntityType.NEGATIVE, n, True),
-            lambda: storage.set_pinned(EntityType.ERROR, e, True),
-            lambda: storage.set_pinned(EntityType.RULE, r, True),
-            lambda: storage.set_pinned(EntityType.RULE, r, False),
-        ]
-        for i, step in enumerate(steps):
-            step()
-            assert divergence(storage) == [], f"after step {i}"
+        storage.update_knowledge(k, summary="changed")
+        assert storage.supersede_knowledge(k, k2) and storage.unsupersede_knowledge(k)
+        storage.update_negative(n, why_failed="y")
+        storage.update_error(e, fix="f")
+        storage.update_rule(r, content="changed")
+        storage.set_rule_metadata(r, importance=2, scope="universal", actor="t")
+        storage.soft_delete_rule(r)
+        storage.restore_rule(r)
+        storage.record_outcome(r, "judge", True)
+        storage.record_outcome(r, "judge", False, count=False)
+        assert storage.supersede_rule(r, r2, "t") and storage.unsupersede_rule(r, "t")
+        for et, i in ((EntityType.KNOWLEDGE, k), (EntityType.NEGATIVE, n),
+                      (EntityType.ERROR, e), (EntityType.RULE, r)):
+            storage.set_pinned(et, i, True)
+        storage.set_pinned(EntityType.RULE, r, False)
         assert storage.count_entries() == 6
+        got = storage.find_entry("knowledge", k)
+        assert (got.summary, got.status, got.superseded_by, got.pinned) == ("changed", "active", None, True)
+        assert storage.find_entry("negative", n).facets["why_failed"] == "y"
+        assert storage.find_entry("error", e).facets["fix"] == "f"
+        got = storage.find_entry("rule", r)
+        assert (got.body, got.status, got.pinned, got.valid_until) == ("changed", "active", False, None)
+        assert got.facets == {"importance": 2, "scope": "universal", "updated_by": "t",
+                              "correct_count": 1}
 
-    def test_insert_with_explicit_id_is_mirrored_and_ids_advance(self, storage):
-        from ..entries import divergence
+    def test_insert_with_explicit_id_keeps_it_and_ids_advance(self, storage):
         storage.insert_rule(RuleRow(id=40, title="r", keywords="k", content="b"))
-        assert divergence(storage) == []
         assert storage.find_entry("rule", 40) is not None
         assert storage.next_entry_id("rule") == 41
 
 
-class StorageConformance(_DualWriteConformance):
+class StorageConformance(_TypedWriteConformance):
     """Conformance tests for any StorageBackend implementation.
 
     Subclasses MUST provide a ``storage`` fixture returning a freshly
@@ -184,28 +180,6 @@ class StorageConformance(_DualWriteConformance):
         assert [e.id for e in storage.page_entries_unified("knowledge", after_id=0, limit=5)] == [eid]
         storage.delete_entry("knowledge", eid)
         assert storage.find_entry("knowledge", eid) is None
-
-    def test_backfill_entries_reproduces_legacy_rows(self, storage):
-        from ..entries import entry_hash, from_entry, needs_backfill, to_entry
-        storage.insert_knowledge(KnowledgeRow(id=0, topic="t", summary="s", detail="d"))
-        storage.insert_negative(NegativeRow(id=0, category="c", what_failed="w"))
-        storage.insert_error(ErrorRow(id=0, pattern="p", context="x"))
-        storage.insert_rule(RuleRow(id=0, title="r", keywords="k", content="body"))
-        # Simulate a pre-4.0 store: strip the dual-write mirror (#180).
-        for e in list(storage.iter_entries_unified()):
-            storage.delete_entry(e.kind, e.id)
-        assert needs_backfill(storage) is True
-        report = storage.backfill_entries()
-        assert all(v["legacy"] == v["entries"] == 1 for v in report.values())
-        for et in EntityType:
-            for row in storage.iter_entries(et):
-                got = storage.find_entry(et.value, row.id)
-                assert entry_hash(got) == entry_hash(to_entry(et, row))
-                assert from_entry(got) == row
-        assert needs_backfill(storage) is False
-        # ids continue past the legacy max for every kind
-        for et in EntityType:
-            assert storage.next_entry_id(et.value) == 2
 
     # ---- Negative + Errors ----------------------------------------------
 
@@ -550,13 +524,11 @@ class CounterConformance:
 
 
 class WriteThroughCounterConformance(CounterConformance):
-    """CounterConformance plus the #180 dual-write check, for adapters whose
-    counters are columns on the legacy row (SQLite, Postgres). Off-row stores
-    (Redis) never touch the legacy table, so they have nothing to mirror."""
+    """CounterConformance plus the check that a counter is the entry's own
+    column or facet, for adapters that keep counters on the row (SQLite,
+    Postgres). Off-row stores (Redis) hold them elsewhere."""
 
-    def test_increments_are_mirrored_into_entries(self, storage, counters):
-        # #180 dual-write: every counter column lands in entries too.
-        from ..entries import divergence
+    def test_increments_land_on_the_entry(self, storage, counters):
         k = storage.insert_knowledge(KnowledgeRow(id=0, topic="m", summary="m", kind="finding"))
         r = storage.insert_rule(RuleRow(id=0, title="m", keywords="k", content="b"))
         counters.increment(EntityType.KNOWLEDGE, k, "hit_count", by=2)
@@ -567,7 +539,14 @@ class WriteThroughCounterConformance(CounterConformance):
         counters.increment(EntityType.RULE, r, "incorrect_count")
         counters.increment(EntityType.RULE, r, "correct_count")
         counters.increment(EntityType.RULE, r, "hit_count")
-        assert divergence(storage) == []
+        got = storage.find_entry("knowledge", k)
+        assert (got.hit_count, got.reinforcement_count, got.pinned) == (2, 1, True)
+        assert got.last_hit_at is not None
+        got = storage.find_entry("rule", r)
+        assert got.hit_count == 1
+        assert (got.facets["correct_count"], got.facets["incorrect_count"]) == (2, 1)
+        row = storage.find_by_id(EntityType.RULE, r)
+        assert (row.correct_count, row.incorrect_count) == (2, 1)
         e = storage.find_entry("rule", r)
         assert e.facets["correct_count"] == 2 and e.facets["incorrect_count"] == 1
         assert storage.find_entry("knowledge", k).hit_count == 2

@@ -9,14 +9,7 @@ from mcm_engine.tools.rules import register_rules_tools
 from mcm_engine.tools.search import register_search_tools
 from mcm_engine.tools.session import register_session_tools
 from mcm_engine.adapters.sqlite.storage import SqliteStorage
-from mcm_engine.entries import reconcile
-
-
-def _sync_entries(db):
-    """These tests seed legacy rows with raw SQL, which bypasses the #180
-    adapter mirror; reconcile so the unified read path (#181) sees them."""
-    reconcile(SqliteStorage(db=db))
-
+from mcm_engine.testing.seed import seed_knowledge
 
 
 class FakeMCP:
@@ -238,12 +231,8 @@ class TestStalenessAndQualityGates:
         """Entries >90 days old without recent hits should be tagged [STALE]."""
         mcp, db, tracker = rel_env
         # Insert with old created_at and no last_hit_at
-        db.execute_write(
-            "INSERT INTO knowledge (topic, summary, created_at) "
-            "VALUES ('ancient topic', 'very old finding', datetime('now', '-100 days'))"
-        )
+        seed_knowledge(db, 'ancient topic', 'very old finding', days_old=100)
         db.commit()
-        _sync_entries(db)
 
         result = mcp["search"](query="ancient topic")
         assert "STALE" in result
@@ -258,12 +247,8 @@ class TestStalenessAndQualityGates:
     def test_no_stale_tag_when_recently_hit(self, rel_env):
         """Old entry that was recently hit should NOT be stale."""
         mcp, db, tracker = rel_env
-        db.execute_write(
-            "INSERT INTO knowledge (topic, summary, created_at, last_hit_at) "
-            "VALUES ('old but active', 'still useful', datetime('now', '-200 days'), datetime('now', '-5 days'))"
-        )
+        seed_knowledge(db, 'old but active', 'still useful', days_old=200, last_hit_days=5)
         db.commit()
-        _sync_entries(db)
 
         result = mcp["search"](query="old but active")
         assert "STALE" not in result
@@ -272,12 +257,8 @@ class TestStalenessAndQualityGates:
         mcp, db, tracker = rel_env
         # Insert stale entries
         for i in range(3):
-            db.execute_write(
-                "INSERT INTO knowledge (topic, summary, created_at) "
-                f"VALUES ('stale_{i}', 'old', datetime('now', '-{100 + i} days'))"
-            )
+            seed_knowledge(db, f'stale_{i}', 'old', days_old=100 + i)
         db.commit()
-        _sync_entries(db)
 
         result = mcp["session_start"]()
         assert "Stale knowledge" in result

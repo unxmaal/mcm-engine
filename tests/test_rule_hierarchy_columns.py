@@ -180,17 +180,13 @@ def test_inserted_rule_hydrates_with_defaults(tmp_path):
 
 
 def test_hydration_reflects_tuned_values(tmp_path):
-    """Prove the columns are real: a direct UPDATE is read back through
-    hydration (this is what the Phase-2 set_rule_metadata write will drive)."""
+    """The hierarchy axes set through set_rule_metadata are read back on the row
+    and through the old-shape view."""
     db = KnowledgeDB(tmp_path / "h2.db")
     migrate_core(db)
     storage = SqliteStorage(db=db)
     rid = storage.insert_rule(RuleRow(id=0, title="uv", keywords="k", content="use uv"))
-    db.execute_write(
-        "UPDATE rules SET importance=2, scope='universal', kind='directive' WHERE id=?",
-        (rid,),
-    )
-    db.commit()
+    storage.set_rule_metadata(rid, importance=2, scope="universal", kind="directive")
     got = storage.find_by_id(EntityType.RULE, rid)
     assert got.importance == 2
     assert got.scope == "universal"

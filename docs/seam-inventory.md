@@ -916,3 +916,23 @@ reads `entries` and consults it for visibility, rank terms and the hit text.
   statements (`_rows`, `_one_row` over it, `_count`); `find_similar_knowledge`
   keeps its own full-text statement, now over the knowledge entries.
 - `reads.py`: 0 SQL, and no switch: `MCM_ENTRY_MODEL` is removed.
+
+## Addendum: `entries` is the only place a row is written (issue #193, second step)
+
+- `adapters/sqlite/storage.py`: 84 → 49 and `adapters/postgres/storage.py`:
+  85 → 50. The per-kind insert, update, lifecycle, pin, outcome and by-id
+  statements are gone. `typed.py` (0 SQL) implements the typed row API once,
+  over each adapter's `entries` statements.
+- `adapters/sqlite/legacy.py`: 5 and `adapters/postgres/legacy.py`: 1, new.
+  They read the four old tables for the one-time contract step, drop them, and
+  create the old-shape views. `legacy.py` (0 SQL) holds the check itself.
+- `schema.py`: 76 → 77. `migrate_core` creates the old-shape views on a store
+  that has no old tables; the old tables' DDL moved to `LEGACY_SCHEMA`, which
+  nothing applies.
+- `adapters/sqlite/search.py` and `adapters/postgres/search.py`: 8 → 5. The
+  typed `search` calls `search_entries`.
+- `adapters/postgres/counters.py`: 7 → 6; `adapters/sqlite/counters.py`: 6,
+  unchanged in count. Counters are columns or facets of the entry.
+- `tools/corpus.py`: 6 → 2 and `tools/knowledge.py`: 3 → 1. The recall tools
+  go through storage and keep only the `recall_log` insert.
+

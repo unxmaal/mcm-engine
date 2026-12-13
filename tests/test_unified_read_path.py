@@ -13,7 +13,6 @@ from mcm_engine.adapters.sqlite.counters import SqliteCounters
 from mcm_engine.adapters.sqlite.storage import SqliteStorage
 from mcm_engine.backends import EntityType, ErrorRow, KnowledgeRow, NegativeRow, RuleRow, SearchHit
 from mcm_engine.db import KnowledgeDB
-from mcm_engine.entries import mirror_entry
 from mcm_engine.schema import migrate_core
 from mcm_engine.tools import search as search_mod
 from mcm_engine.tools.knowledge import register_knowledge_tools
@@ -58,10 +57,7 @@ def _seed(s: SqliteStorage) -> dict[str, int]:
                                       content="b", description="d"))
     s.soft_delete_rule(ids["r2"])
     ids["r3"] = s.insert_rule(RuleRow(id=0, title="Recalled nudge", keywords="nudge", content="b"))
-    s._db.execute_write("UPDATE rules SET status = 'recalled' WHERE id = ?", (ids["r3"],))
-    s._db.commit()
-    with s.transaction():
-        mirror_entry(s, EntityType.RULE, ids["r3"])
+    s.update_entry("rule", ids["r3"], status="recalled")
     ids["r4"] = s.insert_rule(RuleRow(id=0, title="Superseded nudge", keywords="nudge", content="b"))
     s.supersede_rule(ids["r4"], ids["r1"], "t")
     ids["r5"] = s.insert_rule(RuleRow(id=0, title="Linked rule", keywords="unrelatedword",

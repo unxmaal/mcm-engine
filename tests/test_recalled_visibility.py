@@ -12,7 +12,6 @@ import pytest
 from mcm_engine.adapters.sqlite.counters import SqliteCounters
 from mcm_engine.adapters.sqlite.storage import SqliteStorage
 from mcm_engine.backends import EntityType, RuleRow, SearchHit
-from mcm_engine.entries import mirror_entry
 from mcm_engine.tools.search import _score_and_format_entry
 
 
@@ -26,9 +25,7 @@ def storage(tmp_path):
 def _recall(storage, rid):
     """Set the terminal status directly (the pg-only recall_entry tool isn't
     exercised here — this test targets the enforcement, not the write path)."""
-    storage._db.execute_write(
-        "UPDATE rules SET status = 'recalled' WHERE id = ?", (rid,))
-    mirror_entry(storage, EntityType.RULE, rid)
+    storage.update_entry("rule", rid, status="recalled")
 
 
 def test_list_rules_excludes_recalled(storage):

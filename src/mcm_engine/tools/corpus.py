@@ -28,16 +28,6 @@ from .. import reads
 
 _DEFAULT_SCROLL_PAGE_MAX = 100
 
-# Physical table per entity kind. Local to the tool because recall_entry runs
-# raw SQL against the Postgres backend (mirroring kb_recall), the same way the
-# adapters keep their own _ENTITY_TABLE. Keyed on the EntityTypeLiteral value.
-_ENTITY_TABLE_SQL: dict[str, str] = {
-    "knowledge": "knowledge",
-    "negative":  "negative_knowledge",
-    "error":     "errors",
-    "rule":      "rules",
-}
-
 # A short label column per type, for the confirmation message.
 _LABEL_COLUMN: dict[str, str] = {
     "knowledge": "topic",
@@ -400,62 +390,37 @@ def register_corpus_tools(
             )
 
         etype = entity_type  # the literal value doubles as the recall_log tag
-        table = _ENTITY_TABLE_SQL[etype]
-        label_col = _LABEL_COLUMN[etype]
 
         try:
             with storage.transaction():
-                conn = storage._conn
-                with conn.cursor() as cur:
-                    cur.execute(
-                        f"SELECT id, {label_col} AS label FROM {table} WHERE id = %s",
-                        (entry_id,),
+                e = storage.find_entry(etype, entry_id, lock=True)
+                if e is None:
+                    return _with_nudge(
+                        f"NOT_FOUND: no {entity_type} with id={entry_id}.",
+                        tracker,
                     )
-                    row = cur.fetchone()
-                    if row is None:
-                        return _with_nudge(
-                            f"NOT_FOUND: no {entity_type} with id={entry_id}.",
-                            tracker,
-                        )
-                    label = row["label"] if hasattr(row, "keys") else row[1]
-
-                    if etype == "rule":
-                        # Terminal recall: keep the row (audit) but make it
-                        # invisible and sync-proof. Never a hard delete.
-                        cur.execute(
-                            "UPDATE rules SET status = 'recalled', "
-                            "updated_at = now() WHERE id = %s "
-                            "AND COALESCE(status, 'active') <> 'recalled'",
-                            (entry_id,),
-                        )
-                        if cur.rowcount == 0:
-                            return _with_nudge(
-                                f"Rule #{entry_id} ('{label}') is already "
-                                f"recalled; nothing changed.", tracker,
-                            )
+                label = e.title
+                if etype == "rule" and e.status == "recalled":
+                    return _with_nudge(
+                        f"Rule #{entry_id} ('{label}') is already "
+                        f"recalled; nothing changed.", tracker,
+                    )
+                with storage._conn.cursor() as cur:
                     cur.execute(
                         "INSERT INTO recall_log (claim_id, entity_type, principal, reason) "
                         "VALUES (%s, %s, %s, %s)",
                         (entry_id, etype, principal or "governance", reason or None),
                     )
-                    if etype == "rule":
-                        cur.execute(
-                            "INSERT INTO rule_events (rule_id, event_type, actor, note) "
-                            "VALUES (%s, %s, %s, %s)",
-                            (entry_id, "recalled", principal or "governance",
-                             reason or None),
-                        )
-                        verb = "Recalled (terminal status)"
-                    else:
-                        cur.execute(f"DELETE FROM {table} WHERE id = %s", (entry_id,))
-                        verb = "Hard-deleted"
-                # #180 mirror: the raw writes above bypass the adapter's own
-                # mirror, so re-project (rule) or drop (others) the entries row.
-                from ..entries import mirror_entry
                 if etype == "rule":
-                    mirror_entry(storage, EntityType.RULE, entry_id)
+                    # Terminal recall: keep the row (audit) but make it
+                    # invisible. Never a hard delete.
+                    storage.update_entry("rule", entry_id, status="recalled")
+                    storage.insert_rule_event(
+                        entry_id, "recalled", principal or "governance", note=reason or None)
+                    verb = "Recalled (terminal status)"
                 else:
                     storage.delete_entry(etype, entry_id)
+                    verb = "Hard-deleted"
         except Exception as e:
             return _with_nudge(
                 f"recall_entry failed: {type(e).__name__}: {e}", tracker,

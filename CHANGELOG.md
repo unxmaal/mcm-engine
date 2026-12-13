@@ -6,6 +6,39 @@ versioning.
 
 ## [Unreleased]
 
+### Changed
+- **`entries` is the only place a row is written, and the four old tables are
+  dropped** (#193, second step). The typed storage methods (`insert_rule`,
+  `update_knowledge`, the supersede, archive, pin, outcome and metadata calls)
+  are implemented once, over `entries`, for both backends. Each change is read
+  under a row lock, made on the typed row and written back as only the columns
+  and facets it moved, so anything an entry holds that its typed row has no
+  field for is kept. Counters are columns or facets of the entry. The mirror,
+  the backfill and the per-start reconcile are gone.
+- **Each old table name is a read-only view of `entries`** in the old column
+  shape. A query written against `rules` or `knowledge` still reads.
+- Bookkeeping (a pin, a hit, an outcome count) no longer moves `updated_at`.
+- A new id is always past the highest id of its kind, also after an insert
+  with an explicit id on Postgres.
+- `corpus-verify-entries` reports `old_tables` and, on a store whose old
+  tables are gone, the `entries` counts only.
+
+### Migration
+- **5.0 is the one step that cannot be undone by changing the image back.**
+  At its first start on a 4.x store, in one transaction, the server repairs
+  `entries` from the old tables once more, checks that every column of every
+  old row comes back from its entry, drops `knowledge`, `negative_knowledge`,
+  `errors`, `rules` and their indexes, and creates the views. A failed check
+  stops the start and leaves the store as it was. Take a `pg_dump` (or copy
+  the SQLite file) first; the README has the steps.
+- A 4.x build pointed at a 5.0 store refuses to start (its schema statements
+  fail on the views). This is deliberate: 4.x rebuilds `entries` from its own
+  tables at start and would otherwise empty it.
+- SQLite schema v23. A new store never has the old tables.
+- Old values no version could read (an unparseable date, a `refs_json` that is
+  not a list) are not carried over; `corpus-verify-entries` lists them as
+  `unreadable` beforehand.
+
 ### Removed
 - **`MCM_ENTRY_MODEL` and the `legacy` read path** (#193, first step). Every
   read comes from `entries`: search, `report_error`, point reads, and now also

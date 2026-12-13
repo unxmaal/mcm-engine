@@ -39,7 +39,7 @@ def _seed():
     s.ensure_schema()
     with s.transaction():
         with s._conn.cursor() as cur:
-            cur.execute("DELETE FROM knowledge")
+            cur.execute("DELETE FROM entries WHERE kind = 'knowledge'")
     # One row that matches 4 of the 5 phrase terms (no 'saml').
     kid = s.insert_knowledge(KnowledgeRow(
         id=0, topic="token portal",

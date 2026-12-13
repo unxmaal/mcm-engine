@@ -8,10 +8,10 @@ count_stale_knowledge: matches the v1 session_start stale logic
 from __future__ import annotations
 
 import time
+from datetime import datetime, timezone
 
 import pytest
 
-from mcm_engine.entries import mirror_entry
 
 from mcm_engine.backends import (
     EntityType,
@@ -109,37 +109,22 @@ def test_count_stale_knowledge_pinned_excluded(storage):
     """Pinned entries never count as stale even after the threshold."""
     k = storage.insert_knowledge(KnowledgeRow(id=0, topic="A", summary="a", kind="finding"))
     # Force pinned and shove created_at to look old via direct DB poke (test fixture).
-    storage._db.execute_write(
-        "UPDATE knowledge SET created_at = '2020-01-01', pinned = 1 WHERE id = ?",
-        (k,),
-    )
-    storage._db.commit()
-    mirror_entry(storage, EntityType.KNOWLEDGE, k)
+    storage.update_entry("knowledge", k, created_at="2020-01-01 00:00:00", pinned=True)
     assert storage.count_stale_knowledge() == 0
 
 
 def test_count_stale_knowledge_old_unpinned_no_hit_counts(storage):
     """An old unpinned entry with no recent hit counts as stale."""
     k = storage.insert_knowledge(KnowledgeRow(id=0, topic="A", summary="a", kind="finding"))
-    storage._db.execute_write(
-        "UPDATE knowledge SET created_at = '2020-01-01', last_hit_at = NULL WHERE id = ?",
-        (k,),
-    )
-    storage._db.commit()
-    mirror_entry(storage, EntityType.KNOWLEDGE, k)
+    storage.update_entry("knowledge", k, created_at="2020-01-01 00:00:00", last_hit_at=None)
     assert storage.count_stale_knowledge() == 1
 
 
 def test_count_stale_knowledge_old_with_recent_hit_not_stale(storage):
     """An old entry that has been hit recently is still warm."""
     k = storage.insert_knowledge(KnowledgeRow(id=0, topic="A", summary="a", kind="finding"))
-    storage._db.execute_write(
-        "UPDATE knowledge SET created_at = '2020-01-01', "
-        "last_hit_at = datetime('now') WHERE id = ?",
-        (k,),
-    )
-    storage._db.commit()
-    mirror_entry(storage, EntityType.KNOWLEDGE, k)
+    storage.update_entry("knowledge", k, created_at="2020-01-01 00:00:00",
+                         last_hit_at=datetime.now(timezone.utc).replace(tzinfo=None))
     assert storage.count_stale_knowledge() == 0
 
 

@@ -115,7 +115,8 @@ class TestAddKnowledgeDedup:
         mcp, db, tracker = tool_env
         mcp["add_knowledge"](topic="test-preserve", summary="v1")
         # Simulate some hits
-        db.execute_write("UPDATE knowledge SET hit_count = 5 WHERE topic = 'test-preserve'")
+        db.execute_write(
+            "UPDATE entries SET hit_count = 5 WHERE kind = 'knowledge' AND title = 'test-preserve'")
         db.commit()
 
         mcp["add_knowledge"](topic="test-preserve", summary="v2")
@@ -255,7 +256,8 @@ class TestSearchRanking:
         # Insert two entries, one with high hit count
         mcp["add_knowledge"](topic="popular malloc", summary="well-known malloc fact")
         mcp["add_knowledge"](topic="obscure malloc", summary="obscure malloc trivia")
-        db.execute_write("UPDATE knowledge SET hit_count = 50 WHERE topic = 'popular malloc'")
+        db.execute_write(
+            "UPDATE entries SET hit_count = 50 WHERE kind = 'knowledge' AND title = 'popular malloc'")
         db.commit()
 
         result = mcp["search"](query="malloc")

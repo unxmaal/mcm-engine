@@ -81,24 +81,6 @@ def test_v11_to_v12_migration_adds_refs_json(tmp_path):
     assert ver["version"] == CORE_VERSION >= 12
 
 
-def test_migration_backfills_existing_rows_as_null(tmp_path):
-    # Build a DB, stamp it back to v11 minus the column, then migrate forward.
-    dbpath = str(tmp_path / "mig.db")
-    db = KnowledgeDB(dbpath)
-    migrate_core(db)
-    db.execute_write(
-        "INSERT INTO knowledge (topic, kind, summary) VALUES ('T', 'finding', 's')")
-    db.commit()
-    # Emulate an existing row from before refs_json existed by nulling it.
-    db.execute_write("UPDATE knowledge SET refs_json = NULL WHERE topic = 'T'")
-    db.commit()
-    from mcm_engine.adapters.sqlite.storage import SqliteStorage
-    s = SqliteStorage(db=db)
-    s.ensure_schema()  # the start-up repair copies the raw row into entries
-    row = s.find_knowledge_by_topic_kind("T", "finding")
-    assert row.references is None
-
-
 # ---- tool path: add_knowledge -> search -------------------------------------
 
 class _FakeMCP:

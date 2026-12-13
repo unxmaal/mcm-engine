@@ -15,13 +15,11 @@ The migrator is one-shot and refuses a non-empty destination by default
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
-from typing import Any
 from urllib.parse import urlparse
 
-from .backends import EntityType, StorageBackend
-from .entries import insert_legacy, legacy_reading
+from .backends import EntityType, Entry, StorageBackend
 
 _REPORT_FIELD: dict[str, str] = {
     "knowledge": "knowledge", "negative": "negative", "error": "errors", "rule": "rules",
@@ -98,19 +96,14 @@ def _is_destination_empty(dest: StorageBackend) -> bool:
     return True
 
 
-# Columns whose stored form differs by backend (JSON text, array, jsonb); the
-# insert writes them from the typed row, so the raw value is not carried.
-_WRITTEN_BY_INSERT = frozenset({"id", "refs_json", "subject_keys", "governance_tags", "provenance"})
-
-
 class MigrationError(Exception):
     """The destination does not hold what the source held."""
 
 
-def _reading(kind: str, raw: dict) -> dict:
-    """A raw row as the engine reads it, with an aware timestamp and a naive
-    one for the same instant (Postgres and SQLite) made equal."""
-    out, _ = legacy_reading(kind, raw)
+def _comparable(e: Entry) -> dict:
+    """An entry with an aware timestamp and a naive one for the same instant
+    (Postgres and SQLite) made equal."""
+    out = asdict(e)
     for k, v in out.items():
         if isinstance(v, datetime) and v.tzinfo is not None:
             out[k] = v.astimezone(timezone.utc).replace(tzinfo=None)
@@ -118,24 +111,20 @@ def _reading(kind: str, raw: dict) -> dict:
 
 
 def _copy_kind(source: StorageBackend, dest: StorageBackend, et: EntityType) -> int:
-    """Copy one legacy table. insert_* writes content columns only, so the
-    stored row is carried over column by column (pinned, status, archived,
-    counters, timestamps), and every copy is compared with its source row."""
+    """Copy one kind's entries, ids kept, and compare every copy with its source."""
     kind = et.value
-    raws = {r["id"]: r for r in source.iter_legacy_raw(et)}
-    for row in source.iter_entries(et):
-        insert_legacy(dest, et, row)
-        dest.set_legacy_columns(et, row.id, {
-            c: v for c, v in raws[row.id].items() if c not in _WRITTEN_BY_INSERT})
-    copies = {r["id"]: r for r in dest.iter_legacy_raw(et)}
-    for rid, raw in raws.items():
-        want = _reading(kind, raw)
-        have = _reading(kind, copies[rid]) if rid in copies else {}
+    n = 0
+    for e in source.iter_entries_unified(kind):
+        dest.insert_entry(e, keep_id=True)
+        want = _comparable(e)
+        got = dest.find_entry(kind, e.id)
+        have = _comparable(got) if got is not None else {}
         lost = sorted(c for c in want if c not in have or have[c] != want[c])
         if lost:
             raise MigrationError(
-                f"{kind} #{rid}: the destination does not keep {', '.join(lost)}")
-    return len(raws)
+                f"{kind} #{e.id}: the destination does not keep {', '.join(lost)}")
+        n += 1
+    return n
 
 
 def migrate(
@@ -164,8 +153,6 @@ def migrate(
 
     report = MigrationReport()
 
-    # Entity-typed rows (the four pin-able tables). The adapter's dual-write
-    # mirror (#180) populates the destination's `entries` as a side effect.
     for et in _ENTITY_ORDER:
         field = _REPORT_FIELD[et.value]
         setattr(report, field, _copy_kind(source, dest, et))

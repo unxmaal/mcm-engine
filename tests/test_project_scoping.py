@@ -8,14 +8,7 @@ from mcm_engine.tools.rules import register_rules_tools
 from mcm_engine.tools.search import register_search_tools
 from mcm_engine.tools.session import register_session_tools
 from mcm_engine.adapters.sqlite.storage import SqliteStorage
-from mcm_engine.entries import reconcile
-
-
-def _sync_entries(db):
-    """These tests seed legacy rows with raw SQL, which bypasses the #180
-    adapter mirror; reconcile so the unified read path (#181) sees them."""
-    reconcile(SqliteStorage(db=db))
-
+from mcm_engine.testing.seed import seed_knowledge
 
 
 class FakeMCP:
@@ -112,12 +105,8 @@ class TestProjectFilteringInSearch:
         """Items with NULL/empty project should appear in project-scoped searches."""
         mcp, db, tracker = scope_env
         # Insert a global item (NULL project)
-        db.execute_write(
-            "INSERT INTO knowledge (topic, summary, kind, project) "
-            "VALUES ('global malloc', 'available everywhere', 'finding', NULL)"
-        )
+        seed_knowledge(db, 'global malloc', 'available everywhere')
         db.commit()
-        _sync_entries(db)
         mcp["add_knowledge"](topic="alpha malloc", summary="alpha specific", project="alpha")
 
         result = mcp["search"](query="malloc", project="alpha")
@@ -166,12 +155,8 @@ class TestSessionStartProjectBreakdown:
         mcp["add_knowledge"](topic="proj-a", summary="a", project="alpha")
         mcp["add_knowledge"](topic="proj-b", summary="b", project="alpha")
         # Insert a global item
-        db.execute_write(
-            "INSERT INTO knowledge (topic, summary, kind, project) "
-            "VALUES ('global', 'g', 'finding', NULL)"
-        )
+        seed_knowledge(db, 'global', 'g')
         db.commit()
-        _sync_entries(db)
 
         result = mcp["session_start"]()
         assert "project=" in result

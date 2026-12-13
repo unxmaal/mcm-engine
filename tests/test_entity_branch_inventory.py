@@ -68,22 +68,20 @@ def sites(source: str) -> tuple[int, int, int]:
 EXPECTED: dict[str, tuple[int, int, int]] = {
     "adapters/opensearch/search.py": (0, 4, 0),
     "adapters/postgres/counters.py": (0, 4, 0),
-    "adapters/postgres/search.py": (0, 8, 0),
-    "adapters/postgres/storage.py": (8, 12, 0),
     "adapters/redis/counters.py": (0, 4, 0),
     "adapters/sqlite/counters.py": (0, 4, 0),
-    "adapters/sqlite/search.py": (0, 4, 0),
-    "adapters/sqlite/storage.py": (8, 12, 0),
     "admin/service.py": (2, 0, 0),
     "corpus_snapshot.py": (6, 4, 0),
-    "entries.py": (0, 16, 1),
+    "entries.py": (0, 8, 1),
+    "legacy.py": (0, 12, 0),
     "migrate.py": (0, 4, 0),
     "testing/conformance.py": (3, 0, 0),
-    "tools/corpus.py": (0, 18, 3),
+    "tools/corpus.py": (0, 14, 2),
     "tools/rules.py": (0, 0, 3),
     "tools/search.py": (2, 3, 0),
+    "typed.py": (1, 4, 0),
 }
-EXPECTED_TOTAL = (29, 97, 7)
+EXPECTED_TOTAL = (14, 65, 6)
 
 
 def _all_sites() -> dict[str, tuple[int, int, int]]:

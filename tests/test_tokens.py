@@ -287,77 +287,43 @@ def test_claims_rejects_bad_schema(client, monkeypatch):
 # -----------------------------------------------------------------------
 
 
+def _recall(storage, claim_id, principal, reason):
+    """The statements the kb_recall tool body runs."""
+    with storage.transaction():
+        with storage._conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO recall_log (claim_id, principal, reason) VALUES (%s, %s, %s)",
+                (claim_id, principal, reason),
+            )
+        storage.delete_entry("knowledge", claim_id)
+
+
 def test_kb_recall_deletes_claim_and_writes_log(storage):
-    conn = storage._conn
-
-    # Insert a claim using the same INSERT shape /v1/claims uses.
-    import json as _json
-    with conn.cursor() as cur:
-        cur.execute(
-            """
-            INSERT INTO knowledge (topic, kind, summary, subject_keys, status, provenance)
-            VALUES (%s, %s, %s, %s, %s, %s)
-            RETURNING id
-            """,
-            ("recall-test", "finding", "doomed claim", ["t"], "active", _json.dumps([])),
-        )
-        row = cur.fetchone()
-    conn.commit()
-    claim_id = row["id"] if hasattr(row, "keys") else row[0]
-
-    # Recall semantics (mirroring the tool body).
-    with conn.cursor() as cur:
-        cur.execute(
-            "INSERT INTO recall_log (claim_id, principal, reason) VALUES (%s, %s, %s)",
-            (claim_id, "governance", "test"),
-        )
-        cur.execute("DELETE FROM knowledge WHERE id = %s", (claim_id,))
-    conn.commit()
-
-    with conn.cursor() as cur:
+    from mcm_engine.backends import KnowledgeRow
+    claim_id = storage.insert_knowledge(KnowledgeRow(
+        id=0, topic="recall-test", summary="doomed claim", subject_keys=["t"], provenance=[]))
+    _recall(storage, claim_id, "governance", "test")
+    assert storage.find_entry("knowledge", claim_id) is None
+    with storage._conn.cursor() as cur:
         cur.execute("SELECT 1 FROM knowledge WHERE id = %s", (claim_id,))
-        gone = cur.fetchone()
+        assert cur.fetchone() is None
         cur.execute("SELECT principal, reason FROM recall_log WHERE claim_id = %s", (claim_id,))
         log_row = cur.fetchone()
-    conn.commit()
-
-    assert gone is None
-    assert log_row is not None
-    log_principal = log_row["principal"] if hasattr(log_row, "keys") else log_row[0]
-    log_reason = log_row["reason"] if hasattr(log_row, "keys") else log_row[1]
-    assert log_principal == "governance"
-    assert log_reason == "test"
+    storage._conn.commit()
+    assert (log_row["principal"], log_row["reason"]) == ("governance", "test")
 
 
 def test_kb_recall_log_persists_after_delete(storage):
-    """Demonstrates that recall_log is independent of knowledge."""
-    conn = storage._conn
-
-    with conn.cursor() as cur:
-        cur.execute(
-            "INSERT INTO knowledge (topic, kind, summary) VALUES (%s, %s, %s) RETURNING id",
-            ("dead-letter", "finding", "to be recalled"),
-        )
-        row = cur.fetchone()
-    conn.commit()
-    claim_id = row["id"] if hasattr(row, "keys") else row[0]
-
-    with conn.cursor() as cur:
-        cur.execute(
-            "INSERT INTO recall_log (claim_id, principal, reason) VALUES (%s, %s, %s)",
-            (claim_id, "alice", "operator request"),
-        )
-        cur.execute("DELETE FROM knowledge WHERE id = %s", (claim_id,))
-    conn.commit()
-
-    # Even though the FK-shaped relationship is gone, the log row
-    # remains. recall_log.claim_id has no FK constraint by design.
-    with conn.cursor() as cur:
+    """recall_log is independent of the entry: claim_id has no foreign key."""
+    from mcm_engine.backends import KnowledgeRow
+    claim_id = storage.insert_knowledge(KnowledgeRow(id=0, topic="dead-letter", summary="to be recalled"))
+    _recall(storage, claim_id, "alice", "operator request")
+    with storage._conn.cursor() as cur:
         cur.execute("SELECT COUNT(*) AS n FROM recall_log WHERE claim_id = %s", (claim_id,))
-        n_row = cur.fetchone()
-    conn.commit()
-    n = n_row["n"] if hasattr(n_row, "keys") else n_row[0]
+        n = cur.fetchone()["n"]
+    storage._conn.commit()
     assert n == 1
+
 
 
 def test_a_posted_claim_is_in_entries(client, storage, monkeypatch):

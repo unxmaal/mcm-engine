@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from .db import KnowledgeDB, log
 
-CORE_VERSION = 22
+CORE_VERSION = 23
 
 # Unified entries (issue #179, 4.0 program #176): additive expand-step tables
 # beside the four legacy tables. One row per (kind, id); facets_json carries
@@ -92,7 +92,58 @@ _DROP_POOLED_FTS = """
 """
 
 # Full schema for fresh installs (creates everything at latest version)
-CORE_SCHEMA = """
+# Each old table name is left as a read-only view of `entries` in the old
+# column shape (#193). A query written against an old table still reads, and
+# a 4.x build pointed at this store fails on the view before it can rebuild
+# `entries` from tables that are no longer there.
+OLD_SHAPE_VIEWS: dict[str, str] = {
+    "knowledge": (
+        "SELECT id, title AS topic, subkind AS kind, summary, body AS detail, tags, project, "
+        "json_extract(facets_json, '$.rationale') AS rationale, json_extract(facets_json, "
+        "'$.alternatives') AS alternatives, json_extract(facets_json, "
+        "'$.references') AS refs_json, hit_count, last_hit_at, reinforcement_count, pinned, "
+        "created_at, updated_at, source_classification, status, superseded_by, valid_until, "
+        "json_extract(facets_json, '$.subject_keys') AS subject_keys, "
+        "json_extract(facets_json, '$.governance_tags') AS governance_tags, "
+        "json_extract(facets_json, '$.scope') AS scope, json_extract(facets_json, "
+        "'$.provenance') AS provenance FROM entries WHERE kind = 'knowledge'"
+    ),
+    "negative_knowledge": (
+        "SELECT id, title AS category, summary AS what_failed, json_extract(facets_json, "
+        "'$.why_failed') AS why_failed, json_extract(facets_json, "
+        "'$.correct_approach') AS correct_approach, COALESCE(json_extract(facets_json, "
+        "'$.severity'), 'normal') AS severity, project, pinned, created_at, "
+        "source_classification FROM entries WHERE kind = 'negative'"
+    ),
+    "errors": (
+        "SELECT id, title AS pattern, json_extract(facets_json, '$.context') AS context, "
+        "json_extract(facets_json, '$.root_cause') AS root_cause, json_extract(facets_json, "
+        "'$.fix') AS fix, tags, project, pinned, created_at, "
+        "source_classification FROM entries WHERE kind = 'error'"
+    ),
+    "rules": (
+        "SELECT id, title, tags AS keywords, json_extract(facets_json, "
+        "'$.file_path') AS file_path, summary AS description, json_extract(facets_json, "
+        "'$.category') AS category, hit_count, last_hit_at, reinforcement_count, pinned, "
+        "json_extract(facets_json, '$.content_hash') AS content_hash, "
+        "COALESCE(json_extract(facets_json, '$.archived'), 0) AS archived, "
+        "json_extract(facets_json, '$.archived_at') AS archived_at, created_at, updated_at, "
+        "body AS content, json_extract(facets_json, '$.created_by') AS created_by, "
+        "json_extract(facets_json, '$.updated_by') AS updated_by, "
+        "COALESCE(json_extract(facets_json, '$.correct_count'), 0) AS correct_count, "
+        "COALESCE(json_extract(facets_json, '$.incorrect_count'), 0) AS incorrect_count, "
+        "valid_until, superseded_by, status, COALESCE(json_extract(facets_json, "
+        "'$.importance'), 0) AS importance, COALESCE(json_extract(facets_json, '$.scope'), "
+        "'conditional') AS scope, subkind AS kind, "
+        "source_classification FROM entries WHERE kind = 'rule'"
+    ),
+}
+
+
+# The four tables 4.x kept beside `entries`, with their indexes (#193). No new
+# store gets them; migrate_core leaves an old store's copies for the adapter's
+# one-time contract step to check and drop.
+LEGACY_SCHEMA = """
 -- Core knowledge table
 CREATE TABLE IF NOT EXISTS knowledge (
     id INTEGER PRIMARY KEY,
@@ -158,55 +209,6 @@ CREATE TABLE IF NOT EXISTS errors (
     pinned INTEGER DEFAULT 0,
     created_at TEXT DEFAULT (datetime('now')),
     source_classification TEXT
-);
-
--- Session handoffs
-CREATE TABLE IF NOT EXISTS sessions (
-    id INTEGER PRIMARY KEY,
-    status TEXT NOT NULL,
-    current_task TEXT,
-    findings_summary TEXT,
-    next_steps TEXT,
-    blockers TEXT,
-    context_snapshot TEXT,
-    created_at TEXT DEFAULT (datetime('now')),
-    principal TEXT,
-    workspace TEXT,
-    claims TEXT
-);
-
--- Per-session efficiency telemetry (v15). One row per Claude Code session,
--- keyed on the harness session id (there is no mcm session id until handoff).
--- DIAGNOSTIC ONLY — never an optimization target (Goodhart). Real token counts
--- come from parsing the session transcript, kept distinct from token_ledger
--- (a chars/4 KB-value heuristic).
-CREATE TABLE IF NOT EXISTS session_metrics (
-    id INTEGER PRIMARY KEY,
-    cc_session_id TEXT NOT NULL UNIQUE,
-    project TEXT,
-    first_seen_at TEXT,
-    ended_at TEXT DEFAULT (datetime('now')),
-    out_tokens INTEGER DEFAULT 0,
-    in_tokens INTEGER DEFAULT 0,
-    cache_read_tokens INTEGER DEFAULT 0,
-    cache_write_tokens INTEGER DEFAULT 0,
-    loc_added INTEGER DEFAULT 0,
-    loc_removed INTEGER DEFAULT 0,
-    loc_churned INTEGER DEFAULT 0,
-    comment_lines_added INTEGER DEFAULT 0,
-    code_lines_added INTEGER DEFAULT 0,
-    edit_cycles_max INTEGER DEFAULT 0,
-    fixation_events INTEGER DEFAULT 0,
-    tool_failures INTEGER DEFAULT 0,
-    extras_json TEXT,
-    created_at TEXT DEFAULT (datetime('now'))
-);
-
--- Schema version tracking (core + plugins)
-CREATE TABLE IF NOT EXISTS _mcm_versions (
-    component TEXT PRIMARY KEY,
-    version INTEGER NOT NULL,
-    updated_at TEXT DEFAULT (datetime('now'))
 );
 
 -- FTS5 indexes
@@ -350,6 +352,57 @@ CREATE TRIGGER IF NOT EXISTS rules_au AFTER UPDATE ON rules BEGIN
     INSERT INTO rules_fts(rowid, title, keywords, description, category, content)
     VALUES (new.id, new.title, new.keywords, new.description, new.category, new.content);
 END;
+"""
+
+CORE_SCHEMA = """
+-- Session handoffs
+CREATE TABLE IF NOT EXISTS sessions (
+    id INTEGER PRIMARY KEY,
+    status TEXT NOT NULL,
+    current_task TEXT,
+    findings_summary TEXT,
+    next_steps TEXT,
+    blockers TEXT,
+    context_snapshot TEXT,
+    created_at TEXT DEFAULT (datetime('now')),
+    principal TEXT,
+    workspace TEXT,
+    claims TEXT
+);
+
+-- Per-session efficiency telemetry (v15). One row per Claude Code session,
+-- keyed on the harness session id (there is no mcm session id until handoff).
+-- DIAGNOSTIC ONLY — never an optimization target (Goodhart). Real token counts
+-- come from parsing the session transcript, kept distinct from token_ledger
+-- (a chars/4 KB-value heuristic).
+CREATE TABLE IF NOT EXISTS session_metrics (
+    id INTEGER PRIMARY KEY,
+    cc_session_id TEXT NOT NULL UNIQUE,
+    project TEXT,
+    first_seen_at TEXT,
+    ended_at TEXT DEFAULT (datetime('now')),
+    out_tokens INTEGER DEFAULT 0,
+    in_tokens INTEGER DEFAULT 0,
+    cache_read_tokens INTEGER DEFAULT 0,
+    cache_write_tokens INTEGER DEFAULT 0,
+    loc_added INTEGER DEFAULT 0,
+    loc_removed INTEGER DEFAULT 0,
+    loc_churned INTEGER DEFAULT 0,
+    comment_lines_added INTEGER DEFAULT 0,
+    code_lines_added INTEGER DEFAULT 0,
+    edit_cycles_max INTEGER DEFAULT 0,
+    fixation_events INTEGER DEFAULT 0,
+    tool_failures INTEGER DEFAULT 0,
+    extras_json TEXT,
+    created_at TEXT DEFAULT (datetime('now'))
+);
+
+-- Schema version tracking (core + plugins)
+CREATE TABLE IF NOT EXISTS _mcm_versions (
+    component TEXT PRIMARY KEY,
+    version INTEGER NOT NULL,
+    updated_at TEXT DEFAULT (datetime('now'))
+);
 
 -- Append-only audit log of rule state changes (issue #10). rule_id is
 -- intentionally NOT a foreign key: events outlive the rule they describe.
@@ -912,6 +965,12 @@ def _migrate_v21_to_v22(db: KnowledgeDB) -> None:
     log("Migration v21->v22: per-kind entries FTS indexes built")
 
 
+def _migrate_v22_to_v23(db: KnowledgeDB) -> None:
+    """v22 -> v23: the four old tables are retired (issue #193). The storage
+    adapter checks and drops them right after this chain; nothing to do here."""
+    log("Migration v22->v23: old tables are retired by the storage adapter")
+
+
 _MIGRATIONS = [
     # (from_version, to_version, function)
     (1, 2, _migrate_v1_to_v2),
@@ -935,6 +994,7 @@ _MIGRATIONS = [
     (19, 20, _migrate_v19_to_v20),
     (20, 21, _migrate_v20_to_v21),
     (21, 22, _migrate_v21_to_v22),
+    (22, 23, _migrate_v22_to_v23),
 ]
 
 
@@ -947,6 +1007,10 @@ def migrate_core(db: KnowledgeDB) -> None:
     # Apply full schema — CREATE IF NOT EXISTS makes this safe for existing DBs
     db.executescript(CORE_SCHEMA)
     db.executescript(ENTRIES_SCHEMA)
+    # No-ops on a 4.x store, whose old tables hold these names until the
+    # storage adapter has checked and dropped them.
+    for name, select in OLD_SHAPE_VIEWS.items():
+        db.execute_write(f"CREATE VIEW IF NOT EXISTS {name} AS {select}")
 
     # Check current version
     existing = db.execute(

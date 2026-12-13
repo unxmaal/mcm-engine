@@ -609,27 +609,58 @@ Verify after upgrading:
   the startup migration finished. It does not compare contents; for that use
   `corpus-verify-entries` (below).
 
-### One table for every entry
+### One table for every entry (5.0)
 
-Every stored thing is a row of `entries`, whatever its kind, and every read
-comes from there. The four older tables (`knowledge`, `negative_knowledge`,
-`errors`, `rules`) are still written in the same transaction; 5.0 drops them.
+Every stored thing is a row of `entries`, whatever its kind. The four older
+tables (`knowledge`, `negative_knowledge`, `errors`, `rules`) are gone. Each of
+those names is now a read-only view of `entries` in the old column shape, so a
+query written against an old table still reads.
 
-**Coming from 3.x or 4.0.** Go to 4.1.0 first and follow the runbook in
-[its README](https://github.com/unxmaal/mcm-engine/blob/v4.1.0/README.md#40-the-unified-entries-model-and-the-cutover-runbook):
-it copies the four tables into `entries`, checks the copy row by row, and lets
-you switch the read path and switch it back. Versions after 4.1 read
-`entries` only, so the staged switch exists only in 4.x.
+**Upgrading a 4.x store.** The first start of 5.0 does the last step by itself,
+in one transaction: it repairs `entries` from the old tables once more, checks
+that every column of every old row comes back from its entry, drops the four
+tables and creates the views. If the check fails the server does not start and
+the store is exactly as it was; the log line starts with
+`EntriesBackfillError`. On a copy of a 2,188-row store this took 2 seconds.
 
-**Check the copy.** This runs inside the `mcm-engine` container, where the
-connection string is already set:
+1. Run 4.1.0 for a while first. It is the last version that can switch the
+   read path back, and it re-checks `entries` at every start.
+2. Confirm the copy is complete, on 4.1.0 or with the 5.0 image before
+   starting it. It prints per-kind `legacy` and `entries` counts and a
+   `divergence` list, and exits 1 unless the list is empty:
+
+   ```bash
+   docker compose exec mcm-engine sh -c 'mcm-engine corpus-verify-entries --store "$MCM_POSTGRES_DSN"'
+   ```
+
+   `unreadable` in its output lists old values no version could ever read (a
+   date that does not parse, a reference list that is not a list). They are
+   not carried over.
+3. Take a backup. **This is the only way back.**
+
+   ```bash
+   docker compose exec -T postgres pg_dump -U mcm -d mcm -Fc > mcm-pre-5.0.dump
+   ```
+
+4. Change the two `image:` lines to the 5.0 image, then
+   `docker compose pull && docker compose up -d`.
+
+**Going back to 4.x.** Stop the app containers, restore the dump, then start
+the 4.x image:
 
 ```bash
-docker compose exec mcm-engine sh -c 'mcm-engine corpus-verify-entries --store "$MCM_POSTGRES_DSN"'
+docker compose stop mcm-engine mcm-admin
+docker compose exec -T postgres pg_restore -U mcm -d mcm --clean --if-exists < mcm-pre-5.0.dump
 ```
 
-It prints per-kind `legacy` and `entries` counts and a `divergence` list, and
-exits 1 unless the counts are equal and the list is empty.
+Changing the image back without restoring does not work, on purpose: a 4.x
+build rebuilds `entries` from its own tables at start, and with those tables
+gone it would empty `entries`. The views make its start fail first (`cannot
+create index on relation "knowledge"`, or on SQLite `cannot create AFTER
+trigger on view`), and nothing is lost.
+
+**Coming from 3.x or 4.0.** Go to 4.1.0 first and follow the runbook in
+[its README](https://github.com/unxmaal/mcm-engine/blob/v4.1.0/README.md#40-the-unified-entries-model-and-the-cutover-runbook).
 
 **Measure a change on your own history.** From the machine that holds your
 Claude Code transcripts, replay the searches you actually ran against a copy

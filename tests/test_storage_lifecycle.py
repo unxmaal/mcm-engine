@@ -58,13 +58,7 @@ def storage(request, tmp_path):
 
 
 def _force_rule_status(storage, rule_id, status):
-    if isinstance(storage, SqliteStorage):
-        storage._db.execute_write("UPDATE rules SET status = ? WHERE id = ?", (status, rule_id))
-        storage._db.commit()
-    else:
-        with storage.transaction():
-            with storage._conn.cursor() as cur:
-                cur.execute("UPDATE rules SET status = %s WHERE id = %s", (status, rule_id))
+    storage.update_entry("rule", rule_id, touch=False, status=status)
 
 
 def _rules(storage, n=3):
@@ -125,11 +119,12 @@ def test_unsupersede_knowledge_moves_only_a_superseded_finding(storage):
     assert storage.find_by_id(EntityType.KNOWLEDGE, a).status == "active"
 
 
-def test_a_noop_supersede_leaves_the_entries_row_matching(storage):
+def test_a_noop_supersede_leaves_the_entry_as_it_was(storage):
     a, b, c = _rules(storage)
     storage.supersede_rule(a, b, "t")
-    storage.supersede_rule(a, c, "t")
-    assert entries.divergence(storage) == []
+    before = storage.find_entry("rule", a)
+    assert storage.supersede_rule(a, c, "t") is False
+    assert storage.find_entry("rule", a) == before
 
 
 # ---- newest-row readers -------------------------------------------------------
@@ -265,7 +260,6 @@ def test_supersede_knowledge_tool_reports_an_already_superseded_finding(wired):
     assert not [r for r in s.iter_relations() if r.source_id == c and r.relation == "supersedes"]
 
 
-@pytest.mark.gauntlet(PAIR, site="src/mcm_engine/tools/rules.py:register_rules_tools.add_rule")
 def test_add_rule_leaves_no_rule_when_its_event_fails(wired, monkeypatch):
     tools, s, _ = wired
     monkeypatch.setattr(SqliteStorage, "insert_rule_event", _boom)
@@ -283,7 +277,6 @@ def test_add_rule_update_is_undone_when_its_event_fails(wired, monkeypatch):
     assert s.find_rule_by_title("Stable").content == "old body"
 
 
-@pytest.mark.gauntlet(PAIR, site="src/mcm_engine/tools/rules.py:_apply_import_batch")
 def test_import_rules_leaves_no_rule_when_an_event_fails(wired, monkeypatch):
     tools, s, _ = wired
     monkeypatch.setattr(SqliteStorage, "insert_rule_event", _boom)
@@ -294,7 +287,6 @@ def test_import_rules_leaves_no_rule_when_an_event_fails(wired, monkeypatch):
     assert s.find_rule_by_title("Imported") is None
 
 
-@pytest.mark.gauntlet(PAIR, site="src/mcm_engine/ingest/adjudicate.py:_insert_rule")
 def test_adjudicate_add_leaves_no_rule_when_its_event_fails(wired, monkeypatch):
     _, s, _ = wired
     monkeypatch.setattr(SqliteStorage, "insert_rule_event", _boom)
@@ -304,7 +296,6 @@ def test_adjudicate_add_leaves_no_rule_when_its_event_fails(wired, monkeypatch):
     assert s.find_rule_by_title("Adjudicated") is None
 
 
-@pytest.mark.gauntlet(PAIR, site="src/mcm_engine/tools/decisions.py:register_decisions_tools.record_decision")
 def test_record_decision_leaves_no_decision_when_a_link_fails(wired, monkeypatch):
     tools, s, _ = wired
     evidence = _findings(s, 1)[0]

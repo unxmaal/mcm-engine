@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import pytest
 
+from mcm_engine.testing.seed import seed_knowledge
+
 from mcm_engine.adapters.sqlite.storage import SqliteStorage
 from mcm_engine.backends import EntityType, KnowledgeRow, RelationRow
 from mcm_engine.config import NudgeConfig
@@ -37,10 +39,7 @@ def _link(storage, src, tgt):
 
 
 def _bump_hits(storage, kid, n):
-    storage._db.execute_write(
-        "UPDATE knowledge SET hit_count = ? WHERE id = ?", (n, kid),
-    )
-    storage._db.commit()
+    storage.update_entry("knowledge", kid, touch=False, hit_count=n)
 
 
 class TestListUnlinkedKnowledge:
@@ -130,11 +129,7 @@ def _handoff_env(db):
 
 class TestSessionHandoffSurfacing:
     def test_surfaces_unlinked_knowledge(self, db):
-        db.execute_write(
-            "INSERT INTO knowledge (topic, summary) VALUES (?, ?)",
-            ("needs-a-link", "x"),
-        )
-        db.commit()
+        seed_knowledge(db, "needs-a-link", "x")
         mcp = _handoff_env(db)
         result = mcp["session_handoff"](status="done")
         assert "Before you go" in result
@@ -148,11 +143,7 @@ class TestSessionHandoffSurfacing:
         assert "Counters reset" in result
 
     def test_handoff_still_records_with_suggestions(self, db):
-        db.execute_write(
-            "INSERT INTO knowledge (topic, summary) VALUES (?, ?)",
-            ("orphan", "x"),
-        )
-        db.commit()
+        seed_knowledge(db, "orphan", "x")
         mcp = _handoff_env(db)
         result = mcp["session_handoff"](status="done")
         # Surfacing is additive — the handoff itself still succeeds.
