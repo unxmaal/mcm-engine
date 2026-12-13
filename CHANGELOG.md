@@ -6,6 +6,8 @@ versioning.
 
 ## [Unreleased]
 
+## [5.0.0] — 2026-12-13
+
 ### Added
 - **An outcome on any entry** (#232). `report_outcome` takes
   `entity_type` (knowledge, negative, error or rule; default rule) and stores

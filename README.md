@@ -679,7 +679,8 @@ with `EntriesBackfillError` or `IntegrityRefused` and lists the rows.
 
 1. Run 4.1.0 for a while first. It is the last version that can switch the
    read path back, and it re-checks `entries` at every start.
-2. Change the two `image:` lines to the 5.0 image and `docker compose pull`.
+2. Change the two `image:` lines to `ghcr.io/unxmaal/mcm-engine:5.0.0` and
+   `docker compose pull`.
    Do not run `up` yet: the 4.x containers keep serving.
 3. Rehearse the upgrade on the live database. This runs the whole start in a
    transaction and rolls it back, so nothing is changed. It prints what the
