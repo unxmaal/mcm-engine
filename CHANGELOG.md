@@ -22,6 +22,24 @@ versioning.
   are the same ids, order and scores as the old path. The substring fallback
   still differs by design: newest first, and it also looks in rule bodies.
 
+- **Postgres ranks a large match set in two steps** (#264). `ts_rank_cd` ran
+  on every matching row before the limit, so a loose query that matched half
+  the corpus took 0.4 to 1.7 s on the reference deployment and the PreToolUse
+  lesson lookup missed its 0.6 s budget 60 to 70% of the time. Now `ts_rank`
+  picks at most 200 candidates and `ts_rank_cd` orders those. A query that
+  matches 200 rows or fewer ranks exactly as before. On replayed transcripts
+  the two-step result equals the exact one for 99.9% of searches and 94.4% of
+  `report_error` calls.
+- **Rows with equal scores have a fixed order on Postgres: oldest first**
+  (#264). They came back in heap order, which any update to a row changes,
+  so the result among ties was accidental and differed between the old tables
+  and `entries`. Expect a different pick among equally ranked rows after
+  upgrading.
+
+### Added
+- `mcm-engine lessons-report [--since DAYS] [--events PATH] [--json]` counts
+  the lesson lookups in the hook event log by outcome, with latency (#264).
+
 ### Fixed
 - **The claim columns are carried in `entries`** (#251). `POST /v1/claims`
   writes `subject_keys`, `governance_tags`, `scope` and `provenance` on a

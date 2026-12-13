@@ -323,6 +323,18 @@ def cmd_replay_compare(args):
         print(format_comparison(compare_reports(_json.load(fb), _json.load(fa))))
 
 
+def cmd_lessons_report(args):
+    """Lesson lookups in the hook event log, by outcome (issue #264)."""
+    import json as _json
+    from .hooks.lessons import format_summary, summarize_events
+    from .hooks.mcp_enforcement import _events_path
+
+    path = Path(args.events) if args.events else _events_path(Path.cwd())
+    since = time.time() - args.since * 86400 if args.since else 0.0
+    rep = summarize_events(path, since)
+    print(_json.dumps(rep, indent=2) if args.json else f"{path}\n{format_summary(rep)}")
+
+
 def cmd_replay_eval(args):
     """Replay Claude Code transcripts through candidate retrieval-trigger
     policies and print a weighted FN/FP report (issue #160)."""
@@ -1275,6 +1287,17 @@ def main():
     rc_parser.add_argument("before", help="replay-queries --out report of the old build.")
     rc_parser.add_argument("after", help="replay-queries --out report of the new build.")
     rc_parser.set_defaults(func=cmd_replay_compare)
+
+    lr_parser = subparsers.add_parser(
+        "lessons-report",
+        help="Count the PreToolUse lesson lookups in the hook event log by outcome "
+             "(injected, none, dedup, timeout, error) with their latency.",
+    )
+    lr_parser.add_argument("--events", default="",
+                           help="Event log path (default: this project's .claude/mcp-enforcement-events.jsonl).")
+    lr_parser.add_argument("--since", type=float, default=0.0, help="Only the last N days.")
+    lr_parser.add_argument("--json", action="store_true")
+    lr_parser.set_defaults(func=cmd_lessons_report)
 
     cv_parser = subparsers.add_parser(
         "corpus-verify-entries",

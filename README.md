@@ -122,7 +122,7 @@ weighted knowledge encodes what the team has verified works.
   stems, module names), runs the server's OR-ranked natural search over rules and negatives,
   re-scores the hits against the action's words, and injects the top 1-3 (title, one-line fix,
   id) as `additionalContext`. Nothing below the threshold, no entry repeated within 50 calls,
-  abandoned at a 0.6 s budget, and every call is logged as a `lessons` event with the ids shown.
+  abandoned at a 0.6 s budget, and every call is logged as a `lessons` event with the ids shown. `mcm-engine lessons-report --since 7` counts those events by outcome.
   Needs the server's `MCM_SEARCH_QUERY_MODE=natural`; under `strict` most queries return nothing.
 
 **Safety**
