@@ -23,7 +23,7 @@ from ..backends import (
 from ..db import log
 from ..hooks.coverage import MISS_PREFIX
 from ..policies import hidden as _hidden
-from ..policies import cap_headline, policy_for, rank_inputs, render_hit, rule_description, use_unified
+from ..policies import policy_for, rank_inputs, render_hit
 from ..refs import format_refs
 from ..scoring import compose_rank, compose_rank_pinned_only, minmax_normalize
 from ..tracker import SessionTracker
@@ -198,186 +198,6 @@ def _project_match(row_project: str | None, requested: str) -> bool:
     )
 
 
-def _score_and_format_knowledge(
-    hit: SearchHit,
-    storage: StorageBackend,
-    counters: CounterStore,
-    project: str,
-    relevance: float = 1.0,
-    include_archived: bool = False,
-    detail: DetailLevel = "summary",
-) -> tuple[float, str] | None:
-    row = storage.find_by_id(EntityType.KNOWLEDGE, hit.entity_id)
-    if row is None:
-        return None
-    # Superseded knowledge (issue #111) is soft-expired: hidden from default
-    # search, surfaced alongside superseded/archived rules via include_archived.
-    # find_by_id / get_entry still reach it for audit and unsupersede.
-    if getattr(row, "status", "active") == "superseded" and not include_archived:
-        return None
-    if project and not _project_match(row.project, project):
-        return None
-    snap = counters.last_flushed_snapshot(EntityType.KNOWLEDGE, hit.entity_id)
-    composite = compose_rank(
-        relevance=relevance,
-        hit_count=snap.get("hit_count"),
-        reinforcement_count=snap.get("reinforcement_count"),
-        pinned=bool(snap.get("pinned")),
-        age_days=_age_days(row.created_at),
-    )
-    expired = _is_expired(getattr(row, "valid_until", None))
-    if expired:
-        composite *= EXPIRED_PENALTY
-    age_d = _age_days(row.created_at)
-    last_hit_d = _age_days(row.last_hit_at)
-    stale = _staleness_tag(age_d, last_hit_d, hit.is_pinned)
-    expired_tag = " [EXPIRED]" if expired else ""
-    pinned = _pinned_tag(hit.is_pinned)
-    entry = f"[KNOWLEDGE/{(row.kind or 'finding').upper()} #{row.id}]{stale}{expired_tag}{pinned} {row.topic}: {cap_headline(row.summary, detail)}"
-    if detail == "full":
-        if row.detail:
-            entry += f"\n  Detail: {row.detail}"
-        if row.tags:
-            entry += f"\n  Tags: {row.tags}"
-        refs = format_refs(getattr(row, "references", None))
-        if refs:
-            entry += f"\n{refs}"
-    elif row.tags:
-        # Summary keeps the one-line tags (cheap, aids selection); the Detail
-        # body and refs come from get_entry.
-        entry += f"\n  Tags: {row.tags}"
-    return composite, entry
-
-
-def _score_and_format_rule(
-    hit: SearchHit,
-    storage: StorageBackend,
-    counters: CounterStore,
-    include_archived: bool = False,
-    relevance: float = 1.0,
-    detail: DetailLevel = "summary",
-) -> tuple[float, str] | None:
-    row = storage.find_by_id(EntityType.RULE, hit.entity_id)
-    if row is None:
-        return None
-    # Recalled rules (#103) are a terminal governance removal — never surfaced,
-    # not even via include_archived (unlike archived/superseded, which are
-    # inspectable soft states). read_rule/find_by_id still reach them for audit.
-    if getattr(row, "status", "active") == "recalled":
-        return None
-    # Archived rules are soft-deleted — invisible to default search.
-    # `read_rule` and get_entry still reach them.
-    if row.archived and not include_archived:
-        return None
-    # Superseded rules (issue #21) are soft-expired: hidden from default search,
-    # surfaced alongside archived rows via the include_archived escape. A
-    # dedicated include_superseded / as_of audit flag is a follow-up.
-    if getattr(row, "status", "active") == "superseded" and not include_archived:
-        return None
-    snap = counters.last_flushed_snapshot(EntityType.RULE, hit.entity_id)
-    correct = snap.get("correct_count") or 0
-    incorrect = snap.get("incorrect_count") or 0
-    if correct or incorrect:
-        # #36: late-binding graded trust — recompute correctness from the outcome
-        # ledger, weighted by the current actor->weight map and excluding
-        # self-reports (author!=judge, #24). Empty map -> all weights 1.0 ->
-        # weighted totals equal the cached counts, so ranking is unchanged.
-        from ..trust import actor_weight
-        author = getattr(row, "created_by", None)
-        wc = wi = 0.0
-        for actor, passed in storage.list_rule_outcomes(row.id):
-            if author and actor == author:
-                continue
-            w = actor_weight(actor)
-            if passed:
-                wc += w
-            else:
-                wi += w
-        correct, incorrect = wc, wi
-    composite = compose_rank(
-        relevance=relevance,
-        hit_count=snap.get("hit_count"),
-        reinforcement_count=snap.get("reinforcement_count"),
-        pinned=bool(snap.get("pinned")),
-        age_days=_age_days(row.created_at),
-        correct_count=correct,
-        incorrect_count=incorrect,
-        importance=getattr(row, "importance", 0),
-        scope=getattr(row, "scope", None),
-    )
-    # First honoring of rules.valid_until (previously inert past hydration). A
-    # superseded rule is already dropped above, so supersede's valid_until=now()
-    # never reaches here — this only tags a still-active rule past its expiry.
-    expired = _is_expired(getattr(row, "valid_until", None))
-    if expired:
-        composite *= EXPIRED_PENALTY
-    age_d = _age_days(row.created_at)
-    last_hit_d = _age_days(row.last_hit_at)
-    stale = _staleness_tag(age_d, last_hit_d, hit.is_pinned)
-    expired_tag = " [EXPIRED]" if expired else ""
-    pinned = _pinned_tag(hit.is_pinned)
-    entry = f"[RULE #{row.id}]{stale}{expired_tag}{pinned} {row.title}"
-    if row.category:
-        entry += f" ({row.category})"
-    desc = rule_description(row.title, row.description, detail)
-    if desc:
-        entry += f"\n  {desc}"
-    if detail == "full" and row.file_path:
-        entry += f"\n  File: {row.file_path}"
-    return composite, entry
-
-
-def _score_and_format_negative(
-    hit: SearchHit,
-    storage: StorageBackend,
-    project: str,
-    relevance: float = 1.0,
-    detail: DetailLevel = "summary",
-) -> tuple[float, str] | None:
-    row = storage.find_by_id(EntityType.NEGATIVE, hit.entity_id)
-    if row is None:
-        return None
-    if project and not _project_match(row.project, project):
-        return None
-    composite = compose_rank_pinned_only(relevance=relevance, pinned=hit.is_pinned)
-    pinned = _pinned_tag(hit.is_pinned)
-    entry = f"[NEGATIVE #{row.id}]{pinned} {row.category}: {cap_headline(row.what_failed, detail)}"
-    # Issue #136: a NEGATIVE's Why/Fix IS its payload and the failure mode is
-    # asymmetric — hiding it lets an agent re-attempt the rejected approach, the
-    # exact thing this store exists to prevent. Keep it inline even in summary,
-    # but cap each field (issue #171) so a paragraph-long body no longer ships
-    # whole on every hit.
-    if row.why_failed:
-        entry += f"\n  Why: {_cap_inline_field(row.why_failed, detail, 'negative', row.id)}"
-    if row.correct_approach:
-        entry += f"\n  Fix: {_cap_inline_field(row.correct_approach, detail, 'negative', row.id)}"
-    return composite, entry
-
-
-def _score_and_format_error(
-    hit: SearchHit,
-    storage: StorageBackend,
-    project: str,
-    relevance: float = 1.0,
-    detail: DetailLevel = "summary",
-) -> tuple[float, str] | None:
-    row = storage.find_by_id(EntityType.ERROR, hit.entity_id)
-    if row is None:
-        return None
-    if project and not _project_match(row.project, project):
-        return None
-    composite = compose_rank_pinned_only(relevance=relevance, pinned=hit.is_pinned)
-    pinned = _pinned_tag(hit.is_pinned)
-    entry = f"[ERROR #{row.id}]{pinned} {cap_headline(row.pattern, detail)}"
-    # Issue #136: same asymmetry as NEGATIVE — a known error's root cause + fix
-    # are the signal, so hand them back inline even in summary; capped per #171.
-    if row.root_cause:
-        entry += f"\n  Root cause: {_cap_inline_field(row.root_cause, detail, 'error', row.id)}"
-    if row.fix:
-        entry += f"\n  Fix: {_cap_inline_field(row.fix, detail, 'error', row.id)}"
-    return composite, entry
-
-
 def _score_and_format_entry(
     hit: SearchHit,
     storage: StorageBackend,
@@ -469,10 +289,7 @@ def _spread_related_rules(top, storage, counters, *, include_archived, cap, deta
     related: list[str] = []
     for nid in neighbor_ids[:cap]:
         hit = SearchHit(entity_type=EntityType.RULE, entity_id=nid, score=0.0)
-        if use_unified():
-            res = _score_and_format_entry(hit, storage, counters, "", 0.0, include_archived, detail)
-        else:
-            res = _score_and_format_rule(hit, storage, counters, include_archived, 0.0, detail)
+        res = _score_and_format_entry(hit, storage, counters, "", 0.0, include_archived, detail)
         if res is None:  # archived / superseded / missing -> not surfaced
             continue
         _, formatted = res
@@ -508,13 +325,10 @@ def _scope_block(
     # Pull more than `limit` so the threshold filter still has options to
     # sort across. SqliteSearch already sorts by raw rank desc; the
     # composite re-sort may reorder a bit.
-    unified = use_unified()
     extra = {} if or_fallback is None else {"fallback": or_fallback}
 
     def fetch(n: int):
-        if unified:
-            return search_backend.search_entries(query, kinds={etype.value}, limit=n, **extra)
-        return search_backend.search(query, entity_types={etype}, limit=n, **extra)
+        return search_backend.search_entries(query, kinds={etype.value}, limit=n, **extra)
 
     def score(raw_hits) -> list[tuple[float, str, int]]:
         # Batch min-max relevance normalization (#27): scale-free across adapters
@@ -528,18 +342,7 @@ def _scope_block(
             if min_rank > 0 and hit.score < min_rank:
                 continue
             relevance = minmax_normalize(hit.score, _lo, _hi)
-            if unified:
-                result = _score_and_format_entry(hit, storage, counters, project, relevance, include_archived, detail)
-            elif etype is EntityType.KNOWLEDGE:
-                result = _score_and_format_knowledge(hit, storage, counters, project, relevance, include_archived, detail)
-            elif etype is EntityType.RULE:
-                result = _score_and_format_rule(hit, storage, counters, include_archived, relevance, detail)
-            elif etype is EntityType.NEGATIVE:
-                result = _score_and_format_negative(hit, storage, project, relevance, detail)
-            elif etype is EntityType.ERROR:
-                result = _score_and_format_error(hit, storage, project, relevance, detail)
-            else:
-                continue
+            result = _score_and_format_entry(hit, storage, counters, project, relevance, include_archived, detail)
             if result is None:
                 continue
             composite, formatted = result

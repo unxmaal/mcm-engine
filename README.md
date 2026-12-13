@@ -540,7 +540,6 @@ re-indexes on every query (O(N)), so it is not suitable for production query loa
 | `MCM_HOST` / `MCM_PORT` / `MCM_TRANSPORT` | container bind address, port and transport (read by the image's start command) |
 | `MCM_METRICS_ENABLED` | `1` turns the metrics endpoint on (YAML `metrics.enabled` wins) |
 | `MCM_ADMIN_HOST` / `MCM_ADMIN_PORT` | bind of `mcm-engine admin` (default `127.0.0.1:8090`) |
-| `MCM_ENTRY_MODEL` | `unified` (default) or `legacy`, see the 4.0 runbook below |
 | `MCM_MCP_URL` / `MCM_MCP_TOKEN` | MCP endpoint and bearer token the hooks, `ingest --remote` and the scripts call |
 | `MCM_RULES_DIR` | rules tree `scripts/import_rules.py` reads (default `~/projects/rules`) |
 | `MCM_COVERAGE_GATE` | `0` turns off the hook's look-first gate on consequential operations |
@@ -608,172 +607,41 @@ Verify after upgrading:
 - **Postgres** stamps the same row, last: after the schema statements ran and
   the `entries` copy passed its row-by-row check. So the same query tells you
   the startup migration finished. It does not compare contents; for that use
-  the counts in step 4 of the 4.0 runbook or `corpus-verify-entries`.
+  `corpus-verify-entries` (below).
 
-### 4.0: the unified entries model and the cutover runbook
+### One table for every entry
 
-**What changed in 4.0, in plain terms.** Until now every stored thing lived in one
-of four database tables: `knowledge`, `negative_knowledge`, `errors`, `rules`.
-4.0 adds a fifth table, `entries`, that holds a copy of every row from those
-four, all in one shape. The four old tables ("legacy") are still the source of
-truth: every write goes to them first and is copied into `entries` in the same
-transaction. The server can answer reads from either side, chosen by one
-environment variable:
+Every stored thing is a row of `entries`, whatever its kind, and every read
+comes from there. The four older tables (`knowledge`, `negative_knowledge`,
+`errors`, `rules`) are still written in the same transaction; 5.0 drops them.
 
-- `MCM_ENTRY_MODEL=unified` (the default from 4.1.0, and
-  what you get if the variable is unset): reads come from `entries`.
-- `MCM_ENTRY_MODEL=legacy` (the default in 4.0.0 and 4.0.1): reads come from
-  the four old tables, exactly as 3.16 did.
+**Coming from 3.x or 4.0.** Go to 4.1.0 first and follow the runbook in
+[its README](https://github.com/unxmaal/mcm-engine/blob/v4.1.0/README.md#40-the-unified-entries-model-and-the-cutover-runbook):
+it copies the four tables into `entries`, checks the copy row by row, and lets
+you switch the read path and switch it back. Versions after 4.1 read
+`entries` only, so the staged switch exists only in 4.x.
 
-Nothing a client calls changes: every tool name, argument and id works the same
-under both settings. Switching is an environment change and a restart; no data
-moves. The copy into `entries` happens once, automatically, the first time 4.0
-starts against an existing database ("the backfill"), and 4.0 checks that copy
-row by row before it will serve. If the check fails the server does not start
-and the four old tables are untouched.
-
-The steps below assume the Docker Compose deployment from
-`examples/docker-compose.yml`: a `postgres` service (database `mcm`, user `mcm`),
-an `mcm-engine` service and an `mcm-admin` service, with `POSTGRES_PASSWORD` in
-a `.env` file next to the compose file. Run everything on the host that runs
-Compose, in the directory that holds `docker-compose.yml`.
-
-**Step 1. Take a database backup.**
-
-```bash
-docker compose exec -T postgres pg_dump -U mcm -d mcm -Fc > mcm-pre-4.0.dump
-ls -la mcm-pre-4.0.dump
-```
-
-The file should be a few megabytes. Keep it until you are satisfied with 4.0.
-To restore it later, stop the two app containers first so nothing is writing, then
-load the dump and start them again:
-
-```bash
-docker compose stop mcm-engine mcm-admin
-docker compose exec -T postgres pg_restore -U mcm -d mcm --clean --if-exists < mcm-pre-4.0.dump
-docker compose up -d
-```
-
-**Step 2. Point the compose file at 4.1.0.** Edit `docker-compose.yml` and change
-the `image:` line of both the `mcm-engine` and the `mcm-admin` service from the
-version you run now to `ghcr.io/unxmaal/mcm-engine:4.1.0`. Coming from 3.x, also
-set `MCM_ENTRY_MODEL: legacy` under `environment:` of both services for now; in
-4.1.0 leaving it out means `unified`. Coming from 4.0.x with `unified` already
-set, change only the image lines; steps 5 and 6 are already done.
-
-**Step 3. Start 4.1.0.**
-
-```bash
-docker compose pull
-docker compose up -d
-docker compose ps
-```
-
-Both `mcm-engine` and `mcm-admin` should show `Up` within a minute. The first
-start runs the backfill; on a database of a few thousand rows it takes well
-under a second, so there is nothing to wait for.
-
-If `mcm-engine` instead shows `Restarting`, the row-by-row check refused to
-serve. Read why with:
-
-```bash
-docker compose logs --tail 50 mcm-engine
-```
-
-The reason starts with `EntriesBackfillError`. Go back to the old version by
-changing the two `image:` lines back and running `docker compose up -d`; the
-database was not changed. Open an issue with the log line.
-
-**Step 4. Confirm the copy is complete.** This runs the check command inside the
-`mcm-engine` container, where the database connection string is already set:
+**Check the copy.** This runs inside the `mcm-engine` container, where the
+connection string is already set:
 
 ```bash
 docker compose exec mcm-engine sh -c 'mcm-engine corpus-verify-entries --store "$MCM_POSTGRES_DSN"'
 ```
 
-It prints JSON like this and exits 0:
+It prints per-kind `legacy` and `entries` counts and a `divergence` list, and
+exits 1 unless the counts are equal and the list is empty.
 
-```json
-{
-  "store": "postgresql://mcm:...@postgres:5432/mcm",
-  "counts": {
-    "knowledge": {
-      "legacy": 624,
-      "entries": 624
-    },
-    "negative": {
-      "legacy": 31,
-      "entries": 31
-    },
-    "error": {
-      "legacy": 609,
-      "entries": 609
-    },
-    "rule": {
-      "legacy": 924,
-      "entries": 924
-    }
-  },
-  "divergence": []
-}
-```
-
-Each `legacy` number must equal its `entries` number and `divergence` must be an
-empty list. Your numbers will differ from these; equality is the point. If the
-lists are not equal or `divergence` names rows, the command exits 1: stop here,
-do not set `unified`, and open an issue with the output. The server is still
-fine to use on `legacy` in the meantime.
-
-If you would rather look at the database directly, the same check in SQL is:
+**Measure a change on your own history.** From the machine that holds your
+Claude Code transcripts, replay the searches you actually ran against a copy
+of the store before and after an upgrade, then compare the two reports:
 
 ```bash
-docker compose exec postgres psql -U mcm -d mcm -c "select kind, count(*) from entries group by kind order by kind;" -c "select (select count(*) from knowledge) as knowledge, (select count(*) from negative_knowledge) as negative, (select count(*) from errors) as error, (select count(*) from rules) as rule;"
+mcm-engine replay-queries ~/.claude/projects/<your-project-dir>/*.jsonl --store "postgresql://mcm:<password>@<host>:5432/mcm_copy" --query-mode natural --out before.json
+mcm-engine replay-compare before.json after.json
 ```
 
-The `_mcm_versions` row only says the startup migration finished. The counts
-are the check that the contents match.
-
-**Step 5. Use it normally for a while on `legacy`.** This is what step 2 set. Every write keeps `entries` in step, and every restart re-checks and
-repairs `entries` from the four old tables. Re-run step 4 whenever you like.
-
-**Step 6. Switch reads to `entries`.** In `docker-compose.yml`, set this line
-under `environment:` of the `mcm-engine` service (and of `mcm-admin`, so the
-admin page reads the same side). If your file has the line set to `legacy`,
-change the value to `unified`, or delete the line, since `unified` is the
-default from 4.1.0:
-
-```yaml
-      MCM_ENTRY_MODEL: unified
-```
-
-then:
-
-```bash
-docker compose up -d
-```
-
-Sessions should look the same: `session_start`, `search`, `get_entry` return
-the same entries. The one measured difference is the order of the last few
-search hits when many rows match (the CHANGELOG `[4.0.0]` Migration section has
-the numbers). To measure it on your own history, from the machine that holds
-your Claude Code transcripts:
-
-```bash
-mcm-engine replay-queries ~/.claude/projects/<your-project-dir>/*.jsonl --store "postgresql://mcm:<password>@<host>:5432/mcm" --query-mode natural
-```
-
-The command only reads the store. `--prepare` makes it migrate and repair the
-store first, which writes: use that on a copy, never on the live database.
-
-**Backing out.** At any point, set `MCM_ENTRY_MODEL: legacy` and run
-`docker compose up -d`: reads return to the four old tables.
-To leave 4.0 entirely, change the two `image:` lines back to the previous
-version and `docker compose up -d`; 3.16 ignores the extra `entries` table and
-nothing in the four old tables was changed by 4.0.
-
-**What comes later.** 4.1 makes `unified` the default; 5.0, one release later,
-drops the four old tables.
+`replay-queries` only reads the store. `--prepare` makes it migrate and repair
+the store first, which writes: use that on a copy, never on the live database.
 
 ### Moving between backends
 

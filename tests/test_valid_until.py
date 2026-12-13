@@ -18,10 +18,7 @@ from mcm_engine.backends import (
     SearchHit,
     parse_valid_until,
 )
-from mcm_engine.tools.search import (
-    _score_and_format_knowledge,
-    _score_and_format_rule,
-)
+from mcm_engine.tools.search import _score_and_format_entry
 
 PAST = (datetime.now() - timedelta(days=2)).isoformat()
 FUTURE = (datetime.now() + timedelta(days=365)).isoformat()
@@ -42,7 +39,7 @@ def _k(storage, topic, valid_until=None):
 
 def _score_k(storage, counters, kid, include_archived=False):
     hit = SearchHit(entity_type=EntityType.KNOWLEDGE, entity_id=kid, score=1.0)
-    return _score_and_format_knowledge(hit, storage, counters, project="",
+    return _score_and_format_entry(hit, storage, counters, project="",
                                        relevance=1.0, include_archived=include_archived)
 
 
@@ -102,7 +99,7 @@ def test_expired_rule_tagged_and_deprioritized(env):
 
     def score(rid):
         hit = SearchHit(entity_type=EntityType.RULE, entity_id=rid, score=1.0)
-        return _score_and_format_rule(hit, s, c, include_archived=False, relevance=1.0)
+        return _score_and_format_entry(hit, s, c, "", include_archived=False, relevance=1.0)
 
     live_score, live_fmt = score(live)
     exp_score, exp_fmt = score(exp)

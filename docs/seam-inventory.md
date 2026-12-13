@@ -906,3 +906,13 @@ reads `entries` and consults it for visibility, rank terms and the hit text.
 - `reads.py`: 0 SQL. Point reads, scroll, pinned lists and counts follow
   `MCM_ENTRY_MODEL`; `reads.LEGACY_ONLY_READS` names the lookups that still
   read the legacy tables.
+
+## Addendum: every read from `entries` (issue #193, first step)
+
+- `adapters/sqlite/storage.py`: 91 → 84 and `adapters/postgres/storage.py`:
+  92 → 85. The lookups by topic and kind, title, content hash and file path,
+  `list_rules`, `list_rules_with_file_paths`, `list_archived_rules` and the
+  recent and stale knowledge counts read `entries` through three shared
+  statements (`_rows`, `_one_row` over it, `_count`); `find_similar_knowledge`
+  keeps its own full-text statement, now over the knowledge entries.
+- `reads.py`: 0 SQL, and no switch: `MCM_ENTRY_MODEL` is removed.

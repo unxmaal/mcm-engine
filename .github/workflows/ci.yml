@@ -27,17 +27,9 @@ concurrency:
 
 jobs:
   embedded:
-    name: Embedded conformance (SQLite + InMemorySession) [${{ matrix.entry_model }}]
+    name: Embedded conformance (SQLite + InMemorySession)
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    # #181: the whole suite runs under both read paths, each on a fresh runner
-    # (the PreToolUse hook tests leave project-root markers under /tmp).
-    strategy:
-      fail-fast: false
-      matrix:
-        entry_model: [legacy, unified]
-    env:
-      MCM_ENTRY_MODEL: ${{ matrix.entry_model }}
     steps:
       - uses: actions/checkout@v5
 
@@ -135,15 +127,9 @@ jobs:
           fi
 
   cross-adapter:
-    name: Cross-adapter conformance (postgres + redis + opensearch) [${{ matrix.entry_model }}]
+    name: Cross-adapter conformance (postgres + redis + opensearch)
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        entry_model: [legacy, unified]
-    env:
-      MCM_ENTRY_MODEL: ${{ matrix.entry_model }}
     # Always on push to main + nightly + tags; on PRs only when the adapter /
     # schema / backend / conformance surface changed (issue #130). PRs that
     # don't touch it stay on the fast embedded suite above.

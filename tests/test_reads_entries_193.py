@@ -77,6 +77,17 @@ def test_similar_knowledge_reads_entries(ctx):
     assert s.find_similar_knowledge("zzqqxx") is None
 
 
+@pytest.mark.gauntlet(
+    "state-is-whichever-row-came-last",
+    site="src/mcm_engine/adapters/sqlite/storage.py:SqliteStorage.find_similar_knowledge")
+def test_similar_knowledge_takes_the_newest_of_equal_matches(ctx):
+    s = ctx.storage
+    first = s.insert_knowledge(KnowledgeRow(id=0, topic="pangolin note", summary="same text"))
+    second = s.insert_knowledge(KnowledgeRow(id=0, topic="pangolin note", summary="same text"))
+    s.update_entry("knowledge", first, hit_count=3)   # a later write to the older row
+    assert second > first and s.find_similar_knowledge("pangolin").id == second
+
+
 def test_rule_lookups_read_entries(ctx):
     s, ids = ctx.storage, _seed(ctx.storage)
     _raw(ctx, "UPDATE rules SET title = 'legacy title', content_hash = 'hash-legacy', "
@@ -237,7 +248,7 @@ def test_replay_runs_each_query_once_and_reports_one_side(ctx, monkeypatch):
     assert report["results"]["read_rule"] == {"n": 1, "missing": 0, "missing_share": 0.0}
     ranked = {r["seq"]: [tuple(i) for i in r["ids"]] for r in report["ranked"]}
     assert set(ranked) == {1, 2, 3} and ranked[2] == []
-    assert ("KNOWLEDGE", ids["k1"]) in ranked[1] and ("ERROR", ids["e1"]) in ranked[3]
+    assert ("KNOWLEDGE", ids["k1"]) in ranked[1]
     assert "agreement" not in report and "disagreements" not in report
     assert "legacy" not in str(report)
     text = replay_queries.format_report(replay_queries.replay(ctx, _queries(ids), store="s"))

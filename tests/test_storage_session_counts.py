@@ -11,6 +11,8 @@ import time
 
 import pytest
 
+from mcm_engine.entries import mirror_entry
+
 from mcm_engine.backends import (
     EntityType,
     KnowledgeRow,
@@ -112,6 +114,7 @@ def test_count_stale_knowledge_pinned_excluded(storage):
         (k,),
     )
     storage._db.commit()
+    mirror_entry(storage, EntityType.KNOWLEDGE, k)
     assert storage.count_stale_knowledge() == 0
 
 
@@ -123,6 +126,7 @@ def test_count_stale_knowledge_old_unpinned_no_hit_counts(storage):
         (k,),
     )
     storage._db.commit()
+    mirror_entry(storage, EntityType.KNOWLEDGE, k)
     assert storage.count_stale_knowledge() == 1
 
 
@@ -135,6 +139,7 @@ def test_count_stale_knowledge_old_with_recent_hit_not_stale(storage):
         (k,),
     )
     storage._db.commit()
+    mirror_entry(storage, EntityType.KNOWLEDGE, k)
     assert storage.count_stale_knowledge() == 0
 
 

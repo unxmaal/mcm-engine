@@ -124,8 +124,7 @@ def _recorded_transcript(tmp_path, tools, *, repeat=8):
     return _write(tmp_path / "own.jsonl", records), answers
 
 
-def test_a_build_replaying_its_own_output_scores_one(tmp_path, monkeypatch):
-    monkeypatch.setenv("MCM_ENTRY_MODEL", "legacy")
+def test_a_build_replaying_its_own_output_scores_one(tmp_path):
     ctx, tools = _server(tmp_path)
     path, answers = _recorded_transcript(tmp_path, tools)
     assert any(NUDGE_DIVIDER in a for a in answers), "no recorded answer carries a nudge"
@@ -140,10 +139,9 @@ def test_a_build_replaying_its_own_output_scores_one(tmp_path, monkeypatch):
     for tool in ("search", "report_error"):
         s = report.sizes[tool]
         assert s["unpaired"] == 0
-        assert s["legacy"]["total"] == s["recorded"]["total"], tool
-        assert s["legacy_ratio"] == 1.0, tool
+        assert s["replayed"]["total"] == s["recorded"]["total"], tool
+        assert s["replayed_ratio"] == 1.0, tool
     # query by query, not only in total
-    monkeypatch.setenv("MCM_ENTRY_MODEL", "legacy")
     from mcm_engine.replay_queries import _ranked_ids
     for q in ex.queries:
         _, text = _ranked_ids(ctx, q, "")
@@ -180,13 +178,12 @@ def test_strip_nudge_knows_every_nudge_the_tracker_makes():
     assert strip_nudge(body) == body
 
 
-def test_kind_bytes_of_a_full_detail_answer_go_to_the_kinds(tmp_path, monkeypatch):
-    monkeypatch.setenv("MCM_ENTRY_MODEL", "legacy")
+def test_kind_bytes_of_a_full_detail_answer_go_to_the_kinds(tmp_path):
     ctx, tools = _server(tmp_path)
     path = _write(tmp_path / "t.jsonl", [
         _use(0, SERVER + "search", {"query": "mahjong", "detail": "full"})])
     report = replay(ctx, extract([path]).queries, store="k.db")
-    by_kind = report.sizes["search"]["legacy"]["by_kind"]
+    by_kind = report.sizes["search"]["replayed"]["by_kind"]
     text = tools["search"](query="mahjong", detail="full")
     assert "(a line in parentheses)" in text
     assert sum(by_kind.values()) == len(strip_nudge(text).encode())
@@ -195,54 +192,35 @@ def test_kind_bytes_of_a_full_detail_answer_go_to_the_kinds(tmp_path, monkeypatc
     assert kind_bytes("x", {}) == {"other": 1}
 
 
-# ---- agreement: empty and missing are counted, not scored ---------------------
+# ---- empty and missing are counted ---------------------------------------------
 
-def test_empty_on_both_sides_is_not_agreement(tmp_path):
+def test_empty_and_missing_are_counted_with_their_share(tmp_path):
     ctx, _ = _server(tmp_path)
-    ctx.storage.update_entry("knowledge", 1, title="zebra only on the unified side")
-    records = [_use(0, SERVER + "search", {"query": "zebra", "scope": "knowledge"})]
+    records = [_use(0, SERVER + "search", {"query": "mahjong", "scope": "knowledge"})]
     records += [_use(i, SERVER + "search", {"query": f"zzqq{i}"}) for i in range(1, 10)]
+    records += [_use(10, SERVER + "get_entry", {"entity_type": "rule", "entry_id": 999})]
     ex = extract([_write(tmp_path / "t.jsonl", records)])
     report = replay(ctx, ex.queries, store="k.db", extraction=ex)
-    agg = report.agreement["search"]
-    assert (agg["scored"], agg["empty_both"]) == (1, 9)
-    assert agg["empty_both_share"] == 0.9
-    assert agg["agree"] == 0.0 and agg["mean_jaccard"] == 0.0
+    assert report.results["search"] == {"n": 10, "empty": 9, "empty_share": 0.9}
+    assert report.results["get_entry"] == {"n": 1, "missing": 1, "missing_share": 1.0}
     printed = format_report(report)
-    assert "agree=0.000 over 1 scored; empty_both=9 (90.0%) not scored" in printed
+    assert "search        n=10    empty=9 (90.0%)" in printed
+    assert "get_entry     n=1     missing=1 (100.0%)" in printed
+    assert "report_error  n=0" in printed
 
 
-def test_nothing_scored_prints_no_number(tmp_path):
-    ctx, _ = _server(tmp_path)
-    ex = extract([_write(tmp_path / "t.jsonl", [
-        _use(0, SERVER + "search", {"query": "zzqq"}),
-        _use(1, SERVER + "get_entry", {"entity_type": "rule", "entry_id": 999})])])
-    report = replay(ctx, ex.queries, store="k.db")
-    assert report.agreement["search"]["agree"] is None
-    assert report.agreement["get_entry"]["agree"] is None
-    assert report.agreement["get_entry"]["missing_both"] == 1
-    printed = format_report(report)
-    assert "agree=n/a over 0 scored" in printed
-    assert "missing_both=1 (100.0%) not scored" in printed
-
-
-def test_point_reads_are_what_the_server_serves(tmp_path, monkeypatch):
+def test_point_reads_are_what_the_server_serves(tmp_path):
     ctx, tools = _server(tmp_path)
     calls = [("get_entry", {"entity_type": "knowledge", "entry_id": 1}),
              ("get_entry", {"entity_type": "error", "entry_id": 1}),
              ("read_rule", {"file_path": "rules/x.md"})]
     path = _write(tmp_path / "t.jsonl", [_use(i, SERVER + n, a) for i, (n, a) in enumerate(calls)])
     queries = extract([path]).queries
-    for model in ("legacy", "unified"):
-        monkeypatch.setenv("MCM_ENTRY_MODEL", model)
-        for q, (name, args) in zip(queries, calls):
-            assert _point_read(ctx, q) == strip_nudge(tools[name](**args)), (model, name)
-    monkeypatch.delenv("MCM_ENTRY_MODEL")
+    for q, (name, args) in zip(queries, calls):
+        assert _point_read(ctx, q) == strip_nudge(tools[name](**args)), name
     ctx.storage.update_entry("knowledge", 1, title="drifted")
-    report = replay(ctx, queries, store="k.db")
-    ge = report.agreement["get_entry"]
-    assert ge["agree"] == 0.5 and ge["entries_projection_equal"] == 0.5
-    assert [d["args"] for d in report.disagreements] == [calls[0][1]]
+    assert "drifted" in _point_read(ctx, queries[0])
+    assert replay(ctx, queries, store="k.db").results["get_entry"]["missing"] == 0
 
 
 # ---- extraction: this server only, each call once -----------------------------
@@ -285,7 +263,7 @@ def test_cli_prints_what_was_left_out(tmp_path, capsys, monkeypatch):
     cli_main()
     printed = capsys.readouterr().out
     assert "duplicates dropped=2  other servers skipped=2" in printed
-    assert "over 1 scored; empty_both=1 (50.0%) not scored" in printed
+    assert "search        n=2     empty=1 (50.0%)" in printed
     assert json.loads(out.read_text())["extraction"]["duplicates"] == 2
 
 
