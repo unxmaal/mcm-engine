@@ -245,6 +245,25 @@ ENTRY_COLUMNS: tuple[str, ...] = (
 )
 
 
+_TIMES = ("valid_until", "last_hit_at", "created_at", "updated_at")
+
+
+def entry_to_doc(e: Entry) -> dict[str, Any]:
+    """An entry as plain JSON values; ``entry_from_doc`` gives back an equal hash."""
+    d = asdict(e)
+    for k in _TIMES:
+        d[k] = _dt(d[k])
+    return d
+
+
+def entry_from_doc(d: dict[str, Any]) -> Entry:
+    d = dict(d)
+    for k in _TIMES:
+        if isinstance(d.get(k), str):
+            d[k] = datetime.fromisoformat(d[k])
+    return Entry(**d)
+
+
 def entry_fields(e: Entry) -> dict[str, Any]:
     """Every column of ``e`` except its identity, as ``update_entry`` kwargs."""
     return {k: getattr(e, k) for k in ENTRY_COLUMNS}

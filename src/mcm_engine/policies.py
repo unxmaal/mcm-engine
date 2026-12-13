@@ -43,11 +43,10 @@ def read_entry(storage, etype: EntityType, entry_id: int) -> Optional[Entry]:
 # ---- governance -----------------------------------------------------------------
 
 def hidden(e: Entry, *, include_archived: bool) -> bool:
-    """Whether a search hit is withheld. Recall is terminal (never shown);
-    archived and superseded are soft states that include_archived reveals."""
+    """Whether a search hit is withheld. Archived and superseded are soft
+    states that include_archived reveals. A recalled entry is not here at all:
+    it is in the quarantine table (#275)."""
     if e.kind == "rule":
-        if e.status == "recalled":
-            return True
         if e.facets.get("archived") and not include_archived:
             return True
     if e.kind in ("rule", "knowledge"):

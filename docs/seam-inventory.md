@@ -956,3 +956,15 @@ reads `entries` and consults it for visibility, rank terms and the hit text.
   method. SQL-site counts are unchanged: the removed methods held no SQL of
   their own.
 - `corpus_snapshot.py` inserts through `storage.insert_row`.
+
+## Addendum: recalled entries move to quarantine (issue #275)
+
+- `adapters/sqlite/storage.py`: 53 → 55 and `adapters/postgres/storage.py`:
+  54 → 56. `_exec` (the one write every quarantine statement goes through) and
+  the statement that renews the status rule on a store that already has the
+  #272 constraints (`DROP TRIGGER` before each create on SQLite; drop and add
+  of `entries_status_check` on Postgres).
+- `typed.py` and `recall.py`: 0 SQL. The quarantine statements are text in
+  `schema.py`, formatted with each adapter's parameter mark.
+- `tools/corpus.py` (2) and `tools/knowledge.py` (1): unchanged in count; each
+  keeps its `recall_log` INSERT, now inside the shared recall transaction.

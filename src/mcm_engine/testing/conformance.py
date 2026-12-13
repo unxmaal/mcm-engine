@@ -116,6 +116,28 @@ class _TypedWriteConformance:
         got = storage.find_entry("rule", a)
         assert (got.status, got.superseded_by) == ("superseded", None)
 
+    def test_quarantine_takes_an_entry_out_and_restore_puts_it_back(self, storage):
+        # Contract 2 (#275): the adapter supplies _select, _exec and _mark.
+        from ..entries import entry_hash
+        a = storage.insert_rule(RuleRow(id=0, title="a", keywords="k", content="body"))
+        b = storage.insert_rule(RuleRow(id=0, title="b", keywords="k"))
+        storage.insert_relation(RelationRow(
+            id=0, source_type=EntityType.RULE, source_id=b,
+            target_type=EntityType.RULE, target_id=a, relation="related"))
+        before = entry_hash(storage.find_entry("rule", a))
+        assert storage.quarantine_entry("rule", a, by="t", reason="r") is not None
+        assert storage.find_entry("rule", a) is None and storage.count_relations() == 0
+        q = storage.find_quarantined("rule", a)
+        assert entry_hash(q.entry) == before and (q.recalled_by, q.reason) == ("t", "r")
+        assert [x.id for x in storage.list_quarantine(unfiled_only=True)] == [a]
+        assert storage.restore_quarantined("rule", a) is not None
+        assert entry_hash(storage.find_entry("rule", a)) == before
+        assert storage.count_relations() == 1 and storage.find_quarantined("rule", a) is None
+        storage.quarantine_entry("rule", a, by="t")
+        assert storage.mark_quarantine_filed("rule", a, "x#1").entry is None
+        with pytest.raises(ValueError):
+            storage.restore_quarantined("rule", a)
+
     def test_insert_with_explicit_id_keeps_it_and_ids_advance(self, storage):
         storage.insert_rule(RuleRow(id=40, title="r", keywords="k", content="b"))
         assert storage.find_entry("rule", 40) is not None

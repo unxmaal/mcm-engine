@@ -6,14 +6,16 @@ its typed row has no field for is kept.
 """
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 from datetime import datetime
 from typing import Any, Callable, Iterator, Optional
 
-from .backends import EntityType, Entry, RuleRow
-from .entries import ENTRY_COLUMNS, from_entry, to_entry
+from .backends import EntityType, Entry, QuarantineRow, RelationRow, RuleRow
+from .entries import ENTRY_COLUMNS, entry_from_doc, entry_to_doc, from_entry, to_entry
 from .hierarchy import validated_metadata_updates
 from .refs import load_refs
+from . import schema as _sql
 
 _UPDATABLE: dict[EntityType, frozenset] = {
     EntityType.KNOWLEDGE: frozenset({
@@ -32,7 +34,8 @@ class TypedEntries:
     """Mixin. The adapter supplies ``transaction``, ``find_entry(lock=)``,
     ``insert_entry``, ``update_entry(touch=)``, ``iter_entries_unified``,
     ``page_entries_unified``, ``count_entries``, ``insert_rule_event``,
-    ``_insert_rule_outcome`` and ``_now``."""
+    ``_insert_rule_outcome``, ``_now``, and for the quarantine ``_select``,
+    ``_exec`` and ``_mark`` (its parameter mark)."""
 
     # ---- one write path --------------------------------------------------------
 
@@ -247,3 +250,106 @@ class TypedEntries:
         if project is not None and entity_type is EntityType.RULE:
             raise ValueError("rules has no project column; do not pass project=")
         return self.count_entries(entity_type.value, project=project, pinned=pinned)
+
+    # ---- quarantine: a recalled entry leaves entries (#275) --------------------------
+
+    def _q(self, sql: str, params: tuple = ()) -> list[dict]:
+        with self.transaction():  # binds a connection where the adapter pools them
+            return self._select(sql.format(p=self._mark), params)
+
+    def _qx(self, sql: str, params: tuple) -> None:
+        with self.transaction():
+            self._exec(sql.format(p=self._mark), params)
+
+    def predecessors(self, kind: str, entry_id: int) -> list[int]:
+        """Ids of the entries this one superseded directly."""
+        return [r["id"] for r in self._q(_sql.PREDECESSORS_SQL, (kind, entry_id))]
+
+    def quarantine_entry(self, kind: str, entry_id: int, *, by: str,
+                         reason: str = "") -> Optional[Entry]:
+        """Move one entry, with its relations and the pointers to it, out of
+        ``entries``. Returns the entry, or None if there is none. Atomic."""
+        with self.transaction():
+            e = self.find_entry(kind, entry_id, lock=True)
+            if e is None:
+                return None
+            doc = {
+                "entry": entry_to_doc(e),
+                "relations": self._q(_sql.RELATIONS_OF_SQL, (kind, entry_id, kind, entry_id)),
+                "superseded": self.predecessors(kind, entry_id),
+            }
+            self._qx(_sql.QUARANTINE_PUT, (kind, entry_id, json.dumps(doc, default=str),
+                                           self._now(), by or "nobody", reason or None))
+            self.delete_entry(kind, entry_id)
+            return e
+
+    @staticmethod
+    def _quarantine_row(r: dict) -> QuarantineRow:
+        doc = r["doc"]
+        if isinstance(doc, str):
+            doc = json.loads(doc)
+        doc = doc or {}
+
+        def when(v):
+            return datetime.fromisoformat(v) if isinstance(v, str) else v
+
+        return QuarantineRow(
+            kind=r["kind"], id=r["id"],
+            entry=entry_from_doc(doc["entry"]) if doc.get("entry") else None,
+            relations=list(doc.get("relations") or []),
+            superseded=list(doc.get("superseded") or []),
+            recalled_at=when(r["recalled_at"]), recalled_by=r["recalled_by"], reason=r["reason"],
+            issue_ref=r["issue_ref"], filed_at=when(r["filed_at"]), erased_at=when(r["erased_at"]))
+
+    def find_quarantined(self, kind: str, entry_id: int) -> Optional[QuarantineRow]:
+        rows = self._q(_sql.QUARANTINE_ONE, (kind, entry_id))
+        return self._quarantine_row(rows[0]) if rows else None
+
+    def list_quarantine(self, *, unfiled_only: bool = False,
+                        limit: Optional[int] = None) -> list[QuarantineRow]:
+        rows = [self._quarantine_row(r) for r in self._q(_sql.QUARANTINE_ALL)]
+        if unfiled_only:
+            rows = [r for r in rows if r.issue_ref is None]
+        return rows if limit is None else rows[:limit]
+
+    def mark_quarantine_filed(self, kind: str, entry_id: int, issue_ref: str, *,
+                              erase: bool = True) -> Optional[QuarantineRow]:
+        """Stamp the issue filed for a quarantined entry; with ``erase`` its
+        text is dropped and only the audit fields stay. None if not quarantined."""
+        with self.transaction():
+            if self.find_quarantined(kind, entry_id) is None:
+                return None
+            now = self._now()
+            self._qx(_sql.QUARANTINE_FILED, (issue_ref, now, kind, entry_id))
+            if erase:
+                self._qx(_sql.QUARANTINE_ERASE, (now, kind, entry_id))
+            return self.find_quarantined(kind, entry_id)
+
+    def restore_quarantined(self, kind: str, entry_id: int) -> Optional[Entry]:
+        """Put a quarantined entry back under its id, with the relations and
+        pointers whose other end still exists. None if not quarantined; raises
+        ValueError if it was erased."""
+        with self.transaction():
+            q = self.find_quarantined(kind, entry_id)
+            if q is None:
+                return None
+            if q.entry is None:
+                raise ValueError(f"{kind} #{entry_id} was erased and cannot be restored")
+            e = q.entry
+            if e.superseded_by is not None and e.superseded_by != e.id \
+                    and self.find_entry(kind, e.superseded_by) is None:
+                e = replace(e, superseded_by=None)
+            self.insert_entry(e, keep_id=True)
+            for r in q.relations:
+                ends = ((r["source_type"], r["source_id"]), (r["target_type"], r["target_id"]))
+                if all(self.find_entry(k, i) is not None for k, i in ends):
+                    self.insert_relation(RelationRow(
+                        id=0, source_type=EntityType(r["source_type"]), source_id=r["source_id"],
+                        target_type=EntityType(r["target_type"]), target_id=r["target_id"],
+                        relation=r["relation"], note=r.get("note")))
+            for pid in q.superseded:
+                old = self.find_entry(kind, pid)
+                if old is not None and old.status == "superseded" and old.superseded_by is None:
+                    self.update_entry(kind, pid, touch=False, superseded_by=entry_id)
+            self._qx(_sql.QUARANTINE_DROP, (kind, entry_id))
+            return e

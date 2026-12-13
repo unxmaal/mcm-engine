@@ -30,6 +30,7 @@ from .test_integrity_272 import _db_errors, _state, _store_v23
 
 FIXTURES = Path(__file__).parent / "fixtures"
 MARK = "zzquarantined"
+LEAK = MARK + " "  # every marked text field reads "zzquarantined <word>"; an echoed query does not
 KINDS = ("knowledge", "negative", "error", "rule")
 
 
@@ -100,7 +101,7 @@ def _reads(kind: str, eid: int, other: int) -> dict:
     """Every tool that returns stored text, with a call that would show the entry."""
     return {
         "search": dict(query=MARK, detail="full", include_archived=True, limit=50),
-        "report_error": dict(error_text=f"{MARK} pattern"),
+        "report_error": dict(error_text=MARK),
         "get_entry": dict(entity_type=kind, entry_id=eid),
         "scroll_entries": dict(entity_type=kind),
         "list_rules": dict(include_archived=True),
@@ -143,13 +144,13 @@ def test_every_tool_is_classified_as_a_read_or_not(env):
 def test_no_read_tool_serves_a_recalled_entry(env, kind):
     ctx, tools = env
     eid, other = _marked(ctx.storage, kind)
-    assert MARK in tools["search"](query=MARK, detail="full")
+    assert LEAK in tools["search"](query=MARK, detail="full")
     out = tools["recall_entry"](entity_type=kind, entry_id=eid, reason="held a secret",
                                 principal="sweeper")
     assert "quarantine" in out.lower(), out
     for name, kwargs in _reads(kind, eid, other).items():
         got = tools[name](**kwargs)
-        assert MARK not in got, (name, got[:300])
+        assert LEAK not in got, (name, got[:300])
     assert "NOT_FOUND" in tools["get_entry"](entity_type=kind, entry_id=eid)
     assert ctx.storage.find_entry(kind, eid) is None
     view = {"knowledge": "knowledge", "negative": "negative_knowledge", "error": "errors",
@@ -212,7 +213,7 @@ def test_restore_puts_the_same_entry_back_under_the_same_id(env, kind):
     assert ctx.storage.find_quarantined(kind, eid) is None
     rel = [(r.source_id, r.target_id) for r in ctx.storage.iter_relations()]
     assert rel == [(other, eid)]
-    assert MARK in tools["search"](query=MARK, detail="full")
+    assert LEAK in tools["search"](query=MARK, detail="full")
 
 
 def test_filing_stamps_the_issue_and_erase_leaves_no_text(env):
@@ -269,7 +270,7 @@ def test_the_chain_a_recalled_entry_superseded_is_named_and_can_go_with_it(env):
     out = tools["recall_entry"](entity_type="rule", entry_id=c, reason="secret", chain=True)
     assert all(s.find_entry("rule", i) is None for i in (a, b, c)), out
     assert sorted(q.id for q in s.list_quarantine()) == [a, b, c]
-    assert MARK not in tools["search"](query=MARK, detail="full", include_archived=True)
+    assert LEAK not in tools["search"](query=MARK, detail="full", include_archived=True)
 
 
 def test_kb_recall_quarantines_too(env):

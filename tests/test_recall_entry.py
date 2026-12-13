@@ -1,9 +1,9 @@
 """recall_entry — recall-by-id for all four entity types (issue #103).
 
-Generalizes kb_recall. knowledge/negative/error hard-delete; a rule moves to a
-terminal status='recalled' (never deleted, so file-sync can't revive it). All
-paths write a recall_log row tagged with entity_type. Postgres-gated (recall_log
-is postgres-only), skips cleanly without a DB.
+Generalizes kb_recall. Every kind moves to the quarantine table (#275); on
+Postgres each recall also writes a recall_log row tagged with entity_type.
+These cases need Postgres for recall_log; tests/test_quarantine_275.py covers
+both backends.
 """
 from __future__ import annotations
 
@@ -64,43 +64,41 @@ def _recall_log_type(claim_id):
     return r[0] if r else None
 
 
-def test_recall_knowledge_hard_deletes():
+def test_recall_knowledge_leaves_entries():
     tools, s = _pg_tools()
     kid = s.insert_knowledge(KnowledgeRow(id=0, topic="k-recall", summary="s"))
     out = tools["recall_entry"]("knowledge", kid, reason="pii", principal="gov")
-    assert "Hard-deleted knowledge" in out
+    assert "Recalled knowledge #" in out and "quarantine" in out
     assert s.find_by_id(EntityType.KNOWLEDGE, kid) is None
     assert _recall_log_type(kid) == "knowledge"
 
 
-def test_recall_negative_hard_deletes():
+def test_recall_negative_leaves_entries():
     tools, s = _pg_tools()
     nid = s.insert_negative(NegativeRow(id=0, category="c", what_failed="wf"))
     out = tools["recall_entry"]("negative", nid)
-    assert "Hard-deleted negative" in out
+    assert "Recalled negative #" in out and "quarantine" in out
     assert s.find_by_id(EntityType.NEGATIVE, nid) is None
     assert _recall_log_type(nid) == "negative"
 
 
-def test_recall_error_hard_deletes():
+def test_recall_error_leaves_entries():
     tools, s = _pg_tools()
     eid = s.insert_error(ErrorRow(id=0, pattern="boom"))
     out = tools["recall_entry"]("error", eid)
-    assert "Hard-deleted error" in out
+    assert "Recalled error #" in out and "quarantine" in out
     assert s.find_by_id(EntityType.ERROR, eid) is None
     assert _recall_log_type(eid) == "error"
 
 
-def test_recall_rule_is_terminal_status_not_delete():
+def test_recall_rule_leaves_entries_and_keeps_its_audit_rows():
     tools, s = _pg_tools()
     rid = s.insert_rule(RuleRow(id=0, title="bad rule", keywords="x"))
     out = tools["recall_entry"]("rule", rid, reason="leaked secret")
-    assert "Recalled (terminal status) rule" in out
-    row = s.find_by_id(EntityType.RULE, rid)
-    # The row survives (audit) but is terminally recalled.
-    assert row is not None and row.status == "recalled"
+    assert "Recalled rule #" in out
+    assert s.find_by_id(EntityType.RULE, rid) is None
+    assert s.find_quarantined("rule", rid).entry.title == "bad rule"
     assert _recall_log_type(rid) == "rule"
-    # A recalled rule is excluded from list_rules (session_start invariants).
     assert all(r.id != rid for r in s.list_rules(include_archived=True))
     # And a rule_events 'recalled' row was written.
     with psycopg.connect(DSN) as c, c.cursor() as cur:
@@ -114,7 +112,7 @@ def test_recalling_a_recalled_rule_writes_nothing():
     rid = s.insert_rule(RuleRow(id=0, title="recalled twice", keywords="x"))
     tools["recall_entry"]("rule", rid, reason="first")
     out = tools["recall_entry"]("rule", rid, reason="second")
-    assert "already recalled" in out
+    assert "already in quarantine" in out
     with psycopg.connect(DSN) as c, c.cursor() as cur:
         cur.execute("SELECT count(*) FROM rule_events WHERE rule_id = %s AND "
                     "event_type = 'recalled'", (rid,))
@@ -145,9 +143,9 @@ def test_a_recalled_row_is_gone_from_entries(etype, row):
     assert s.find_entry(etype.value, eid) is None
 
 
-def test_a_recalled_rule_is_recalled_in_entries():
+def test_a_recalled_rule_is_gone_from_entries():
     tools, s = _pg_tools()
     rid = s.insert_rule(RuleRow(id=0, title="secret-rule-246", keywords="k", content="b"))
     assert s.find_entry("rule", rid).status == "active"
     tools["recall_entry"]("rule", rid, reason="pii", principal="gov")
-    assert s.find_entry("rule", rid).status == "recalled"
+    assert s.find_entry("rule", rid) is None

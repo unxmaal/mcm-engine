@@ -255,13 +255,13 @@ Values are documented in [`deploy/helm/mcm-engine/README.md`](deploy/helm/mcm-en
 
 ### The MCP tool surface
 
-27 tools. Names and signatures are stable.
+50 tools. Names and signatures are stable.
 
 **Search.** `search(query, scope="all"|"knowledge"|"negative"|"errors"|"rules", limit, project, include_archived)`
 
 **Knowledge.** `add_knowledge` (findings/decisions; dedups on topic+kind) · `add_negative`
 (anti-patterns) · `report_error` (log + auto-recall matching fixes) · `reinforce_knowledge`
-(bump confidence) · `kb_recall` (structured recall) · `supersede_knowledge` (soft-expire
+(bump confidence) · `kb_recall` (recall a claim to quarantine) · `supersede_knowledge` (soft-expire
 old→new finding) · `unsupersede_knowledge` (revive it)
 
 **Rules.** `add_rule` (create/index a rule; flags injection markers) · `read_rule` ·
@@ -274,10 +274,12 @@ old→new finding) · `unsupersede_knowledge` (revive it)
 `get_related`
 
 **Corpus audit.** `scroll_entries` (paged enumerate of one type) · `get_entry` (point-read
-by id; the confirm-before-mutate guard) · `recall_entry` (remove a flagged entry) ·
-`recall_events` (read the recall audit trail) · `find_duplicate_entries` /
-`find_conflicting_entries` (dedup/conflict for knowledge/negative/error). Postgres-backed
-tools: `recall_entry`, `recall_events`.
+by id; the confirm-before-mutate guard) · `recall_entry` (move a flagged entry to quarantine; `chain=True` takes what it
+superseded too) · `list_quarantine` (read recalled entries) · `mark_quarantine_filed`
+(stamp the issue filed for one and erase its text) · `restore_entry` (undo a recall
+that was not erased) · `recall_events` (read the recall audit trail) ·
+`find_duplicate_entries` / `find_conflicting_entries` (dedup/conflict for
+knowledge/negative/error). Postgres-backed tool: `recall_events`.
 
 **Session and hygiene.** `session_start` (context + last handoff + token-ledger net +
 efficiency retro) · `session_handoff` (snapshot for next session) · `session_summary` ·
@@ -617,7 +619,7 @@ those names is now a read-only view of `entries` in the old column shape, so a
 query written against an old table still reads.
 
 **What the database enforces.** `kind` is one of the four kinds and `status`
-one of `active`, `superseded`, `recalled`. An entry's facets are a JSON object
+`active` or `superseded`. An entry's facets are a JSON object
 (`jsonb` on Postgres). `created_at` and `updated_at` are always set.
 `superseded_by` names an entry of the same kind, and both ends of a relation
 name an entry. Deleting an entry deletes its relations and clears any
@@ -625,6 +627,18 @@ name an entry. Deleting an entry deletes its relations and clears any
 `rule_outcomes`, `recall_log`) are not tied to the entry, so they outlive it.
 Postgres holds these as constraints and needs version 15 or later; SQLite
 holds them as triggers.
+
+**Recall.** `recall_entry` moves an entry out of `entries` into the
+`quarantine` table, with its relations and the pointers to it, in one
+transaction. Nothing that searches or reads the store looks at that table, so
+a recalled entry cannot be served. `list_quarantine` is the one tool that
+shows it, for a job that files a fix for whatever let it in;
+`mark_quarantine_filed` records the issue and, by default, erases the text and
+keeps only who recalled it, when, why and the issue. `restore_entry` puts back
+an entry that was recalled by mistake and not yet erased. An entry often
+supersedes an earlier wording of the same text: the reply to `recall_entry`
+names that chain and `chain=True` recalls all of it. A backup taken before a
+recall still holds the text.
 
 **Upgrading a 4.x store.** The first start of 5.0 does the whole step by
 itself, in one transaction:
@@ -636,7 +650,8 @@ itself, in one transaction:
   repaired the way the rule itself would have acted: a relation with a missing
   end is deleted, a `superseded_by` that names nothing is cleared, a missing
   `updated_at` takes `created_at` (every error and negative row, which never
-  had one). A row with no single right repair (an unknown `kind` or `status`,
+  had one). A rule recalled under 4.x, which stayed in the table with a
+  `recalled` status, moves to quarantine. A row with no single right repair (an unknown `kind` or `status`,
   facets that are not a JSON object, a relation to something that is not an
   entry) stops the start.
 

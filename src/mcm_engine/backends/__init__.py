@@ -355,6 +355,22 @@ class RelationRow:
 
 
 @dataclass
+class QuarantineRow:
+    """A recalled entry, out of ``entries`` (#275). ``entry`` is None once erased."""
+    kind: str
+    id: int
+    entry: Optional["Entry"]
+    relations: list[dict]
+    superseded: list[int]
+    recalled_at: Optional[datetime] = None
+    recalled_by: str = "nobody"
+    reason: Optional[str] = None
+    issue_ref: Optional[str] = None
+    filed_at: Optional[datetime] = None
+    erased_at: Optional[datetime] = None
+
+
+@dataclass
 class SearchHit:
     """A single search result returned by SearchBackend.
 

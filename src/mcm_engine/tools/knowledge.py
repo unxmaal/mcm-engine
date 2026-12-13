@@ -20,6 +20,7 @@ from ..backends import (
     RelationRow,
     parse_valid_until,
 )
+from ..recall import recall
 from ..refs import dump_refs, validate_refs
 from ..sanitize import TRIMMED_NOTE, clean_error, clean_negative, clean_summary_detail
 from ..tracker import SessionTracker
@@ -425,47 +426,29 @@ def register_knowledge_tools(
         reason: str = "",
         principal: str = "governance",
     ) -> str:
-        """Hard-delete a stored claim by id and append a row to recall_log
-        (postgres backend only). Returns NOT_FOUND if the claim doesn't exist,
-        never a silent no-op; the recall_log row persists after deletion."""
+        """Recall a stored claim by id: it moves to the quarantine table, as
+        `recall_entry("knowledge", id)` does. Returns NOT_FOUND if the claim
+        doesn't exist, never a silent no-op."""
         tracker.record_call("kb_recall")
+        who = principal or "governance"
+        postgres = getattr(storage.identity, "kind", None) == "postgres"
 
-        # recall_log (hard-delete + audit) is a postgres-only table; the SQLite
-        # adapter has no equivalent. Detect by the adapter's self-reported
-        # identity, NOT by poking storage._conn — under the connection pool
-        # (issue #83) _conn only resolves inside a borrowed method or a
-        # transaction() block and otherwise raises, which broke this tool
-        # (issue #98).
-        if getattr(storage.identity, "kind", None) != "postgres":
-            return _with_nudge(
-                "kb_recall requires the postgres storage backend.", tracker,
-            )
-
-        try:
-            # Borrow ONE pooled connection for the whole SELECT/INSERT/DELETE.
-            # transaction() binds it (so storage._conn resolves inside the
-            # block), commits on clean exit, and rolls back on any exception.
-            with storage.transaction():
-                e = storage.find_entry("knowledge", claim_id, lock=True)
-                if e is None:
-                    return _with_nudge(
-                        f"NOT_FOUND: no claim with id={claim_id}.", tracker,
-                    )
-                topic = e.title
+        def audit(i: int) -> None:
+            if postgres:  # recall_log is a Postgres-only table
                 with storage._conn.cursor() as cur:
                     cur.execute(
                         "INSERT INTO recall_log (claim_id, principal, reason) "
-                        "VALUES (%s, %s, %s)",
-                        (claim_id, principal or "governance", reason or None),
-                    )
-                storage.delete_entry("knowledge", claim_id)
-        except Exception as e:
-            return _with_nudge(
-                f"kb_recall failed: {type(e).__name__}: {e}", tracker,
-            )
+                        "VALUES (%s, %s, %s)", (i, who, reason or None))
 
+        try:
+            state, _moved, _older = recall(storage, "knowledge", claim_id, by=who,
+                                           reason=reason, audit=audit)
+        except Exception as e:
+            return _with_nudge(f"kb_recall failed: {type(e).__name__}: {e}", tracker)
+        if state == "not_found":
+            return _with_nudge(f"NOT_FOUND: no claim with id={claim_id}.", tracker)
+        if state == "already":
+            return _with_nudge(
+                f"Claim #{claim_id} is already in quarantine; nothing changed.", tracker)
         return _with_nudge(
-            f"Recalled claim #{claim_id} ('{topic}'). "
-            f"recall_log row written for principal={principal!r}.",
-            tracker,
-        )
+            f"Recalled claim #{claim_id}: moved to quarantine by {who!r}.", tracker)
