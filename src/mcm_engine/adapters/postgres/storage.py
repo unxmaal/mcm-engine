@@ -16,6 +16,7 @@ from ...entries import (
     ENTRY_UPDATABLE as _ENTRY_UPDATABLE,
     arg_ids as _arg_ids,
     facets_text as _facets_text,
+    from_entry,
     backfill as _backfill_entries,
     mirrored as _mirrored,
     needs_backfill as _needs_backfill,
@@ -1069,30 +1070,41 @@ class PostgresStorage:
 
     # ---- Knowledge ----
 
-    def find_knowledge_by_topic_kind(
-        self, topic: str, kind: str, *, caller: Optional[str] = None,
-    ) -> Optional[KnowledgeRow]:
-        with self._conn.cursor() as cur:
-            cur.execute(
-                "SELECT * FROM knowledge WHERE topic = %s AND kind = %s",
-                (topic, kind),
-            )
-            r = cur.fetchone()
-        return _knowledge_from_row(r) if r else None
+    # ---- entries lookups by a field other than id (#193) ----
 
-    def find_similar_knowledge(
-        self, topic: str, *, caller: Optional[str] = None,
-    ) -> Optional[KnowledgeRow]:
+    def _rows(self, kind: str, where: str, params: tuple = (), *,
+              order: str = "id", limit: Optional[int] = None) -> list[Any]:
+        sql = f"SELECT * FROM entries WHERE kind = %s AND {where} ORDER BY {order}"
+        args: tuple = (kind, *params)
+        if limit is not None:
+            sql += " LIMIT %s"
+            args += (limit,)
+        with self._conn.cursor() as cur:
+            cur.execute(sql, args)
+            return [from_entry(_entry_from_row(r)) for r in cur.fetchall()]
+
+    def _one_row(self, kind: str, where: str, params: tuple) -> Optional[Any]:
+        rows = self._rows(kind, where, params, limit=1)
+        return rows[0] if rows else None
+
+    def _count(self, kind: str, where: str, params: tuple) -> int:
+        with self._conn.cursor() as cur:
+            cur.execute(f"SELECT COUNT(*) AS cnt FROM entries WHERE kind = %s AND {where}",
+                        (kind, *params))
+            return cur.fetchone()["cnt"]
+
+    def find_knowledge_by_topic_kind(self, topic: str, kind: str, *, caller: Optional[str] = None) -> Optional[KnowledgeRow]:
+        return self._one_row("knowledge", "title = %s AND subkind = %s", (topic, kind))
+
+    def find_similar_knowledge(self, topic: str, *, caller: Optional[str] = None) -> Optional[KnowledgeRow]:
         with self._conn.cursor() as cur:
             cur.execute(
-                "SELECT * FROM knowledge "
-                "WHERE tsv @@ plainto_tsquery('english', %s) "
-                "ORDER BY ts_rank_cd(tsv, plainto_tsquery('english', %s)) DESC "
-                "LIMIT 1",
-                (topic, topic),
-            )
+                "SELECT * FROM entries WHERE kind = 'knowledge' "
+                "AND tsv @@ plainto_tsquery('english', %s) "
+                "ORDER BY ts_rank_cd(tsv, plainto_tsquery('english', %s)) DESC, id DESC LIMIT 1",
+                (topic, topic))
             r = cur.fetchone()
-        return _knowledge_from_row(r) if r else None
+        return from_entry(_entry_from_row(r)) if r else None
 
     @_mirrored(EntityType.KNOWLEDGE, _returned_id)
     def insert_knowledge(self, row: KnowledgeRow) -> int:
@@ -1423,38 +1435,19 @@ class PostgresStorage:
 
     # ---- Rules ----
 
-    def find_rule_by_title(
-        self, title: str, *, caller: Optional[str] = None,
-    ) -> Optional[RuleRow]:
-        with self._conn.cursor() as cur:
-            cur.execute("SELECT * FROM rules WHERE title = %s", (title,))
-            r = cur.fetchone()
-        return _rule_from_row(r) if r else None
+    def find_rule_by_title(self, title: str, *, caller: Optional[str] = None) -> Optional[RuleRow]:
+        return self._one_row("rule", "title = %s", (title,))
 
-    def find_rule_by_file_path(
-        self, file_path: str, *, caller: Optional[str] = None,
-    ) -> Optional[RuleRow]:
-        with self._conn.cursor() as cur:
-            cur.execute("SELECT * FROM rules WHERE file_path = %s", (file_path,))
-            r = cur.fetchone()
-        return _rule_from_row(r) if r else None
+    def find_rule_by_file_path(self, file_path: str, *, caller: Optional[str] = None) -> Optional[RuleRow]:
+        return self._one_row("rule", "(NULLIF(facets_json, '')::jsonb ->> 'file_path') = %s", (file_path,))
 
-    def find_rule_by_content_hash(
-        self, content_hash: str, *, caller: Optional[str] = None,
-    ) -> Optional[RuleRow]:
-        """First ACTIVE rule with this exact content hash (issue #54): same
-        content under any title is a duplicate, not a new rule."""
+    def find_rule_by_content_hash(self, content_hash: str, *, caller: Optional[str] = None) -> Optional[RuleRow]:
+        """First active rule (not archived, not superseded) with this content hash (#54)."""
         if not content_hash:
             return None
-        with self._conn.cursor() as cur:
-            cur.execute(
-                "SELECT * FROM rules WHERE content_hash = %s "
-                "AND NOT COALESCE(archived, false) "
-                "AND COALESCE(status, 'active') = 'active' LIMIT 1",
-                (content_hash,),
-            )
-            r = cur.fetchone()
-        return _rule_from_row(r) if r else None
+        return self._one_row(
+            "rule", "(NULLIF(facets_json, '')::jsonb ->> 'content_hash') = %s AND NOT COALESCE((NULLIF(facets_json, '')::jsonb ->> 'archived')::boolean, FALSE) AND status = 'active'",
+            (content_hash,))
 
     @_mirrored(EntityType.RULE, _returned_id)
     def insert_rule(self, row: RuleRow) -> int:
@@ -1501,42 +1494,20 @@ class PostgresStorage:
             )
         self._commit()
 
-    def list_rules_with_file_paths(
-        self, *, caller: Optional[str] = None,
-    ) -> list[RuleRow]:
-        with self._conn.cursor() as cur:
-            cur.execute(
-                "SELECT * FROM rules "
-                "WHERE file_path IS NOT NULL AND file_path != ''"
-            )
-            rows = cur.fetchall()
-        return [_rule_from_row(r) for r in rows]
+    def list_rules_with_file_paths(self, *, caller: Optional[str] = None) -> list[RuleRow]:
+        return self._rows("rule", "COALESCE((NULLIF(facets_json, '')::jsonb ->> 'file_path'), '') != ''")
 
     def list_rules(
         self, *, include_archived: bool = False, min_importance: int = 0,
         limit: Optional[int] = None, caller: Optional[str] = None,
     ) -> list[RuleRow]:
-        """Full-column rule read for the hierarchy tuning surface (issue #64).
-        Ordered importance-first so the highest-binding rules — and any tier
-        inflation — sort to the top."""
-        clauses = ["COALESCE(importance, 0) >= %s"]
-        params: list[Any] = [min_importance]
-        # Recalled rules (#103) are terminally removed — never listed (they must
-        # not reach session_start's invariant injection), even with archived.
-        clauses.append("COALESCE(status, 'active') != 'recalled'")
+        """Rules for the hierarchy tuning surface (#64), highest importance first.
+        A recalled rule (#103) is never listed."""
+        where = "COALESCE((NULLIF(facets_json, '')::jsonb ->> 'importance')::int, 0) >= %s AND status != 'recalled'"
         if not include_archived:
-            clauses.append("NOT COALESCE(archived, FALSE)")
-        sql = (
-            f"SELECT * FROM rules WHERE {' AND '.join(clauses)} "
-            f"ORDER BY COALESCE(importance, 0) DESC, id ASC"
-        )
-        if limit is not None:
-            sql += " LIMIT %s"
-            params.append(limit)
-        with self._conn.cursor() as cur:
-            cur.execute(sql, tuple(params))
-            rows = cur.fetchall()
-        return [_rule_from_row(r) for r in rows]
+            where += " AND NOT COALESCE((NULLIF(facets_json, '')::jsonb ->> 'archived')::boolean, FALSE)"
+        return self._rows("rule", where, (min_importance,),
+                          order="COALESCE((NULLIF(facets_json, '')::jsonb ->> 'importance')::int, 0) DESC, id", limit=limit)
 
     @_mirrored(EntityType.RULE, _arg_ids("rule_id"))
     def set_rule_metadata(
@@ -1580,13 +1551,8 @@ class PostgresStorage:
             self._commit()
         return self.find_by_id(EntityType.RULE, rule_id)
 
-    def list_archived_rules(
-        self, *, caller: Optional[str] = None,
-    ) -> list[RuleRow]:
-        with self._conn.cursor() as cur:
-            cur.execute("SELECT * FROM rules WHERE archived = TRUE")
-            rows = cur.fetchall()
-        return [_rule_from_row(r) for r in rows]
+    def list_archived_rules(self, *, caller: Optional[str] = None) -> list[RuleRow]:
+        return self._rows("rule", "COALESCE((NULLIF(facets_json, '')::jsonb ->> 'archived')::boolean, FALSE)")
 
     @_mirrored(EntityType.RULE, _arg_ids("rule_id"))
     def soft_delete_rule(self, rule_id: int) -> None:
@@ -2201,34 +2167,12 @@ class PostgresStorage:
             r = cur.fetchone()
         return r["cnt"]
 
-    def count_recent_knowledge(
-        self, since_days: float, *, caller: Optional[str] = None,
-    ) -> int:
-        # Days-based recency match (sqlite uses julianday; postgres uses
-        # interval arithmetic).
-        with self._conn.cursor() as cur:
-            cur.execute(
-                "SELECT COUNT(*) AS cnt FROM knowledge "
-                "WHERE EXTRACT(EPOCH FROM (now() - created_at)) / 86400.0 < %s",
-                (float(since_days),),
-            )
-            r = cur.fetchone()
-        return r["cnt"]
+    def count_recent_knowledge(self, since_days: float, *, caller: Optional[str] = None) -> int:
+        return self._count("knowledge", "EXTRACT(EPOCH FROM (now() - created_at)) / 86400.0 < %s", (float(since_days),))
 
-    def count_stale_knowledge(
-        self,
-        threshold_days: float = 90.0,
-        *,
-        caller: Optional[str] = None,
-    ) -> int:
-        with self._conn.cursor() as cur:
-            cur.execute(
-                "SELECT COUNT(*) AS cnt FROM knowledge "
-                "WHERE EXTRACT(EPOCH FROM (now() - created_at)) / 86400.0 > %s "
-                "AND (last_hit_at IS NULL "
-                "     OR EXTRACT(EPOCH FROM (now() - last_hit_at)) / 86400.0 > %s) "
-                "AND pinned = FALSE",
-                (float(threshold_days), float(threshold_days)),
-            )
-            r = cur.fetchone()
-        return r["cnt"]
+    def count_stale_knowledge(self, threshold_days: float = 90.0, *, caller: Optional[str] = None) -> int:
+        t = float(threshold_days)
+        return self._count(
+            "knowledge",
+            "EXTRACT(EPOCH FROM (now() - created_at)) / 86400.0 > %s AND (last_hit_at IS NULL OR EXTRACT(EPOCH FROM (now() - last_hit_at)) / 86400.0 > %s) "
+            "AND pinned = FALSE", (t, t))

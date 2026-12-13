@@ -295,8 +295,7 @@ def cmd_corpus_verify_entries(args):
 
 
 def cmd_replay_queries(args):
-    """Legacy vs unified read-path agreement over real transcript queries
-    (issue #182)."""
+    """Replay real transcript queries against one store (issue #182)."""
     import json as _json
     from .replay_queries import extract, format_report, open_context, redact_store, replay
 
@@ -313,7 +312,7 @@ def cmd_replay_queries(args):
               file=sys.stderr)
         sys.exit(2)
     report = replay(ctx, queries, store=redact_store(args.store), project_name=args.project,
-                    jaccard_threshold=args.jaccard, extraction=extraction)
+                    extraction=extraction)
     if args.out:
         with open(args.out, "w", encoding="utf-8") as fh:
             _json.dump(report.as_dict(), fh, indent=2, default=str)
@@ -1258,12 +1257,11 @@ def main():
     cc_parser.add_argument("db", help="SQLite path (from corpus-snapshot or a dev store).")
     cc_parser.set_defaults(func=cmd_corpus_census)
 
-    # replay-queries (4.0 program, #182): legacy vs unified read-path agreement
     rq_parser = subparsers.add_parser(
         "replay-queries",
         help="Replay search/report_error/get_entry/read_rule calls from Claude Code "
-             "JSONL transcripts against one store under MCM_ENTRY_MODEL=legacy and "
-             "unified; report id-set / rank / row agreement (JSON with --out).",
+             "JSONL transcripts against one store; report what each returns and the "
+             "response sizes (JSON with --out, for replay-compare).",
     )
     rq_parser.add_argument("transcript", nargs="+", help="Claude Code JSONL transcript(s).")
     rq_parser.add_argument("--store", required=True,
@@ -1282,8 +1280,6 @@ def main():
     rq_parser.add_argument("--server", default="mcm",
                            help="Regex searched in the MCP server name of each tool call; "
                                 "only matching servers' calls are replayed (default: mcm).")
-    rq_parser.add_argument("--jaccard", type=float, default=0.9,
-                           help="Agreement threshold on returned-id Jaccard (default 0.9).")
     rq_parser.set_defaults(func=cmd_replay_queries)
 
     rc_parser = subparsers.add_parser(

@@ -94,6 +94,7 @@ def test_migration_backfills_existing_rows_as_null(tmp_path):
     db.commit()
     from mcm_engine.adapters.sqlite.storage import SqliteStorage
     s = SqliteStorage(db=db)
+    s.ensure_schema()  # the start-up repair copies the raw row into entries
     row = s.find_knowledge_by_topic_kind("T", "finding")
     assert row.references is None
 

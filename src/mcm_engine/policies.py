@@ -4,34 +4,15 @@ The only module that is allowed to branch on an entry's kind. Everything a
 kind does differently lives here as data on ``KindPolicy`` or as one of the
 render / rank / governance helpers below; the read path treats entries
 uniformly and consults a policy only where behavior genuinely diverges.
-
-``MCM_ENTRY_MODEL`` selects the read path: ``legacy`` (default in 4.0) reads
-the four legacy tables through the typed rows; ``unified`` reads ``entries``
-through ``Entry``. Both run in one process so the characterization replay can
-diff them.
 """
 from __future__ import annotations
 
-import os
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
 from .backends import Entry, EntityType
-from .entries import to_entry
 from .refs import format_refs
 from .tunables import env_int
-
-ENTRY_MODELS = ("legacy", "unified")
-DEFAULT_ENTRY_MODEL = "unified"
-
-
-def entry_model() -> str:
-    v = (os.environ.get("MCM_ENTRY_MODEL") or DEFAULT_ENTRY_MODEL).strip().lower()
-    return v if v in ENTRY_MODELS else DEFAULT_ENTRY_MODEL
-
-
-def use_unified() -> bool:
-    return entry_model() == "unified"
 
 
 @dataclass(frozen=True)
@@ -56,11 +37,7 @@ def policy_for(kind: str | EntityType) -> KindPolicy:
 
 
 def read_entry(storage, etype: EntityType, entry_id: int) -> Optional[Entry]:
-    """One entry by (kind, id) through whichever read path the flag selects."""
-    if use_unified():
-        return storage.find_entry(etype.value, entry_id)
-    row = storage.find_by_id(etype, entry_id)
-    return to_entry(etype, row) if row is not None else None
+    return storage.find_entry(etype.value, entry_id)
 
 
 # ---- governance -----------------------------------------------------------------

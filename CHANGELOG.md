@@ -6,6 +6,20 @@ versioning.
 
 ## [Unreleased]
 
+### Removed
+- **`MCM_ENTRY_MODEL` and the `legacy` read path** (#193, first step). Every
+  read comes from `entries`: search, `report_error`, point reads, and now also
+  the lookups by topic and kind, title, content hash and file path,
+  `list_rules`, `read_rule`, the archived-rule list, the recent and stale
+  knowledge counts in `session_start`, and the hook's local recall. The
+  variable is ignored if set. The four old tables are still written, so a 4.1
+  image can still be put back.
+- Helm value `mcm.entryModel`.
+- `replay-queries --jaccard` and the agreement numbers in its report. With one
+  read path there is nothing to compare inside a run; the report now gives,
+  per tool, how many calls came back empty or missing, the response sizes
+  against the transcript, and the ranked ids that `replay-compare` reads.
+
 ### Changed
 - **Hook processes start in about 0.08 s, down from about 0.25 s** (#266).
   Every hook event is a new process, and each one imported the MCP server SDK

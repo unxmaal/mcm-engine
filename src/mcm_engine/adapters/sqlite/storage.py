@@ -14,6 +14,7 @@ from ...entries import (
     ENTRY_UPDATABLE as _ENTRY_UPDATABLE,
     arg_ids as _arg_ids,
     facets_text as _facets_text,
+    from_entry,
     backfill as _backfill_entries,
     mirrored as _mirrored,
     needs_backfill as _needs_backfill,
@@ -399,33 +400,44 @@ class SqliteStorage:
 
     # ---- Knowledge ----
 
-    def find_knowledge_by_topic_kind(
-        self, topic: str, kind: str, *, caller: Optional[str] = None
-    ) -> Optional[KnowledgeRow]:
-        # `caller` accepted as no-op pass-through (MCM2-05).
-        row = self._db.execute(
-            "SELECT * FROM knowledge WHERE topic = ? AND kind = ?",
-            (topic, kind),
-        ).fetchone()
-        return _knowledge_from_row(row) if row else None
+    # ---- entries lookups by a field other than id (#193) ----
 
-    def find_similar_knowledge(
-        self, topic: str, *, caller: Optional[str] = None
-    ) -> Optional[KnowledgeRow]:
+    def _rows(self, kind: str, where: str, params: tuple = (), *,
+              order: str = "id", limit: Optional[int] = None) -> list[Any]:
+        sql = f"SELECT * FROM entries WHERE kind = ? AND {where} ORDER BY {order}"
+        args: tuple = (kind, *params)
+        if limit is not None:
+            sql += " LIMIT ?"
+            args += (limit,)
+        return [from_entry(_entry_from_row(r)) for r in self._db.execute(sql, args).fetchall()]
+
+    def _one_row(self, kind: str, where: str, params: tuple) -> Optional[Any]:
+        rows = self._rows(kind, where, params, limit=1)
+        return rows[0] if rows else None
+
+    def _count(self, kind: str, where: str, params: tuple) -> int:
+        return self._db.execute(
+            f"SELECT COUNT(*) AS cnt FROM entries WHERE kind = ? AND {where}",
+            (kind, *params)).fetchone()["cnt"]
+
+    def find_knowledge_by_topic_kind(self, topic: str, kind: str, *, caller: Optional[str] = None) -> Optional[KnowledgeRow]:
+        return self._one_row("knowledge", "title = ? AND subkind = ?", (topic, kind))
+
+    def find_similar_knowledge(self, topic: str, *, caller: Optional[str] = None) -> Optional[KnowledgeRow]:
         from ...db import sanitize_fts
+        from ...schema import entries_fts_table
 
+        fts = entries_fts_table("knowledge")
         try:
-            fts_query = sanitize_fts(topic)
             r = self._db.execute(
-                "SELECT k.* FROM knowledge_fts f JOIN knowledge k ON f.rowid = k.id "
-                "WHERE knowledge_fts MATCH ? ORDER BY rank LIMIT 1",
-                (fts_query,),
-            ).fetchone()
+                f"SELECT e.* FROM {fts} f JOIN entries e ON e.kind = 'knowledge' AND e.id = f.rowid "
+                f"WHERE {fts} MATCH ? ORDER BY rank, e.id DESC LIMIT 1",
+                (sanitize_fts(topic),)).fetchone()
         except sqlite3.OperationalError as e:
             if not _is_fts_query_error(e):
                 raise
             r = None
-        return _knowledge_from_row(r) if r else None
+        return from_entry(_entry_from_row(r)) if r else None
 
     def list_unlinked_knowledge(
         self, limit: int = 5, *, caller: Optional[str] = None
@@ -768,37 +780,19 @@ class SqliteStorage:
 
     # ---- Rules ----
 
-    def find_rule_by_title(
-        self, title: str, *, caller: Optional[str] = None
-    ) -> Optional[RuleRow]:
-        r = self._db.execute(
-            "SELECT * FROM rules WHERE title = ?", (title,)
-        ).fetchone()
-        return _rule_from_row(r) if r else None
+    def find_rule_by_title(self, title: str, *, caller: Optional[str] = None) -> Optional[RuleRow]:
+        return self._one_row("rule", "title = ?", (title,))
 
-    def find_rule_by_file_path(
-        self, file_path: str, *, caller: Optional[str] = None
-    ) -> Optional[RuleRow]:
-        r = self._db.execute(
-            "SELECT * FROM rules WHERE file_path = ?", (file_path,)
-        ).fetchone()
-        return _rule_from_row(r) if r else None
+    def find_rule_by_file_path(self, file_path: str, *, caller: Optional[str] = None) -> Optional[RuleRow]:
+        return self._one_row("rule", "json_extract(facets_json, '$.file_path') = ?", (file_path,))
 
-    def find_rule_by_content_hash(
-        self, content_hash: str, *, caller: Optional[str] = None
-    ) -> Optional[RuleRow]:
-        """First ACTIVE rule (not archived, not superseded) with this exact
-        content hash — the net-new guard for ingest (issue #54): same content,
-        even under a different title, is a duplicate, not a new rule."""
+    def find_rule_by_content_hash(self, content_hash: str, *, caller: Optional[str] = None) -> Optional[RuleRow]:
+        """First active rule (not archived, not superseded) with this content hash (#54)."""
         if not content_hash:
             return None
-        r = self._db.execute(
-            "SELECT * FROM rules WHERE content_hash = ? "
-            "AND NOT COALESCE(archived, 0) "
-            "AND COALESCE(status, 'active') = 'active' LIMIT 1",
-            (content_hash,),
-        ).fetchone()
-        return _rule_from_row(r) if r else None
+        return self._one_row(
+            "rule", "json_extract(facets_json, '$.content_hash') = ? AND NOT COALESCE(json_extract(facets_json, '$.archived'), 0) AND status = 'active'",
+            (content_hash,))
 
     @_mirrored(EntityType.RULE, _returned_id)
     def insert_rule(self, row: RuleRow) -> int:
@@ -842,38 +836,20 @@ class SqliteStorage:
         )
         self._db.commit()
 
-    def list_rules_with_file_paths(
-        self, *, caller: Optional[str] = None
-    ) -> list[RuleRow]:
-        rows = self._db.execute(
-            "SELECT * FROM rules WHERE file_path IS NOT NULL AND file_path != ''"
-        ).fetchall()
-        return [_rule_from_row(r) for r in rows]
+    def list_rules_with_file_paths(self, *, caller: Optional[str] = None) -> list[RuleRow]:
+        return self._rows("rule", "COALESCE(json_extract(facets_json, '$.file_path'), '') != ''")
 
     def list_rules(
         self, *, include_archived: bool = False, min_importance: int = 0,
         limit: Optional[int] = None, caller: Optional[str] = None,
     ) -> list[RuleRow]:
-        """Full-column rule read for the hierarchy tuning surface (issue #64).
-        Ordered importance-first so the highest-binding rules — and any tier
-        inflation — sort to the top. RuleRow already carries the derived
-        signals (hit_count/reinforcement_count/correct/incorrect)."""
-        clauses = ["COALESCE(importance, 0) >= ?"]
-        params: list[Any] = [min_importance]
-        # Recalled rules (#103) are terminally removed — never listed (they must
-        # not reach session_start's invariant injection), even with archived.
-        clauses.append("COALESCE(status, 'active') != 'recalled'")
+        """Rules for the hierarchy tuning surface (#64), highest importance first.
+        A recalled rule (#103) is never listed."""
+        where = "COALESCE(json_extract(facets_json, '$.importance'), 0) >= ? AND status != 'recalled'"
         if not include_archived:
-            clauses.append("NOT COALESCE(archived, 0)")
-        sql = (
-            f"SELECT * FROM rules WHERE {' AND '.join(clauses)} "
-            f"ORDER BY COALESCE(importance, 0) DESC, id ASC"
-        )
-        if limit is not None:
-            sql += " LIMIT ?"
-            params.append(limit)
-        rows = self._db.execute(sql, tuple(params)).fetchall()
-        return [_rule_from_row(r) for r in rows]
+            where += " AND NOT COALESCE(json_extract(facets_json, '$.archived'), 0)"
+        return self._rows("rule", where, (min_importance,),
+                          order="COALESCE(json_extract(facets_json, '$.importance'), 0) DESC, id", limit=limit)
 
     @_mirrored(EntityType.RULE, _arg_ids("rule_id"))
     def set_rule_metadata(
@@ -914,13 +890,8 @@ class SqliteStorage:
             )
         return self.find_by_id(EntityType.RULE, rule_id)
 
-    def list_archived_rules(
-        self, *, caller: Optional[str] = None
-    ) -> list[RuleRow]:
-        rows = self._db.execute(
-            "SELECT * FROM rules WHERE archived = 1"
-        ).fetchall()
-        return [_rule_from_row(r) for r in rows]
+    def list_archived_rules(self, *, caller: Optional[str] = None) -> list[RuleRow]:
+        return self._rows("rule", "COALESCE(json_extract(facets_json, '$.archived'), 0)")
 
     @_mirrored(EntityType.RULE, _arg_ids("rule_id"))
     def soft_delete_rule(self, rule_id: int) -> None:
@@ -1472,29 +1443,12 @@ class SqliteStorage:
         r = self._db.execute("SELECT COUNT(*) AS cnt FROM snapshots").fetchone()
         return r["cnt"]
 
-    def count_recent_knowledge(
-        self, since_days: float, *, caller: Optional[str] = None,
-    ) -> int:
-        # julianday-based to match SQLite's recency model exactly.
-        r = self._db.execute(
-            "SELECT COUNT(*) AS cnt FROM knowledge "
-            "WHERE julianday('now') - julianday(created_at) < ?",
-            (float(since_days),),
-        ).fetchone()
-        return r["cnt"]
+    def count_recent_knowledge(self, since_days: float, *, caller: Optional[str] = None) -> int:
+        return self._count("knowledge", "julianday('now') - julianday(created_at) < ?", (float(since_days),))
 
-    def count_stale_knowledge(
-        self,
-        threshold_days: float = 90.0,
-        *,
-        caller: Optional[str] = None,
-    ) -> int:
-        r = self._db.execute(
-            "SELECT COUNT(*) AS cnt FROM knowledge "
-            "WHERE julianday('now') - julianday(created_at) > ? "
-            "AND (last_hit_at IS NULL "
-            "     OR julianday('now') - julianday(last_hit_at) > ?) "
-            "AND pinned = 0",
-            (float(threshold_days), float(threshold_days)),
-        ).fetchone()
-        return r["cnt"]
+    def count_stale_knowledge(self, threshold_days: float = 90.0, *, caller: Optional[str] = None) -> int:
+        t = float(threshold_days)
+        return self._count(
+            "knowledge",
+            "julianday('now') - julianday(created_at) > ? AND (last_hit_at IS NULL OR julianday('now') - julianday(last_hit_at) > ?) "
+            "AND pinned = 0", (t, t))

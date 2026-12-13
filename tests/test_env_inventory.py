@@ -60,7 +60,6 @@ def is_documented(name: str, readme: str) -> bool:
 @pytest.mark.gauntlet(SEAM, site="env:MCM_CONFIG")
 @pytest.mark.gauntlet(SEAM, site="env:MCM_COVERAGE_GATE")
 @pytest.mark.gauntlet(SEAM, site="env:MCM_DNS_REBINDING_PROTECTION")
-@pytest.mark.gauntlet(SEAM, site="env:MCM_ENTRY_MODEL")
 @pytest.mark.gauntlet(SEAM, site="env:MCM_EXPORT_PAGE_MAX")
 @pytest.mark.gauntlet(SEAM, site="env:MCM_FIXATION_THRESHOLD")
 @pytest.mark.gauntlet(SEAM, site="env:MCM_MCP_TOKEN")

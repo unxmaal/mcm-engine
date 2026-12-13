@@ -1,11 +1,11 @@
-"""Unified read path behind MCM_ENTRY_MODEL (issue #181, 4.0 program #176).
-
-Outside check: the legacy and unified paths run in one process on one store
-and produce byte-identical tool output for the same calls, including the
-facet-only matches (negative why, error root cause, rule category) that the
-legacy per-table indexes covered.
+"""The entries read path (issue #181): what the tools return for a fixed
+store, including the facet-only matches (negative why, error root cause, rule
+category). The expected hits were recorded while the old per-table path still
+ran beside it and returned the same output (#193 removed that path).
 """
 from __future__ import annotations
+
+import re
 
 import pytest
 
@@ -14,7 +14,6 @@ from mcm_engine.adapters.sqlite.storage import SqliteStorage
 from mcm_engine.backends import EntityType, ErrorRow, KnowledgeRow, NegativeRow, RuleRow, SearchHit
 from mcm_engine.db import KnowledgeDB
 from mcm_engine.entries import mirror_entry
-from mcm_engine.policies import entry_model, use_unified
 from mcm_engine.schema import migrate_core
 from mcm_engine.tools import search as search_mod
 from mcm_engine.tools.knowledge import register_knowledge_tools
@@ -97,14 +96,23 @@ def env(tmp_path):
     return mcp.tools, s, ids
 
 
-def test_flag_defaults_to_unified(monkeypatch):
-    monkeypatch.delenv("MCM_ENTRY_MODEL", raising=False)
-    assert entry_model() == "unified" and use_unified()
-    monkeypatch.setenv("MCM_ENTRY_MODEL", "LEGACY")
-    assert entry_model() == "legacy" and not use_unified()
-    monkeypatch.setenv("MCM_ENTRY_MODEL", "bogus")
-    assert entry_model() == "unified"
-
+EXPECTED = [
+    ['KNOWLEDGE:1'],
+    ['KNOWLEDGE:2', 'KNOWLEDGE:1'],
+    ['KNOWLEDGE:1'],
+    ['KNOWLEDGE:1'],
+    [],
+    ['RULE:1'],
+    ['RULE:1', 'RULE:4', 'RULE:2'],
+    ['RULE:1'],
+    ['NEGATIVE:1'],
+    ['NEGATIVE:1'],
+    ['ERROR:1'],
+    ['RULE:1'],
+    ['ERROR:1'],
+    ['NEGATIVE:1'],
+    [],
+]
 
 QUERIES = [
     dict(query="mahjong"),
@@ -125,39 +133,21 @@ QUERIES = [
 ]
 
 
-@pytest.mark.parametrize("kwargs", QUERIES, ids=[
-    "-".join(f"{k}={v}" for k, v in q.items()) for q in QUERIES])
-def test_search_output_identical_under_both_models(env, monkeypatch, kwargs):
-    tools, _, _ = env
-
-    def run(model):
-        monkeypatch.setenv("MCM_ENTRY_MODEL", model)
-        # drop the tracker's repeat-query nudge: it counts calls, not models
-        return tools["search"](**kwargs).split("\n\n---\n")[0]
-    legacy1 = run("legacy")
-    unified = run("unified")
-    legacy2 = run("legacy")
-    assert legacy1 == legacy2, "hit-count bumps reordered the legacy result; fixture too tight"
-    _assert_same_hits(legacy2, unified)
+_TAG = re.compile(r"^\[([A-Z]+)(?:/[A-Z]+)? #(\d+)\]", re.M)
 
 
-def _assert_same_hits(legacy: str, unified: str) -> None:
-    """Byte-identical except the backend match snippet: the unified index holds
-    every facet in one column, so a facet-only match (error root cause, rule
-    category) windows over neighboring facets. The legacy snippet must be
-    contained in the unified one; every other line is equal."""
-    l_lines, u_lines = legacy.split("\n"), unified.split("\n")
-    assert len(l_lines) == len(u_lines), f"line count differs:\n{legacy}\n---\n{unified}"
-    for l, u in zip(l_lines, u_lines):
-        if l.startswith("  Match: ") and u.startswith("  Match: "):
-            assert l[len("  Match: "):] in u, f"snippet {l!r} not within {u!r}"
-        else:
-            assert l == u
+@pytest.mark.parametrize("n", range(len(QUERIES)))
+def test_search_returns_the_recorded_hits(env, n):
+    tools, _, ids = env
+    out = tools["search"](**QUERIES[n])
+    got = [f"{k}:{i}" for k, i in _TAG.findall(out)]
+    # The pinned, live hit leads. The order of the rest turns on row age to the
+    # second, so only their set is recorded.
+    assert got[:1] == EXPECTED[n][:1] and sorted(got) == sorted(EXPECTED[n])
 
 
-def test_unified_path_is_actually_taken(env, monkeypatch):
+def test_search_reads_through_find_entry(env, monkeypatch):
     tools, s, ids = env
-    monkeypatch.setenv("MCM_ENTRY_MODEL", "unified")
     calls = []
     real = s.find_entry
 
@@ -173,83 +163,7 @@ def test_unified_path_is_actually_taken(env, monkeypatch):
     assert ("knowledge", ids["k1"]) in calls
 
 
-@pytest.mark.parametrize("detail", ["summary", "full"])
-def test_formatters_agree_per_kind(env, detail):
-    _, s, ids = env
-    counters = SqliteCounters(db=s._db)
-    cases = [
-        (EntityType.KNOWLEDGE, ids["k1"], lambda h: search_mod._score_and_format_knowledge(
-            h, s, counters, "p1", 0.7, False, detail)),
-        (EntityType.KNOWLEDGE, ids["k2"], lambda h: search_mod._score_and_format_knowledge(
-            h, s, counters, "", 0.7, True, detail)),
-        (EntityType.RULE, ids["r1"], lambda h: search_mod._score_and_format_rule(
-            h, s, counters, False, 0.7, detail)),
-        (EntityType.RULE, ids["r2"], lambda h: search_mod._score_and_format_rule(
-            h, s, counters, True, 0.7, detail)),
-        (EntityType.RULE, ids["r3"], lambda h: search_mod._score_and_format_rule(
-            h, s, counters, True, 0.7, detail)),
-        (EntityType.NEGATIVE, ids["n1"], lambda h: search_mod._score_and_format_negative(
-            h, s, "p1", 0.7, detail)),
-        (EntityType.ERROR, ids["e1"], lambda h: search_mod._score_and_format_error(
-            h, s, "", 0.7, detail)),
-    ]
-    for etype, eid, legacy in cases:
-        hit = SearchHit(entity_type=etype, entity_id=eid, score=1.0,
-                        is_pinned=bool(s.find_by_id(etype, eid).pinned))
-        include_archived = eid in (ids["k2"], ids["r2"], ids["r3"])
-        project = "p1" if etype in (EntityType.KNOWLEDGE, EntityType.NEGATIVE) and eid != ids["k2"] else ""
-        unified = search_mod._score_and_format_entry(
-            hit, s, counters, project, 0.7, include_archived, detail)
-        expected = legacy(hit)
-        assert (unified is None) == (expected is None), f"{etype.value} #{eid}"
-        if expected is not None:
-            # the recency term reads now() per call, so the composite can
-            # differ in the last bits; the text must be byte-identical
-            assert unified[1] == expected[1], f"{etype.value} #{eid}"
-            assert unified[0] == pytest.approx(expected[0], rel=1e-6), f"{etype.value} #{eid}"
-    # recalled is withheld by both even with include_archived
-    assert search_mod._score_and_format_entry(
-        SearchHit(entity_type=EntityType.RULE, entity_id=ids["r3"], score=1.0),
-        s, counters, "", 0.7, True, detail) is None
-
-
-def test_labels_and_related_agree(env, monkeypatch):
-    tools, s, ids = env
-    outs = {}
-    for model in ("legacy", "unified"):
-        monkeypatch.setenv("MCM_ENTRY_MODEL", model)
-        outs[model] = (
-            [_entry_label(s, et.value, i) for et, i in [
-                (EntityType.KNOWLEDGE, ids["k1"]), (EntityType.NEGATIVE, ids["n1"]),
-                (EntityType.ERROR, ids["e1"]), (EntityType.RULE, ids["r1"]),
-                (EntityType.RULE, 999)]],
-            tools["get_related"](entry_type="rule", entry_id=ids["r1"]),
-        )
-    assert outs["legacy"] == outs["unified"]
-    assert outs["legacy"][0][0].startswith("[KNOWLEDGE] mahjong timer: turn clock")
-    assert outs["legacy"][0][4] == "[RULE #999]"
-
-
-def test_promote_to_rule_agrees(env, monkeypatch):
-    tools, s, ids = env
-    bodies = {}
-    for model, src in (("legacy", "n1"), ("unified", "n1"), ("legacy", "e1"), ("unified", "e1"),
-                       ("legacy", "k1"), ("unified", "k1")):
-        monkeypatch.setenv("MCM_ENTRY_MODEL", model)
-        etype = {"n1": "negative", "e1": "error", "k1": "knowledge"}[src]
-        tools["promote_to_rule"](source_type=etype, source_id=ids[src],
-                                 title=f"promoted {src} {model}")
-        row = s.find_rule_by_title(f"promoted {src} {model}")
-        bodies[(model, src)] = (row.content, row.keywords, row.category)
-    for src in ("n1", "e1", "k1"):
-        assert bodies[("legacy", src)] == bodies[("unified", src)]
-    assert bodies[("legacy", "n1")][0].startswith("**What failed:** counted sets")
-    assert bodies[("legacy", "n1")][1:] == ("measurement", "measurement")
-    assert bodies[("legacy", "e1")][0].startswith("**Error:** database is locked")
-    assert bodies[("legacy", "k1")][1] == "mj,timer"
-
-
-def test_facets_are_searchable_only_through_the_unified_index(env, monkeypatch):
+def test_facets_are_searchable(env, monkeypatch):
     _, s, ids = env
     from mcm_engine.adapters.sqlite.search import SqliteSearch
     search = SqliteSearch(db=s._db)

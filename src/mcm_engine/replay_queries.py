@@ -1,18 +1,15 @@
-"""Characterization replay of the legacy vs unified read paths (issue #182,
-4.0 program #176).
+"""Replay of real tool calls against one store (issue #182).
 
 Extract every search / report_error / get_entry / read_rule call this server
-answered from Claude Code JSONL transcripts, replay each against one store
-under ``MCM_ENTRY_MODEL=legacy`` and ``unified`` in the same process, and
-report agreement: the served text for get_entry / read_rule, Jaccard on the
-returned id set plus rank-prefix agreement for search / report_error. A query
-that returns nothing on both sides is counted and left out of the means. The
-replay is read-only: counter bumps are disabled while it runs.
+answered from Claude Code JSONL transcripts and replay each against a store.
+The report records the ids each search-shaped call returns, so two reports of
+the same transcripts (two builds, or one store before and after a change)
+compare with ``compare_reports``, and the response sizes against what the
+transcript recorded. The replay is read-only: counter bumps are disabled.
 """
 from __future__ import annotations
 
 import json
-import os
 import re
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -20,7 +17,6 @@ from typing import Any, Iterable, Optional
 
 from . import reads
 from .backends import EntityType
-from .entries import from_entry
 from .eval.trace_transcript import _content_blocks
 from .hooks.mcp_enforcement import _CLAUDE_MCP_TOOL_RE
 from .sanitize import clean_error, wrap_untrusted
@@ -161,9 +157,9 @@ def extract_queries(paths: Iterable[str | Path], *, server: str = DEFAULT_SERVER
     return extract(paths, server=server).queries
 
 
-# ---- one query, one read path -----------------------------------------------------
+# ---- one query -----------------------------------------------------
 
-def _ranked_ids(ctx: Context, q: ReplayQuery, project_name: str, *, gate: bool = True,
+def _ranked_ids(ctx: Context, q: ReplayQuery, project_name: str, *,
                 blocks_out: dict | None = None) -> tuple[list, str]:
     """(ranked ids, the tool's whole answer before any nudge) for a
     search-shaped query, computed the way the tool computes it (search: no
@@ -190,7 +186,7 @@ def _ranked_ids(ctx: Context, q: ReplayQuery, project_name: str, *, gate: bool =
         matches = search_mod.error_matches(
             ctx.search, ctx.storage, ctx.counters, query,
             project=project_name,
-            min_rank=(None if gate else 0.0), ids_out=ids, blocks_out=blocks_out,
+            min_rank=None, ids_out=ids, blocks_out=blocks_out,
         ) if query else ""
         text = error_response(pattern, trimmed, query, matches)
     return [list(i) for i in ids], text
@@ -214,170 +210,50 @@ def _point_read(ctx: Context, q: ReplayQuery) -> Optional[str]:
     return wrap_untrusted(row.content)
 
 
-def _projection_equal(ctx: Context, q: ReplayQuery) -> Optional[bool]:
-    """Does the entries row project back to the legacy row this call reads?
-    None when there is no legacy row."""
-    a = q.args
-    if q.tool == "get_entry":
-        try:
-            etype = EntityType(str(a.get("entity_type")))
-            row = ctx.storage.find_by_id(etype, int(a.get("entry_id")))
-        except (ValueError, TypeError):
-            return None
-    else:
-        etype = EntityType.RULE
-        row = ctx.storage.find_rule_by_file_path(str(a.get("file_path") or ""))
-    if row is None:
-        return None
-    e = ctx.storage.find_entry(etype.value, row.id)
-    return e is not None and from_entry(e) == row
-
-
-# ---- agreement ------------------------------------------------------------------
-
-def jaccard(a: list, b: list) -> float:
-    sa, sb = {tuple(x) for x in a}, {tuple(x) for x in b}
-    if not sa and not sb:
-        return 1.0
-    return len(sa & sb) / len(sa | sb)
-
-
-def topk_jaccard(a: list, b: list, k: int = 5) -> float:
-    return jaccard(a[:k], b[:k])
-
-
-def prefix_agreement(a: list, b: list) -> float:
-    """Share of the longer list that is an identical ranked prefix."""
-    n = max(len(a), len(b))
-    if n == 0:
-        return 1.0
-    k = 0
-    for x, y in zip(a, b):
-        if list(x) != list(y):
-            break
-        k += 1
-    return k / n
-
-
 @dataclass
 class QueryResult:
     tool: str
     args: dict
     source: str
     seq: int
-    agree: bool
-    jaccard: float = 1.0
-    prefix: float = 1.0
-    text_identical: bool = True
-    top5: float = 1.0
-    gate_flip: bool = False        # report_error only: the raw-score gate emptied one side
-    ungated_jaccard: float = 1.0   # report_error only: agreement with the gate off
-    legacy_ids: list = field(default_factory=list)
-    unified_ids: list = field(default_factory=list)
+    ids: list = field(default_factory=list)
     recorded_bytes: int = -1       # search/report_error: what the client got at the time
-    legacy_bytes: int = -1         # search/report_error: wire bytes of the replayed result
-    unified_bytes: int = -1
-    legacy_kind_bytes: dict = field(default_factory=dict)   # rendered bytes per hit kind
-    unified_kind_bytes: dict = field(default_factory=dict)
-    empty_both: bool = False       # search-shaped: neither side returned an id
-    missing_both: bool = False     # point read: the row is on neither side
-    projection_equal: Optional[bool] = None   # point read: entries row == legacy row
+    replayed_bytes: int = -1       # search/report_error: wire bytes of the replayed result
+    kind_bytes: dict = field(default_factory=dict)   # rendered bytes per hit kind
+    empty: bool = False            # search-shaped: no id came back
+    missing: bool = False          # point read: the row is not there
 
 
 @dataclass
 class ReplayReport:
     store: str
     counts: dict = field(default_factory=dict)
-    agreement: dict = field(default_factory=dict)
+    results: dict = field(default_factory=dict)
     sizes: dict = field(default_factory=dict)
-    disagreements: list = field(default_factory=list)
-    ranked: list = field(default_factory=list)   # unified ids per search-shaped query, for compare_reports
+    ranked: list = field(default_factory=list)   # ids per search-shaped query, for compare_reports
     extraction: dict = field(default_factory=dict)   # duplicates dropped, other servers' calls skipped
 
     def as_dict(self) -> dict:
         return asdict(self)
 
 
-def _with_model(model: str):
-    prev = os.environ.get("MCM_ENTRY_MODEL")
-    os.environ["MCM_ENTRY_MODEL"] = model
-    return prev
-
-
-def _restore(prev: Optional[str]) -> None:
-    if prev is None:
-        os.environ.pop("MCM_ENTRY_MODEL", None)
-    else:
-        os.environ["MCM_ENTRY_MODEL"] = prev
-
-
-def _strip_match(text: str) -> str:
-    """Drop the backend snippet lines: the unified index windows a facet-only
-    match over its neighbours (#181), which is a known, bounded difference."""
-    return "\n".join(l for l in text.split("\n") if not l.startswith("  Match: "))
-
-
-def _share(flags: list) -> Optional[float]:
-    return sum(bool(f) for f in flags) / len(flags) if flags else None
-
-
-def _mean(values: list) -> Optional[float]:
-    return sum(values) / len(values) if values else None
-
-
 def replay(ctx: Context, queries: list[ReplayQuery], *, store: str = "",
-           project_name: str = "", jaccard_threshold: float = 0.9,
-           extraction: Optional[Extraction] = None) -> ReplayReport:
-    """Run every query under both read paths and score the agreement. A query
-    where neither side returns anything is counted and reported, not scored."""
+           project_name: str = "", extraction: Optional[Extraction] = None) -> ReplayReport:
+    """Run every query once and record what came back."""
     # read-only: never let the replay move hit counts
     ctx.counters.increment = lambda *a, **k: None  # type: ignore[method-assign]
     results: list[QueryResult] = []
-    prev = os.environ.get("MCM_ENTRY_MODEL")
-    try:
-        for q in queries:
-            if q.tool in ("search", "report_error"):
-                l_blocks: dict = {}
-                u_blocks: dict = {}
-                _with_model("legacy")
-                l_ids, l_text = _ranked_ids(ctx, q, project_name, blocks_out=l_blocks)
-                _with_model("unified")
-                u_ids, u_text = _ranked_ids(ctx, q, project_name, blocks_out=u_blocks)
-                j = jaccard(l_ids, u_ids)
-                p = prefix_agreement(l_ids, u_ids)
-                same_text = _strip_match(l_text) == _strip_match(u_text)
-                flip, uj = False, j
-                if q.tool == "report_error" and (bool(l_ids) != bool(u_ids)):
-                    # the quality gate is an absolute raw FTS score (RANK_THRESHOLD)
-                    # and the two indexes score on different scales; measure the
-                    # flip and what the paths return with the gate off
-                    flip = True
-                    _with_model("legacy")
-                    lu, _ = _ranked_ids(ctx, q, project_name, gate=False)
-                    _with_model("unified")
-                    uu, _ = _ranked_ids(ctx, q, project_name, gate=False)
-                    uj = jaccard(lu, uu)
-                results.append(QueryResult(
-                    q.tool, q.args, q.source, q.seq, agree=(j >= jaccard_threshold),
-                    jaccard=j, prefix=p, text_identical=same_text,
-                    top5=topk_jaccard(l_ids, u_ids), gate_flip=flip, ungated_jaccard=uj,
-                    legacy_ids=l_ids, unified_ids=u_ids,
-                    recorded_bytes=q.recorded_bytes,
-                    legacy_bytes=wire_bytes(l_text), unified_bytes=wire_bytes(u_text),
-                    legacy_kind_bytes=kind_bytes(l_text, l_blocks),
-                    unified_kind_bytes=kind_bytes(u_text, u_blocks),
-                    empty_both=(not l_ids and not u_ids)))
-            else:
-                _with_model("legacy")
-                l_row = _point_read(ctx, q)
-                _with_model("unified")
-                u_row = _point_read(ctx, q)
-                results.append(QueryResult(
-                    q.tool, q.args, q.source, q.seq, agree=(l_row == u_row),
-                    missing_both=(l_row is None and u_row is None),
-                    projection_equal=_projection_equal(ctx, q)))
-    finally:
-        _restore(prev)
+    for q in queries:
+        if q.tool in ("search", "report_error"):
+            blocks: dict = {}
+            ids, text = _ranked_ids(ctx, q, project_name, blocks_out=blocks)
+            results.append(QueryResult(
+                q.tool, q.args, q.source, q.seq, ids=ids,
+                recorded_bytes=q.recorded_bytes, replayed_bytes=wire_bytes(text),
+                kind_bytes=kind_bytes(text, blocks), empty=not ids))
+        else:
+            results.append(QueryResult(
+                q.tool, q.args, q.source, q.seq, missing=_point_read(ctx, q) is None))
 
     report = ReplayReport(store=store)
     if extraction is not None:
@@ -389,36 +265,12 @@ def replay(ctx: Context, queries: list[ReplayQuery], *, store: str = "",
         report.counts[tool] = len(rs)
         if not rs:
             continue
-        if tool in ("search", "report_error"):
-            scored = [r for r in rs if not r.empty_both]
-            agg: dict[str, Any] = {
-                "agree": _share([r.agree for r in scored]),
-                "scored": len(scored),
-                "empty_both": len(rs) - len(scored),
-                "empty_both_share": (len(rs) - len(scored)) / len(rs),
-                "mean_jaccard": _mean([r.jaccard for r in scored]),
-                "exact_order": _share([r.prefix == 1.0 for r in scored]),
-                "text_identical": _share([r.text_identical for r in scored]),
-                "top5_jaccard": _mean([r.top5 for r in scored]),
-            }
-            if tool == "report_error":
-                agg["gate_flips"] = sum(r.gate_flip for r in rs)
-                agg["mean_ungated_jaccard"] = _mean([r.ungated_jaccard for r in scored])
+        flag = "empty" if tool in ("search", "report_error") else "missing"
+        n = sum(getattr(r, flag) for r in rs)
+        report.results[tool] = {"n": len(rs), flag: n, f"{flag}_share": n / len(rs)}
+        if flag == "empty":
             report.sizes[tool] = size_stats(rs)
-        else:
-            scored = [r for r in rs if not r.missing_both]
-            proj = [r.projection_equal for r in rs if r.projection_equal is not None]
-            agg = {
-                "agree": _share([r.agree for r in scored]),
-                "scored": len(scored),
-                "missing_both": len(rs) - len(scored),
-                "missing_both_share": (len(rs) - len(scored)) / len(rs),
-                "entries_projection_equal": _share(proj),
-            }
-        report.agreement[tool] = agg
-    report.disagreements = [asdict(r) for r in results
-                            if not r.agree or r.projection_equal is False]
-    report.ranked = [{"tool": r.tool, "source": r.source, "seq": r.seq, "ids": r.unified_ids}
+    report.ranked = [{"tool": r.tool, "source": r.source, "seq": r.seq, "ids": r.ids}
                      for r in results if r.tool in ("search", "report_error")]
     return report
 
@@ -474,26 +326,22 @@ def _quantiles(values: list[int]) -> dict[str, float]:
 
 
 def size_stats(rs: list[QueryResult]) -> dict:
-    """Bytes per response, replayed under both read paths, against what the
-    transcript recorded (#199). Both sides are the tool's whole answer with no
-    nudge, in the wire envelope. The ratios are over the paired queries only,
-    so a transcript without results gives sizes but no ratio."""
-    out = {"legacy": _quantiles([r.legacy_bytes for r in rs]),
-           "unified": _quantiles([r.unified_bytes for r in rs])}
+    """Bytes per replayed response against what the transcript recorded (#199).
+    Both are the tool's whole answer with no nudge, in the wire envelope. The
+    ratio is over the paired queries only, so a transcript without results
+    gives sizes but no ratio."""
+    out: dict = {"replayed": _quantiles([r.replayed_bytes for r in rs])}
     out["paired"] = sum(r.recorded_bytes >= 0 for r in rs)
     out["unpaired"] = len(rs) - out["paired"]
-    for side in ("legacy", "unified"):
-        totals: dict[str, int] = {}
-        for r in rs:
-            for k, v in getattr(r, f"{side}_kind_bytes").items():
-                totals[k] = totals.get(k, 0) + v
-        out[side]["by_kind"] = dict(sorted(totals.items(), key=lambda kv: -kv[1]))
+    totals: dict[str, int] = {}
+    for r in rs:
+        for k, v in r.kind_bytes.items():
+            totals[k] = totals.get(k, 0) + v
+    out["replayed"]["by_kind"] = dict(sorted(totals.items(), key=lambda kv: -kv[1]))
     paired = [r for r in rs if r.recorded_bytes >= 0]
     out["recorded"] = _quantiles([r.recorded_bytes for r in paired])
-    rec_total = out["recorded"]["total"]
-    if rec_total:
-        out["legacy_ratio"] = sum(r.legacy_bytes for r in paired) / rec_total
-        out["unified_ratio"] = sum(r.unified_bytes for r in paired) / rec_total
+    if out["recorded"]["total"]:
+        out["replayed_ratio"] = sum(r.replayed_bytes for r in paired) / out["recorded"]["total"]
     return out
 
 
@@ -542,12 +390,6 @@ def open_context(store: str, *, query_mode: str = "strict", ensure: bool = True)
                    search=SqliteSearch(db=db), session=InMemorySession())
 
 
-def _fmt(v: Any) -> str:
-    if v is None:
-        return "n/a"
-    return f"{v:.3f}" if isinstance(v, float) else str(v)
-
-
 def format_report(report: ReplayReport) -> str:
     lines = [f"store: {report.store}"]
     ex = report.extraction
@@ -556,21 +398,15 @@ def format_report(report: ReplayReport) -> str:
                      f"other servers skipped={ex.get('other_servers', 0)}  "
                      f"unreadable files={len(ex.get('unreadable', []))}")
     for tool in REPLAYED:
-        n = report.counts.get(tool, 0)
-        agg = report.agreement.get(tool) or {}
-        if not n:
+        res = report.results.get(tool)
+        if not res:
             lines.append(f"  {tool:13s} n=0")
             continue
-        left = "empty_both" if "empty_both" in agg else "missing_both"
-        extra = "  ".join(f"{k}={_fmt(v)}" for k, v in agg.items()
-                          if k not in ("agree", "scored", left, left + "_share"))
-        lines.append(
-            f"  {tool:13s} n={n:<5d} agree={_fmt(agg['agree'])} over {agg['scored']} scored; "
-            f"{left}={agg[left]} ({agg[left + '_share']:.1%}) not scored  {extra}")
-    lines.append(f"  disagreements: {len(report.disagreements)}")
+        flag = "empty" if "empty" in res else "missing"
+        lines.append(f"  {tool:13s} n={res['n']:<5d} {flag}={res[flag]} ({res[flag + '_share']:.1%})")
     for tool, s in report.sizes.items():
         lines.append(f"  bytes/{tool}: paired={s.get('paired', 0)} unpaired={s.get('unpaired', 0)}")
-        for side in ("recorded", "legacy", "unified"):
+        for side in ("recorded", "replayed"):
             q = s[side]
             ratio = s.get(f"{side}_ratio")
             tail = f"  x{ratio:.2f} of recorded" if ratio is not None else ""

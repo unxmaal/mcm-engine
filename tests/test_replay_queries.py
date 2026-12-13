@@ -1,9 +1,6 @@
-"""Characterization replay harness (issue #182).
-
-The harness itself is verified: a checked-in mini transcript replays against
-a seeded store with a pinned all-agree result, and a store whose unified side
-was tampered with is reported as disagreeing (so a 1.0 can only come from
-real agreement).
+"""Replay harness (issue #182): a checked-in mini transcript replays against a
+seeded store with a pinned result, and a changed store shows up in the
+comparison of two reports.
 """
 from __future__ import annotations
 
@@ -18,11 +15,10 @@ from mcm_engine.cli import main as cli_main
 from mcm_engine.replay_queries import (
     _ranked_ids,
     extract_queries,
+    compare_reports,
     format_report,
-    jaccard,
     kind_bytes,
     open_context,
-    prefix_agreement,
     replay,
     wire_bytes,
 )
@@ -73,64 +69,45 @@ def test_kind_bytes_attributes_each_hit_to_its_kind():
     assert sum(kb.values()) == len(text)
 
 
-def test_metrics():
-    assert jaccard([], []) == 1.0
-    assert jaccard([["RULE", 1]], [["RULE", 1], ["RULE", 2]]) == 0.5
-    assert prefix_agreement([["A", 1], ["A", 2]], [["A", 1], ["A", 3]]) == 0.5
-    assert prefix_agreement([], [["A", 1]]) == 0.0
-
-
-def test_seeded_store_agrees_completely(tmp_path, monkeypatch):
+def test_seeded_store_replays_with_the_pinned_result(tmp_path):
     ctx = open_context(str(tmp_path / "k.db"))
     _seed(ctx.storage)
-    report = replay(ctx, extract_queries([FIXTURE]), store="k.db")
+    queries = extract_queries([FIXTURE])
+    report = replay(ctx, queries, store="k.db")
     assert report.counts == {"search": 3, "report_error": 1, "get_entry": 2, "read_rule": 1}
-    for tool in ("search", "get_entry", "read_rule"):
-        assert report.agreement[tool]["agree"] == 1.0, tool
-    assert report.agreement["search"]["exact_order"] == 1.0
-    assert report.agreement["search"]["text_identical"] == 1.0
-    # #192: both paths score on one scale, so the raw-score gate cannot flip
-    re = report.agreement["report_error"]
-    assert re["gate_flips"] == 0 and re["agree"] in (None, 1.0)
-    assert report.disagreements == []
+    assert report.results["search"] == {"n": 3, "empty": 0, "empty_share": 0.0}
+    # get_entry #999 is not there
+    assert report.results["get_entry"] == {"n": 2, "missing": 1, "missing_share": 0.5}
+    assert report.results["read_rule"] == {"n": 1, "missing": 0, "missing_share": 0.0}
     # the replay is read-only: no hit counts moved
-    assert ctx.storage.find_by_id(
-        __import__("mcm_engine.backends", fromlist=["EntityType"]).EntityType.KNOWLEDGE, 1
-    ).hit_count == 0
-    assert "agree=1.000 over 3 scored" in format_report(report)
-    # #199: sizes per tool, ratios only over the queries the transcript paired
+    assert ctx.storage.find_entry("knowledge", 1).hit_count == 0
+    # #199: sizes per tool, the ratio only over the queries the transcript paired
     s = report.sizes["search"]
-    assert s["legacy"]["n"] == 3 and s["unified"]["n"] == 3
+    assert s["replayed"]["n"] == 3
     rb = wire_bytes("0123456789")
     assert s["recorded"] == {"n": 1, "total": rb, "median": float(rb), "p90": float(rb)}
     assert (s["paired"], s["unpaired"]) == (1, 2)
-    monkeypatch.setenv("MCM_ENTRY_MODEL", "legacy")
-    _, mahjong_text = _ranked_ids(ctx, extract_queries([FIXTURE])[0], "")
-    assert s["legacy_ratio"] == wire_bytes(mahjong_text) / rb
-    assert s["unified_ratio"] > 0
-    assert set(s["legacy"]["by_kind"]) <= {"knowledge", "negative", "error", "rule", "other"}
-    assert sum(s["legacy"]["by_kind"].values()) > 0
+    _, mahjong_text = _ranked_ids(ctx, queries[0], "")
+    assert s["replayed_ratio"] == wire_bytes(mahjong_text) / rb
+    assert set(s["replayed"]["by_kind"]) <= {"knowledge", "negative", "error", "rule", "other"}
+    assert sum(s["replayed"]["by_kind"].values()) > 0
     printed = format_report(report)
+    assert "search        n=3     empty=0 (0.0%)" in printed
     assert "bytes/search:" in printed and "of recorded" in printed
 
 
-def test_tampered_unified_side_is_reported(tmp_path):
+def test_a_changed_store_shows_in_the_comparison(tmp_path):
     ctx = open_context(str(tmp_path / "k.db"))
     r = _seed(ctx.storage)
-    # the unified side drifts: a rule loses its facets, a negative changes its text
-    ctx.storage.update_entry("rule", r, title="renamed on the unified side")
+    queries = extract_queries([FIXTURE])
+    before = replay(ctx, queries, store="k.db").as_dict()
+    assert compare_reports(before, replay(ctx, queries, store="k.db").as_dict())["search"]["identical"] == 1.0
     ctx.storage.delete_entry("knowledge", 1)
-    ctx.storage.update_entry("negative", 1, summary="tampered")
-    report = replay(ctx, extract_queries([FIXTURE]), store="k.db")
-    tools = {d["tool"] for d in report.disagreements}
-    assert {"get_entry", "read_rule", "search"} <= tools
-    assert report.agreement["search"]["agree"] < 1.0
-    # get_entry reads entries under unified (#192), so the drift is served;
-    # read_rule still reads the rules table. #999 is on neither side.
-    ge = report.agreement["get_entry"]
-    assert (ge["agree"], ge["scored"], ge["missing_both"]) == (0.0, 1, 1)
-    assert ge["entries_projection_equal"] == 0.0
-    assert report.agreement["read_rule"]["entries_projection_equal"] == 0.0
+    ctx.storage.delete_entry("rule", r)
+    after = replay(ctx, queries, store="k.db")
+    cmp = compare_reports(before, after.as_dict())
+    assert cmp["search"]["identical"] < 1.0 and cmp["search"]["no_new_ids"] == 1.0
+    assert after.results["read_rule"]["missing"] == 1
 
 
 def test_cli_writes_a_json_report(tmp_path, capsys, monkeypatch):
@@ -143,7 +120,8 @@ def test_cli_writes_a_json_report(tmp_path, capsys, monkeypatch):
     printed = capsys.readouterr().out
     assert "search        n=3" in printed
     data = json.loads(out.read_text())
-    assert data["counts"]["search"] == 3 and data["agreement"]["search"]["agree"] == 1.0
+    assert data["counts"]["search"] == 3 and data["results"]["search"]["empty"] == 0
+    assert len(data["ranked"]) == 4
 
 
 def test_verify_entries_cli_reports_counts_and_exit_code(tmp_path, capsys, monkeypatch):

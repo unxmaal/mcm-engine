@@ -18,7 +18,6 @@ from mcm_engine.backends import (
 )
 from mcm_engine.db import KnowledgeDB
 from mcm_engine.entries import KINDS, divergence
-from mcm_engine.policies import DEFAULT_ENTRY_MODEL, entry_model
 from mcm_engine.schema import CORE_VERSION, entries_fts_table, migrate_core
 from mcm_engine.tools.corpus import register_corpus_tools
 from mcm_engine.tools.session import register_session_tools
@@ -69,27 +68,7 @@ def _seed(s) -> dict[str, int]:
     return ids
 
 
-def _under(monkeypatch, model, fn):
-    monkeypatch.setenv("MCM_ENTRY_MODEL", model)
-    return fn()
-
-
-# ---- the default ---------------------------------------------------------------
-
-def test_unset_means_unified(monkeypatch):
-    monkeypatch.delenv("MCM_ENTRY_MODEL", raising=False)
-    assert DEFAULT_ENTRY_MODEL == "unified" and entry_model() == "unified"
-
-
-def test_deploy_examples_default_to_unified():
-    helm = (ROOT / "deploy/helm/mcm-engine/templates/configmap.yaml").read_text()
-    values = (ROOT / "deploy/helm/mcm-engine/values.yaml").read_text()
-    compose = (ROOT / "examples/docker-compose.yml").read_text()
-    assert 'default "unified"' in helm and "entryModel: unified" in values
-    assert re.findall(r"MCM_ENTRY_MODEL: (\w+)", compose) == ["unified", "unified"]
-
-
-# ---- reads follow the model, on both backends ----------------------------------
+# ---- reads, on both backends ---------------------------------------------------
 
 def _all_reads(s, ids):
     out = {}
@@ -109,46 +88,33 @@ def _all_reads(s, ids):
     return out
 
 
-def test_every_read_is_the_same_under_both_models(storage, monkeypatch):
+def test_reads_answer_from_entries(storage):
     ids = _seed(storage)
-    legacy = _under(monkeypatch, "legacy", lambda: _all_reads(storage, ids))
-    unified = _under(monkeypatch, "unified", lambda: _all_reads(storage, ids))
-    assert legacy == unified
-    assert legacy["knowledge"]["count_p1"] == 1 and legacy["rule"]["count_pinned"] == 1
-    assert [r.id for r in legacy["knowledge"]["pinned"]] == [ids["k1"]]
-    assert [r.id for r in legacy["rule"]["page"]] == [ids["r2"]]
-
-
-def test_unified_reads_come_from_entries_and_legacy_reads_from_the_old_tables(storage, monkeypatch):
-    ids = _seed(storage)
+    got = _all_reads(storage, ids)
+    assert got["knowledge"]["count_p1"] == 1 and got["rule"]["count_pinned"] == 1
+    assert [r.id for r in got["knowledge"]["pinned"]] == [ids["k1"]]
+    assert [r.id for r in got["rule"]["page"]] == [ids["r2"]]
+    assert got["error"]["exists"] == [True, False, False] and got["negative"]["count"] == 1
     # drift the entries side only: a title, a pin, a deleted row
     storage.update_entry("knowledge", ids["k2"], title="only in entries", pinned=True)
     storage.delete_entry("error", ids["e1"])
-
-    def read():
-        return (
-            reads.find_by_id(storage, EntityType.KNOWLEDGE, ids["k2"]).topic,
-            [r.topic for r in reads.iter_rows(storage, EntityType.KNOWLEDGE)][-1],
-            [r.topic for r in reads.page_rows(storage, EntityType.KNOWLEDGE, after_id=ids["k1"])],
-            sorted(r.id for r in reads.list_pinned(storage, EntityType.KNOWLEDGE)),
-            reads.count_by_type(storage, EntityType.KNOWLEDGE, pinned=True),
-            reads.entry_exists(storage, EntityType.ERROR, ids["e1"]),
-            reads.find_by_id(storage, EntityType.ERROR, ids["e1"]) is None,
-            reads.count_by_type(storage, EntityType.ERROR),
-        )
-
-    assert _under(monkeypatch, "unified", read) == (
-        "only in entries", "only in entries", ["only in entries"],
-        [ids["k1"], ids["k2"]], 2, False, True, 0)
-    assert _under(monkeypatch, "legacy", read) == (
-        "mahjong scoring", "mahjong scoring", ["mahjong scoring"], [ids["k1"]], 1, True, False, 1)
+    assert (
+        reads.find_by_id(storage, EntityType.KNOWLEDGE, ids["k2"]).topic,
+        [r.topic for r in reads.iter_rows(storage, EntityType.KNOWLEDGE)][-1],
+        [r.topic for r in reads.page_rows(storage, EntityType.KNOWLEDGE, after_id=ids["k1"])],
+        sorted(r.id for r in reads.list_pinned(storage, EntityType.KNOWLEDGE)),
+        reads.count_by_type(storage, EntityType.KNOWLEDGE, pinned=True),
+        reads.entry_exists(storage, EntityType.ERROR, ids["e1"]),
+        reads.find_by_id(storage, EntityType.ERROR, ids["e1"]) is None,
+        reads.count_by_type(storage, EntityType.ERROR),
+    ) == ("only in entries", "only in entries", ["only in entries"],
+          [ids["k1"], ids["k2"]], 2, False, True, 0)
 
 
-def test_storage_methods_keep_reading_the_old_tables_under_unified(storage, monkeypatch):
+def test_storage_by_id_methods_still_read_the_old_tables(storage):
     """The mirror and the verify read the old tables through these."""
     ids = _seed(storage)
     storage.update_entry("knowledge", ids["k2"], title="only in entries")
-    monkeypatch.setenv("MCM_ENTRY_MODEL", "unified")
     assert storage.find_by_id(EntityType.KNOWLEDGE, ids["k2"]).topic == "mahjong scoring"
     assert any("knowledge" in d for d in divergence(storage))
 
@@ -167,8 +133,7 @@ class _FakeMCP:
 
 
 @pytest.fixture
-def tools(tmp_path, monkeypatch):
-    monkeypatch.delenv("MCM_ENTRY_MODEL", raising=False)
+def tools(tmp_path):
     db = KnowledgeDB(str(tmp_path / "k.db"))
     migrate_core(db)
     s = SqliteStorage(db=db)
@@ -183,33 +148,25 @@ def tools(tmp_path, monkeypatch):
     return mcp.tools, s, ids
 
 
-def test_get_entry_and_scroll_read_entries_by_default(tools, monkeypatch):
+def test_get_entry_and_scroll_read_entries(tools):
     t, s, ids = tools
     assert "served from entries" in t["get_entry"](entity_type="knowledge", entry_id=ids["k1"])
     assert "served from entries" in t["scroll_entries"](entity_type="knowledge")
-    monkeypatch.setenv("MCM_ENTRY_MODEL", "legacy")
-    got = t["get_entry"](entity_type="knowledge", entry_id=ids["k1"])
-    assert "mahjong timer" in got and "served from entries" not in got
 
 
-def test_session_tools_list_pinned_entries_by_default(tools, monkeypatch):
+def test_session_tools_list_pinned_entries(tools):
     t, s, ids = tools
     s.update_entry("knowledge", ids["k2"], pinned=True)
     assert "served from entries" in t["get_resume_context"]()
     assert "  knowledge: 2" in t["session_start"]()
-    monkeypatch.setenv("MCM_ENTRY_MODEL", "legacy")
-    assert "served from entries" not in t["get_resume_context"]()
-    assert "  knowledge: 1" in t["session_start"]()
 
 
 # ---- nothing outside the read module picks a side for a by-id read --------------
 
 _GENERIC = "find_by_id|entry_exists|iter_entries|page_entries|list_pinned|count_by_type"
-# files whose job is the old tables themselves, or the legacy branch of a switch
+# files whose job is the old tables themselves
 _READS_OLD_TABLES_ON_PURPOSE = {
-    "reads.py", "entries.py", "policies.py", "migrate.py", "cli.py", "corpus_snapshot.py",
-    "replay_queries.py", "tools/search.py", "testing/conformance.py",
-    "adapters/opensearch/search.py",
+    "entries.py", "migrate.py", "cli.py", "corpus_snapshot.py", "testing/conformance.py",
 }
 
 
@@ -223,11 +180,6 @@ def test_no_tool_reads_the_old_tables_by_id_directly():
             if re.search(rf"\bstorage\.({_GENERIC})\(", line):
                 offenders.append(f"{rel}:{n}")
     assert offenders == []
-
-
-def test_legacy_only_reads_name_real_storage_methods():
-    assert all(hasattr(StorageBackend, name) for name in reads.LEGACY_ONLY_READS)
-    assert len(set(reads.LEGACY_ONLY_READS)) == len(reads.LEGACY_ONLY_READS)
 
 
 # ---- SQLite: one index per kind -------------------------------------------------
