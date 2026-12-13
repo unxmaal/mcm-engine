@@ -28,8 +28,9 @@ from .backends import (
     RuleRow,
 )
 from .refs import load_refs
+from .schema import ENTRY_KINDS
 
-KINDS: tuple[str, ...] = ("knowledge", "negative", "error", "rule")
+KINDS: tuple[str, ...] = ENTRY_KINDS
 
 
 def _dt(v: Any) -> Optional[str]:

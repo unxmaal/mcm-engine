@@ -18,6 +18,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
+from . import reads
 from .backends import EntityType
 from .entries import from_entry
 from .eval.trace_transcript import _content_blocks
@@ -205,7 +206,7 @@ def _point_read(ctx: Context, q: ReplayQuery) -> Optional[str]:
             eid = int(a.get("entry_id"))
         except (ValueError, TypeError):
             return None
-        row = ctx.storage.find_by_id(etype, eid)
+        row = reads.find_by_id(ctx.storage, etype, eid)
         return None if row is None else _render_entry(etype, row, _TEXT_FIELDS[etype])
     row = ctx.storage.find_rule_by_file_path(str(a.get("file_path") or ""))
     if row is None or not row.content:
@@ -215,8 +216,7 @@ def _point_read(ctx: Context, q: ReplayQuery) -> Optional[str]:
 
 def _projection_equal(ctx: Context, q: ReplayQuery) -> Optional[bool]:
     """Does the entries row project back to the legacy row this call reads?
-    None when there is no legacy row. Not a read path: neither tool reads
-    entries today."""
+    None when there is no legacy row."""
     a = q.args
     if q.tool == "get_entry":
         try:

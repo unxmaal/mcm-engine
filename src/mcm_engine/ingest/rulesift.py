@@ -34,6 +34,7 @@ from typing import Iterable, Optional
 from ..backends import KnowledgeRow
 from .. import dedup
 from ..tunables import env_float, env_int
+from .. import reads
 
 
 # --- Novelty bands ----------------------------------------------------------
@@ -336,7 +337,7 @@ def load_existing_rules(storage) -> list[tuple[int, str]]:
     from ..backends import EntityType
 
     out: list[tuple[int, str]] = []
-    for r in storage.iter_entries(EntityType.RULE):
+    for r in reads.iter_rows(storage, EntityType.RULE):
         if getattr(r, "archived", False):
             continue
         if getattr(r, "status", "active") == "superseded":

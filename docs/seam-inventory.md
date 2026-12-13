@@ -845,7 +845,7 @@ a store tampered with while the server was down is repaired at the next boot.
 
 ## Addendum — unified read path (issue #181, 4.0 program #176)
 
-`MCM_ENTRY_MODEL=legacy|unified` (default legacy) selects the read path at
+`MCM_ENTRY_MODEL=legacy|unified` (default unified since #192) selects the read path at
 call time (`policies.entry_model`). `policies.py` is the only module that
 branches on kind; the unified search formatter (`_score_and_format_entry`)
 reads `entries` and consults it for visibility, rank terms and the hit text.
@@ -893,3 +893,16 @@ reads `entries` and consults it for visibility, rank terms and the hit text.
 - `transport.py`: 1 → 0. The claims endpoint uses `storage.insert_knowledge`;
   both adapters' knowledge inserts carry the four columns through existing
   sites.
+
+## Addendum: unified is the default (issue #192)
+
+- `schema.py`: 74 → 76. v21→v22 drops the pooled `entries_fts` and builds one
+  FTS5 index per kind over a per-kind view of `entries`.
+- `adapters/sqlite/storage.py`: 93 → 91 and `adapters/postgres/storage.py`:
+  94 → 92. `count_entries` and `iter_entries_unified` take `project` /
+  `pinned` filters and build one WHERE each.
+- `adapters/sqlite/search.py`: 8, unchanged. `search_entries` runs the same
+  two statements once per kind against that kind's index.
+- `reads.py`: 0 SQL. Point reads, scroll, pinned lists and counts follow
+  `MCM_ENTRY_MODEL`; `reads.LEGACY_ONLY_READS` names the lookups that still
+  read the legacy tables.

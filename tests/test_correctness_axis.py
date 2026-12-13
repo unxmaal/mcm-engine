@@ -2,7 +2,10 @@
 import pytest
 
 from mcm_engine.config import NudgeConfig
+from mcm_engine.adapters.sqlite.storage import SqliteStorage
+from mcm_engine.backends import EntityType
 from mcm_engine.db import KnowledgeDB
+from mcm_engine.entries import mirror_entry
 from mcm_engine.schema import CORE_VERSION, _has_column, migrate_core
 from mcm_engine.tracker import SessionTracker
 from mcm_engine.tools.knowledge import register_knowledge_tools
@@ -103,6 +106,7 @@ def _mk_rule(mcp, db, title, author):
     rid = db.execute("SELECT id FROM rules WHERE title = ?", (title,)).fetchone()["id"]
     db.execute_write("UPDATE rules SET created_by = ? WHERE id = ?", (author, rid))
     db.commit()
+    mirror_entry(SqliteStorage(db=db), EntityType.RULE, rid)
     return rid
 
 

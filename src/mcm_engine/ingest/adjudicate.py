@@ -36,6 +36,7 @@ from ..backends import EntityType, RuleRow
 from ..hashing import compute_content_hash
 from ..sanitize import scan_injection, wrap_untrusted
 from .rulesift import Band, RuleCandidate
+from .. import reads
 
 
 class Action(str, Enum):
@@ -146,7 +147,7 @@ def commit_verdicts(
                         report.created += 1
                         report.details.append({"action": "add", "rule_id": rid, "title": v.title})
                 elif v.action is Action.REFINE:
-                    old = storage.find_by_id(EntityType.RULE, v.target_rule_id)
+                    old = reads.find_by_id(storage, EntityType.RULE, v.target_rule_id)
                     if old is None:
                         raise ValueError(f"refine target rule {v.target_rule_id} not found")
                     new_id = _insert_rule(storage, v, actor, source_repo, source_ref, source_commit)
@@ -156,7 +157,7 @@ def commit_verdicts(
                     report.details.append({"action": "refine", "old_id": v.target_rule_id,
                                            "new_id": new_id})
                 elif v.action is Action.REINFORCE:
-                    row = storage.find_by_id(EntityType.RULE, v.target_rule_id)
+                    row = reads.find_by_id(storage, EntityType.RULE, v.target_rule_id)
                     if row is None:
                         raise ValueError(f"reinforce target rule {v.target_rule_id} not found")
                     counters.increment(EntityType.RULE, v.target_rule_id, "reinforcement_count")

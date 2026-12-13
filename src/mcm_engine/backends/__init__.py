@@ -714,10 +714,16 @@ class StorageBackend(Protocol):
     def update_entry(self, kind: str, entry_id: int, **fields: Any) -> None: ...
     def find_entry(self, kind: str, entry_id: int) -> Optional[Entry]: ...
     def delete_entry(self, kind: str, entry_id: int) -> None: ...
-    def count_entries(self, kind: Optional[str] = None) -> int: ...
+    def count_entries(
+        self, kind: Optional[str] = None, *,
+        project: Optional[str] = None, pinned: Optional[bool] = None,
+    ) -> int: ...
 
-    def iter_entries_unified(self, kind: Optional[str] = None) -> Iterator[Entry]:
-        """Every unified entry (optionally one kind), (kind, id) ascending."""
+    def iter_entries_unified(
+        self, kind: Optional[str] = None, *, pinned: Optional[bool] = None,
+    ) -> Iterator[Entry]:
+        """Every unified entry (optionally one kind, optionally by pinned),
+        (kind, id) ascending."""
         ...
 
     def page_entries_unified(

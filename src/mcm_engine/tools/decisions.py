@@ -14,6 +14,7 @@ from mcp.server.fastmcp import FastMCP
 from ..backends import EntityType, KnowledgeRow, RelationRow, parse_valid_until
 from ..tracker import SessionTracker
 from ..wiring import coerce_context
+from .. import reads
 
 # A decision may depend on any real entity — same vocabulary EntityType exposes.
 _VALID_REF_TYPES = {e.value for e in EntityType}
@@ -106,7 +107,7 @@ def register_decisions_tools(
         # that points at a missing / already-superseded predecessor.
         old = None
         if supersedes_decision:
-            old = storage.find_by_id(EntityType.KNOWLEDGE, supersedes_decision)
+            old = reads.find_by_id(storage, EntityType.KNOWLEDGE, supersedes_decision)
             if old is None:
                 return _with_nudge(
                     f"NOT_FOUND: no knowledge/decision with id={supersedes_decision} "
@@ -147,7 +148,7 @@ def register_decisions_tools(
                     skipped.append(f"{ref} (malformed; use 'type#id')")
                     continue
                 etype, tid = parsed
-                if not storage.entry_exists(etype, tid):
+                if not reads.entry_exists(storage, etype, tid):
                     skipped.append(f"{ref} (not found)")
                     continue
                 rel_id = storage.insert_relation(RelationRow(

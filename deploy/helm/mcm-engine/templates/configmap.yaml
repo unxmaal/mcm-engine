@@ -12,7 +12,7 @@ metadata:
     {{- include "mcm-engine.labels" . | nindent 4 }}
 data:
   MCM_PROJECT_NAME: {{ .Values.mcm.projectName | quote }}
-  MCM_ENTRY_MODEL: {{ .Values.mcm.entryModel | default "legacy" | quote }}
+  MCM_ENTRY_MODEL: {{ .Values.mcm.entryModel | default "unified" | quote }}
   MCM_TRANSPORT: {{ .Values.mcm.transport | quote }}
   MCM_HOST: "0.0.0.0"
   MCM_PORT: {{ .Values.mcm.port | quote }}

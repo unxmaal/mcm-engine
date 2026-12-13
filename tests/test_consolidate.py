@@ -12,6 +12,7 @@ from mcm_engine.adapters.sqlite.storage import SqliteStorage
 from mcm_engine.backends import EntityType, RuleRow
 from mcm_engine.consolidate import consolidation_report
 from mcm_engine.db import KnowledgeDB
+from mcm_engine.entries import mirror_entry
 from mcm_engine.schema import migrate_core
 
 NOW = datetime(2026, 6, 1, 12, 0, 0)
@@ -50,6 +51,7 @@ def _seed(db, storage):
     for k, rid in ids.items():
         db.execute_write("UPDATE rules SET created_at=? WHERE id=?",
                          (OLD if k == "stale" else RECENT, rid))
+        mirror_entry(storage, EntityType.RULE, rid)
     return ids
 
 
