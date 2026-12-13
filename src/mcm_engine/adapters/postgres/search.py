@@ -51,6 +51,23 @@ def _or_tsquery_text(query: str) -> str:
 # the comma as the marker and every matched term comes back as `,term,` (#197).
 _HL_OPTS = 'StartSel="", StopSel="", MaxFragments=1, MaxWords=14, MinWords=4'
 
+# Rows ts_rank_cd orders per query (#264). It is the costly rank, so the cheap
+# ts_rank first cuts a large match set down to this many.
+RANK_CANDIDATES = 200
+
+
+def _ranked_sql(table: str, cols: str, tsquery_fn: str, where: str, doc_expr: str) -> str:
+    """Params: query, *where params, candidate count, headline options, limit."""
+    return (
+        f"WITH q AS (SELECT {tsquery_fn}('english', %s) AS q), "
+        f"cand AS (SELECT t.* FROM {table} t, q WHERE t.tsv @@ q.q {where} "
+        "ORDER BY ts_rank(t.tsv, q.q) DESC, t.id DESC LIMIT %s) "
+        f"SELECT {cols}, ts_rank_cd(cand.tsv, q.q) AS rank, "
+        f"ts_headline('english', {doc_expr}, q.q, %s) AS snip "
+        "FROM cand, q ORDER BY rank DESC, id DESC LIMIT %s"
+    )
+
+
 _TABLES: dict[EntityType, dict[str, Any]] = {
     EntityType.KNOWLEDGE: {
         "table": "knowledge",
@@ -152,16 +169,12 @@ class PostgresSearch:
         like_cols = ("title", "summary", "body", "tags", "facets_text")
         doc_expr = "concat_ws(' ', " + ", ".join(like_cols) + ")"
         hl_opts = _HL_OPTS
+        where = f"AND kind = ANY(%s) {proj_clause}"
+        cand = max(limit, RANK_CANDIDATES)
         with self._conn.cursor() as cur:
             cur.execute(
-                "SELECT kind, id, pinned, "
-                "  ts_rank_cd(tsv, plainto_tsquery('english', %s)) AS rank, "
-                f"  ts_headline('english', {doc_expr}, "
-                "              plainto_tsquery('english', %s), %s) AS snip "
-                "FROM entries "
-                f"WHERE tsv @@ plainto_tsquery('english', %s) AND kind = ANY(%s) {proj_clause} "
-                "ORDER BY rank DESC LIMIT %s",
-                (query, query, hl_opts, query, targets, *proj_params, limit),
+                _ranked_sql("entries", "kind, id, pinned", "plainto_tsquery", where, doc_expr),
+                (query, targets, *proj_params, cand, hl_opts, limit),
             )
             rows = cur.fetchall()
         if not rows and fallback and self._query_mode == "natural":
@@ -169,14 +182,8 @@ class PostgresSearch:
             if or_text:
                 with self._conn.cursor() as cur:
                     cur.execute(
-                        "SELECT kind, id, pinned, "
-                        "  ts_rank_cd(tsv, to_tsquery('english', %s)) AS rank, "
-                        f"  ts_headline('english', {doc_expr}, "
-                        "              to_tsquery('english', %s), %s) AS snip "
-                        "FROM entries "
-                        f"WHERE tsv @@ to_tsquery('english', %s) AND kind = ANY(%s) {proj_clause} "
-                        "ORDER BY rank DESC LIMIT %s",
-                        (or_text, or_text, hl_opts, or_text, targets, *proj_params, limit),
+                        _ranked_sql("entries", "kind, id, pinned", "to_tsquery", where, doc_expr),
+                        (or_text, targets, *proj_params, cand, hl_opts, limit),
                     )
                     rows = cur.fetchall()
         if not rows:
@@ -289,38 +296,22 @@ class PostgresSearch:
         doc_expr = "concat_ws(' ', " + ", ".join(like_cols) + ")"
         hl_opts = _HL_OPTS
 
-        # Try the strict tsvector path first (AND-match). This is the whole of
-        # strict mode, and the precise-first step of natural mode.
+        # Strict AND first; natural mode retries OR-ranked only when that is empty (#107).
+        cand = max(limit, RANK_CANDIDATES)
         rows: list[dict[str, Any]] = []
         with self._conn.cursor() as cur:
             cur.execute(
-                f"SELECT id, pinned, "
-                f"  ts_rank_cd(tsv, plainto_tsquery('english', %s)) AS rank, "
-                f"  ts_headline('english', {doc_expr}, "
-                f"              plainto_tsquery('english', %s), %s) AS snip "
-                f"FROM {table} "
-                f"WHERE tsv @@ plainto_tsquery('english', %s) {proj_clause} "
-                f"ORDER BY rank DESC LIMIT %s",
-                (query, query, hl_opts, query, *proj_params, limit),
+                _ranked_sql(table, "id, pinned", "plainto_tsquery", proj_clause, doc_expr),
+                (query, *proj_params, cand, hl_opts, limit),
             )
             rows = cur.fetchall()
-
-        # Natural mode (#107): strict AND found nothing, so retry OR-ranked so a
-        # phrase where not every term hits still returns its best rows. Only
-        # reached when strict is empty, so precise queries are never loosened.
         if not rows and fallback and self._query_mode == "natural":
             or_text = _or_tsquery_text(query)
             if or_text:
                 with self._conn.cursor() as cur:
                     cur.execute(
-                        f"SELECT id, pinned, "
-                        f"  ts_rank_cd(tsv, to_tsquery('english', %s)) AS rank, "
-                        f"  ts_headline('english', {doc_expr}, "
-                        f"              to_tsquery('english', %s), %s) AS snip "
-                        f"FROM {table} "
-                        f"WHERE tsv @@ to_tsquery('english', %s) {proj_clause} "
-                        f"ORDER BY rank DESC LIMIT %s",
-                        (or_text, or_text, hl_opts, or_text, *proj_params, limit),
+                        _ranked_sql(table, "id, pinned", "to_tsquery", proj_clause, doc_expr),
+                        (or_text, *proj_params, cand, hl_opts, limit),
                     )
                     rows = cur.fetchall()
 

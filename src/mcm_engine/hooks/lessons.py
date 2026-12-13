@@ -406,3 +406,51 @@ def lessons_for(
     for l in fresh:
         shown[l.key] = calls
     return Outcome(at.query, "injected", [l.key for l in fresh], ms, render(fresh))
+
+
+def _spread(ms: list[int]) -> dict:
+    ms = sorted(ms)
+    at = lambda f: ms[min(len(ms) - 1, int(f * len(ms)))]
+    return {"n": len(ms), "p50_ms": at(0.5), "p90_ms": at(0.9), "max_ms": ms[-1]}
+
+
+def summarize_events(path: Path, since_ts: float = 0.0) -> dict:
+    """Lesson lookups in a hook event log, by outcome (#264)."""
+    import json
+
+    by: dict[str, list[int]] = {}
+    try:
+        lines = Path(path).read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        lines = []
+    for line in lines:
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(e, dict) or e.get("action") != "lessons" or e.get("ts", 0) < since_ts:
+            continue
+        by.setdefault(str(e.get("status")), []).append(int(e.get("ms") or 0))
+    total = sum(len(v) for v in by.values())
+    finished = [m for s, v in by.items() if s not in ("timeout", "error") for m in v]
+    return {
+        "total": total,
+        "by_status": {
+            s: {"n": len(v), "share": len(v) / total, **{k: x for k, x in _spread(v).items() if k != "n"}}
+            for s, v in sorted(by.items(), key=lambda kv: -len(kv[1]))
+        },
+        "finished": _spread(finished) if finished else None,
+    }
+
+
+def format_summary(rep: dict) -> str:
+    if not rep["total"]:
+        return "lookups: 0 (no lesson events in this window)"
+    lines = [f"lookups: {rep['total']}"]
+    for s, d in rep["by_status"].items():
+        lines.append(f"  {s:9} n={d['n']:5} {100 * d['share']:5.1f}%  "
+                     f"p50={d['p50_ms']}ms p90={d['p90_ms']}ms max={d['max_ms']}ms")
+    f = rep["finished"]
+    if f:
+        lines.append(f"  finished  n={f['n']:5}         p50={f['p50_ms']}ms p90={f['p90_ms']}ms max={f['max_ms']}ms")
+    return "\n".join(lines)
