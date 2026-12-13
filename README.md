@@ -620,7 +620,7 @@ truth: every write goes to them first and is copied into `entries` in the same
 transaction. The server can answer reads from either side, chosen by one
 environment variable:
 
-- `MCM_ENTRY_MODEL=unified` (the default from the release after 4.0.1, and
+- `MCM_ENTRY_MODEL=unified` (the default from 4.1.0, and
   what you get if the variable is unset): reads come from `entries`.
 - `MCM_ENTRY_MODEL=legacy` (the default in 4.0.0 and 4.0.1): reads come from
   the four old tables, exactly as 3.16 did.
@@ -655,12 +655,14 @@ docker compose exec -T postgres pg_restore -U mcm -d mcm --clean --if-exists < m
 docker compose up -d
 ```
 
-**Step 2. Point the compose file at 4.0.1.** Edit `docker-compose.yml` and change
+**Step 2. Point the compose file at 4.1.0.** Edit `docker-compose.yml` and change
 the `image:` line of both the `mcm-engine` and the `mcm-admin` service from the
-version you run now to `ghcr.io/unxmaal/mcm-engine:4.0.1`. Do not add
-`MCM_ENTRY_MODEL` yet; in 4.0.1 leaving it out means `legacy`.
+version you run now to `ghcr.io/unxmaal/mcm-engine:4.1.0`. Coming from 3.x, also
+set `MCM_ENTRY_MODEL: legacy` under `environment:` of both services for now; in
+4.1.0 leaving it out means `unified`. Coming from 4.0.x with `unified` already
+set, change only the image lines; steps 5 and 6 are already done.
 
-**Step 3. Start 4.0.1.**
+**Step 3. Start 4.1.0.**
 
 ```bash
 docker compose pull
@@ -732,15 +734,14 @@ docker compose exec postgres psql -U mcm -d mcm -c "select kind, count(*) from e
 The `_mcm_versions` row only says the startup migration finished. The counts
 are the check that the contents match.
 
-**Step 5. Use it normally for a while on `legacy`.** This is the default you are
-on now. Every write keeps `entries` in step, and every restart re-checks and
+**Step 5. Use it normally for a while on `legacy`.** This is what step 2 set. Every write keeps `entries` in step, and every restart re-checks and
 repairs `entries` from the four old tables. Re-run step 4 whenever you like.
 
 **Step 6. Switch reads to `entries`.** In `docker-compose.yml`, set this line
 under `environment:` of the `mcm-engine` service (and of `mcm-admin`, so the
 admin page reads the same side). If your file has the line set to `legacy`,
-change the value; if it has no such line, add it. From the release after
-4.0.1 `unified` is the default and this step is already done:
+change the value to `unified`, or delete the line, since `unified` is the
+default from 4.1.0:
 
 ```yaml
       MCM_ENTRY_MODEL: unified
