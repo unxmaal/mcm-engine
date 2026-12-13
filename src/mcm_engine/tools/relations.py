@@ -12,7 +12,6 @@ from ..backends import EntityType, EntityTypeLiteral, RelationRow, StorageBacken
 from ..policies import label, read_entry
 from ..tracker import SessionTracker
 from ..wiring import Context, coerce_context
-from .. import reads
 
 VALID_TYPES = {e.value for e in EntityType}
 
@@ -94,9 +93,9 @@ def register_relations_tools(
         src_etype = EntityType(source_type)
         tgt_etype = EntityType(target_type)
 
-        if not reads.entry_exists(storage, src_etype, source_id):
+        if not storage.entry_exists(src_etype, source_id):
             return _with_nudge(f"Source {source_type} #{source_id} not found.", tracker)
-        if not reads.entry_exists(storage, tgt_etype, target_id):
+        if not storage.entry_exists(tgt_etype, target_id):
             return _with_nudge(f"Target {target_type} #{target_id} not found.", tracker)
 
         new_id = storage.insert_relation(RelationRow(
@@ -177,7 +176,7 @@ def register_relations_tools(
                 tracker,
             )
         etype = EntityType(entry_type)
-        if not reads.entry_exists(storage, etype, entry_id):
+        if not storage.entry_exists(etype, entry_id):
             return _with_nudge(f"{entry_type} #{entry_id} not found.", tracker)
 
         entry_label = _entry_label(storage, entry_type, entry_id)
@@ -248,7 +247,7 @@ def register_relations_tools(
                 tracker,
             )
         etype = EntityType(entry_type)
-        if not reads.entry_exists(storage, etype, entry_id):
+        if not storage.entry_exists(etype, entry_id):
             return _with_nudge(f"{entry_type} #{entry_id} not found.", tracker)
 
         depth_cap = max(1, min(int(max_depth), _MAX_TRACE_DEPTH))

@@ -176,7 +176,7 @@ def test_orthogonal_mix_postgres_storage_redis_counters_opensearch_search(tmp_pa
     snap = ctx.counters.get(EntityType.KNOWLEDGE, kid)
     assert snap["hit_count"] == 2
 
-    hits = ctx.search.search("orthogonal", entity_types={EntityType.KNOWLEDGE})
+    hits = ctx.search.search_entries("orthogonal", kinds={"knowledge"})
     assert any(h.entity_id == kid for h in hits), (
         f"OpenSearch failed to find the row inserted into Postgres "
         f"and tracked in Redis. hits: {hits}"

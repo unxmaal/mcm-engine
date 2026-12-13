@@ -26,7 +26,7 @@ from typing import Any, Iterator, Literal, Optional, Protocol, get_args, runtime
 #: Bumped on any breaking change to the Protocol classes or row dataclasses.
 #: Adapters declare the version they were built against; mismatch raises at
 #: registration time. See docs/contract-versioning.md.
-CONTRACT_VERSION: int = 1
+CONTRACT_VERSION: int = 2
 
 
 class MissingDependencyError(ImportError):
@@ -840,7 +840,7 @@ class CounterStore(Protocol):
         self, entity_type: EntityType, entity_id: int
     ) -> dict[str, Any]:
         """Return the counter values as of the last flush — used by
-        SearchBackend.search() to compose the rank without a round-trip
+        SearchBackend.search_entries() to compose the rank without a round-trip
         to live counts."""
         ...
 
@@ -865,16 +865,6 @@ class SearchBackend(Protocol):
     CONTRACT_VERSION: int
     capabilities: set[Capability]
 
-    def search(
-        self,
-        query: str,
-        *,
-        entity_types: Optional[set[EntityType]] = None,
-        limit: int = 10,
-        project: Optional[str] = None,
-        caller: Optional[str] = None,
-    ) -> list[SearchHit]: ...
-
     def search_entries(
         self,
         query: str,
@@ -884,9 +874,8 @@ class SearchBackend(Protocol):
         project: Optional[str] = None,
         caller: Optional[str] = None,
     ) -> list[SearchHit]:
-        """Unified-model search (issue #181): one query over the ``entries``
-        index, filtered to ``kinds`` (entry kind strings; None = all). Same
-        SearchHit shape and score contract as ``search``."""
+        """One query over the ``entries`` index, filtered to ``kinds`` (entry
+        kind strings; None = all). Scores are normalized, higher is better."""
         ...
 
     def reindex(self, entity_type: Optional[EntityType] = None) -> None:

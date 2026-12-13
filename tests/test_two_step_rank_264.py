@@ -70,7 +70,7 @@ def test_matches_within_the_candidate_count_rank_exactly(pg, query, tsq_fn, text
     want = _exact(dsn, tsq_fn, text, 5)
     assert len(want) == 5
     assert _got(search.search_entries(query, kinds={"rule"}, limit=5)) == want
-    assert _got(search.search(query, entity_types={EntityType.RULE}, limit=5)) == want
+    assert _got(search.search_entries(query, kinds={"rule"}, limit=5)) == want
 
 
 def test_the_costly_rank_orders_only_the_candidates(pg, monkeypatch):
@@ -85,7 +85,7 @@ def test_the_costly_rank_orders_only_the_candidates(pg, monkeypatch):
     monkeypatch.setattr(PS, "RANK_CANDIDATES", 3)
     want = _exact(dsn, "plainto_tsquery", "alpha beta", 2, among=cheap)
     assert _got(search.search_entries("alpha beta", kinds={"rule"}, limit=2)) == want
-    assert _got(search.search("alpha beta", entity_types={EntityType.RULE}, limit=2)) == want
+    assert _got(search.search_entries("alpha beta", kinds={"rule"}, limit=2)) == want
 
 
 def test_a_limit_above_the_candidate_count_is_still_filled(pg, monkeypatch):
@@ -93,7 +93,7 @@ def test_a_limit_above_the_candidate_count_is_still_filled(pg, monkeypatch):
     _spread(storage)
     monkeypatch.setattr(PS, "RANK_CANDIDATES", 3)
     assert len(search.search_entries("alpha beta", kinds={"rule"}, limit=6)) == 6
-    assert len(search.search("alpha beta", entity_types={EntityType.RULE}, limit=6)) == 6
+    assert len(search.search_entries("alpha beta", kinds={"rule"}, limit=6)) == 6
 
 
 def test_equal_scores_come_back_newest_first_whatever_was_touched_last(pg):
@@ -104,7 +104,7 @@ def test_equal_scores_come_back_newest_first_whatever_was_touched_last(pg):
     storage.set_pinned(EntityType.RULE, ids[-1], False)
     for q in ("gamma delta", "gamma zzznomatch"):
         unified = [h.entity_id for h in search.search_entries(q, kinds={"rule"}, limit=4)]
-        legacy = [h.entity_id for h in search.search(q, entity_types={EntityType.RULE}, limit=4)]
+        legacy = [h.entity_id for h in search.search_entries(q, kinds={"rule"}, limit=4)]
         assert unified == ids[::-1][:4]
         assert legacy == ids[::-1][:4]
 
@@ -156,6 +156,6 @@ def test_sqlite_equal_scores_come_back_newest_first(tmp_path):
     ids = [_rule(storage, "gamma delta", "same body gamma") for _ in range(6)]
     search = SqliteSearch(db=storage._db)
     unified = [h.entity_id for h in search.search_entries("gamma delta", kinds={"rule"}, limit=4)]
-    legacy = [h.entity_id for h in search.search("gamma delta", entity_types={EntityType.RULE}, limit=4)]
+    legacy = [h.entity_id for h in search.search_entries("gamma delta", kinds={"rule"}, limit=4)]
     assert unified == ids[::-1][:4]
     assert legacy == ids[::-1][:4]

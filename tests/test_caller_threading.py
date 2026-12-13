@@ -67,6 +67,6 @@ def test_get_last_session_accepts_caller(storage):
 def test_search_accepts_caller_already(search):
     """SearchBackend.search already carries the caller kwarg in the
     Protocol; sanity check the impl propagates."""
-    hits = search.search("anything", caller="alice")
+    hits = search.search_entries("anything", caller="alice")
     # No data — empty is fine; the call must not error.
     assert hits == []

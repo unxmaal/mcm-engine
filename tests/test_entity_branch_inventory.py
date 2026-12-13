@@ -71,7 +71,7 @@ EXPECTED: dict[str, tuple[int, int, int]] = {
     "adapters/redis/counters.py": (0, 4, 0),
     "adapters/sqlite/counters.py": (0, 4, 0),
     "admin/service.py": (2, 0, 0),
-    "corpus_snapshot.py": (6, 4, 0),
+    "corpus_snapshot.py": (6, 0, 0),
     "entries.py": (0, 8, 1),
     "legacy.py": (0, 12, 0),
     "migrate.py": (0, 4, 0),
@@ -81,7 +81,7 @@ EXPECTED: dict[str, tuple[int, int, int]] = {
     "tools/search.py": (2, 3, 0),
     "typed.py": (1, 4, 0),
 }
-EXPECTED_TOTAL = (14, 65, 6)
+EXPECTED_TOTAL = (14, 61, 6)
 
 
 def _all_sites() -> dict[str, tuple[int, int, int]]:

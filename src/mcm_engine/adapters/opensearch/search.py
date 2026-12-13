@@ -4,7 +4,7 @@ The demanding case for the adapter contract: no SQL, vendor-specific
 JSON DSL, separate index per entity type, eventual consistency between
 write and read (mitigated by an explicit refresh).
 
-**v1 sync model:** ``search()`` pulls every row from the paired
+**v1 sync model:** ``search_entries()`` pulls every row from the paired
 ``StorageBackend`` and re-indexes before querying. This is brute-force
 correct but O(N) per query. The cost is acceptable
 for a reference adapter validating the contract.
@@ -184,25 +184,6 @@ class OpenSearchSearch:
 
     # ---- SearchBackend Protocol ----
 
-    def search(
-        self,
-        query: str,
-        *,
-        entity_types: Optional[set[EntityType]] = None,
-        limit: int = 10,
-        project: Optional[str] = None,
-        caller: Optional[str] = None,
-    ) -> list[SearchHit]:
-        # Re-index from storage every search. Slow but correct.
-        self.reindex()
-
-        targets = entity_types if entity_types is not None else set(EntityType)
-        hits: list[SearchHit] = []
-        for etype in targets:
-            hits.extend(self._search_one(etype, query, limit=limit, project=project))
-        hits.sort(key=lambda h: h.score, reverse=True)
-        return hits[:limit]
-
     def search_entries(
         self,
         query: str,
@@ -212,10 +193,15 @@ class OpenSearchSearch:
         project: Optional[str] = None,
         caller: Optional[str] = None,
     ) -> list[SearchHit]:
-        """Issue #181: the per-kind indexes are re-synced from storage on
-        every search, so the unified query is the kind-filtered search."""
-        targets = {EntityType(k) for k in kinds} if kinds else None
-        return self.search(query, entity_types=targets, limit=limit, project=project)
+        # Re-index from storage every search. Slow but correct.
+        self.reindex()
+
+        targets = {EntityType(k) for k in kinds} if kinds else set(EntityType)
+        hits: list[SearchHit] = []
+        for etype in targets:
+            hits.extend(self._search_one(etype, query, limit=limit, project=project))
+        hits.sort(key=lambda h: h.score, reverse=True)
+        return hits[:limit]
 
     def search_plugin(
         self,

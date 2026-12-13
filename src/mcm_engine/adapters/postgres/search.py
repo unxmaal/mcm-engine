@@ -109,22 +109,6 @@ class PostgresSearch:
     def query_mode(self) -> str:
         return self._query_mode
 
-    def search(
-        self,
-        query: str,
-        *,
-        entity_types: Optional[set[EntityType]] = None,
-        limit: int = 10,
-        project: Optional[str] = None,
-        caller: Optional[str] = None,
-        fallback: bool = True,
-    ) -> list[SearchHit]:
-        """``fallback=False`` holds natural mode's OR retry back, so a caller
-        searching several scopes can loosen once for the whole query (#201)."""
-        kinds = None if entity_types is None else {et.value for et in entity_types}
-        return self.search_entries(query, kinds=kinds, limit=limit, project=project,
-                                   fallback=fallback)
-
     def search_entries(
         self,
         query: str,

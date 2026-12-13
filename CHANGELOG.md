@@ -19,6 +19,14 @@ versioning.
   transaction on Postgres, a private copy on SQLite), prints what the start
   would repair or refuse and exits 1 if it would not complete.
 
+### Removed
+- **`SearchBackend.search` and the `reads` module** (#193, last step).
+  `search_entries(query, kinds=...)` is the one search method and the typed
+  reads (`find_by_id`, `iter_entries`, `list_pinned`, ...) are storage methods.
+  **The adapter contract is version 2**: a third-party adapter built against
+  version 1 is refused at registration, and `docs/contract-versioning.md`
+  lists what changed.
+
 ### Fixed
 - A write the SQLite store refuses no longer leaves its transaction open,
   which held the write lock against every other connection until the next

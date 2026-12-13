@@ -99,10 +99,10 @@ def test_or_fallback_snippet_has_clean_markers_on_postgres(unified):
     s.insert_knowledge(KnowledgeRow(id=0, topic="A", summary="the dual-write mirror kept up"))
     loose = "dual zzqqnothing"
     hits = (search.search_entries(loose, kinds={"knowledge"}, limit=5) if unified
-            else search.search(loose))
+            else search.search_entries(loose))
     assert hits, "the OR fallback returned nothing"
     assert "dual-write" in hits[0].snippet and ",dual," not in hits[0].snippet
-    assert search.search(loose, fallback=False) == []
+    assert search.search_entries(loose, fallback=False) == []
 
 
 def test_postgres_stamps_its_version_only_after_the_last_check(monkeypatch):
