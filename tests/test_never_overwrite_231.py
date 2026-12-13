@@ -165,6 +165,28 @@ def test_revise_refuses_an_entry_that_is_not_the_current_one(env):
     assert s.count_entries("knowledge") == 2 and s.find_entry("knowledge", b).status == "active"
 
 
+@pytest.mark.gauntlet("two-durable-writes-with-no-repair-for-the-gap",
+                      site="src/mcm_engine/typed.py:TypedEntries.revise")
+def test_a_revision_that_fails_part_way_writes_nothing(env, monkeypatch):
+    ctx, _ = env
+    s = ctx.storage
+    a = s.insert_rule(RuleRow(id=0, title="t", keywords="k", content="v1"))
+    b = s.insert_rule(RuleRow(id=0, title="other", keywords="k"))
+    s.insert_relation(RelationRow(id=0, source_type=EntityType.RULE, source_id=b,
+                                  target_type=EntityType.RULE, target_id=a, relation="related"))
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("synthetic failure after the insert")
+
+    monkeypatch.setattr(type(s), "update_entry", boom)
+    with pytest.raises(RuntimeError):
+        s.revise(EntityType.RULE, a, RuleRow(id=0, title="t", keywords="k", content="v2"))
+    monkeypatch.undo()
+    assert s.count_entries("rule") == 2 and s.count_relations() == 1
+    assert (s.find_entry("rule", a).status, s.find_entry("rule", a).body) == ("active", "v1")
+    assert [e.event_type for e in s.list_rule_events(a)] == []
+
+
 # ---- nothing else edits text in place ---------------------------------------------------
 
 # Where an in-place field update is the point: the storage layer itself, the

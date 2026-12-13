@@ -11,6 +11,8 @@ import re
 
 from mcp.server.fastmcp import FastMCP
 
+from dataclasses import replace
+
 from ..backends import (
     EntityType,
     EntityTypeLiteral,
@@ -20,6 +22,7 @@ from ..backends import (
     RelationRow,
     parse_valid_until,
 )
+from ..entries import same_text
 from ..recall import recall
 from ..refs import dump_refs, validate_refs
 from ..sanitize import TRIMMED_NOTE, clean_error, clean_negative, clean_summary_detail
@@ -139,24 +142,25 @@ def register_knowledge_tools(
         except Exception:
             pass
 
-        # Exact topic match — update instead of insert.
+        # Exact topic match: the change is a new entry that supersedes this
+        # one (#231); the old text is never edited.
         existing = storage.find_knowledge_by_topic_kind(topic, kind)
         if existing is not None:
-            update_fields = dict(
-                summary=summary,
-                detail=detail,
-                tags=tags,
-                rationale=rationale,
-                alternatives=alternatives,
-            )
+            changed = replace(
+                existing, summary=summary, detail=detail, tags=tags, rationale=rationale,
+                alternatives=alternatives)
             if refs_provided:
-                update_fields["refs_json"] = dump_refs(validated_refs)
+                changed = replace(changed, references=validated_refs)
             if valid_until:
-                update_fields["valid_until"] = valid_until_dt
-            storage.update_knowledge(existing.id, **update_fields)
+                changed = replace(changed, valid_until=valid_until_dt)
+            if same_text(changed, existing):
+                return _with_nudge(
+                    f"Unchanged {kind}: {topic} (id=#{existing.id})"
+                    + (TRIMMED_NOTE if trimmed else ""), tracker, topic)
+            new_id = storage.revise(EntityType.KNOWLEDGE, existing.id, changed)
             return _with_nudge(
-                f"Updated existing {kind}: {topic} (was: {existing.summary[:80]})"
-                + (TRIMMED_NOTE if trimmed else ""),
+                f"Revised {kind}: {topic} (#{new_id} supersedes #{existing.id}; "
+                f"was: {existing.summary[:80]})" + (TRIMMED_NOTE if trimmed else ""),
                 tracker, topic,
             )
 

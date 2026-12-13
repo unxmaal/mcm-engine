@@ -273,13 +273,18 @@ def test_bulk_is_idempotent_on_topic_plus_kind(tmp_path, monkeypatch, capsys):
     con = sqlite3.connect(str(db))
     try:
         rows = con.execute(
-            "SELECT topic, detail FROM knowledge WHERE kind='test-idem'"
+            "SELECT topic, detail FROM knowledge WHERE kind='test-idem' AND status = 'active'"
+        ).fetchall()
+        old = con.execute(
+            "SELECT detail FROM knowledge WHERE kind='test-idem' AND status = 'superseded'"
         ).fetchall()
     finally:
         con.close()
     assert len(rows) == 1
     assert rows[0][0] == "a"
     assert "v2" in rows[0][1]
+    # #231: the first wording is kept, superseded, not overwritten
+    assert len(old) == 1 and "v1" in old[0][0]
 
 
 # ---------------------------------------------------------------------------

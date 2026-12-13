@@ -49,10 +49,7 @@ def hidden(e: Entry, *, include_archived: bool) -> bool:
     if e.kind == "rule":
         if e.facets.get("archived") and not include_archived:
             return True
-    if e.kind in ("rule", "knowledge"):
-        if e.status == "superseded" and not include_archived:
-            return True
-    return False
+    return e.status == "superseded" and not include_archived
 
 
 def rank_inputs(e: Entry) -> dict[str, Any]:

@@ -44,6 +44,18 @@ versioning.
   `--prepare`, says to prepare a copy; it used to end in a traceback.
 
 ### Changed
+- **An entry is never overwritten** (#231). `add_knowledge` on an existing
+  topic and kind, `add_rule` and `import_rules` on an existing title, and the
+  CLI bulk import now store a new entry that supersedes the earlier one; the
+  earlier text is kept unchanged. They used to replace the text in place, and
+  for a rule the old body was lost. The pin, the hit counts and the relations
+  follow the new entry; identical content is a no-op. The replies read
+  `Revised ...: (#new supersedes #old)` and `Unchanged ...`, and the old-shape
+  views `knowledge` and `rules` now show both rows, told apart by `status`.
+- A superseded entry of any kind is left out of search; before, only
+  knowledge and rules were.
+- A lookup by rule title, or by knowledge topic and kind, returns the current
+  entry, not a superseded one.
 - **Recall no longer hard-deletes knowledge, negative and error entries, and
   no longer leaves a rule in place with `status = 'recalled'`** (#275). Both
   become a move to quarantine. `recalled` is not a status any more; the status

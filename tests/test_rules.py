@@ -69,18 +69,20 @@ class TestAddRule:
     def test_content_hash_follows_the_content(self, rules_env):
         mcp, db, tracker, rules_path, project_root = rules_env
         mcp["add_rule"](title="Hashed", keywords="k", content="v1")
-        h1 = db.execute("SELECT content_hash FROM rules WHERE title = 'Hashed'").fetchone()[0]
+        active = "SELECT content_hash FROM rules WHERE title = 'Hashed' AND status = 'active'"
+        h1 = db.execute(active).fetchone()[0]
         mcp["add_rule"](title="Hashed", keywords="k", content="v2")
-        h2 = db.execute("SELECT content_hash FROM rules WHERE title = 'Hashed'").fetchone()[0]
+        h2 = db.execute(active).fetchone()[0]
         assert h1 and h2 and h1 != h2
 
     def test_dedup_updates_existing(self, rules_env):
         mcp, db, tracker, rules_path, project_root = rules_env
         mcp["add_rule"](title="Dup Rule", keywords="first", content="v1")
         result = mcp["add_rule"](title="Dup Rule", keywords="second", content="v2")
-        assert "Updated existing rule" in result
+        assert "Rule revised" in result
 
-        rows = db.execute("SELECT * FROM rules WHERE title = 'Dup Rule'").fetchall()
+        rows = db.execute(
+            "SELECT * FROM rules WHERE title = 'Dup Rule' AND status = 'active'").fetchall()
         assert len(rows) == 1
         assert rows[0]["keywords"] == "second"
 

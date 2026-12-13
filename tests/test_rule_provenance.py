@@ -112,16 +112,18 @@ def test_reupsert_same_content_emits_no_event(wired):
     assert _types(wired["storage"], row.id) == ["created"]
 
 
-def test_reupsert_changed_content_emits_updated(wired):
+def test_reupsert_changed_content_supersedes(wired):
     add = wired["mcp"]["add_rule"]
     add(title="Chg", keywords="kw", content="original", actor="alice")
     row = wired["storage"].find_rule_by_title("Chg")
     add(title="Chg", keywords="kw", content="different", actor="bob")
-    types = _types(wired["storage"], row.id)
-    assert "updated" in types
-    updated = [e for e in _events(wired["storage"], row.id) if e.event_type == "updated"][0]
-    assert updated.actor == "bob"
-    assert wired["storage"].find_rule_by_title("Chg").content == "different"
+    # #231: the change is a new rule; the first one is superseded, not edited
+    assert "superseded" in _types(wired["storage"], row.id)
+    new = wired["storage"].find_rule_by_title("Chg")
+    assert new.id != row.id and new.content == "different"
+    created = [e for e in _events(wired["storage"], new.id) if e.event_type == "created"][0]
+    assert created.actor == "bob"
+    assert wired["storage"].find_by_id(EntityType.RULE, row.id).content == "original"
 
 
 # ---- sync_rules ----------------------------------------------------------
