@@ -37,8 +37,9 @@ def _dsn() -> str:
 
 
 def _pg_exec(sql: str, *, fetch: bool = False):
+    dsn = _dsn()  # skips before psycopg is needed
     import psycopg
-    with psycopg.connect(_dsn(), autocommit=True) as conn:
+    with psycopg.connect(dsn, autocommit=True) as conn:
         cur = conn.execute(sql)
         return cur.fetchall() if fetch else None
 
