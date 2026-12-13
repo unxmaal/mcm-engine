@@ -6,6 +6,16 @@ versioning.
 
 ## [Unreleased]
 
+### Changed
+- **Hook processes start in about 0.08 s, down from about 0.25 s** (#266).
+  Every hook event is a new process, and each one imported the MCP server SDK
+  before it read the event. `import mcm_engine` and the CLI now load the
+  server, migrate and config modules only when a command uses them; the public
+  names (`MCMServer`, `MCMConfig`, `load_config` and the rest) import as
+  before. Hooks call the server through a standard-library client for
+  streamable HTTP. If the server's reply is not understood they fall back to
+  the SDK client; a timeout or a refused connection is raised as is.
+
 ## [4.1.0] — 2026-12-13
 
 ### Changed
