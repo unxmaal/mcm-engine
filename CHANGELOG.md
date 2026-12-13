@@ -6,6 +6,8 @@ versioning.
 
 ## [Unreleased]
 
+## [4.1.0] — 2026-12-13
+
 ### Changed
 - **`unified` is the default read path** (#192). With `MCM_ENTRY_MODEL` unset
   the server reads from `entries`. Search and `report_error` already did under
