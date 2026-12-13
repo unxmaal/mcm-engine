@@ -890,55 +890,20 @@ def _mcp_http_url(cwd: Path) -> Optional[str]:
 def _mcp_http_recall(url: str, query: str, *, headers: Optional[dict] = None):
     """Call the remote `search` tool over the MCP HTTP transport and parse the
     top rule hit. Never opens a local db. Best-effort; may raise (caller guards)."""
-    import asyncio
-
-    from mcp import ClientSession
-    from mcp.client.streamable_http import streamablehttp_client
-
-    async def _run():
-        async with streamablehttp_client(url, headers=headers or None) as (reader, writer, _):
-            async with ClientSession(reader, writer) as session:
-                await session.initialize()
-                res = await session.call_tool(
-                    "search", {"query": query, "scope": "rules", "limit": 1}
-                )
-                for block in (res.content or []):
-                    if getattr(block, "type", None) == "text":
-                        return _parse_top_rule(block.text)
-        return None
-
-    return asyncio.run(_run())
+    return _parse_top_rule(mcp_http_call_tool(
+        url, "search", {"query": query, "scope": "rules", "limit": 1}, headers=headers))
 
 
 def mcp_http_call_tool(
     url: str, name: str, arguments: dict, *,
     headers: Optional[dict] = None, timeout: Optional[float] = None,
 ) -> str:
-    """Call an arbitrary MCP tool over the streamable-HTTP transport and return
-    its concatenated text content. The generic sibling of `_mcp_http_recall`;
-    used by `ingest --remote` to reach `sift_candidates`. ``headers`` carries
-    auth (issue #74); ``timeout`` bounds the whole call (issue #75). Never opens
-    a local db. Best-effort; may raise (caller guards)."""
-    import asyncio
+    """Call an MCP tool over streamable HTTP and return its text content.
+    ``headers`` carries auth (#74); ``timeout`` bounds the whole call (#75).
+    Never opens a local db. May raise (caller guards)."""
+    from .mcp_http import call_tools_any
 
-    from mcp import ClientSession
-    from mcp.client.streamable_http import streamablehttp_client
-
-    async def _run() -> str:
-        async with streamablehttp_client(url, headers=headers or None) as (reader, writer, _):
-            async with ClientSession(reader, writer) as session:
-                await session.initialize()
-                res = await session.call_tool(name, arguments)
-                parts = [
-                    block.text for block in (res.content or [])
-                    if getattr(block, "type", None) == "text"
-                ]
-                return "\n".join(parts)
-
-    coro = _run()
-    if timeout:
-        coro = asyncio.wait_for(coro, timeout)
-    return asyncio.run(coro)
+    return call_tools_any(url, [(name, arguments)], headers=headers, timeout=timeout)[0]
 
 
 def _parse_top_rule(text: str):

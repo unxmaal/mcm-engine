@@ -320,27 +320,12 @@ def http_fetch(query: str, cwd: Path, timeout: float) -> list[str]:
     url, headers = _mcp_http_endpoint(cwd)
     if not url:
         return []
-    import asyncio
+    from .mcp_http import call_tools_any
 
-    from mcp import ClientSession
-    from mcp.client.streamable_http import streamablehttp_client
-
-    async def _run() -> list[str]:
-        async with streamablehttp_client(url, headers=headers or None) as (r, w, _):
-            async with ClientSession(r, w) as session:
-                await session.initialize()
-                results = await asyncio.gather(*[
-                    session.call_tool("search", {
-                        "query": query, "scope": scope,
-                        "limit": SEARCH_LIMIT, "detail": "summary",
-                    })
-                    for scope in _SCOPES
-                ])
-                return ["\n".join(b.text for b in (res.content or [])
-                                  if getattr(b, "type", None) == "text")
-                        for res in results]
-
-    return asyncio.run(asyncio.wait_for(_run(), timeout))
+    return call_tools_any(url, [
+        ("search", {"query": query, "scope": scope, "limit": SEARCH_LIMIT, "detail": "summary"})
+        for scope in _SCOPES
+    ], headers=headers, timeout=timeout)
 
 
 @dataclass

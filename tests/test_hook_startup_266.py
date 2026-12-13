@@ -334,3 +334,14 @@ def test_session_is_closed_when_a_call_fails(stub):
     with pytest.raises(mcp_http.McpHttpError):
         mcp_http.call_tools(stub, [("echo", {})], timeout=5)
     assert _Stub.seen[-1][0] == "DELETE"
+
+
+@pytest.mark.gauntlet("a-closed-table-fronting-an-open-set", site="src/mcm_engine/__init__.py:_LAZY")
+def test_lazy_table_is_exactly_the_public_names():
+    import importlib
+
+    import mcm_engine
+
+    assert set(mcm_engine._LAZY) == set(mcm_engine.__all__)
+    for name, mod in mcm_engine._LAZY.items():
+        assert hasattr(importlib.import_module(f"mcm_engine.{mod}"), name), name

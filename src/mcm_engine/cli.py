@@ -9,17 +9,13 @@ import sys
 import time
 from pathlib import Path
 
-import yaml
-
 from . import __version__
-from .authority import WrongStoreError
-from .config import load_config
-from .migrate import format_report, migrate, open_storage
-from .server import MCMServer
 
 
 def cmd_run(args):
     """Run the MCP server."""
+    from .config import load_config
+    from .server import MCMServer
     config_path = Path(args.config) if args.config else None
     project_root = Path(args.project_root) if args.project_root else None
 
@@ -30,6 +26,7 @@ def cmd_run(args):
 
 def cmd_init(args):
     """Create mcm-engine.yaml and .claude/ directory."""
+    import yaml
     project_root = Path(args.project_root) if args.project_root else Path.cwd()
     config_file = project_root / "mcm-engine.yaml"
     claude_dir = project_root / ".claude"
@@ -72,6 +69,8 @@ def cmd_init(args):
 
 def cmd_serve(args):
     """Run the engine as a long-lived HTTP/SSE daemon."""
+    from .config import load_config
+    from .server import MCMServer
     import os
 
     from .transport import serve
@@ -111,6 +110,7 @@ def cmd_admin(args):
     A small co-located HTTP service: an editable grid of the rules with
     realtime colorize, reading directly from storage and writing hierarchy
     metadata through set_rule_metadata (the audited shared write path)."""
+    from .config import load_config
     from .admin.app import serve as admin_serve
 
     config_path = Path(args.config) if args.config else None
@@ -121,6 +121,9 @@ def cmd_admin(args):
 
 def cmd_migrate(args):
     """Copy every row from --from DSN into --to DSN, ids preserved."""
+    from .migrate import format_report
+    from .migrate import migrate
+    from .migrate import open_storage
     source = open_storage(args.source)
     dest = open_storage(args.dest)
     try:
@@ -134,6 +137,7 @@ def cmd_migrate(args):
 
 def cmd_consolidate(args):
     """Read-only KB-hygiene consolidation report (issue #31)."""
+    from .migrate import open_storage
     from .consolidate import consolidation_report, format_report
 
     storage = open_storage(args.source)
@@ -158,6 +162,8 @@ def cmd_mint_token(args):
     database; the operator captures it here, hands it to the
     consumer, then discards their local copy.
     """
+    from .config import load_config
+    from .server import MCMServer
     from . import tokens as token_mod
 
     config_path = Path(args.config) if args.config else None
@@ -652,6 +658,7 @@ def cmd_ingest(args):
     Idempotent in either mode (--bulk dedups on topic+kind; default mode
     leaves the decision to the agent's add_* calls, which dedup themselves).
     """
+    from .config import load_config
     from .ingest import (
         NoMatchingIngester,
         UnknownIngester,
@@ -897,6 +904,7 @@ def cmd_apply_rules(args):
     the KB. Backend-agnostic: writes through the configured storage, whatever it
     is and wherever it lives. This is the commit half of the harness-delegation
     loop and the same path a standalone (Slice 3) adjudicator will feed."""
+    from .config import load_config
     from .ingest import adjudicate
     from .wiring import build_verified_context
 
@@ -1443,7 +1451,10 @@ def main():
     args = parser.parse_args()
     try:
         args.func(args)
-    except WrongStoreError as e:
+    except Exception as e:
+        from .authority import WrongStoreError
+        if not isinstance(e, WrongStoreError):
+            raise
         # Authoritative-store binding tripped — fail closed with a clean message,
         # not a traceback (stray-db).
         print(f"error: {e}", file=sys.stderr)
