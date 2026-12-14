@@ -56,6 +56,12 @@ versioning.
 
 ### Added
 - **Go hook at parity** (#294). `hook/` builds `mcm-hook`, one static binary
+- **`mcm-engine hook-outcomes`** (#293). Reads Claude Code transcripts and
+  labels what the agent did after each hook message, deny and ask, from the
+  tool calls that follow it. Counts hook timeouts and crashes apart, since
+  nothing reached the agent. `--out` writes the ledger as JSON lines;
+  `--min-coverage` gates on the labelled share. Plain code, no model.
+- **Go hook, first part** (#294). `hook/` builds `mcm-hook`, one static binary
   with no dependencies beyond Go's standard library, for Linux, macOS and
   Windows on amd64 and arm64. It is not installed or released yet. All six
   commands are ported: `hook`, `session-start`, `pre-compact`, `session-end`,
