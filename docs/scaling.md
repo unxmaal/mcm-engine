@@ -7,19 +7,20 @@ picture rather than rediscovering it.
 
 ## The one fact that drives everything
 
-**FastMCP (mcp 1.26.0) runs synchronous tool handlers _inline on the event
-loop_** — there is no threadpool (`server/fastmcp/utilities/func_metadata.py`
-calls the sync function directly). Consequences:
+**Tools run one at a time per pod, off the event loop.** FastMCP (mcp 1.26.0)
+would run a synchronous tool handler inline on the event loop, so
+`mcm_engine/offload.py` registers every sync tool behind a worker thread with a
+limit of one (issue #89). Consequences:
 
-- Within a single pod, tool calls are **serialized**: one runs to completion
-  before the next starts. There is no intra-pod parallelism for tools.
-- A **slow** tool (`sift_candidates`'s O(spans×rules) MinHash, a large `search`,
-  `consolidation_report`) blocks the whole event loop — every client on that pod
-  stalls until it returns.
-- Most of the DB-layer data races the audit found are therefore **latent**: they
-  need two handlers running at once, which inline dispatch prevents.
+- Within a single pod, tool calls are still **serialized**: one runs to
+  completion before the next starts. There is no intra-pod parallelism for tools.
+- A **slow** tool (`sift_candidates`, a large `search`, `consolidation_report`)
+  makes the other tool calls on that pod wait, but the loop stays free:
+  `/healthz` and protocol traffic are answered while it runs.
+- Most of the DB-layer data races the audit found stay **latent**: they need
+  two handlers running at once, which the limit of one prevents.
 
-So the scaling model is **horizontal**: many pods, each a serial event loop, with
+So the scaling model is **horizontal**: many pods, each running one tool at a time, with
 durable state in Postgres. That choice dictates the three layers below.
 
 ## Layer A — Cross-pod correctness: session affinity (the hard part)
@@ -92,12 +93,10 @@ stalling every client on the pod. Levers, cheapest first:
 
 1. **Keep tools fast / bounded.** Caps already exist (`MCM_SIFT_MAX_SPANS`, the
    #79 search fix). Prefer more, smaller tool calls over one big one.
-2. **Offload the few CPU-heavy tools** (`sift_candidates`, `consolidation_report`)
-   to a threadpool (`anyio.to_thread`) so they don't hold the loop. Layer B's
-   pool is now in place, so each offloaded thread borrows its own connection —
-   this is the piece that makes offloading safe. (The SQLite tier still
-   serializes on the `KnowledgeDB` lock, which is correct for that single-node
-   deployment.)
+2. **Raise the worker limit above one** for Postgres, where each call borrows
+   its own pooled connection (Layer B). Every tool is already off the loop
+   (issue #89); the limit of one is what still serializes them. The per-session
+   tracker and the SQLite tier would need review first.
 3. **Async tools** for I/O-bound handlers — the largest change; only if 1–2 are
    insufficient.
 

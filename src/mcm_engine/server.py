@@ -10,6 +10,7 @@ from mcp.server.fastmcp import FastMCP
 from .config import MCMConfig
 from .db import KnowledgeDB, log, set_log_path
 from .entries import EntriesBackfillError
+from .offload import offloading
 from .plugin import MCMPlugin, SearchScope
 from .registry import AdapterRegistry
 from .schema import migrate_core, migrate_plugin
@@ -136,6 +137,7 @@ class MCMServer:
             "for session management."
         )
         self.mcp = FastMCP(config.server_name, instructions=instructions)
+        offloading(self.mcp)
         self.response_sizes = ResponseSizes()
         self.response_sizes.recording(self.mcp)
 

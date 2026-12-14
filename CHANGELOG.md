@@ -15,6 +15,12 @@ versioning.
   names, ids, paths, URLs and markup are never the term; a file name or an
   issue number is preferred; a harness-written message is not searched.
 
+- **`/healthz` waited for a busy tool** (#89). Sync tools ran on the event
+  loop, so a long `sift_candidates` or `search` held every other request,
+  health probes included, and a liveness probe could kill a pod that was only
+  busy. Tools now run in a worker thread, still one at a time; the loop stays
+  free. Measured on a real server: `/healthz` during a 1.5 s tool took 1.12 s
+  before and a few milliseconds after.
 - **The sanitizer missed leaked markup outside the headline column** (#185).
   One cleaner (`sanitize.clean_entry`) now covers every text column of all
   four kinds: a leaked tail is cut wherever it sits, the fields trapped in it

@@ -36,14 +36,9 @@ mcm:
   # Extra raw env vars, e.g. [{name: MCM_TRUST_DEFAULT, value: "1.0"}].
   extraEnv: []
 
-# Health probes (issue #89). FastMCP runs tool handlers inline on a serialized
-# event loop, so a long synchronous tool (a sustained sift_candidates / ingest
-# run) can make even the trivial /healthz miss its window. Liveness therefore
-# defaults to a TOLERANT failureThreshold so a busy-but-alive pod is not killed
-# (failureThreshold x periodSeconds ~= 60s of unresponsiveness before restart);
-# it still catches a genuinely dead process within ~1 min. Raise further for
-# very long batch runs. Readiness is stricter on purpose: it only removes a busy
-# pod from the Service, shedding load without losing in-flight work.
+# Tools run off the event loop (issue #89), so /healthz answers while a long
+# tool runs. Liveness stays tolerant (failureThreshold x periodSeconds ~= 60s)
+# as a margin; readiness is stricter and only removes a pod from the Service.
 livenessProbe:
   initialDelaySeconds: 15
   periodSeconds: 10
