@@ -61,7 +61,7 @@ def server(tmp_path):
 
 
 def _fn(server, name):
-    return server.mcp._tool_manager._tools[name].fn
+    return server.mcp._tool_manager._tools[name].fn.__wrapped__
 
 
 def test_every_tool_call_on_the_server_is_recorded(server):

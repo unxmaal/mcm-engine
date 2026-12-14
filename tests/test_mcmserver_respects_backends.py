@@ -123,7 +123,7 @@ def test_add_knowledge_tool_writes_through_ctx_adapter(tmp_path):
     # Drive the registered MCP tool. FastMCP stores tool functions
     # internally; reach for the underlying callable.
     add_knowledge_tool = server.mcp._tool_manager._tools["add_knowledge"]
-    add_knowledge_tool.fn(
+    add_knowledge_tool.fn.__wrapped__(
         topic="cutover defect 5 sentinel",
         summary="proves ctx.storage is the recording adapter",
         kind="finding",
