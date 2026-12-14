@@ -15,6 +15,15 @@ versioning.
   names, ids, paths, URLs and markup are never the term; a file name or an
   issue number is preferred; a harness-written message is not searched.
 
+- **The sanitizer missed leaked markup outside the headline column** (#185).
+  One cleaner (`sanitize.clean_entry`) now covers every text column of all
+  four kinds: a leaked tail is cut wherever it sits, the fields trapped in it
+  (kind, tags, project, category, sibling text) go to their own columns when
+  those are empty or default, and a bare trailing close tag of the column's
+  own name is removed. `sanitize_corpus` sweeps rules too, `add_rule` and
+  `import_rules` split a title that swallowed the rule, and `corpus-census`
+  counts with the same cleaner.
+
 ### Added
 - `mcm-engine terms-report`: what both hooks skipped and searched on, from the
   hook event log (`failure_lookup` and `prompt_lookup` events).

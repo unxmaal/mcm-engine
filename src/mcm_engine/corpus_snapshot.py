@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Callable, Iterable, Optional
 
 from .backends import EntityType, ErrorRow, KnowledgeRow, NegativeRow, RuleRow
-from .sanitize import is_polluted
+from .sanitize import clean_entry, entry_columns
 from .tools.corpus import _TEXT_FIELDS, _content_hash
 
 _HEAD_RE = re.compile(r"^#(\d+) \[(knowledge|negative|error|rule)\] (.*)$")
@@ -285,13 +285,7 @@ def _pct(values: list[int], p: float) -> int:
 
 
 def _polluted(et: EntityType, row) -> bool:
-    if et is EntityType.KNOWLEDGE:
-        return is_polluted(row.summary) or is_polluted(getattr(row, "detail", None))
-    if et is EntityType.NEGATIVE:
-        return is_polluted(row.what_failed)
-    if et is EntityType.ERROR:
-        return is_polluted(row.pattern)
-    return is_polluted(getattr(row, "content", None))
+    return bool(clean_entry(et, {f: getattr(row, f, None) for f in entry_columns(et)}))
 
 
 def _fits(et: EntityType, row) -> bool:

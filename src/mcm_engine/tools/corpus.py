@@ -23,7 +23,8 @@ from ..backends import EntityType, EntityTypeLiteral
 from ..db import log
 from ..policies import policy_for
 from ..recall import recall
-from ..sanitize import clean_error, clean_negative, clean_summary_detail
+from ..hashing import compute_content_hash
+from ..sanitize import clean_entry, entry_columns
 from ..tracker import SessionTracker
 from ..wiring import coerce_context
 
@@ -147,37 +148,26 @@ def render_scroll_page(etype: EntityType, rows, *, after_id: int, n: int, cap: i
 
 # Entity types the corpus sanitizer can repair, in a stable sweep order.
 _SANITIZABLE: tuple[EntityType, ...] = (
-    EntityType.KNOWLEDGE, EntityType.NEGATIVE, EntityType.ERROR,
+    EntityType.KNOWLEDGE, EntityType.NEGATIVE, EntityType.ERROR, EntityType.RULE,
 )
-
-
-# Per-kind cleaner (issue #170): the fields it reads and rewrites, in order,
-# and the function. Keys are disjoint, so this is a projection, not a policy.
-_SANITIZERS: dict[EntityType, tuple[tuple[str, ...], Callable]] = {
-    EntityType.KNOWLEDGE: (("summary", "detail"), clean_summary_detail),
-    EntityType.NEGATIVE: (("what_failed", "why_failed", "correct_approach"), clean_negative),
-    EntityType.ERROR: (("pattern", "context", "root_cause", "fix"), clean_error),
-}
 _UPDATERS: dict[EntityType, str] = {
     EntityType.KNOWLEDGE: "update_knowledge",
     EntityType.NEGATIVE: "update_negative",
     EntityType.ERROR: "update_error",
+    EntityType.RULE: "update_rule",
 }
 
 
 def _sanitize_plan(etype: EntityType, row) -> dict | None:
-    """Return the field updates needed to de-pollute ``row`` (issue #170,
-    follow-on to #142), or None when the row is already clean."""
-    spec = _SANITIZERS.get(etype)
-    if spec is None:
-        return None
-    fields, cleaner = spec
-    *values, changed = cleaner(*(getattr(row, f, None) for f in fields))
-    return dict(zip(fields, values)) if changed else None
+    """The field updates that clean ``row`` (#170, #185), or None when clean."""
+    fields = clean_entry(etype, {f: getattr(row, f, None) for f in entry_columns(etype)})
+    return fields or None
 
 
 def _apply_sanitize(storage, etype: EntityType, entry_id: int, fields: dict) -> None:
-    """Write the de-polluted fields back through the typed update method."""
+    """Write the cleaned fields back through the typed update method."""
+    if "content" in fields:  # only a rule has this column
+        fields = dict(fields, content_hash=compute_content_hash(fields["content"] or ""))
     getattr(storage, _UPDATERS[etype])(entry_id, **fields)
 
 
@@ -290,7 +280,7 @@ def register_corpus_tools(
         salvages the sibling fields from the serialized blocks into their proper
         columns, only when those columns are empty.
 
-        entity_type: "all" (default), or one of knowledge, negative, error.
+        entity_type: "all" (default), or one of knowledge, negative, error, rule.
         dry_run: True (default) only reports what WOULD change; False updates the
             rows in place via the typed storage update methods. DB is
             authoritative — writes go through the storage layer, never a file.
@@ -306,7 +296,7 @@ def register_corpus_tools(
                 et = EntityType(entity_type)
             except ValueError:
                 return (f"sanitize_corpus: unknown entity_type {entity_type!r}; "
-                        "use all, knowledge, negative, or error.")
+                        "use all, knowledge, negative, error, or rule.")
             if et not in _SANITIZABLE:
                 return f"sanitize_corpus: {entity_type!r} is not sanitizable."
             etypes = (et,)

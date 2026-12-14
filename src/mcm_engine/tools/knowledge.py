@@ -25,7 +25,7 @@ from ..backends import (
 from ..entries import same_text
 from ..recall import recall
 from ..refs import dump_refs, validate_refs
-from ..sanitize import TRIMMED_NOTE, clean_error, clean_negative, clean_summary_detail
+from ..sanitize import TRIMMED_NOTE, clean_entry
 from ..tracker import SessionTracker
 from ..wiring import Context, coerce_context
 
@@ -124,7 +124,17 @@ def register_knowledge_tools(
         tracker.record_call("add_knowledge", topic=topic)
         tracker.record_store()
         # #142 guard: reject a serialized-entry blob leaking into summary/detail.
-        summary, detail, trimmed = clean_summary_detail(summary, detail)
+        cleaned = clean_entry(EntityType.KNOWLEDGE, {
+            "summary": summary, "detail": detail, "rationale": rationale,
+            "alternatives": alternatives, "tags": tags, "project": project, "kind": kind})
+        trimmed = bool(cleaned)
+        summary = cleaned.get("summary", summary)
+        detail = cleaned.get("detail", detail)
+        rationale = cleaned.get("rationale", rationale)
+        alternatives = cleaned.get("alternatives", alternatives)
+        tags = cleaned.get("tags", tags)
+        project = cleaned.get("project", project)
+        kind = cleaned.get("kind", kind)
         refs_provided = references is not None
         try:
             validated_refs = validate_refs(references) if refs_provided else None
@@ -210,9 +220,14 @@ def register_knowledge_tools(
         tracker.record_store()
         # #170 guard: a serialized-entry blob leaking into what_failed is split
         # back into its proper columns at write time so it can never re-enter.
-        what_failed, why_failed, correct_approach, trimmed = clean_negative(
-            what_failed, why_failed, correct_approach
-        )
+        cleaned = clean_entry(EntityType.NEGATIVE, {
+            "what_failed": what_failed, "why_failed": why_failed,
+            "correct_approach": correct_approach, "project": project})
+        trimmed = bool(cleaned)
+        what_failed = cleaned.get("what_failed", what_failed)
+        why_failed = cleaned.get("why_failed", why_failed)
+        correct_approach = cleaned.get("correct_approach", correct_approach)
+        project = cleaned.get("project", project)
         storage.insert_negative(NegativeRow(
             id=0,
             category=category,
@@ -248,9 +263,15 @@ def register_knowledge_tools(
         # #170 guard: split a serialized-entry blob leaking into the error
         # pattern back into its proper columns at write time. Keep the original
         # error_text for keyword extraction / coverage below.
-        pattern, ctx, root_cause, fix, trimmed = clean_error(
-            error_text, context or None, None, None
-        )
+        cleaned = clean_entry(EntityType.ERROR, {
+            "pattern": error_text, "context": context or None, "root_cause": None,
+            "fix": None, "tags": tags, "project": project})
+        trimmed = bool(cleaned)
+        pattern = cleaned.get("pattern", error_text)
+        ctx = cleaned.get("context", context or None) or None
+        root_cause, fix = cleaned.get("root_cause"), cleaned.get("fix")
+        tags = cleaned.get("tags", tags)
+        project = cleaned.get("project", project)
         storage.insert_error(ErrorRow(
             id=0,
             pattern=pattern,

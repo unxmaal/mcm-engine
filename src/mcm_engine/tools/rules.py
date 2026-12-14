@@ -17,7 +17,7 @@ from ..entries import same_text
 from ..hashing import compute_content_hash
 from ..policies import promote_body, read_entry
 from ..principal import resolve_actor
-from ..sanitize import TRIMMED_NOTE, scan_injection, strip_tool_call_fragments, wrap_untrusted
+from ..sanitize import TRIMMED_NOTE, clean_entry, scan_injection, wrap_untrusted
 from ..tracker import SessionTracker
 from ..wiring import coerce_context
 
@@ -282,9 +282,13 @@ def register_rules_tools(
         label on the row. Carried, not interpreted."""
         tracker.record_call("add_rule", topic=title)
         tracker.record_store()
-        given = content
-        content = strip_tool_call_fragments(content)  # #142 guard
-        trimmed = TRIMMED_NOTE if content != (given or "") else ""
+        cleaned = clean_entry(EntityType.RULE, {
+            "title": title, "content": content, "keywords": keywords, "category": category})
+        trimmed = TRIMMED_NOTE if cleaned else ""
+        title = cleaned.get("title", title)
+        content = cleaned.get("content", content)
+        keywords = cleaned.get("keywords", keywords)
+        category = cleaned.get("category", category)
         who = resolve_actor(actor)
 
         existing = storage.find_rule_by_title(title)
@@ -389,6 +393,8 @@ def register_rules_tools(
         for i, r in enumerate(rules):
             if not isinstance(r, dict):
                 return _batch_reject(f"rule at index {i} is not an object", rules)
+            r = {**r, **clean_entry(EntityType.RULE, {
+                k: r.get(k) for k in ("title", "content", "keywords", "category")})}
             title = (r.get("title") or "").strip()
             keywords = (r.get("keywords") or "").strip()
             content = r.get("content") or ""
