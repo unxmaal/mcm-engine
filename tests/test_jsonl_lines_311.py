@@ -28,7 +28,7 @@ def _write(path: Path, *records) -> Path:
 def test_split_keeps_a_record_whole_for_each_character_python_calls_a_line_break(ch):
     text = _dump({"k": f"x{ch}y"}, {"k": 2})
     assert [json.loads(l) for l in jsonl.lines(text)] == [{"k": f"x{ch}y"}, {"k": 2}]
-    assert len(text.splitlines()) == 3
+    assert len(text.splitlines()) == (3 if ch in "\u2028\u2029\x85" else 2)
 
 
 def test_split_drops_blank_lines_and_carriage_returns_and_takes_a_last_line_with_no_newline():
@@ -63,7 +63,7 @@ def test_replay_extract_reads_the_record(tmp_path):
     from mcm_engine.replay_queries import extract
     path = _write(tmp_path / "t.jsonl", _tool_use(name="mcp__mcm-engine__search", query=ODD))
     (q,) = extract([path]).queries
-    assert q.arguments["query"] == ODD
+    assert q.args["query"] == ODD
 
 
 def test_click_labels_load_reads_the_record(tmp_path):
@@ -82,6 +82,15 @@ def test_paired_stream_rows_and_hook_events_read_the_record(tmp_path):
     _write(tmp_path / ".claude" / "mcp-enforcement-events.jsonl", {"action": "lessons", "query": ODD},
            {"action": "gate"})
     assert sum(paired._hook_events(tmp_path).values()) == 2
+
+
+def test_paired_grade_reads_a_verdict_that_holds_a_separator(tmp_path):
+    from mcm_engine.eval import paired
+    check = tmp_path / "check.py"
+    check.write_text("import json, sys\nsys.stdout.reconfigure(encoding='utf-8')\n"
+                     "print('noise')\nprint(json.dumps({'success': True, 'why': 'a\\u2028b'}, ensure_ascii=False))\n",
+                     encoding="utf-8")
+    assert paired.grade(paired.Task(id="t", prompt="", check=check), tmp_path)["success"] is True
 
 
 def test_hook_event_summaries_read_the_record(tmp_path):

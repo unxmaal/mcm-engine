@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
+from ..jsonl import lines as jsonl_lines
 
 _SERVER_TOOLS = """
 add_knowledge add_negative add_rule consolidation_report export_rules
@@ -185,7 +186,7 @@ def summarize_events(path: Path, since_ts: float = 0.0) -> dict:
     """What each hook chose, from the hook event log."""
     rep = {a: {"n": 0, "searched": 0, "by_status": {}, "terms": {}} for a in ACTIONS}
     try:
-        lines = Path(path).read_text(encoding="utf-8", errors="replace").splitlines()
+        lines = jsonl_lines(Path(path).read_text(encoding="utf-8", errors="replace"))
     except OSError:
         lines = []
     for line in lines:

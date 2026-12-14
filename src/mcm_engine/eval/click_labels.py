@@ -7,6 +7,7 @@ import re
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Iterable, TextIO
+from ..jsonl import lines as jsonl_lines
 
 _HEADLINE = re.compile(r"^\[(RULE|ERROR|NEGATIVE|KNOWLEDGE)(?:/\w+)? #(\d+)\]", re.M)
 LOOKBACK = 5
@@ -115,7 +116,7 @@ def dump(labels: Iterable[Label], fh: TextIO) -> None:
 
 def load(path: str | Path) -> list[Label]:
     out = []
-    for line in Path(path).read_text(encoding="utf-8").splitlines():
+    for line in jsonl_lines(Path(path).read_text(encoding="utf-8")):
         if line.strip():
             d = json.loads(line)
             out.append(Label(d["query"], d["scope"], tuple((k, int(i)) for k, i in d["clicked"]),

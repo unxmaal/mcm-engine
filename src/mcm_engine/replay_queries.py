@@ -24,6 +24,7 @@ from .tools.corpus import _TEXT_FIELDS, _render_entry
 from .tools.knowledge import error_query, error_response
 from .tracker import strip_nudge
 from .wiring import Context
+from .jsonl import lines as jsonl_lines
 
 REPLAYED = ("search", "report_error", "get_entry", "read_rule")
 # Which MCP servers' tools are replayed: a regex searched in the server part
@@ -107,7 +108,7 @@ def extract(paths: Iterable[str | Path], *, server: str = DEFAULT_SERVER) -> Ext
             continue
         seq = 0
         pending: dict[str, ReplayQuery] = {}
-        for line in text.splitlines():
+        for line in jsonl_lines(text):
             line = line.strip()
             if not line:
                 continue
