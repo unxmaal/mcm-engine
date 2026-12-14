@@ -7,6 +7,15 @@ versioning.
 ## [Unreleased]
 
 ### Fixed
+- **`hook-outcomes` misread three things in real transcripts** (#315, #316).
+  A `tool_use` record that Claude Code writes a second time was taken as the
+  agent's next action, so a nag followed by a `search` could be labelled
+  `ignored`; each call id is now counted once and the report says how many
+  repeats were dropped (8,034 in 31 sessions). A late second copy of a tool
+  result moved the next action; the first result now wins. A fetch was looked
+  for under `type`/`id`, but `get_entry` takes `entity_type`/`entry_id`; both
+  spellings and the other ones agents use are now read, and a fetch that
+  errored is not counted.
 - **A state file of the wrong shape crashed the hook** (#305).
   `.claude/mcp-enforcement-state.json` holding valid JSON that was not a table
   of session entries (a list, `null`, a number for an entry, a string for a
@@ -60,8 +69,8 @@ versioning.
   fire by default, in the Python hook and the Go hook alike. The look-first
   gate on consequential operations, lessons, the deny table and the ask at 20
   edits are unchanged. `MCM_COUNT_NAG=1` restores the nag. Measured on 31
-  sessions with `hook-outcomes`: the nag was 3,262 of 3,291 gate messages and
-  was ignored 48% of the time; on replay the risk gate alone keeps recall at
+  sessions with `hook-outcomes`: the nag was 3,276 of 3,305 gate messages and
+  was ignored 45% of the time; on replay the risk gate alone keeps recall at
   100% with 572 fires against 2,734. `hook-outcomes` now splits gate messages
   into count and risk.
 
