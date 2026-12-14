@@ -383,6 +383,48 @@ def cmd_terms_report(args):
     print(_json.dumps(rep, indent=2) if args.json else f"{path}\n{format_summary(rep)}")
 
 
+def cmd_click_labels(args):
+    """Mine search-then-get_entry relevance labels from transcripts (#168)."""
+    from .eval.click_labels import dump, mine
+
+    paths = [Path(p) for p in args.transcript]
+    if not paths:
+        paths = sorted(Path(args.root).expanduser().rglob("*.jsonl"))
+    labels = mine(paths)
+    with open(args.out, "w", encoding="utf-8") as fh:
+        dump(labels, fh)
+    print(f"{len(labels)} labels from {len(paths)} transcripts -> {args.out}")
+
+
+def cmd_knob_sweep(args):
+    """Score ranking weights and the search gate against click labels (#168)."""
+    import json as _json
+    from datetime import datetime, timezone
+    from .config import load_config
+    from .eval.click_labels import load
+    from .eval.knob_sweep import Harness, answerable, format_report, sweep, threshold_curve
+    from .server import MCMServer
+
+    project_root = Path(args.project_root) if args.project_root else None
+    config = load_config(config_path=Path(args.config) if args.config else None,
+                         project_root=project_root)
+    server = MCMServer(config, project_root=project_root or Path.cwd())
+    as_of = (datetime.fromisoformat(args.as_of).replace(tzinfo=timezone.utc)
+             if args.as_of else None)
+    h = Harness(server, limit=args.limit, as_of=as_of)
+    every = load(args.labels)
+    labels = answerable(h, every)
+    rep = sweep(h, labels, seed=args.seed)
+    rep["store"] = str(server.ctx.storage.identity)
+    rep["labels_in_file"] = len(every)
+    rep["gate"] = threshold_curve(h, labels)
+    if args.json:
+        print(_json.dumps(rep, indent=2))
+    else:
+        print(f"{rep['store']}: {len(labels)} of {len(every)} labels point at an entry in this store")
+        print(format_report(rep, rep["gate"]))
+
+
 def cmd_replay_eval(args):
     """Replay Claude Code transcripts through candidate retrieval-trigger
     policies and print a weighted FN/FP report (issue #160)."""
@@ -1345,6 +1387,33 @@ def main():
     lr_parser.add_argument("--since", type=float, default=0.0, help="Only the last N days.")
     lr_parser.add_argument("--json", action="store_true")
     lr_parser.set_defaults(func=cmd_lessons_report)
+
+    cl_parser = subparsers.add_parser(
+        "click-labels",
+        help="Mine relevance labels from transcripts: a search followed by "
+             "get_entry on a hit it listed (#168).",
+    )
+    cl_parser.add_argument("transcript", nargs="*", help="Transcript JSONL files.")
+    cl_parser.add_argument("--root", default="~/.claude/projects",
+                           help="Searched for *.jsonl when no file is given.")
+    cl_parser.add_argument("--out", required=True, help="Labels file to write (JSONL).")
+    cl_parser.set_defaults(func=cmd_click_labels)
+
+    ks_parser = subparsers.add_parser(
+        "knob-sweep",
+        help="Score each ranking weight and the search gate against click labels, "
+             "read-only, on the configured store (#168).",
+    )
+    ks_parser.add_argument("--labels", required=True, help="File written by click-labels.")
+    ks_parser.add_argument("--config", help="Path to mcm-engine.yaml")
+    ks_parser.add_argument("--project-root", help="Project root directory")
+    ks_parser.add_argument("--limit", type=int, default=10, help="Hits per kind (default 10).")
+    ks_parser.add_argument("--as-of", default="",
+                           help="Score ages as of this date (YYYY-MM-DD); use the day "
+                                "an old corpus copy was taken.")
+    ks_parser.add_argument("--seed", type=int, default=0)
+    ks_parser.add_argument("--json", action="store_true")
+    ks_parser.set_defaults(func=cmd_knob_sweep)
 
     tr_parser = subparsers.add_parser(
         "terms-report",

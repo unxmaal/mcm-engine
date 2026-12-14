@@ -85,3 +85,13 @@ def test_labels_round_trip_through_jsonl(tmp_path):
     f = tmp_path / "l.jsonl"
     f.write_text(buf.getvalue())
     assert load(f) == labels
+
+
+def test_a_result_wrapped_in_json_is_read(tmp_path):
+    wrapped = json.dumps({"result": HITS + "\n\n---\nCHECKPOINT: [RULE #5] not a hit"})
+    p = _write(tmp_path, [
+        _use("a", S, query="FastMCP"), _res("a", wrapped),
+        _use("b", G, entity_type="rule", entry_id=118), _res("b", "x"),
+        _use("c", G, entity_type="rule", entry_id=5), _res("c", "x"),
+    ])
+    assert [l.clicked for l in mine([p])] == [(("rule", 118),)]

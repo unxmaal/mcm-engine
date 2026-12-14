@@ -322,6 +322,8 @@ find_duplicate_rules / find_conflicting_rules   →   review   →   supersede_r
 | `mcm-engine ingest SOURCE --remote` | Sift a **local** codebase against a **remote** KB over MCP — spans (not files) go to `sift_candidates`; no direct DB access. Add `--remote-loose` to also surface descriptive facts (architecture, "X does Y") that carry no normative marker. |
 | `mcm-engine consolidate --from DSN [--max-age-days N]` | Print the KB-hygiene report (cron-friendly). |
 | `mcm-engine mint-token --principal NAME` | Mint a bearer token (Postgres storage; HTTP auth). |
+| `mcm-engine click-labels --out FILE` | Mine relevance labels from Claude Code transcripts: a `search` followed by `get_entry` on a hit it listed. |
+| `mcm-engine knob-sweep --labels FILE` | Score each ranking weight (`MCM_SCORE_*`) and the search gate (`MCM_SEARCH_RANK_THRESHOLD`) against those labels on the configured store. Read-only: hit counts are not bumped. `--as-of DATE` for an old corpus copy. |
 
 **Nightly hygiene (cron / k8s CronJob):**
 

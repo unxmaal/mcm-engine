@@ -8,7 +8,7 @@ from mcm_engine import scoring
 from mcm_engine.config import MCMConfig
 from mcm_engine.eval.click_labels import Label
 from mcm_engine.eval.knob_sweep import (
-    KNOBS, Harness, bootstrap_ci, format_report, metrics, sweep, threshold_curve,
+    KNOBS, Harness, answerable, bootstrap_ci, format_report, metrics, sweep, threshold_curve,
 )
 from mcm_engine.server import MCMServer
 from mcm_engine.tools import search as search_mod
@@ -103,3 +103,42 @@ def test_bootstrap_ci_is_seeded_and_brackets_the_mean():
     assert (lo, hi) == bootstrap_ci(d, seed=3)
     assert lo <= sum(d) / len(d) <= hi
     assert bootstrap_ci([], seed=1) == (0.0, 0.0)
+
+
+def test_answerable_keeps_labels_whose_entry_is_in_the_store(server):
+    gone = Label("widget", "rules", (("rule", 404),), "s", "t")
+    odd = Label("widget", "rules", (("gizmo", 1),), "s", "t")
+    assert answerable(Harness(server), [WIDGET, gone, odd]) == [WIDGET]
+
+
+def test_the_cli_mines_then_sweeps(tmp_path, capsys, monkeypatch):
+    import json, sys
+    from mcm_engine import cli
+    t = tmp_path / "s.jsonl"
+    use = lambda tid, name, **inp: {"sessionId": "s", "message": {"content": [
+        {"type": "tool_use", "id": tid, "name": name, "input": inp}]}}
+    res = lambda tid, text: {"message": {"content": [
+        {"type": "tool_result", "tool_use_id": tid, "content": text}]}}
+    t.write_text("\n".join(json.dumps(r) for r in [
+        use("a", "mcp__mcm-engine__search", query="widget", scope="rules"),
+        res("a", "[RULE #1] Widget calibration widget (x)"),
+        use("b", "mcp__mcm-engine__get_entry", entity_type="rule", entry_id=1), res("b", "x")]))
+    labels = tmp_path / "labels.jsonl"
+    monkeypatch.setattr(sys, "argv", ["mcm-engine", "click-labels", str(t), "--out", str(labels)])
+    cli.main()
+    assert "1 labels from 1 transcripts" in capsys.readouterr().out
+    monkeypatch.setenv("MCM_PROJECT_NAME", "t")
+    monkeypatch.setenv("MCM_DB_PATH", str(tmp_path / "k.db"))
+    monkeypatch.setattr(sys, "argv", ["mcm-engine", "knob-sweep", "--labels", str(labels),
+                                      "--project-root", str(tmp_path), "--json"])
+    cli.main()
+    rep = json.loads(capsys.readouterr().out)
+    assert rep["labels_in_file"] == 1 and rep["labels"] == 0 and rep["gate"][0]["labels"] == 0
+
+
+def test_a_knob_that_moves_nothing_is_reported_as_untested(server):
+    rep = sweep(Harness(server), [WIDGET], grid={"PINNED_WEIGHT": [0.0, 8.0],
+                                                 "W_IMPORTANCE": [0.0, 50.0]}, seed=1)
+    text = format_report(rep)
+    assert "Untested here" in text and "PINNED_WEIGHT" in text.split("Untested here")[1]
+    assert "W_IMPORTANCE" not in text.split("Untested here")[1]
