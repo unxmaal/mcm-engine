@@ -65,7 +65,7 @@ def load_cases(directory: Path) -> list[dict]:
 def save_case(path: Path, case: dict) -> None:
     out = {k: v for k, v in case.items() if not k.startswith("_")}
     Path(path).write_text(json.dumps(out, indent=1, sort_keys=False, ensure_ascii=False) + "\n",
-                          encoding="utf-8")
+                          encoding="utf-8", newline="\n")
 
 
 def _iso(ts: float) -> str:
@@ -236,7 +236,7 @@ def _git_repo(cwd: Path, spec: dict) -> None:
                        if p.is_file() and ".git" not in p.relative_to(cwd).parts])
     git("commit", "-q", "-m", "seed")
     for rel, content in (spec.get("dirty") or {}).items():
-        (cwd / rel).write_text(content, encoding="utf-8")
+        (cwd / rel).write_text(content, encoding="utf-8", newline="\n")
 
 
 def _parse_stdout(text: str) -> Any:
@@ -290,12 +290,12 @@ def _observe(case: dict, hook_cmd: list[str], step_timeout: float) -> tuple[dict
             p = base / rel2
             p.parent.mkdir(parents=True, exist_ok=True)
             text = content if isinstance(content, str) else json.dumps(_fill(content, ctx))
-            p.write_text(_fill(text, ctx) if isinstance(content, str) else text, encoding="utf-8")
+            p.write_text(_fill(text, ctx) if isinstance(content, str) else text, encoding="utf-8", newline="\n")
             seeded[("home/" if base is home else "cwd/") + rel2] = p.read_bytes()
         if case.get("state") is not None:
             sp = cwd / STATE_FILE
             sp.parent.mkdir(parents=True, exist_ok=True)
-            sp.write_text(json.dumps(_fill(case["state"], ctx)), encoding="utf-8")
+            sp.write_text(json.dumps(_fill(case["state"], ctx)), encoding="utf-8", newline="\n")
         if case.get("git") is not None:
             _git_repo(cwd, _fill(case["git"], ctx))
         env = _base_env(home)

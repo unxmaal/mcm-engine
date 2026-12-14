@@ -55,6 +55,36 @@ jobs:
             --ignore=tests/test_orthogonal_wiring.py \
             -v
 
+  go-hook:
+    name: Go hook (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: hook/go.mod
+          cache: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v8.0.0
+        with:
+          version: latest
+
+      - name: Set up Python
+        run: uv python install 3.12
+
+      - name: Sync dev dependencies
+        run: uv sync --extra dev
+
+      - name: Build the hook and run it against the contract cases
+        run: uv run python -m pytest tests/test_go_hook_294.py -v
+
   embedded-py312:
     # #214: gauntlet needs 3.12, so tests/test_gauntlet.py only runs here.
     name: Embedded conformance (Python 3.12, gauntlet ratchets)
