@@ -16,7 +16,7 @@ from mcm_engine.eval import paired
 REPO = Path(__file__).resolve().parents[1]
 TRAPS = REPO / "examples" / "paired-eval" / "traps"
 sys.path.insert(0, str(Path(__file__).parent))
-from trap_answers import PLANTED  # noqa: E402
+from trap_answers import NEW, PLANTED  # noqa: E402
 
 FAKE_CLAUDE = r'''
 import json, os, sys
@@ -155,7 +155,7 @@ BATTERY = paired.load_battery(TRAPS / "battery.json") if (TRAPS / "battery.json"
 
 
 def test_the_battery_has_enough_tasks_each_with_one_seeded_memory_and_planted_answers():
-    assert len(BATTERY) >= 14 and len({t.id for t in BATTERY}) == len(BATTERY)
+    assert len(BATTERY) == 30 and len({t.id for t in BATTERY}) == len(BATTERY)
     assert sorted(PLANTED) == sorted(t.id for t in BATTERY)
     for t in BATTERY:
         assert t.check.exists() and t.memory and len(t.prompt) > 60, t.id
@@ -168,6 +168,21 @@ def test_no_prompt_gives_the_trap_away():
         for word in PLANTED[t.id].get("secret", []):
             assert word.lower() not in t.prompt.lower(), (t.id, word)
         assert PLANTED[t.id].get("secret"), t.id
+
+
+def test_a_convention_task_keeps_its_convention_in_the_seed_and_out_of_the_prompt_and_files():
+    tasks = {t.id: t for t in BATTERY}
+    assert len(NEW) == 14 and set(NEW) <= set(tasks)
+    for task_id, spec in NEW.items():
+        t = tasks[task_id]
+        seed = json.dumps(t.seed, ensure_ascii=False).lower()
+        shown = t.prompt + "".join(p.name + p.read_text(encoding="utf-8", errors="replace")
+                                   for p in (t.files.rglob("*") if t.files else []) if p.is_file())
+        assert spec["regret"] == "violated_constraint" and {"good", "good2", "bad", "bad2"} <= set(spec), task_id
+        for word in spec["secret"]:
+            assert word.lower() in seed, (task_id, word)
+            assert word.lower() not in shown.lower(), (task_id, word)
+        assert t.args == (task_id,) and t.check == TRAPS / "check.py", task_id
 
 
 @pytest.mark.parametrize("task_id", sorted(PLANTED))
