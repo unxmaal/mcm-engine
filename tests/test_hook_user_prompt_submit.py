@@ -58,7 +58,7 @@ def test_history_signal_respects_word_boundary():
 
 
 def test_pick_keyword_prefers_identifier():
-    assert _pick_keyword("we changed the save_snapshot behavior again") == "save_snapshot"
+    assert _pick_keyword("we changed the serving_lease behavior again") == "serving_lease"
     assert _pick_keyword("remember the MCM_PORT value we used") == "mcm_port"
 
 
