@@ -22,7 +22,8 @@ DEPLOY_FILES = (
 
 def read_names() -> dict[str, str]:
     """Each MCM_* name the product reads, with one place that reads it: a whole
-    string literal in src/ or scripts/, or a $NAME expansion in the Dockerfile."""
+    string literal in src/ or scripts/, a $NAME expansion in the Dockerfile, or
+    process.env.NAME in a shipped plugin."""
     out: dict[str, str] = {}
     for path in sorted([*(REPO / "src").rglob("*.py"), *(REPO / "scripts").rglob("*.py")]):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
@@ -30,6 +31,9 @@ def read_names() -> dict[str, str]:
                 out.setdefault(node.value, f"{path.relative_to(REPO)}:{node.lineno}")
     for name in re.findall(r"\$\{?(MCM_[A-Z0-9_]+)", (REPO / "Dockerfile").read_text(encoding="utf-8")):
         out.setdefault(name, "Dockerfile")
+    for path in sorted((REPO / "examples").rglob("*.js")):
+        for name in re.findall(r"process\.env\.(MCM_[A-Z0-9_]+)", path.read_text(encoding="utf-8")):
+            out.setdefault(name, str(path.relative_to(REPO)))
     return out
 
 
