@@ -466,8 +466,19 @@ injects the match, so a failure you have hit before surfaces its fix immediately
 opencode uses a JS plugin, not `settings.json`. Copy
 [`examples/opencode/mcp-enforcement.js`](examples/opencode/mcp-enforcement.js) to
 `.opencode/plugins/` (this project) or `~/.config/opencode/plugins/` (all projects). It
-shells out to the same `mcm-engine hook` and recognizes opencode's lowercase tool names
-(`edit`, `write`, `bash`, `apply_patch`) and `<server>_<tool>` MCP naming.
+runs the same `mcm-engine hook` before every tool call. The binary must be on `PATH`.
+
+- The file is an opencode 2.x plugin and also carries the 1.x form (1.18.29 and newer).
+  A 1.x-only plugin does not load on 2.x, and opencode only says so in its log.
+- A hook deny stops the tool; the model reads the reason.
+- A hook note (a lesson, the search-first nudge) becomes a session instruction entry
+  under the key `mcm-engine`. On 1.x it goes to the log only.
+- When the hook wants a human to decide, the plugin asks opencode's permission rules for
+  the action `mcm_consult`. With no rule for it opencode allows the call, so add
+  `"mcm_consult": "ask"` to your permission config to get a prompt.
+- The hook knows opencode's names: `shell` is treated as `bash`, `patch` as
+  `apply_patch`, and a file path is read from `path` or `filePath`. MCP tools arrive as
+  `<server>_<tool>`.
 
 #### Project-root instructions template
 

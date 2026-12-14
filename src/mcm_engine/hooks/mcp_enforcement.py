@@ -11,8 +11,8 @@ after 3 unanswered built-in calls, and blocks file-mutating tools at
 Supports both major agent harnesses:
   - Claude Code: capitalized built-in names (Edit, Write, NotebookEdit,
     Bash); MCP tools as ``mcp__<server>__<tool>``.
-  - opencode: lowercase built-in names (edit, write, bash, apply_patch);
-    MCP tools as ``<server>_<tool>``.
+  - opencode: lowercase built-in names (edit, write, shell or bash, patch or
+    apply_patch); MCP tools as ``<server>_<tool>``.
 The hook normalizes both styles internally; users don't have to pick.
 
 Wire it up in `~/.claude/settings.json` or `.claude/settings.local.json`:
@@ -89,6 +89,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from . import coverage
+from .clients import canonical_tool, normalize_event
 from .deny_table import Context as DenyContext, deny_message, find_denial
 
 
@@ -333,7 +334,7 @@ def _is_compliance_mcp_tool(tool_name: str) -> bool:
 def _normalize_builtin_tool(tool_name: str) -> str | None:
     """Return the canonical lowercase form if ``tool_name`` is a tracked
     built-in (across Claude Code and opencode naming), else None."""
-    lowered = tool_name.lower()
+    lowered = canonical_tool(tool_name).lower()
     return lowered if lowered in COUNTED_BUILTIN_TOOLS else None
 
 
@@ -1007,6 +1008,9 @@ def main(argv: list[str] | None = None) -> int:
         # than to brick the harness on a contract drift.
         return 0
 
+    if not isinstance(event, dict):
+        return 0
+    normalize_event(event)
     tool_name = event.get("tool_name", "")
     session_id = event.get("session_id", "default")
     cwd_raw = event.get("cwd", os.getcwd())

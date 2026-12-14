@@ -15,6 +15,15 @@ versioning.
   names, ids, paths, URLs and markup are never the term; a file name or an
   issue number is preferred; a harness-written message is not searched.
 
+- **opencode 2.x refused the enforcement plugin, and the plugin never blocked** (#285,
+  #166). `examples/opencode/mcp-enforcement.js` was a 1.x plugin: opencode 2 logs a load
+  error and runs with no enforcement. It also ignored the hook's stdout, where every
+  deny and note is written, so even on 1.x nothing was blocked and no note reached the
+  model. The file is now a 2.x plugin that keeps the 1.x form: a deny stops the tool, a
+  note becomes a session instruction entry, and an ask goes to opencode's permission
+  rules (`mcm_consult`). The hook treats opencode's `shell` as `bash` and reads
+  `filePath`, so the deny list, lessons and the coverage gate see opencode calls. Copy
+  the new file over the old one.
 - **`/healthz` waited for a busy tool** (#89). Sync tools ran on the event
   loop, so a long `sift_candidates` or `search` held every other request,
   health probes included, and a liveness probe could kill a pod that was only
