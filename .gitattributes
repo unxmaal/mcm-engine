@@ -1,0 +1,2 @@
+hook/** text eol=lf
+tests/hook_contract/cases/*.json text eol=lf
