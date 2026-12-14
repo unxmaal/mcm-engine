@@ -109,3 +109,29 @@ def test_the_ledger_tells_count_nags_from_risk_nags():
     text = ho.format_report(rep)
     assert "count nags 2 of 3 gate messages (67%)" in text
     assert "gate_subs" in ho.summarize([]) and "count nags" not in ho.format_report(ho.summarize([]))
+
+
+PAIR = ["pre-warn-at-eight", "nag-retired-warn-at-eight", "pre-gap-asks-at-twenty-then-short",
+        "nag-retired-gap-asks-at-twenty-then-short"]
+
+
+@pytest.mark.gauntlet("each-half-verified-against-its-own-spec-the-seam-against-nothing", site="env:MCM_COUNT_NAG")
+def test_the_python_hook_and_the_go_hook_read_the_switch_the_same_way(tmp_path):
+    import os
+    import shutil
+    import subprocess
+    import sys
+
+    from mcm_engine.eval import hook_contract as hc
+
+    py = hc.run(CASES, [sys.executable, "-m", "mcm_engine.cli"], only=PAIR)
+    assert {r.name: r.diffs[:2] for r in py if not r.ok} == {} and len(py) == 4
+    go = shutil.which("go")
+    if not go:
+        pytest.skip("no go toolchain")
+    out = tmp_path / ("mcm-hook.exe" if os.name == "nt" else "mcm-hook")
+    p = subprocess.run([go, "build", "-o", str(out), "."], cwd=str(REPO / "hook"), capture_output=True, text=True,
+                       encoding="utf-8", env={**os.environ, "CGO_ENABLED": "0"})
+    assert p.returncode == 0, p.stderr
+    got = hc.run(CASES, [str(out)], only=PAIR)
+    assert {r.name: r.diffs[:2] for r in got if not r.ok} == {} and len(got) == 4

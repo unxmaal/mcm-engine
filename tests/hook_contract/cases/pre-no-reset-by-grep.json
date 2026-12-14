@@ -1,5 +1,8 @@
 {
  "name": "pre-no-reset-by-grep",
+ "env": {
+  "MCM_COUNT_NAG": "1"
+ },
  "steps": [
   {
    "command": "hook",

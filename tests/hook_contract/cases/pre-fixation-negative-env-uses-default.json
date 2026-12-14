@@ -1,7 +1,8 @@
 {
  "name": "pre-fixation-negative-env-uses-default",
  "env": {
-  "MCM_FIXATION_THRESHOLD": "-2"
+  "MCM_FIXATION_THRESHOLD": "-2",
+  "MCM_COUNT_NAG": "1"
  },
  "steps": [
   {

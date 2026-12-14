@@ -1,0 +1,408 @@
+{
+ "name": "nag-retired-mixed-bash-and-edits",
+ "steps": [
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "ls"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Edit",
+    "tool_input": {
+     "file_path": "<cwd>/a.py",
+     "old_string": "a",
+     "new_string": "b"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "ls"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Edit",
+    "tool_input": {
+     "file_path": "<cwd>/a.py",
+     "old_string": "a",
+     "new_string": "b"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "ls"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Edit",
+    "tool_input": {
+     "file_path": "<cwd>/a.py",
+     "old_string": "a",
+     "new_string": "b"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "ls"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Edit",
+    "tool_input": {
+     "file_path": "<cwd>/a.py",
+     "old_string": "a",
+     "new_string": "b"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "ls"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Edit",
+    "tool_input": {
+     "file_path": "<cwd>/a.py",
+     "old_string": "a",
+     "new_string": "b"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "ls"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Edit",
+    "tool_input": {
+     "file_path": "<cwd>/a.py",
+     "old_string": "a",
+     "new_string": "b"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "ls"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Edit",
+    "tool_input": {
+     "file_path": "<cwd>/a.py",
+     "old_string": "a",
+     "new_string": "b"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "ls"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Edit",
+    "tool_input": {
+     "file_path": "<cwd>/a.py",
+     "old_string": "a",
+     "new_string": "b"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": {
+     "hookSpecificOutput": {
+      "hookEventName": "PreToolUse",
+      "additionalContext": "[mcm-engine] FIXATION CHECK — 8 consecutive edits to <cwd>/a.py this session with no look-first MCP read in between. Step back: is this the load-bearing problem, or can you route around it (stub it, skip the test, defer, or ask)? If a hygiene trigger is pushing you to keep hammering this one spot, that trigger may be wrong here."
+     }
+    },
+    "stderr": "[mcm-engine] FIXATION CHECK — 8 consecutive edits to <cwd>/a.py this session with no look-first MCP read in between. Step back: is this the load-bearing problem, or can you route around it (stub it, skip the test, defer, or ask)? If a hygiene trigger is pushing you to keep hammering this one spot, that trigger may be wrong here.\n"
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "ls"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Edit",
+    "tool_input": {
+     "file_path": "<cwd>/a.py",
+     "old_string": "a",
+     "new_string": "b"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "ls"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Edit",
+    "tool_input": {
+     "file_path": "<cwd>/a.py",
+     "old_string": "a",
+     "new_string": "b"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  }
+ ],
+ "expect": {
+  "state": {
+   "s1": {
+    "builtin_calls": 20,
+    "last_reset_at": "<now>",
+    "first_seen_at": "<iso>",
+    "mutator_calls": 10,
+    "covered_topics": {
+     "a": "<now>"
+    },
+    "fixation_locus": "<cwd>/a.py",
+    "fixation_run": 10,
+    "metrics": {
+     "loc_added": 10,
+     "loc_removed": 10,
+     "comment_lines_added": 0,
+     "code_lines_added": 10,
+     "edit_cycles_max": 10,
+     "loc_churned": 18
+    },
+    "edited_files": {
+     "<cwd>/a.py": 10
+    },
+    "fixation_events": 1
+   }
+  },
+  "events": [
+   {
+    "ts": "<now>",
+    "session_id": "s1",
+    "tool": "Edit",
+    "action": "fixation",
+    "locus": "<cwd>/a.py",
+    "run": 8
+   }
+  ],
+  "files": {}
+ }
+}

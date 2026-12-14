@@ -1,0 +1,365 @@
+{
+ "name": "nag-retired-fixation-at-eight-and-sixteen",
+ "steps": [
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Edit",
+    "tool_input": {
+     "file_path": "<cwd>/src/app.py",
+     "old_string": "a",
+     "new_string": "v0"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Edit",
+    "tool_input": {
+     "file_path": "<cwd>/src/app.py",
+     "old_string": "a",
+     "new_string": "v1"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Edit",
+    "tool_input": {
+     "file_path": "<cwd>/src/app.py",
+     "old_string": "a",
+     "new_string": "v2"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Edit",
+    "tool_input": {
+     "file_path": "<cwd>/src/app.py",
+     "old_string": "a",
+     "new_string": "v3"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Edit",
+    "tool_input": {
+     "file_path": "<cwd>/src/app.py",
+     "old_string": "a",
+     "new_string": "v4"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Edit",
+    "tool_input": {
+     "file_path": "<cwd>/src/app.py",
+     "old_string": "a",
+     "new_string": "v5"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Edit",
+    "tool_input": {
+     "file_path": "<cwd>/src/app.py",
+     "old_string": "a",
+     "new_string": "v6"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Edit",
+    "tool_input": {
+     "file_path": "<cwd>/src/app.py",
+     "old_string": "a",
+     "new_string": "v7"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": {
+     "hookSpecificOutput": {
+      "hookEventName": "PreToolUse",
+      "additionalContext": "[mcm-engine] FIXATION CHECK — 8 consecutive edits to <cwd>/src/app.py this session with no look-first MCP read in between. Step back: is this the load-bearing problem, or can you route around it (stub it, skip the test, defer, or ask)? If a hygiene trigger is pushing you to keep hammering this one spot, that trigger may be wrong here."
+     }
+    },
+    "stderr": "[mcm-engine] FIXATION CHECK — 8 consecutive edits to <cwd>/src/app.py this session with no look-first MCP read in between. Step back: is this the load-bearing problem, or can you route around it (stub it, skip the test, defer, or ask)? If a hygiene trigger is pushing you to keep hammering this one spot, that trigger may be wrong here.\n"
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Edit",
+    "tool_input": {
+     "file_path": "<cwd>/src/app.py",
+     "old_string": "a",
+     "new_string": "v8"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Edit",
+    "tool_input": {
+     "file_path": "<cwd>/src/app.py",
+     "old_string": "a",
+     "new_string": "v9"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Edit",
+    "tool_input": {
+     "file_path": "<cwd>/src/app.py",
+     "old_string": "a",
+     "new_string": "v10"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Edit",
+    "tool_input": {
+     "file_path": "<cwd>/src/app.py",
+     "old_string": "a",
+     "new_string": "v11"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Edit",
+    "tool_input": {
+     "file_path": "<cwd>/src/app.py",
+     "old_string": "a",
+     "new_string": "v12"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Edit",
+    "tool_input": {
+     "file_path": "<cwd>/src/app.py",
+     "old_string": "a",
+     "new_string": "v13"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Edit",
+    "tool_input": {
+     "file_path": "<cwd>/src/app.py",
+     "old_string": "a",
+     "new_string": "v14"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Edit",
+    "tool_input": {
+     "file_path": "<cwd>/src/app.py",
+     "old_string": "a",
+     "new_string": "v15"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": {
+     "hookSpecificOutput": {
+      "hookEventName": "PreToolUse",
+      "additionalContext": "[mcm-engine] FIXATION CHECK — 16 consecutive edits to <cwd>/src/app.py this session with no look-first MCP read in between. Step back: is this the load-bearing problem, or can you route around it (stub it, skip the test, defer, or ask)? If a hygiene trigger is pushing you to keep hammering this one spot, that trigger may be wrong here."
+     }
+    },
+    "stderr": "[mcm-engine] FIXATION CHECK — 16 consecutive edits to <cwd>/src/app.py this session with no look-first MCP read in between. Step back: is this the load-bearing problem, or can you route around it (stub it, skip the test, defer, or ask)? If a hygiene trigger is pushing you to keep hammering this one spot, that trigger may be wrong here.\n"
+   }
+  }
+ ],
+ "expect": {
+  "state": {
+   "s1": {
+    "builtin_calls": 16,
+    "last_reset_at": "<now>",
+    "first_seen_at": "<iso>",
+    "mutator_calls": 16,
+    "covered_topics": {
+     "app": "<now>"
+    },
+    "fixation_locus": "<cwd>/src/app.py",
+    "fixation_run": 16,
+    "metrics": {
+     "loc_added": 16,
+     "loc_removed": 16,
+     "comment_lines_added": 0,
+     "code_lines_added": 16,
+     "edit_cycles_max": 16,
+     "loc_churned": 30
+    },
+    "edited_files": {
+     "<cwd>/src/app.py": 16
+    },
+    "fixation_events": 2
+   }
+  },
+  "events": [
+   {
+    "ts": "<now>",
+    "session_id": "s1",
+    "tool": "Edit",
+    "action": "fixation",
+    "locus": "<cwd>/src/app.py",
+    "run": 8
+   },
+   {
+    "ts": "<now>",
+    "session_id": "s1",
+    "tool": "Edit",
+    "action": "fixation",
+    "locus": "<cwd>/src/app.py",
+    "run": 16
+   }
+  ],
+  "files": {}
+ }
+}

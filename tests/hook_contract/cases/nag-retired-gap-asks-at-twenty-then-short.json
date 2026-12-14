@@ -1,0 +1,536 @@
+{
+ "name": "nag-retired-gap-asks-at-twenty-then-short",
+ "steps": [
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Edit",
+    "tool_input": {
+     "file_path": "<cwd>/f0.py",
+     "old_string": "a",
+     "new_string": "b"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Edit",
+    "tool_input": {
+     "file_path": "<cwd>/f1.py",
+     "old_string": "a",
+     "new_string": "b"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Edit",
+    "tool_input": {
+     "file_path": "<cwd>/f2.py",
+     "old_string": "a",
+     "new_string": "b"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Edit",
+    "tool_input": {
+     "file_path": "<cwd>/f3.py",
+     "old_string": "a",
+     "new_string": "b"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Edit",
+    "tool_input": {
+     "file_path": "<cwd>/f4.py",
+     "old_string": "a",
+     "new_string": "b"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Edit",
+    "tool_input": {
+     "file_path": "<cwd>/f5.py",
+     "old_string": "a",
+     "new_string": "b"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Edit",
+    "tool_input": {
+     "file_path": "<cwd>/f6.py",
+     "old_string": "a",
+     "new_string": "b"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Edit",
+    "tool_input": {
+     "file_path": "<cwd>/f7.py",
+     "old_string": "a",
+     "new_string": "b"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Edit",
+    "tool_input": {
+     "file_path": "<cwd>/f8.py",
+     "old_string": "a",
+     "new_string": "b"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Edit",
+    "tool_input": {
+     "file_path": "<cwd>/f9.py",
+     "old_string": "a",
+     "new_string": "b"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Edit",
+    "tool_input": {
+     "file_path": "<cwd>/f10.py",
+     "old_string": "a",
+     "new_string": "b"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Edit",
+    "tool_input": {
+     "file_path": "<cwd>/f11.py",
+     "old_string": "a",
+     "new_string": "b"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Edit",
+    "tool_input": {
+     "file_path": "<cwd>/f12.py",
+     "old_string": "a",
+     "new_string": "b"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Edit",
+    "tool_input": {
+     "file_path": "<cwd>/f13.py",
+     "old_string": "a",
+     "new_string": "b"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Edit",
+    "tool_input": {
+     "file_path": "<cwd>/f14.py",
+     "old_string": "a",
+     "new_string": "b"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Edit",
+    "tool_input": {
+     "file_path": "<cwd>/f15.py",
+     "old_string": "a",
+     "new_string": "b"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Edit",
+    "tool_input": {
+     "file_path": "<cwd>/f16.py",
+     "old_string": "a",
+     "new_string": "b"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Edit",
+    "tool_input": {
+     "file_path": "<cwd>/f17.py",
+     "old_string": "a",
+     "new_string": "b"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Edit",
+    "tool_input": {
+     "file_path": "<cwd>/f18.py",
+     "old_string": "a",
+     "new_string": "b"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Edit",
+    "tool_input": {
+     "file_path": "<cwd>/f19.py",
+     "old_string": "a",
+     "new_string": "b"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": {
+     "hookSpecificOutput": {
+      "hookEventName": "PreToolUse",
+      "permissionDecision": "ask",
+      "permissionDecisionReason": "[mcm-engine] CONSULTATION GAP recorded — 20 file edits this session with no look-first MCP read. The hook does NOT deny it — it asks the human to approve, which is the escape hatch a restricted-tool subagent would otherwise not have. The gap is logged to .claude/mcp-enforcement-events.jsonl and counts against this session's informed-vs-blind ratio. The knowledge base is authoritative for project specifics, not your pretrained weights — strongly recommended next: call a KB search before continuing. Reset tools: get_resume_context, read_rule, report_error, search, session_start, sync_rules."
+     }
+    },
+    "stderr": "[mcm-engine] CONSULTATION GAP recorded — 20 file edits this session with no look-first MCP read. The hook does NOT deny it — it asks the human to approve, which is the escape hatch a restricted-tool subagent would otherwise not have. The gap is logged to .claude/mcp-enforcement-events.jsonl and counts against this session's informed-vs-blind ratio. The knowledge base is authoritative for project specifics, not your pretrained weights — strongly recommended next: call a KB search before continuing. Reset tools: get_resume_context, read_rule, report_error, search, session_start, sync_rules.\n"
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Edit",
+    "tool_input": {
+     "file_path": "<cwd>/f20.py",
+     "old_string": "a",
+     "new_string": "b"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": {
+     "hookSpecificOutput": {
+      "hookEventName": "PreToolUse",
+      "permissionDecision": "ask",
+      "permissionDecisionReason": "[mcm-engine] consultation gap: 21 edits, no look-first MCP read. Approve to proceed; a `search` clears it."
+     }
+    },
+    "stderr": "[mcm-engine] consultation gap: 21 edits, no look-first MCP read. Approve to proceed; a `search` clears it.\n"
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Edit",
+    "tool_input": {
+     "file_path": "<cwd>/f21.py",
+     "old_string": "a",
+     "new_string": "b"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": {
+     "hookSpecificOutput": {
+      "hookEventName": "PreToolUse",
+      "permissionDecision": "ask",
+      "permissionDecisionReason": "[mcm-engine] consultation gap: 22 edits, no look-first MCP read. Approve to proceed; a `search` clears it."
+     }
+    },
+    "stderr": "[mcm-engine] consultation gap: 22 edits, no look-first MCP read. Approve to proceed; a `search` clears it.\n"
+   }
+  }
+ ],
+ "expect": {
+  "state": {
+   "s1": {
+    "builtin_calls": 22,
+    "last_reset_at": "<now>",
+    "first_seen_at": "<iso>",
+    "mutator_calls": 22,
+    "covered_topics": {
+     "f0": "<now>",
+     "f1": "<now>",
+     "f2": "<now>",
+     "f3": "<now>",
+     "f4": "<now>",
+     "f5": "<now>",
+     "f6": "<now>",
+     "f7": "<now>",
+     "f8": "<now>",
+     "f9": "<now>",
+     "f10": "<now>",
+     "f11": "<now>",
+     "f12": "<now>",
+     "f13": "<now>",
+     "f14": "<now>",
+     "f15": "<now>",
+     "f16": "<now>",
+     "f17": "<now>",
+     "f18": "<now>",
+     "f19": "<now>",
+     "f20": "<now>",
+     "f21": "<now>"
+    },
+    "fixation_locus": "<cwd>/f21.py",
+    "fixation_run": 1,
+    "metrics": {
+     "loc_added": 22,
+     "loc_removed": 22,
+     "comment_lines_added": 0,
+     "code_lines_added": 22,
+     "edit_cycles_max": 1
+    },
+    "edited_files": {
+     "<cwd>/f0.py": 1,
+     "<cwd>/f1.py": 1,
+     "<cwd>/f2.py": 1,
+     "<cwd>/f3.py": 1,
+     "<cwd>/f4.py": 1,
+     "<cwd>/f5.py": 1,
+     "<cwd>/f6.py": 1,
+     "<cwd>/f7.py": 1,
+     "<cwd>/f8.py": 1,
+     "<cwd>/f9.py": 1,
+     "<cwd>/f10.py": 1,
+     "<cwd>/f11.py": 1,
+     "<cwd>/f12.py": 1,
+     "<cwd>/f13.py": 1,
+     "<cwd>/f14.py": 1,
+     "<cwd>/f15.py": 1,
+     "<cwd>/f16.py": 1,
+     "<cwd>/f17.py": 1,
+     "<cwd>/f18.py": 1,
+     "<cwd>/f19.py": 1,
+     "<cwd>/f20.py": 1,
+     "<cwd>/f21.py": 1
+    },
+    "gap_emitted": true
+   }
+  },
+  "events": [
+   {
+    "ts": "<now>",
+    "session_id": "s1",
+    "tool": "Edit",
+    "action": "consultation_gap",
+    "builtin_calls": 20,
+    "mutator_calls": 20
+   },
+   {
+    "ts": "<now>",
+    "session_id": "s1",
+    "tool": "Edit",
+    "action": "consultation_gap",
+    "builtin_calls": 21,
+    "mutator_calls": 21
+   },
+   {
+    "ts": "<now>",
+    "session_id": "s1",
+    "tool": "Edit",
+    "action": "consultation_gap",
+    "builtin_calls": 22,
+    "mutator_calls": 22
+   }
+  ],
+  "files": {}
+ }
+}

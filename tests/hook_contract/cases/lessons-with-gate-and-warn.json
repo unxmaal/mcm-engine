@@ -1,5 +1,9 @@
 {
  "name": "lessons-with-gate-and-warn",
+ "env": {
+  "MCM_LESSONS_BUDGET_S": "10",
+  "MCM_COUNT_NAG": "1"
+ },
  "kb": [
   {
    "tool": "search",
@@ -16,9 +20,6 @@
    "text": "[RULE #7] git push --force to main is banned (workflow)\n  Never rewrite published history. FIX: open a revert PR instead of forcing.\n  Match: git push --force rewrites history\n\n[NEGATIVE #3] git push --force clobbered a teammate's commits\n  Why: forced over a shared branch\n  Fix: use --force-with-lease after fetching\n  Match: push --force"
   }
  ],
- "env": {
-  "MCM_LESSONS_BUDGET_S": "10"
- },
  "steps": [
   {
    "command": "hook",

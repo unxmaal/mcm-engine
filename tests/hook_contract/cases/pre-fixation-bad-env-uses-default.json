@@ -1,7 +1,8 @@
 {
  "name": "pre-fixation-bad-env-uses-default",
  "env": {
-  "MCM_FIXATION_THRESHOLD": "lots"
+  "MCM_FIXATION_THRESHOLD": "lots",
+  "MCM_COUNT_NAG": "1"
  },
  "steps": [
   {

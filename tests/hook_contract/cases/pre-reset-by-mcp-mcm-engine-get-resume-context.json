@@ -1,5 +1,8 @@
 {
  "name": "pre-reset-by-mcp-mcm-engine-get-resume-context",
+ "env": {
+  "MCM_COUNT_NAG": "1"
+ },
  "steps": [
   {
    "command": "hook",

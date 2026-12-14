@@ -305,7 +305,7 @@ func decide(tool string, s map[string]any) string {
 			" edits, no look-first MCP read. Approve to proceed; a `search` clears it."
 	}
 
-	if total >= warnThreshold {
+	if total >= warnThreshold && os.Getenv("MCM_COUNT_NAG") == "1" {
 		if !truthy(s["warn_emitted"]) {
 			s["warn_emitted"] = true
 			return "[mcm-engine] STOP. Project contract requires a knowledge-base " +

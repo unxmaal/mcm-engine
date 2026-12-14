@@ -54,6 +54,17 @@ versioning.
   `import_rules` split a title that swallowed the rule, and `corpus-census`
   counts with the same cleaner.
 
+### Changed
+- **The hook's count nag is retired** (#295). The "STOP" message after 8
+  built-in calls with no KB read, and the reminder every 8 after it, no longer
+  fire by default, in the Python hook and the Go hook alike. The look-first
+  gate on consequential operations, lessons, the deny table and the ask at 20
+  edits are unchanged. `MCM_COUNT_NAG=1` restores the nag. Measured on 31
+  sessions with `hook-outcomes`: the nag was 3,262 of 3,291 gate messages and
+  was ignored 48% of the time; on replay the risk gate alone keeps recall at
+  100% with 572 fires against 2,734. `hook-outcomes` now splits gate messages
+  into count and risk.
+
 ### Added
 - **Hook binary: build, install, timing** (#294). `mcm-engine hook-build`
   cross-compiles the Go hook for six targets and writes `SHA256SUMS`; CI runs

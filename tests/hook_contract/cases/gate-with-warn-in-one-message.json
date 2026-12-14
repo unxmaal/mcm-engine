@@ -1,5 +1,9 @@
 {
  "name": "gate-with-warn-in-one-message",
+ "env": {
+  "MCM_LESSONS": "0",
+  "MCM_COUNT_NAG": "1"
+ },
  "kb": [
   {
    "tool": "search",
@@ -16,9 +20,6 @@
    "text": "No results for 'zz'. Try other keywords."
   }
  ],
- "env": {
-  "MCM_LESSONS": "0"
- },
  "steps": [
   {
    "command": "hook",

@@ -22,6 +22,8 @@ KINDS = (
     ("deny", ("DENIED (",)),
 )
 UNJUDGED = ("no_followup", "unmeasurable", "unknown")
+GATE_SUBS = (("count", ("STOP.", "reminder: still no look-first")), ("risk", ("consequential op on",)),
+             ("gap", ("consultation gap:",)))
 EDIT_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
 _ID_RE = re.compile(r"\b(RULE|NEGATIVE|ERROR|KNOWLEDGE)(?:/[A-Z_]+)? #(\d+)")
 _DENY_RE = re.compile(r"\[mcm-engine\] DENIED \(([^,)]+)([^)]*)\)")
@@ -128,6 +130,8 @@ def _label(records: list[dict], window: int, session: str) -> list[dict]:
         key = (tid, kind, tuple(ids)) if tid in call_at else (uuid, len(rows)) if uuid else None
         row = {"_key": key, "session": session, "event": event, "tool_use_id": tid, "kind": kind, "ids": ids,
                "fetched": bool(ids) and any(_fetched_id(c) in ids for c in nxt[:window])}
+        if kind == "gate":
+            row["sub"] = next(sub for sub, heads in GATE_SUBS if message[len(TAG):].startswith(heads))
         if kind == "deny":
             row["rule"] = deny.group(1).strip()
             row["ids"] = [f"negative:{n}" for n in _BARE_ID_RE.findall(deny.group(2))]
@@ -217,8 +221,10 @@ def label_paths(paths: Iterable[Path], *, window: int = 5) -> list[dict]:
 
 def summarize(rows: list[dict]) -> dict:
     by_kind: dict[str, dict[str, int]] = {}
-    lost = {}
+    lost, subs = {}, {}
     for r in rows:
+        if r.get("sub"):
+            subs[r["sub"]] = subs.get(r["sub"], 0) + 1
         if r["outcome"] == "lost":
             lost[r["kind"]] = lost.get(r["kind"], 0) + 1
             continue
@@ -227,7 +233,8 @@ def summarize(rows: list[dict]) -> dict:
     messages = sum(sum(v.values()) for v in by_kind.values())
     labelled = sum(n for v in by_kind.values() for o, n in v.items() if o not in UNJUDGED)
     return {"sessions": len({r["session"] for r in rows}), "messages": messages, "labelled": labelled,
-            "coverage": round(labelled / messages, 4) if messages else None, "by_kind": by_kind, "lost": lost}
+            "coverage": round(labelled / messages, 4) if messages else None, "by_kind": by_kind, "lost": lost,
+            "gate_subs": subs}
 
 
 def format_report(rep: dict) -> str:
@@ -236,6 +243,10 @@ def format_report(rep: dict) -> str:
         total = sum(outcomes.values())
         parts = ", ".join(f"{o} {n} ({n / total:.0%})" for o, n in sorted(outcomes.items(), key=lambda kv: -kv[1]))
         lines.append(f"  {kind:<15}{total:>6}  {parts}")
+    gates = sum(rep.get("gate_subs", {}).values())
+    if gates:
+        count = rep["gate_subs"].get("count", 0)
+        lines.append(f"count nags {count} of {gates} gate messages ({count / gates:.0%})")
     if rep["coverage"] is not None:
         lines.append(f"labelled: {rep['labelled']} of {rep['messages']} ({rep['coverage']:.1%})")
     for kind, n in rep["lost"].items():

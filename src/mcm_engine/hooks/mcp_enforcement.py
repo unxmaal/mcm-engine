@@ -633,7 +633,7 @@ def _decide(
             )
         return 0, msg
 
-    if total >= WARN_THRESHOLD:
+    if total >= WARN_THRESHOLD and os.environ.get("MCM_COUNT_NAG") == "1":
         # Once per crossing (issue #144): the full directive is injected the
         # first time the streak crosses the threshold; after that, a short
         # reminder every WARN_THRESHOLD further calls, and nothing in between.

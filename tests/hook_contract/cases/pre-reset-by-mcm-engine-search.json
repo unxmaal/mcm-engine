@@ -1,5 +1,8 @@
 {
  "name": "pre-reset-by-mcm-engine-search",
+ "env": {
+  "MCM_COUNT_NAG": "1"
+ },
  "steps": [
   {
    "command": "hook",

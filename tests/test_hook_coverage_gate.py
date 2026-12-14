@@ -26,6 +26,10 @@ from mcm_engine.hooks.mcp_enforcement import (
 
 # --- classifier -------------------------------------------------------------
 
+@pytest.fixture
+def count_nag(monkeypatch):
+    monkeypatch.setenv("MCM_COUNT_NAG", "1")
+
 
 def test_file_topic_is_basename_stem():
     assert _file_topic("src/mcm_engine/tools/search.py") == "search"
@@ -151,6 +155,7 @@ def test_main_agent_search_covers_topic_for_gate(monkeypatch, capsys, tmp_path):
     assert calls == []  # the gate never had to look up
 
 
+@pytest.mark.usefixtures("count_nag")
 def test_interval_only_warn_counted_on_non_consequential(monkeypatch, capsys, tmp_path):
     # drive WARN_THRESHOLD routine bash calls -> the fixed-8 net warns, and
     # since bash-ls is non-consequential it counts as an interval-only catch.

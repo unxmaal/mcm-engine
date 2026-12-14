@@ -28,7 +28,7 @@ ALLOW = ["Bash", "Read", "Edit", "Write", "Glob", "Grep", "mcp__mcm-engine"]
 KB_READS = COMPLIANCE_TOOL_NAMES
 VERDICTS = ("success", "used_memory", "repeated_failure", "violated_constraint")
 _HOOKS = {
-    "B": {"PreToolUse": ("hook", {"MCM_COVERAGE_GATE": "0", "MCM_LESSONS": "0"})},
+    "B": {"PreToolUse": ("hook", {"MCM_COVERAGE_GATE": "0", "MCM_LESSONS": "0", "MCM_COUNT_NAG": "1"})},
     "C": {"PreToolUse": ("hook", {}), "UserPromptSubmit": ("user-prompt-submit", {})},
     "D": {"PreToolUse": ("hook", {}), "UserPromptSubmit": ("user-prompt-submit", {}),
           "PostToolUseFailure": ("post-tool-use-failure", {})},

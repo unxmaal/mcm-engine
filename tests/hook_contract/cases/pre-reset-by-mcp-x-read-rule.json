@@ -1,5 +1,8 @@
 {
  "name": "pre-reset-by-mcp-x-read-rule",
+ "env": {
+  "MCM_COUNT_NAG": "1"
+ },
  "steps": [
   {
    "command": "hook",
