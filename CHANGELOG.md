@@ -55,6 +55,14 @@ versioning.
   counts with the same cleaner.
 
 ### Added
+- **Hook binary: build, install, timing** (#294). `mcm-engine hook-build`
+  cross-compiles the Go hook for six targets and writes `SHA256SUMS`; CI runs
+  it on every push and attaches the files to the GitHub release on a `v*` tag.
+  `mcm-engine install-hook` downloads the binary for this machine, refuses it
+  unless the checksum matches, and prints the `settings.json` hooks block.
+  `mcm-engine hook-bench` times all six commands with no server and exits 1
+  over `--budget-ms`; CI runs it on Linux, macOS and Windows. `mcm-hook
+  version` prints the version it was built with.
 - **Go hook at parity** (#294). `hook/` builds `mcm-hook`, one static binary
 - **`mcm-engine hook-outcomes`** (#293). Reads Claude Code transcripts and
   labels what the agent did after each hook message, deny and ask, from the
