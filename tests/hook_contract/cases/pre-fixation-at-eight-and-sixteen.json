@@ -1,5 +1,8 @@
 {
  "name": "pre-fixation-at-eight-and-sixteen",
+ "env": {
+  "MCM_COUNT_NAG": "1"
+ },
  "steps": [
   {
    "command": "hook",

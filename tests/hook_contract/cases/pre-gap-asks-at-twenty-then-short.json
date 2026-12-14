@@ -1,5 +1,8 @@
 {
  "name": "pre-gap-asks-at-twenty-then-short",
+ "env": {
+  "MCM_COUNT_NAG": "1"
+ },
  "steps": [
   {
    "command": "hook",

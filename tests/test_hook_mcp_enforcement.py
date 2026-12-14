@@ -36,6 +36,10 @@ from mcm_engine.hooks.mcp_enforcement import (
     main,
 )
 
+@pytest.fixture
+def count_nag(monkeypatch):
+    monkeypatch.setenv("MCM_COUNT_NAG", "1")
+
 
 def _read_events(path):
     """Parse the JSONL event log into a list of dicts (empty if absent)."""
@@ -122,6 +126,7 @@ def test_edit_below_warn_threshold_is_silent():
     assert s["builtin_calls"] == WARN_THRESHOLD - 1
 
 
+@pytest.mark.usefixtures("count_nag")
 def test_edit_at_warn_threshold_emits_warning_but_allows():
     s = {"builtin_calls": WARN_THRESHOLD - 1, "last_reset_at": 0.0}
     exit_code, msg = _decide("Edit", s)
@@ -161,6 +166,7 @@ def test_notebook_edit_gap_allowed_same_as_edit():
     assert exit_code == 0
 
 
+@pytest.mark.usefixtures("count_nag")
 def test_bash_counts_but_never_blocks():
     """Bash-heavy sessions are common (git, grep, ls). Bash contributes
     to the budget but isn't itself subject to the block."""
@@ -644,6 +650,7 @@ def test_consultation_gap_event_is_logged(tmp_path):
     assert gaps[-1]["session_id"] == "gap"
 
 
+@pytest.mark.usefixtures("count_nag")
 def test_warn_event_is_logged(tmp_path):
     for _ in range(WARN_THRESHOLD):
         _invoke("Edit", cwd=tmp_path, session_id="wrn")
@@ -701,6 +708,7 @@ def _drive_json(tmp_path, tool="Bash", n=1, session="jsonprobe"):
     return rc, out
 
 
+@pytest.mark.usefixtures("count_nag")
 def test_a_nudge_is_emitted_as_json_on_stdout(tmp_path):
     """stderr on exit 0 is invisible to the model. JSON on stdout is not."""
     rc, payload = _drive_json(tmp_path, n=WARN_THRESHOLD + 1)
@@ -719,6 +727,7 @@ def test_a_quiet_call_emits_no_json(tmp_path):
     assert payload is None
 
 
+@pytest.mark.usefixtures("count_nag")
 def test_the_nudge_names_a_tool_that_actually_exists(tmp_path):
     """It said `mcp__knowledge__search`. The tool in this deployment is
     `mcp__mcm-engine__search`, so an agent obeying literally would call
@@ -755,6 +764,7 @@ def test_a_consultation_gap_asks_the_human(tmp_path):
     assert "mcm-engine" in hso["permissionDecisionReason"]
 
 
+@pytest.mark.usefixtures("count_nag")
 def test_a_mere_warning_does_not_ask(tmp_path):
     """Warnings are for the model to read, not for Eric to click through."""
     _, payload = _drive_json(tmp_path, tool="Bash",
@@ -764,6 +774,7 @@ def test_a_mere_warning_does_not_ask(tmp_path):
     assert "additionalContext" in hso
 
 
+@pytest.mark.usefixtures("count_nag")
 def test_bash_never_asks_however_many_calls(tmp_path):
     """Only file mutators can reach a gap. Read-only investigation must never
     put a permission prompt in front of the user."""
@@ -825,6 +836,7 @@ def _ctx_of(payload):
     return hso.get("additionalContext") or hso.get("permissionDecisionReason") or ""
 
 
+@pytest.mark.usefixtures("count_nag")
 def test_full_nudge_fires_once_per_crossing(tmp_path):
     """A 40-call Bash streak yields exactly ONE full nudge, plus a bounded
     handful of short reminders — not 33 copies of the full text."""
@@ -839,6 +851,7 @@ def test_full_nudge_fires_once_per_crossing(tmp_path):
     assert all(len(_ctx_of(p)) < full_len for p in shorts)
 
 
+@pytest.mark.usefixtures("count_nag")
 def test_a_compliance_read_rearms_the_full_nudge(tmp_path):
     """After a look-first read resets the streak, the NEXT crossing must get the
     full text again — otherwise the nudge is a once-per-session event."""
@@ -853,6 +866,7 @@ def test_a_compliance_read_rearms_the_full_nudge(tmp_path):
         "the full nudge must re-arm after a compliance reset"
 
 
+@pytest.mark.usefixtures("count_nag")
 def test_a_subagent_starts_at_zero(tmp_path):
     """A subagent shares the parent's session_id but carries its own agent_id.
     Keying on agent_id means it does not inherit the parent's streak."""

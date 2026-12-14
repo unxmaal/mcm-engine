@@ -1,5 +1,8 @@
 {
  "name": "pre-mixed-bash-and-edits",
+ "env": {
+  "MCM_COUNT_NAG": "1"
+ },
  "steps": [
   {
    "command": "hook",

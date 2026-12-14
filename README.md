@@ -369,7 +369,9 @@ Add to `~/.claude/settings.json` or a project's `.claude/settings.local.json`:
 
 **Behavior:**
 - Counts every `Edit` / `Write` / `NotebookEdit` / `Bash`.
-- Warns after `WARN_THRESHOLD` built-in calls without a look-first MCP read.
+- The count nag is retired (#295): by default no number of calls brings a message.
+  `MCM_COUNT_NAG=1` restores it (a "STOP" after `WARN_THRESHOLD` built-in calls without a
+  look-first MCP read, then a reminder every `WARN_THRESHOLD` more).
 - At `BLOCK_THRESHOLD` file-mutating calls it records a `consultation_gap` event to
   `<project>/.claude/mcp-enforcement-events.jsonl` and always allows the edit (fail-open,
   exit 0). It never blocks, so it cannot dead-lock the agent when the KB backend is down.
@@ -378,14 +380,14 @@ Add to `~/.claude/settings.json` or a project's `.claude/settings.local.json`:
   such as `add_rule` do not.
 - State: `<project>/.claude/mcp-enforcement-state.json`, keyed by session UUID, pruned
   after 30 days. Thresholds are constants in `src/mcm_engine/hooks/mcp_enforcement.py`.
-- **Risk-based coverage gate** (the real trigger; the count above is kept as a net): before a
+- **Risk-based coverage gate** (the trigger): before a
   *consequential* op — a file mutation, or a deploy/destructive shell command — whose topic
   has no resident coverage this session, the hook searches on that topic and injects the
   result as `additionalContext`, then allows. Routine bash and already-covered topics pass
   silently; coverage is also established by the agent's own `search`/`report_error` calls and
   reset at a compaction boundary. Deterministic classifier only (no LLM). Set
-  `MCM_COVERAGE_GATE=0` to disable. The interval net records an `interval_only_warn` event
-  whenever it fires on a non-consequential op, to measure whether it still earns its keep.
+  `MCM_COVERAGE_GATE=0` to disable. With `MCM_COUNT_NAG=1` the count nag records an
+  `interval_only_warn` event whenever it fires on a non-consequential op.
 - **Deny table** (#208), the one exception to never-block: a Bash command matching a pattern in
   `src/mcm_engine/hooks/deny_table.py` (pgrep wait loops, `git add -A`, piped tests chained into
   `git commit`, `-n auto`, `gh pr merge` without `--auto`, ...) gets `permissionDecision: "deny"`
@@ -574,6 +576,7 @@ re-indexes on every query (O(N)), so it is not suitable for production query loa
 | `MCM_MCP_URL` / `MCM_MCP_TOKEN` | MCP endpoint and bearer token the hooks, `ingest --remote` and the scripts call |
 | `MCM_RULES_DIR` | rules tree `scripts/import_rules.py` reads (default `~/projects/rules`) |
 | `MCM_COVERAGE_GATE` | `0` turns off the hook's look-first gate on consequential operations |
+| `MCM_COUNT_NAG` | `1` restores the hook's count nag: "STOP" after 8 built-in calls with no KB read, a reminder every 8 more. Off by default since #295 |
 | `MCM_FIXATION_THRESHOLD` | same-file edits before the hook's fixation advisory |
 | `MCM_INJECT_MAX_BYTES` | cap on what the prompt hook injects (default 2048, `0` = no cap) |
 | `MCM_SNIPPET_MAX` / `MCM_INLINE_FIELD_MAX` / `MCM_HEADLINE_MAX` | search output caps in characters: match snippet (160), inline Why/Fix field (320), summary headline (300); `0` = no cap |

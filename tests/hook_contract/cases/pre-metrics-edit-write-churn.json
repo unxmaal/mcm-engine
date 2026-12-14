@@ -1,5 +1,8 @@
 {
  "name": "pre-metrics-edit-write-churn",
+ "env": {
+  "MCM_COUNT_NAG": "1"
+ },
  "steps": [
   {
    "command": "hook",

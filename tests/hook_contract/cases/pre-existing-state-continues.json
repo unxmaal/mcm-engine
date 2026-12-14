@@ -1,5 +1,8 @@
 {
  "name": "pre-existing-state-continues",
+ "env": {
+  "MCM_COUNT_NAG": "1"
+ },
  "state": {
   "s1": {
    "builtin_calls": 7,

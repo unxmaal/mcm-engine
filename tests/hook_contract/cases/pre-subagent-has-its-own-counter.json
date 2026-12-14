@@ -1,5 +1,8 @@
 {
  "name": "pre-subagent-has-its-own-counter",
+ "env": {
+  "MCM_COUNT_NAG": "1"
+ },
  "steps": [
   {
    "command": "hook",

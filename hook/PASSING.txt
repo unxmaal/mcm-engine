@@ -230,6 +230,16 @@ lessons-terms-while-loop
 lessons-three-of-four-ranked
 lessons-timeout
 lessons-with-gate-and-warn
+nag-retired-deny-does-not-count-or-reset
+nag-retired-fixation-at-eight-and-sixteen
+nag-retired-gap-asks-at-twenty-then-short
+nag-retired-gap-cleared-by-search
+nag-retired-gate-with-warn-in-one-message
+nag-retired-lessons-with-gate-and-warn
+nag-retired-mixed-bash-and-edits
+nag-retired-reminder-at-sixteen-and-twentyfour
+nag-retired-subagent-has-its-own-counter
+nag-retired-warn-at-eight
 pre-bash-never-reaches-the-gap
 pre-corrupt-state-file
 pre-cwd-missing-from-event

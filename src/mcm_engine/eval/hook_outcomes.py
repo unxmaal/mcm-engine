@@ -22,6 +22,8 @@ KINDS = (
     ("deny", ("DENIED (",)),
 )
 UNJUDGED = ("no_followup", "unmeasurable", "unknown")
+GATE_SUBS = (("count", ("STOP.", "reminder: still no look-first")), ("risk", ("consequential op on",)),
+             ("gap", ("consultation gap:",)))
 EDIT_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
 _ID_RE = re.compile(r"\b(RULE|NEGATIVE|ERROR|KNOWLEDGE)(?:/[A-Z_]+)? #(\d+)")
 _DENY_RE = re.compile(r"\[mcm-engine\] DENIED \(([^,)]+)([^)]*)\)")
@@ -56,7 +58,10 @@ def _suffix(name: str) -> str:
 def _fetched_id(call: dict) -> Optional[str]:
     if _suffix(call["name"]) != "get_entry":
         return None
-    return f"{str(call['input'].get('type', '')).lower()}:{call['input'].get('id')}"
+    inp = call["input"]
+    kind = next((inp[k] for k in ("entity_type", "entry_type", "type", "kind") if inp.get(k)), "")
+    num = next((inp[k] for k in ("entry_id", "entity_id", "id") if inp.get(k) is not None), None)
+    return f"{str(kind).lower()}:{num}"
 
 
 def _blocks(record: dict) -> list:
@@ -69,21 +74,29 @@ def _text(content) -> str:
     return content if isinstance(content, str) else json.dumps(content)
 
 
-def _label(records: list[dict], window: int, session: str) -> list[dict]:
+class Rows(list):
+    repeated = 0
+
+
+def _label(records: list[dict], window: int, session: str) -> Rows:
     calls, call_at, result, result_at = [], {}, {}, {}
-    pending = []
+    pending, repeated = [], 0
     for pos, rec in enumerate(records):
         if not isinstance(rec, dict):
             continue
         for b in _blocks(rec):
             if b.get("type") == "tool_use" and b.get("id"):
+                if b["id"] in call_at:
+                    repeated += 1
+                    continue
                 call = {"id": b["id"], "name": str(b.get("name") or ""), "pos": pos,
                         "input": b.get("input") if isinstance(b.get("input"), dict) else {}}
                 call_at[b["id"]] = call
                 calls.append(call)
             elif b.get("type") == "tool_result" and b.get("tool_use_id"):
                 tid, text = b["tool_use_id"], _text(b.get("content"))
-                result[tid], result_at[tid] = bool(b.get("is_error")), pos
+                if tid not in result:
+                    result[tid], result_at[tid] = bool(b.get("is_error")), pos
                 m = _DENY_RE.search(text) if b.get("is_error") else None
                 if m:
                     pending.append((pos, "PreToolUse", tid, "deny", text[text.index(TAG):], m))
@@ -118,7 +131,8 @@ def _label(records: list[dict], window: int, session: str) -> list[dict]:
                 continue
             denied.add(item[2])
         once.append(item)
-    rows = []
+    rows = Rows()
+    rows.repeated = repeated
     for pos, event, tid, kind, message, deny in once:
         after = max(pos, result_at.get(tid, pos))
         nxt = [c for c in calls if c["pos"] > after]
@@ -127,7 +141,9 @@ def _label(records: list[dict], window: int, session: str) -> list[dict]:
         uuid = records[pos].get("uuid")
         key = (tid, kind, tuple(ids)) if tid in call_at else (uuid, len(rows)) if uuid else None
         row = {"_key": key, "session": session, "event": event, "tool_use_id": tid, "kind": kind, "ids": ids,
-               "fetched": bool(ids) and any(_fetched_id(c) in ids for c in nxt[:window])}
+               "fetched": bool(ids) and any(_fetched_id(c) in ids and not result.get(c["id"]) for c in nxt[:window])}
+        if kind == "gate":
+            row["sub"] = next(sub for sub, heads in GATE_SUBS if message[len(TAG):].startswith(heads))
         if kind == "deny":
             row["rule"] = deny.group(1).strip()
             row["ids"] = [f"negative:{n}" for n in _BARE_ID_RE.findall(deny.group(2))]
@@ -204,9 +220,11 @@ def label_paths(paths: Iterable[Path], *, window: int = 5) -> list[dict]:
     files = []
     for p in map(Path, paths):
         files.extend(sorted(p.glob("*.jsonl")) if p.is_dir() else [p])
-    seen, rows = set(), []
+    seen, rows = set(), Rows()
     for f in files:
-        for row in _label(load_records(f), window, f.stem):
+        labelled = _label(load_records(f), window, f.stem)
+        rows.repeated += labelled.repeated
+        for row in labelled:
             key = row.pop("_key")
             if key is not None and key in seen:
                 continue
@@ -217,8 +235,10 @@ def label_paths(paths: Iterable[Path], *, window: int = 5) -> list[dict]:
 
 def summarize(rows: list[dict]) -> dict:
     by_kind: dict[str, dict[str, int]] = {}
-    lost = {}
+    lost, subs = {}, {}
     for r in rows:
+        if r.get("sub"):
+            subs[r["sub"]] = subs.get(r["sub"], 0) + 1
         if r["outcome"] == "lost":
             lost[r["kind"]] = lost.get(r["kind"], 0) + 1
             continue
@@ -227,7 +247,8 @@ def summarize(rows: list[dict]) -> dict:
     messages = sum(sum(v.values()) for v in by_kind.values())
     labelled = sum(n for v in by_kind.values() for o, n in v.items() if o not in UNJUDGED)
     return {"sessions": len({r["session"] for r in rows}), "messages": messages, "labelled": labelled,
-            "coverage": round(labelled / messages, 4) if messages else None, "by_kind": by_kind, "lost": lost}
+            "coverage": round(labelled / messages, 4) if messages else None, "by_kind": by_kind, "lost": lost,
+            "gate_subs": subs, "repeated_calls": getattr(rows, "repeated", 0)}
 
 
 def format_report(rep: dict) -> str:
@@ -236,6 +257,12 @@ def format_report(rep: dict) -> str:
         total = sum(outcomes.values())
         parts = ", ".join(f"{o} {n} ({n / total:.0%})" for o, n in sorted(outcomes.items(), key=lambda kv: -kv[1]))
         lines.append(f"  {kind:<15}{total:>6}  {parts}")
+    if rep.get("repeated_calls"):
+        lines.append(f"{rep['repeated_calls']} repeated tool_use records dropped")
+    gates = sum(rep.get("gate_subs", {}).values())
+    if gates:
+        count = rep["gate_subs"].get("count", 0)
+        lines.append(f"count nags {count} of {gates} gate messages ({count / gates:.0%})")
     if rep["coverage"] is not None:
         lines.append(f"labelled: {rep['labelled']} of {rep['messages']} ({rep['coverage']:.1%})")
     for kind, n in rep["lost"].items():

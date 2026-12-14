@@ -1,5 +1,8 @@
 {
  "name": "pre-bash-never-reaches-the-gap",
+ "env": {
+  "MCM_COUNT_NAG": "1"
+ },
  "steps": [
   {
    "command": "hook",

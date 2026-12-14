@@ -1,7 +1,8 @@
 {
  "name": "pre-edits-warn-at-eight",
  "env": {
-  "MCM_FIXATION_THRESHOLD": "0"
+  "MCM_FIXATION_THRESHOLD": "0",
+  "MCM_COUNT_NAG": "1"
  },
  "steps": [
   {

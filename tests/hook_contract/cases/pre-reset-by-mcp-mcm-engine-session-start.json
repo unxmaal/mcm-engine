@@ -1,5 +1,8 @@
 {
  "name": "pre-reset-by-mcp-mcm-engine-session-start",
+ "env": {
+  "MCM_COUNT_NAG": "1"
+ },
  "steps": [
   {
    "command": "hook",

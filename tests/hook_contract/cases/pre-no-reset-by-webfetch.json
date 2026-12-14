@@ -1,5 +1,8 @@
 {
  "name": "pre-no-reset-by-webfetch",
+ "env": {
+  "MCM_COUNT_NAG": "1"
+ },
  "steps": [
   {
    "command": "hook",
