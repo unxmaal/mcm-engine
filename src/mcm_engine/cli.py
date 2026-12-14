@@ -396,6 +396,46 @@ def cmd_click_labels(args):
     print(f"{len(labels)} labels from {len(paths)} transcripts -> {args.out}")
 
 
+def cmd_paired_eval(args):
+    """Run the live paired eval of the retrieval hooks, or report stored rows (#168)."""
+    import shutil
+    from functools import partial
+    from .eval import paired
+
+    out = Path(args.out)
+    tasks = paired.load_battery(args.battery)
+    memory = {t.id: t.memory for t in tasks}
+    arms = args.arms.split(",")
+    wanted = args.tasks.split(",") if args.tasks else list(memory)
+    unknown = [a for a in arms if a not in paired.ARMS] + [t for t in wanted if t not in memory]
+    if unknown:
+        print(f"paired-eval does not know: {', '.join(unknown)}", file=sys.stderr)
+        sys.exit(2)
+    tasks = [t for t in tasks if t.id in wanted]
+    if args.report_only:
+        rows = list(paired._load_rows(out / "results.jsonl").values())
+    else:
+        if not args.kb_dsn or not args.kb_template:
+            print("paired-eval needs --kb-dsn and --kb-template to run", file=sys.stderr)
+            sys.exit(2)
+        engine = args.engine_bin or shutil.which("mcm-engine") or "mcm-engine"
+        kb = partial(paired.scratch_kb, args.kb_dsn, args.kb_template, engine, out / "kb")
+
+        def show(row):
+            print(f"{row['task']} {row['arm']} rep {row['rep']}: "
+                  f"{row.get('error') or ('pass' if row.get('success') else 'fail')}, "
+                  f"{row.get('turns', 0)} turns, ${row.get('cost_usd', 0.0):.2f}", flush=True)
+
+        rows = paired.run(tasks, arms, out=out, kb=kb, repeats=args.repeats,
+                          seed=args.seed, max_total_usd=args.max_total_usd, on_row=show,
+                          claude_bin=args.claude_bin, engine_bin=engine, model=args.model,
+                          timeout=args.timeout, max_budget_usd=args.max_budget_usd)
+    if args.json:
+        print(json.dumps(paired.summarize(rows), indent=1))
+    else:
+        print(paired.format_report(rows, memory))
+
+
 def cmd_knob_sweep(args):
     """Score ranking weights and the search gate against click labels (#168)."""
     import json as _json
@@ -1418,6 +1458,32 @@ def main():
                            help="Searched for *.jsonl when no file is given.")
     cl_parser.add_argument("--out", required=True, help="Labels file to write (JSONL).")
     cl_parser.set_defaults(func=cmd_click_labels)
+
+    pe_parser = subparsers.add_parser(
+        "paired-eval",
+        help="Run a task battery under each hook arm with a headless client, each run "
+             "on its own copy of a Postgres store, and report success, regret and cost (#168).",
+    )
+    pe_parser.add_argument("--battery", required=True, help="battery.json of tasks.")
+    pe_parser.add_argument("--out", required=True, help="Directory for runs and results.jsonl.")
+    pe_parser.add_argument("--arms", default="A,B,C,D",
+                           help="A no hooks, B interval only, C gate and inject, D C plus failure recall.")
+    pe_parser.add_argument("--tasks", default="", help="Comma-separated task ids (default all).")
+    pe_parser.add_argument("--repeats", type=int, default=1)
+    pe_parser.add_argument("--seed", type=int, default=0)
+    pe_parser.add_argument("--model", default="sonnet")
+    pe_parser.add_argument("--claude-bin", default="claude")
+    pe_parser.add_argument("--engine-bin", default="",
+                           help="mcm-engine used for the hooks and the store server (default: on PATH).")
+    pe_parser.add_argument("--kb-dsn", default="", help="Postgres DSN allowed to create databases.")
+    pe_parser.add_argument("--kb-template", default="", help="Database each run copies.")
+    pe_parser.add_argument("--timeout", type=float, default=1200, help="Seconds per run.")
+    pe_parser.add_argument("--max-budget-usd", type=float, default=0.0, help="Cap per run.")
+    pe_parser.add_argument("--max-total-usd", type=float, default=0.0,
+                           help="Start no new run once stored rows have cost this much.")
+    pe_parser.add_argument("--report-only", action="store_true")
+    pe_parser.add_argument("--json", action="store_true")
+    pe_parser.set_defaults(func=cmd_paired_eval)
 
     ks_parser = subparsers.add_parser(
         "knob-sweep",

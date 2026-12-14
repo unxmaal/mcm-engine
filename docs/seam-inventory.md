@@ -976,3 +976,9 @@ reads `entries` and consults it for visibility, rank terms and the hit text.
   after the migrations, when the column exists on every store.
 - `adapters/sqlite/storage.py` and `adapters/postgres/storage.py`: unchanged
   in count. The outcome INSERT and SELECT gained the `kind` column.
+
+## Addendum: paired-eval scratch store (issue #168)
+
+- `eval/paired.py`: 0 → 2. `scratch_kb` runs `CREATE DATABASE ... TEMPLATE` and
+  `DROP DATABASE` on an admin connection, one copy per eval run. It reads and
+  writes no corpus table.

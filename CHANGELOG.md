@@ -43,6 +43,11 @@ versioning.
   counts with the same cleaner.
 
 ### Added
+- **`paired-eval`** (#168). Runs a task battery under four hook arms with
+  headless `claude -p`, each run on its own copy of a Postgres store, grades
+  each result with the task's own check script, and reports success, regret
+  and cost per arm, paired by task. Rows are kept, so a stopped run resumes
+  and a spend cap can end it. `examples/paired-eval/pilot/` holds three tasks.
 - **`replay-eval --kb`** (#168). Replay labels each consequential op by asking
   the store whether it held an entry for the op's topic before the op ran, so
   a policy that fires on such ops can be charged a false alarm. On 30 sessions
