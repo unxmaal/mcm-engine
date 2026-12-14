@@ -15,7 +15,14 @@ HOOK = REPO / "hook"
 CASES = REPO / "tests" / "hook_contract" / "cases"
 PASSING = HOOK / "PASSING.txt"
 
+DIFFERS = HOOK / "DIFFERS.txt"
+
 GO = shutil.which("go")
+
+
+def _differs():
+    rows = [l.split("\t", 1) for l in DIFFERS.read_text(encoding="utf-8").split("\n") if l]
+    return {name: why for name, why in rows}
 
 
 def test_ci_has_a_go_toolchain():
@@ -71,6 +78,10 @@ def test_the_go_hook_passes_exactly_the_cases_it_is_listed_for(binary):
     regressed = {r.name: r.diffs[:3] for r in results if r.name in listed and not r.ok}
     assert not regressed, f"listed in hook/PASSING.txt but failing: {regressed}"
     assert passed == listed, f"now passing, add to hook/PASSING.txt: {sorted(passed - listed)}"
+    differs = _differs()
+    assert set(differs) <= known and not set(differs) & listed
+    assert not set(differs) & passed, "listed in hook/DIFFERS.txt but passing"
+    assert all(len(why) > 20 for why in differs.values())
 
 
 def test_the_passing_list_is_sorted_and_has_no_repeats():
@@ -157,3 +168,109 @@ def test_go_and_python_deny_the_same_commands(binary, tmp_path):
             differ.append((cmd, expect[:60], got[:60]))
     assert not differ, f"{len(differ)} of {len(bank)} differ: {differ[:5]}"
     assert denied > 60, denied
+
+
+def _ask(binary, command, payload, home):
+    import json
+    env = {**os.environ, "HOME": str(home), "USERPROFILE": str(home)}
+    p = subprocess.run([str(binary), command], input=json.dumps(payload).encode("utf-8"),
+                       capture_output=True, env=env)
+    return json.loads(p.stdout)
+
+
+_PATHS = [
+    "src/mcm_engine/hooks/lessons.py", "/Users/x/projects/app/deploy-prod.sh", "a.py", "README.md", ".env",
+    "dir.d/file", "x/y/release_notes.txt", "tests/test_hook_contract_294.py", "..", "/", "",
+    "src/pkg/sub/mod.py", "'quoted_name.py'", "notes/some-long-name.tar.gz", "Makefile", "lib/utils.py",
+    "C:/work/thing_one.go", "-dash.py", "docs/é_ünïcode-name.md", "src/a/__init__.py", "x/src/y.py\n",
+]
+
+
+def test_go_and_python_build_the_same_lesson_query(binary, tmp_path, monkeypatch):
+    from mcm_engine.hooks.lessons import action_terms
+    monkeypatch.setenv("HOME", str(tmp_path))
+    actions = [("Bash", {"command": c}) for c in _command_bank()]
+    actions += [(t, {"file_path": p}) for p in _PATHS for t in ("Edit", "Write", "MultiEdit")]
+    actions += [("Edit", {"path": "src/app/x_y_z.py"}), ("Bash", {}), ("Bash", {"command": None}),
+                ("Read", {"file_path": "a.py"}), ("NotebookEdit", {"notebook_path": "n.ipynb"})]
+    assert len(actions) > 250
+    differ = []
+    for tool, ti in actions:
+        want = action_terms(tool, ti)
+        want = {"terms": want.terms, "strong": sorted(want.strong), "flags": sorted(want.flags),
+                "query": want.query}
+        got = _ask(binary, "x-terms", {"tool_name": tool, "tool_input": ti}, tmp_path)
+        if got != want:
+            differ.append((tool, ti, want, got))
+    assert not differ, f"{len(differ)} of {len(actions)} differ: {differ[:3]}"
+
+
+def _case_material():
+    import json
+    texts, actions = set(), []
+
+    def walk(v):
+        if isinstance(v, dict):
+            if isinstance(v.get("tool_input"), dict) and isinstance(v.get("tool_name"), str):
+                actions.append((v["tool_name"], v["tool_input"]))
+            for x in v.values():
+                walk(x)
+        elif isinstance(v, list):
+            for x in v:
+                walk(x)
+        elif isinstance(v, str) and ("[RULE #" in v or "[NEGATIVE #" in v):
+            texts.add(v)
+
+    for path in sorted(CASES.glob("*.json")):
+        walk(json.loads(path.read_text(encoding="utf-8")))
+    return sorted(texts), actions
+
+
+_EXTRA_TEXTS = [
+    "[RULE #0012] deploy-prod.sh must run from a clean tree (ops)\n  Body text. FIX: stash first then run it again\n  Match: deploy-prod",
+    "[NEGATIVE #9] git add -A swept in scratch files\n  Why: untracked files\n  Fix: stage named files only\n  Match: git add -A",
+    "[RULE #31] pytest -n auto starves the machine (testing)\n  FIX: use -n 6\u2026 (get_entry('rule', 31) for full)\n  Match: pytest -n auto",
+    "[RULE #44] " + "long title word " * 20 + "about lessons (hooks)\n  PREFIX: no. XFIX: no. FIX: " + "w " * 150 + "\n  Match: lessons",
+    "[NEGATIVE #5] gh pr merge by an agent\n  Fix:\n  Match: gh pr merge --squash",
+    "(summary view \u2014 fetch any full body)\n[RULE #6] release_notes are generated (docs)\n\n  FIX:   regenerate\n(summary view)",
+    "[RULE #7] docker compose down --volumes drops data (ops)\n  Match: docker compose down\n[RULE #7] duplicate id\n  Match: docker",
+    "[RULE #8] no match line for kubectl delete namespace (k8s)\n  body only FIX: do not",
+    "[RULE #50] git push with a lease is fine (workflow)\n  Match: --force-with-lease and x--force and --forced",
+    "[RULE #51] git push forced over main (workflow)\n  Match: said --force, then stopped",
+    "[RULE #52] xgit pushy (workflow)\n  Match: repush and push2 and a git-push or git.",
+    "[RULE #53] uv is fine (tools)\n  Match: uvx and (uv) and uv",
+    "[RULE #54] the prefix case (hooks)\n  PREFIX: never this. Then FIX: take this one  \n  Match: lessons prefix",
+    "[RULE #60] docker compose teardown (ops)\n  Match: shutdown and xdocker",
+    "[RULE #61] merge the pre-release notes (docs)\n  Match: ghost and pr with --squash",
+]
+
+
+def test_go_and_python_rank_and_render_the_same_lessons(binary, tmp_path, monkeypatch):
+    from mcm_engine.hooks.lessons import action_terms, rank, render
+    monkeypatch.setenv("HOME", str(tmp_path))
+    texts, actions = _case_material()
+    texts = texts + _EXTRA_TEXTS
+    assert len(texts) > 15, len(texts)
+    actions = [a for a in actions if a[0] in ("Bash", "Edit", "Write", "MultiEdit", "shell")]
+    actions += [("Bash", {"command": c}) for c in _command_bank()[::3]]
+    actions += [("Edit", {"file_path": p}) for p in _PATHS]
+    actions += [("Bash", {"command": c}) for c in (
+        "git push --force", "git push --force origin main", "uv sync", "uv run x", "git push",
+        "pytest -n auto -q", "gh pr merge 3 --squash", "docker compose down --volumes")]
+    seen, uniq = set(), []
+    for tool, ti in actions:
+        key = repr((tool, sorted(ti.items(), key=repr)))
+        if key not in seen:
+            seen.add(key)
+            uniq.append((tool, ti))
+    differ, ranked_any = [], 0
+    for tool, ti in uniq:
+        ranked = rank(action_terms(tool, ti), texts)
+        ranked_any += bool(ranked)
+        want = {"keys": [l.key for l in ranked], "scores": [l.score for l in ranked],
+                "text": render(ranked) if ranked else ""}
+        got = _ask(binary, "x-rank", {"tool_name": tool, "tool_input": ti, "texts": texts}, tmp_path)
+        if got != want:
+            differ.append((tool, ti, want, got))
+    assert not differ, f"{len(differ)} of {len(uniq)} differ: {differ[:2]}"
+    assert ranked_any > 10, ranked_any
