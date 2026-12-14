@@ -138,17 +138,85 @@ def _clean_headline(text: str) -> str:
     return text if cut is None else text[:cut].rstrip()
 
 
+# What a leak may hold, per kind (#185): the text columns, in the order a tail
+# is looked for, and the other columns a tail can carry.
+_COLUMNS: dict[str, tuple[str, ...]] = {
+    "knowledge": ("summary", "detail", "rationale", "alternatives"),
+    "negative": ("what_failed", "why_failed", "correct_approach"),
+    "error": ("pattern", "context", "root_cause", "fix"),
+    "rule": ("title", "content", "description", "keywords"),
+}
+_RECOVERED: dict[str, tuple[str, ...]] = {
+    "knowledge": ("tags", "project", "kind"),
+    "negative": ("project",),
+    "error": ("tags", "project"),
+    "rule": ("category",),
+}
+_ALIASES = {"error": {"error_text": "pattern"}}
+_DEFAULTS = {"kind": "finding"}
+_DESCRIPTION_CHARS = 500
+
+
+def entry_columns(etype) -> tuple[str, ...]:
+    """Every column clean_entry reads or may fill for this kind."""
+    kind = getattr(etype, "value", etype)
+    return _COLUMNS[kind] + _RECOVERED[kind]
+
+
+def _own_names(kind: str, column: str) -> tuple[str, ...]:
+    names = [column] + [a for a, c in _ALIASES.get(kind, {}).items() if c == column]
+    if column == "description":
+        names.append("content")
+    return tuple(names)
+
+
+def _strip_own_close(text: str, names: tuple[str, ...]) -> str:
+    """Remove a bare trailing close tag of the column's own name. A tag whose
+    opening is in the text is the text's own markup and stays."""
+    m = re.search(r"</(" + "|".join(names) + r")\s*>\s*\Z", text, re.IGNORECASE)
+    if m is None or re.search(rf"<{m.group(1)}\b[^>]*>", text[:m.start()], re.IGNORECASE):
+        return text
+    return text[:m.start()].rstrip()
+
+
+def clean_entry(etype, fields: dict) -> dict:
+    """The columns of one entry that hold leaked markup, with their clean
+    values: a tail is cut from every text column, the fields trapped in it go
+    to their own columns when those are empty or default, and a bare trailing
+    close tag of a column's own name is removed. {} when the entry is clean."""
+    kind = getattr(etype, "value", etype)
+    columns, alias = _COLUMNS[kind], _ALIASES.get(kind, {})
+    out, found = dict(fields), {}
+    for col in columns:
+        value = out.get(col)
+        if not isinstance(value, str) or not value:
+            continue
+        cut = blob_start(value)
+        if cut is not None:
+            for name, body in _parse_params(value).items():
+                found.setdefault(alias.get(name, name), body)
+            value = value[:cut].rstrip()
+        out[col] = _strip_own_close(value, _own_names(kind, col))
+    for name, body in found.items():
+        if body and name in columns + _RECOVERED[kind]:
+            current = out.get(name)
+            if not current or current == _DEFAULTS.get(name):
+                out[name] = _strip_own_close(body, _own_names(kind, name))
+    if "description" in fields and out.get("content") != fields.get("content"):
+        was, body = fields.get("description"), fields.get("content") or ""
+        if not was or was == body[:_DESCRIPTION_CHARS]:
+            out["description"] = (out.get("content") or "")[:_DESCRIPTION_CHARS]
+    return {k: v for k, v in out.items() if v != fields.get(k)}
+
+
 def clean_summary_detail(
     summary: str | None, detail: str | None
 ) -> tuple[str | None, str | None, bool]:
-    """Re-split a knowledge summary that ends in a leaked serialized tail.
-    Returns ``(summary, detail, changed)``; ``detail`` is salvaged only when
-    empty. A clean summary is returned unchanged."""
-    if not is_polluted(summary):
+    """``(summary, detail, changed)`` for a knowledge entry (clean_entry)."""
+    ch = clean_entry("knowledge", {"summary": summary, "detail": detail})
+    if not ch:
         return summary, detail, False
-    params = _parse_params(summary)
-    clean = _clean_headline(summary) or params.get("summary", "")
-    return clean, detail or params.get("detail") or None, True
+    return ch.get("summary", summary), ch.get("detail", detail) or None, True
 
 
 def clean_negative(
@@ -156,16 +224,14 @@ def clean_negative(
     why_failed: str | None,
     correct_approach: str | None,
 ) -> tuple[str | None, str | None, str | None, bool]:
-    """Re-split a NEGATIVE whose serialized tail leaked into ``what_failed``.
-    Returns ``(what_failed, why_failed, correct_approach, changed)``. Siblings
-    are salvaged only into empty columns."""
-    if not is_polluted(what_failed):
+    """``(what_failed, why_failed, correct_approach, changed)`` (clean_entry)."""
+    given = {"what_failed": what_failed, "why_failed": why_failed,
+             "correct_approach": correct_approach}
+    ch = clean_entry("negative", given)
+    if not ch:
         return what_failed, why_failed, correct_approach, False
-    params = _parse_params(what_failed)
-    clean_wf = _clean_headline(what_failed) or params.get("what_failed", "")
-    out_why = why_failed or params.get("why_failed") or None
-    out_fix = correct_approach or params.get("correct_approach") or None
-    return clean_wf, out_why, out_fix, True
+    v = {**given, **ch}
+    return v["what_failed"], v["why_failed"] or None, v["correct_approach"] or None, True
 
 
 def clean_error(
@@ -174,17 +240,13 @@ def clean_error(
     root_cause: str | None,
     fix: str | None,
 ) -> tuple[str | None, str | None, str | None, str | None, bool]:
-    """Re-split an ERROR whose serialized tail leaked into ``pattern``.
-    Returns ``(pattern, context, root_cause, fix, changed)``."""
-    if not is_polluted(pattern):
+    """``(pattern, context, root_cause, fix, changed)`` (clean_entry)."""
+    given = {"pattern": pattern, "context": context, "root_cause": root_cause, "fix": fix}
+    ch = clean_entry("error", given)
+    if not ch:
         return pattern, context, root_cause, fix, False
-    params = _parse_params(pattern)
-    clean_pat = (_clean_headline(pattern) or params.get("error_text")
-                 or params.get("pattern", ""))
-    out_ctx = context or params.get("context") or None
-    out_rc = root_cause or params.get("root_cause") or None
-    out_fix = fix or params.get("fix") or None
-    return clean_pat, out_ctx, out_rc, out_fix, True
+    v = {**given, **ch}
+    return v["pattern"], v["context"] or None, v["root_cause"] or None, v["fix"] or None, True
 
 
 TRIMMED_NOTE = ("\nNote: leaked tool-call markup was removed from the stored text; "

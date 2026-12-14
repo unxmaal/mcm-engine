@@ -71,17 +71,18 @@ EXPECTED: dict[str, tuple[int, int, int]] = {
     "adapters/redis/counters.py": (0, 4, 0),
     "adapters/sqlite/counters.py": (0, 4, 0),
     "admin/service.py": (2, 0, 0),
-    "corpus_snapshot.py": (6, 0, 0),
+    "corpus_snapshot.py": (3, 0, 0),
     "entries.py": (0, 8, 1),
     "legacy.py": (0, 12, 0),
     "migrate.py": (0, 4, 0),
+    "sanitize.py": (0, 8, 0),
     "testing/conformance.py": (3, 0, 0),
-    "tools/corpus.py": (0, 14, 0),
+    "tools/corpus.py": (0, 12, 0),
     "tools/rules.py": (0, 0, 3),
     "tools/search.py": (2, 3, 0),
     "typed.py": (1, 4, 0),
 }
-EXPECTED_TOTAL = (14, 61, 4)
+EXPECTED_TOTAL = (11, 67, 4)
 
 
 def _all_sites() -> dict[str, tuple[int, int, int]]:

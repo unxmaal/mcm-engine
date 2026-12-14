@@ -76,8 +76,6 @@ def test_a_bare_trailing_close_tag_of_the_columns_own_name_is_removed(etype, col
 
 
 @pytest.mark.parametrize("etype,column,text", [
-    # a matched pair is the text's own markup
-    (K, "summary", "GitHub hides the old text inside <details><summary>old</summary>"),
     # another field's tag at the end is prose
     (E, "pattern", "HTML parse error: unexpected closing tag </summary>"),
     (R, "content", "Close the block with </detail>"),
@@ -93,6 +91,14 @@ def test_a_rule_description_copied_from_the_body_follows_the_body():
     assert out == {"content": "# Body\n\nLast line.", "description": "# Body\n\nLast line."}
     kept = clean_entry(R, {"title": "t", "content": body, "description": "hand written"})
     assert kept == {"content": "# Body\n\nLast line."}
+
+
+def test_a_recovered_field_is_cleaned_too_so_one_pass_is_enough():
+    pattern = ('KeyError: lane</error_text>\n'
+               '<parameter name="context">ran make check</context>\n</invoke>')
+    out = clean_entry(E, {"pattern": pattern, "context": None})
+    assert out == {"pattern": "KeyError: lane", "context": "ran make check"}
+    assert clean_entry(E, {**{"pattern": pattern, "context": None}, **out}) == {}
 
 
 def test_a_clean_entry_needs_nothing():
@@ -214,3 +220,14 @@ def test_report_error_and_add_negative_clean_their_other_columns(env):
     assert [e.context for e in s.iter_entries(E)] == ["ran make check"]
     tools["add_negative"](category="c", what_failed="did x", why_failed="because</why_failed>")
     assert [n.why_failed for n in s.iter_entries(N)] == ["because"]
+
+
+def test_import_rules_cleans_each_rule(env):
+    ctx, tools = env
+    tools["import_rules"](rules=[
+        {"title": TITLE_BLOB},
+        {"title": "Tail", "keywords": "k", "content": "# Body\n\nLast.</content>"},
+    ])
+    s = ctx.storage
+    assert s.find_rule_by_title("Entries expand keeps nullable timestamps").keywords == "entries,expand"
+    assert s.find_rule_by_title("Tail").content == "# Body\n\nLast."

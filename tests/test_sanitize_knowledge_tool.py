@@ -96,7 +96,7 @@ def test_sanitize_corpus_sweeps_negative_and_error(env):
     s.insert_negative(NegativeRow(id=0, category="ok", what_failed="clean"))
 
     dry = tools["sanitize_corpus"](dry_run=True)
-    assert "2 polluted across 3 table(s)" in dry
+    assert "2 polluted across 4 table(s)" in dry
     assert f"#{nid}" in dry and f"#{eid}" in dry
 
     out = tools["sanitize_corpus"](dry_run=False)
