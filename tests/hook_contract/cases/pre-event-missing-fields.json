@@ -1,0 +1,59 @@
+{
+ "name": "pre-event-missing-fields",
+ "steps": [
+  {
+   "command": "hook",
+   "event": {
+    "cwd": "<cwd>"
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "cwd": "<cwd>",
+    "tool_name": "Bash"
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "cwd": "<cwd>",
+    "tool_name": "Edit",
+    "tool_input": null
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  }
+ ],
+ "expect": {
+  "state": {
+   "default": {
+    "builtin_calls": 2,
+    "last_reset_at": "<now>",
+    "first_seen_at": "<iso>",
+    "mutator_calls": 1,
+    "metrics": {
+     "loc_added": 0,
+     "loc_removed": 0,
+     "comment_lines_added": 0,
+     "code_lines_added": 0
+    }
+   }
+  },
+  "events": [],
+  "files": {}
+ }
+}

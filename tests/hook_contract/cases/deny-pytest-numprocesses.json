@@ -1,0 +1,44 @@
+{
+ "name": "deny-pytest-numprocesses",
+ "env": {
+  "MCM_LESSONS": "0"
+ },
+ "steps": [
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "python -m pytest --numprocesses=auto"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": {
+     "hookSpecificOutput": {
+      "hookEventName": "PreToolUse",
+      "permissionDecision": "deny",
+      "permissionDecisionReason": "[mcm-engine] DENIED (pytest-n-auto, NEGATIVE #53): `-n auto` starts one worker per core and starves the machine. Instead: use `-n 6`."
+     }
+    },
+    "stderr": "[mcm-engine] DENIED (pytest-n-auto, NEGATIVE #53): `-n auto` starts one worker per core and starves the machine. Instead: use `-n 6`.\n"
+   }
+  }
+ ],
+ "expect": {
+  "state": null,
+  "events": [
+   {
+    "ts": "<now>",
+    "session_id": "s1",
+    "tool": "Bash",
+    "action": "deny",
+    "pattern": "pytest-n-auto"
+   }
+  ],
+  "files": {}
+ }
+}

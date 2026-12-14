@@ -1,0 +1,33 @@
+{
+ "name": "end-no-session-id",
+ "kb": [
+  {
+   "tool": "record_session_metrics",
+   "text": "ok"
+  }
+ ],
+ "files": {
+  "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"hi\"}}\n{\"type\": \"assistant\", \"message\": {\"usage\": {\"input_tokens\": 10, \"output_tokens\": 20, \"cache_read_input_tokens\": 300, \"cache_creation_input_tokens\": 40}}}\nnot json at all\n\n[1, 2]\n{\"usage\": {\"input_tokens\": 1, \"output_tokens\": 2}}\n{\"message\": {\"usage\": null}, \"usage\": {\"output_tokens\": 5, \"input_tokens\": null}}\n{\"message\": \"text\"}"
+ },
+ "steps": [
+  {
+   "command": "session-end",
+   "event": {
+    "hook_event_name": "SessionEnd",
+    "cwd": "<cwd>",
+    "transcript_path": "<cwd>/t.jsonl"
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  }
+ ],
+ "expect": {
+  "state": null,
+  "events": [],
+  "files": {},
+  "requests": []
+ }
+}

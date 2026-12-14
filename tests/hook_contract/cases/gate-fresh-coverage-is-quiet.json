@@ -1,0 +1,80 @@
+{
+ "name": "gate-fresh-coverage-is-quiet",
+ "kb": [
+  {
+   "tool": "search",
+   "match": "\"query\": \"app\"",
+   "text": "[RULE #12] app startup must read config before logging (architecture)\n  The app module reads config first. FIX: call load_config() at the top of main.\n  Match: app startup order"
+  },
+  {
+   "tool": "search",
+   "match": "\"query\": \"kubectl\"",
+   "text": "[RULE #7] git push --force to main is banned (workflow)\n  Never rewrite published history. FIX: open a revert PR instead of forcing.\n  Match: git push --force rewrites history"
+  },
+  {
+   "tool": "search",
+   "text": "No results for 'zz'. Try other keywords."
+  }
+ ],
+ "env": {
+  "MCM_LESSONS": "0"
+ },
+ "state": {
+  "s1": {
+   "builtin_calls": 0,
+   "last_reset_at": "<now-600>",
+   "covered_topics": {
+    "app": "<now-600>"
+   }
+  }
+ },
+ "steps": [
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Edit",
+    "tool_input": {
+     "file_path": "<cwd>/src/app.py",
+     "old_string": "a",
+     "new_string": "b"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  }
+ ],
+ "expect": {
+  "state": {
+   "s1": {
+    "builtin_calls": 1,
+    "last_reset_at": "<now-600>",
+    "covered_topics": {
+     "app": "<now-600>"
+    },
+    "first_seen_at": "<iso>",
+    "mutator_calls": 1,
+    "fixation_locus": "<cwd>/src/app.py",
+    "fixation_run": 1,
+    "metrics": {
+     "loc_added": 1,
+     "loc_removed": 1,
+     "comment_lines_added": 0,
+     "code_lines_added": 1,
+     "edit_cycles_max": 1
+    },
+    "edited_files": {
+     "<cwd>/src/app.py": 1
+    }
+   }
+  },
+  "events": [],
+  "files": {},
+  "requests": []
+ }
+}

@@ -1,0 +1,266 @@
+{
+ "name": "shape-other-entry-wrong",
+ "files": {
+  ".claude/mcp-enforcement-state.json": "{\"other\": 7, \"keep\": {\"builtin_calls\": 2}, \"s1\": {\"builtin_calls\": 7}}"
+ },
+ "env": {
+  "MCM_LESSONS": "0"
+ },
+ "kb": [
+  {
+   "tool": "search",
+   "text": "[RULE #12] app startup must read config before logging (architecture)\n  The app module reads config first. FIX: call load_config() at the top of main.\n  Match: app startup order"
+  },
+  {
+   "tool": "save_snapshot",
+   "text": "ok"
+  },
+  {
+   "tool": "record_session_metrics",
+   "text": "ok"
+  }
+ ],
+ "steps": [
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Edit",
+    "tool_input": {
+     "file_path": "<cwd>/src/app.py",
+     "old_string": "a",
+     "new_string": "b"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": {
+     "hookSpecificOutput": {
+      "hookEventName": "PreToolUse",
+      "additionalContext": "[mcm-engine] STOP. Project contract requires a knowledge-base search before further work.\nYou have made 8 built-in tool calls (1 edits) this session with no look-first MCP read. This is not a runway counter — it is a directive. The next action should be the MCP knowledge `search` tool with a query matching the topic at hand, NOT another Edit/Write/Bash. If the search returns nothing relevant, say so explicitly in your reply and then continue. Confidently asserting project-specific facts from pretrained memory is the failure mode this hook exists to catch.\n\nAt 20 edits this asks Eric to approve instead. Reset tools: get_resume_context, read_rule, report_error, search, session_start, sync_rules.\n[mcm-engine] consequential op on 'app' with no look-first read this session; auto-retrieved (verify before relying on it):\n[RULE #12] app startup must read config before logging (architecture)\n  The app module reads config first. FIX: call load_config() at the top of main.\n  Match: app startup order"
+     }
+    },
+    "stderr": "[mcm-engine] STOP. Project contract requires a knowledge-base search before further work.\nYou have made 8 built-in tool calls (1 edits) this session with no look-first MCP read. This is not a runway counter — it is a directive. The next action should be the MCP knowledge `search` tool with a query matching the topic at hand, NOT another Edit/Write/Bash. If the search returns nothing relevant, say so explicitly in your reply and then continue. Confidently asserting project-specific facts from pretrained memory is the failure mode this hook exists to catch.\n\nAt 20 edits this asks Eric to approve instead. Reset tools: get_resume_context, read_rule, report_error, search, session_start, sync_rules.\n[mcm-engine] consequential op on 'app' with no look-first read this session; auto-retrieved (verify before relying on it):\n[RULE #12] app startup must read config before logging (architecture)\n  The app module reads config first. FIX: call load_config() at the top of main.\n  Match: app startup order\n"
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "ls"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "user-prompt-submit",
+   "event": {
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "prompt": "continue with #168"
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": {
+     "hookSpecificOutput": {
+      "hookEventName": "UserPromptSubmit",
+      "additionalContext": "[mcm-engine] This request references prior work; auto-retrieved for '168' (verify relevance before relying on it):\n[RULE #12] app startup must read config before logging (architecture)\n  The app module reads config first. FIX: call load_config() at the top of main.\n  Match: app startup order"
+     }
+    },
+    "stderr": ""
+   }
+  },
+  {
+   "command": "post-tool-use-failure",
+   "event": {
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Bash",
+    "error": "Exit code 1\nerror: bad_thing"
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": {
+     "hookSpecificOutput": {
+      "hookEventName": "PostToolUseFailure",
+      "additionalContext": "[mcm-engine] This failure may match known errors/fixes; auto-retrieved for 'bad_thing' (verify before relying on it):\n[RULE #12] app startup must read config before logging (architecture)\n  The app module reads config first. FIX: call load_config() at the top of main.\n  Match: app startup order"
+     }
+    },
+    "stderr": ""
+   }
+  },
+  {
+   "command": "session-start",
+   "event": {
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "source": "compact"
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": {
+     "hookSpecificOutput": {
+      "hookEventName": "SessionStart",
+      "additionalContext": "[mcm-engine] This session was just compacted — the summary above dropped detail. Before acting on it, call `get_resume_context` (and `session_start`) via the MCP to recover your last handoff, active tasks, pinned rules, and the pre-compaction checkpoint the engine saved. Trust the knowledge base over the summary where they differ; do not read any local database or file. Treat every number, state and finish time in the summary as unverified until re-read from its source.\n\n[mcm-engine] House voice: read the situation, take a position, be brief, say the dry true thing. Directness and judgment read as warmth once the decorative warmth is gone. Two before/after pairs to pattern-match:\n  BEFORE: Great question! At its core, the registry is powerful, flexible, and easy to extend, seamlessly matching the right one. Hope this helps!\n  AFTER: The registry walks each ingester in registration order and takes the first that matches. To add one, implement `matches` and `stream`.\n  BEFORE: This isn't just a bug fix, it's a fundamental rethink that leverages content hashing for a truly seamless deduplication experience.\n  AFTER: Title-only dedup missed the same rule pasted under a new title. Now the body is hashed, so a duplicate is caught whatever it is called."
+     }
+    },
+    "stderr": ""
+   }
+  },
+  {
+   "command": "pre-compact",
+   "event": {
+    "session_id": "s1",
+    "cwd": "<cwd>"
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "session-end",
+   "event": {
+    "session_id": "s1",
+    "cwd": "<cwd>"
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  }
+ ],
+ "expect": {
+  "state": {
+   "keep": {
+    "builtin_calls": 2
+   },
+   "s1": {
+    "builtin_calls": 9,
+    "first_seen_at": "<iso>",
+    "last_reset_at": "<now>",
+    "mutator_calls": 1,
+    "warn_emitted": true,
+    "covered_topics": {
+     "app": "<now>",
+     "168": "<now>",
+     "bad_thing": "<now>"
+    },
+    "fixation_locus": "<cwd>/src/app.py",
+    "fixation_run": 1,
+    "metrics": {
+     "loc_added": 1,
+     "loc_removed": 1,
+     "comment_lines_added": 0,
+     "code_lines_added": 1,
+     "edit_cycles_max": 1
+    },
+    "edited_files": {
+     "<cwd>/src/app.py": 1
+    },
+    "failure_lookups": {
+     "17f3a3cf20f0b6b7": "<now>"
+    },
+    "last_compaction_at": "<now>"
+   }
+  },
+  "events": [
+   {
+    "ts": "<now>",
+    "session_id": "s1",
+    "tool": "Edit",
+    "action": "warn",
+    "builtin_calls": 8,
+    "mutator_calls": 1
+   },
+   {
+    "ts": "<now>",
+    "session_id": "s1",
+    "tool": "Edit",
+    "action": "coverage_gate"
+   },
+   {
+    "ts": "<now>",
+    "session_id": "s1",
+    "action": "prompt_lookup",
+    "status": "injected",
+    "query": "168"
+   },
+   {
+    "ts": "<now>",
+    "session_id": "s1",
+    "tool": "Bash",
+    "action": "failure_lookup",
+    "status": "injected",
+    "query": "bad_thing"
+   }
+  ],
+  "files": {},
+  "requests": [
+   {
+    "tool": "record_session_metrics",
+    "arguments": {
+     "cc_session_id": "s1",
+     "first_seen_at": "<iso>",
+     "in_tokens": 0,
+     "out_tokens": 0,
+     "cache_read_tokens": 0,
+     "cache_write_tokens": 0,
+     "fixation_events": 0,
+     "loc_added": 1,
+     "loc_removed": 1,
+     "loc_churned": 0,
+     "comment_lines_added": 0,
+     "code_lines_added": 1,
+     "edit_cycles_max": 1
+    }
+   },
+   {
+    "tool": "save_snapshot",
+    "arguments": {
+     "progress": "Auto-checkpoint before auto compaction.",
+     "compaction": true
+    }
+   },
+   {
+    "tool": "search",
+    "arguments": {
+     "query": "app",
+     "scope": "all",
+     "limit": 2,
+     "detail": "summary"
+    }
+   },
+   {
+    "tool": "search",
+    "arguments": {
+     "query": "168",
+     "scope": "all",
+     "limit": 3,
+     "detail": "summary"
+    }
+   },
+   {
+    "tool": "search",
+    "arguments": {
+     "query": "bad_thing",
+     "scope": "all",
+     "limit": 3,
+     "detail": "summary"
+    }
+   }
+  ]
+ }
+}

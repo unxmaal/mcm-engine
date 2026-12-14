@@ -1,0 +1,219 @@
+{
+ "name": "pre-opencode-names",
+ "steps": [
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "shell",
+    "tool_input": {
+     "command": "ls"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "shell",
+    "tool_input": {
+     "command": "ls"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "shell",
+    "tool_input": {
+     "command": "ls"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "edit",
+    "tool_input": {
+     "filePath": "<cwd>/a.py",
+     "new_string": "x"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "edit",
+    "tool_input": {
+     "filePath": "<cwd>/a.py",
+     "new_string": "x"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "patch",
+    "tool_input": {
+     "path": "<cwd>/b.py",
+     "content": "y"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "apply_patch",
+    "tool_input": {
+     "path": "<cwd>/c.py"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "bash",
+    "tool_input": {
+     "command": "ls"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": {
+     "hookSpecificOutput": {
+      "hookEventName": "PreToolUse",
+      "additionalContext": "[mcm-engine] STOP. Project contract requires a knowledge-base search before further work.\nYou have made 8 built-in tool calls (4 edits) this session with no look-first MCP read. This is not a runway counter — it is a directive. The next action should be the MCP knowledge `search` tool with a query matching the topic at hand, NOT another Edit/Write/Bash. If the search returns nothing relevant, say so explicitly in your reply and then continue. Confidently asserting project-specific facts from pretrained memory is the failure mode this hook exists to catch.\n\nAt 20 edits this asks Eric to approve instead. Reset tools: get_resume_context, read_rule, report_error, search, session_start, sync_rules."
+     }
+    },
+    "stderr": "[mcm-engine] STOP. Project contract requires a knowledge-base search before further work.\nYou have made 8 built-in tool calls (4 edits) this session with no look-first MCP read. This is not a runway counter — it is a directive. The next action should be the MCP knowledge `search` tool with a query matching the topic at hand, NOT another Edit/Write/Bash. If the search returns nothing relevant, say so explicitly in your reply and then continue. Confidently asserting project-specific facts from pretrained memory is the failure mode this hook exists to catch.\n\nAt 20 edits this asks Eric to approve instead. Reset tools: get_resume_context, read_rule, report_error, search, session_start, sync_rules.\n"
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "write",
+    "tool_input": {
+     "path": "<cwd>/d.py",
+     "content": "z"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  }
+ ],
+ "expect": {
+  "state": {
+   "s1": {
+    "builtin_calls": 9,
+    "last_reset_at": "<now>",
+    "first_seen_at": "<iso>",
+    "mutator_calls": 5,
+    "covered_topics": {
+     "a": "<now>",
+     "b": "<now>",
+     "c": "<now>",
+     "d": "<now>"
+    },
+    "fixation_locus": "<cwd>/d.py",
+    "fixation_run": 1,
+    "metrics": {
+     "loc_added": 4,
+     "loc_removed": 0,
+     "comment_lines_added": 0,
+     "code_lines_added": 4,
+     "edit_cycles_max": 2,
+     "loc_churned": 1
+    },
+    "edited_files": {
+     "<cwd>/a.py": 2,
+     "<cwd>/b.py": 1,
+     "<cwd>/c.py": 1,
+     "<cwd>/d.py": 1
+    },
+    "warn_emitted": true,
+    "interval_only_warns": 1
+   }
+  },
+  "events": [
+   {
+    "ts": "<now>",
+    "session_id": "s1",
+    "tool": "bash",
+    "action": "warn",
+    "builtin_calls": 8,
+    "mutator_calls": 4
+   },
+   {
+    "ts": "<now>",
+    "session_id": "s1",
+    "tool": "bash",
+    "action": "interval_only_warn",
+    "count": 1
+   }
+  ],
+  "files": {}
+ }
+}

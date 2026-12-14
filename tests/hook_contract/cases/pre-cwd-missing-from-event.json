@@ -1,0 +1,47 @@
+{
+ "name": "pre-cwd-missing-from-event",
+ "steps": [
+  {
+   "command": "hook",
+   "event": {
+    "session_id": "s1",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "ls"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "session_id": "s1",
+    "cwd": "",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "ls"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  }
+ ],
+ "expect": {
+  "state": {
+   "s1": {
+    "builtin_calls": 2,
+    "last_reset_at": "<now>",
+    "first_seen_at": "<iso>"
+   }
+  },
+  "events": [],
+  "files": {}
+ }
+}

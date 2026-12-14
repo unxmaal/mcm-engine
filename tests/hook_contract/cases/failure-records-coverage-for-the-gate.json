@@ -1,0 +1,103 @@
+{
+ "name": "failure-records-coverage-for-the-gate",
+ "kb": [
+  {
+   "tool": "search",
+   "text": "[RULE #12] app startup must read config before logging (architecture)\n  The app module reads config first. FIX: call load_config() at the top of main.\n  Match: app startup order"
+  }
+ ],
+ "env": {
+  "MCM_LESSONS": "0"
+ },
+ "steps": [
+  {
+   "command": "post-tool-use-failure",
+   "event": {
+    "hook_event_name": "PostToolUseFailure",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Bash",
+    "error": "Exit code 1\nerror: cannot import name 'app'"
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": {
+     "hookSpecificOutput": {
+      "hookEventName": "PostToolUseFailure",
+      "additionalContext": "[mcm-engine] This failure may match known errors/fixes; auto-retrieved for 'app' (verify before relying on it):\n[RULE #12] app startup must read config before logging (architecture)\n  The app module reads config first. FIX: call load_config() at the top of main.\n  Match: app startup order"
+     }
+    },
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Edit",
+    "tool_input": {
+     "file_path": "<cwd>/src/app.py",
+     "old_string": "a",
+     "new_string": "b"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  }
+ ],
+ "expect": {
+  "state": {
+   "s1": {
+    "last_reset_at": "<now>",
+    "failure_lookups": {
+     "84ccc72bd49cd17a": "<now>"
+    },
+    "covered_topics": {
+     "app": "<now>"
+    },
+    "first_seen_at": "<iso>",
+    "builtin_calls": 1,
+    "mutator_calls": 1,
+    "fixation_locus": "<cwd>/src/app.py",
+    "fixation_run": 1,
+    "metrics": {
+     "loc_added": 1,
+     "loc_removed": 1,
+     "comment_lines_added": 0,
+     "code_lines_added": 1,
+     "edit_cycles_max": 1
+    },
+    "edited_files": {
+     "<cwd>/src/app.py": 1
+    }
+   }
+  },
+  "events": [
+   {
+    "ts": "<now>",
+    "session_id": "s1",
+    "tool": "Bash",
+    "action": "failure_lookup",
+    "status": "injected",
+    "query": "app"
+   }
+  ],
+  "files": {},
+  "requests": [
+   {
+    "tool": "search",
+    "arguments": {
+     "query": "app",
+     "scope": "all",
+     "limit": 3,
+     "detail": "summary"
+    }
+   }
+  ]
+ }
+}

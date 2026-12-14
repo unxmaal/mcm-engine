@@ -145,13 +145,22 @@ def cmd_consolidate(args):
     print(format_report(rep))
 
 
+def _exit_fail_open(hook_main) -> None:
+    """Run a hook entry point; an unexpected fault allows the call and says nothing (#305)."""
+    try:
+        rc = hook_main()
+    except Exception:
+        rc = 0
+    sys.exit(rc)
+
+
 def cmd_hook(args):
     """Run the PreToolUse enforcement hook. Reads a single event from
     stdin and exits 0 (allow) or 2 (block). Wire into your agent
     harness's settings.json — see README "Making agents actually use it"
     section."""
     from .hooks.mcp_enforcement import main as hook_main
-    sys.exit(hook_main())
+    _exit_fail_open(hook_main)
 
 
 def cmd_mint_token(args):
@@ -203,7 +212,7 @@ def cmd_session_start(args):
     prints resume context as additionalContext JSON. Always exits 0 (a hook
     error must never block a session from starting)."""
     from .hooks.session_start import main as ss_main
-    sys.exit(ss_main())
+    _exit_fail_open(ss_main)
 
 
 def cmd_session_end(args):
@@ -212,7 +221,7 @@ def cmd_session_end(args):
     metrics, and records one session_metrics row (remote MCP tool or local
     store). Always exits 0 (telemetry must never disrupt session teardown)."""
     from .hooks.session_end import main as se_main
-    sys.exit(se_main())
+    _exit_fail_open(se_main)
 
 
 def cmd_pre_compact(args):
@@ -221,7 +230,7 @@ def cmd_pre_compact(args):
     before the compaction summary replaces working detail. Always exits 0 (a
     checkpoint write must never block or delay a compaction)."""
     from .hooks.pre_compact import main as pc_main
-    sys.exit(pc_main())
+    _exit_fail_open(pc_main)
 
 
 def cmd_user_prompt_submit(args):
@@ -230,7 +239,7 @@ def cmd_user_prompt_submit(args):
     result as additionalContext, recording the topic as covered. Always exits 0
     (a retrieval hook must never block a prompt)."""
     from .hooks.user_prompt_submit import main as ups_main
-    sys.exit(ups_main())
+    _exit_fail_open(ups_main)
 
 
 def cmd_post_tool_use_failure(args):
@@ -239,7 +248,7 @@ def cmd_post_tool_use_failure(args):
     match as additionalContext, deduping repeated identical failures within a
     session. Always exits 0 (a recall hook must never block)."""
     from .hooks.post_tool_use_failure import main as ptuf_main
-    sys.exit(ptuf_main())
+    _exit_fail_open(ptuf_main)
 
 
 def cmd_corpus_snapshot(args):
@@ -394,6 +403,29 @@ def cmd_click_labels(args):
     with open(args.out, "w", encoding="utf-8") as fh:
         dump(labels, fh)
     print(f"{len(labels)} labels from {len(paths)} transcripts -> {args.out}")
+
+
+def cmd_hook_contract(args):
+    """Judge a hook executable against the recorded contract cases (#294)."""
+    import shlex
+
+    from .eval import hook_contract as hc
+
+    cmd = shlex.split(args.hook_cmd) if args.hook_cmd else [sys.executable, "-m", "mcm_engine.cli"]
+    only = [n for n in (args.only or "").split(",") if n]
+    try:
+        results = hc.run(Path(args.cases), cmd, record=args.record, only=only or None,
+                         jobs=args.jobs, step_timeout=args.step_timeout)
+    except KeyError as e:
+        print(f"hook-contract does not know case: {e.args[0]}", file=sys.stderr)
+        sys.exit(2)
+    passed = sum(1 for r in results if r.ok)
+    if args.json:
+        print(json.dumps({"passed": passed, "failed": len(results) - passed, "cases": [
+            {"name": r.name, "ok": r.ok, "diffs": r.diffs} for r in results]}))
+    else:
+        print(hc.format_report(results))
+    sys.exit(0 if passed == len(results) else 1)
 
 
 def cmd_paired_eval(args):
@@ -1484,6 +1516,22 @@ def main():
     pe_parser.add_argument("--report-only", action="store_true")
     pe_parser.add_argument("--json", action="store_true")
     pe_parser.set_defaults(func=cmd_paired_eval)
+
+    hk_parser = subparsers.add_parser(
+        "hook-contract",
+        help="Run a hook executable against the recorded contract cases and compare its "
+             "output, state file, event log and server requests (#294).",
+    )
+    hk_parser.add_argument("--cases", default="tests/hook_contract/cases")
+    hk_parser.add_argument("--hook-cmd", default="",
+                           help="command that takes the hook subcommand as its last argument")
+    hk_parser.add_argument("--only", default="", help="comma-separated case names")
+    hk_parser.add_argument("--record", action="store_true",
+                           help="write what the hook does as each case's expectation")
+    hk_parser.add_argument("--jobs", type=int, default=8)
+    hk_parser.add_argument("--step-timeout", type=float, default=30.0)
+    hk_parser.add_argument("--json", action="store_true")
+    hk_parser.set_defaults(func=cmd_hook_contract)
 
     ks_parser = subparsers.add_parser(
         "knob-sweep",

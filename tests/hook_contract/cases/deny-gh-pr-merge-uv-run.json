@@ -1,0 +1,44 @@
+{
+ "name": "deny-gh-pr-merge-uv-run",
+ "env": {
+  "MCM_LESSONS": "0"
+ },
+ "steps": [
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "uv run gh pr merge 3"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": {
+     "hookSpecificOutput": {
+      "hookEventName": "PreToolUse",
+      "permissionDecision": "deny",
+      "permissionDecisionReason": "[mcm-engine] DENIED (gh-pr-merge, owner rule): agents never merge pull requests. Instead: arm it instead: `gh pr merge <n> --auto --squash`."
+     }
+    },
+    "stderr": "[mcm-engine] DENIED (gh-pr-merge, owner rule): agents never merge pull requests. Instead: arm it instead: `gh pr merge <n> --auto --squash`.\n"
+   }
+  }
+ ],
+ "expect": {
+  "state": null,
+  "events": [
+   {
+    "ts": "<now>",
+    "session_id": "s1",
+    "tool": "Bash",
+    "action": "deny",
+    "pattern": "gh-pr-merge"
+   }
+  ],
+  "files": {}
+ }
+}

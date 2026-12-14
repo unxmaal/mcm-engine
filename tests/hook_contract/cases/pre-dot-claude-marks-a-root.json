@@ -1,0 +1,38 @@
+{
+ "name": "pre-dot-claude-marks-a-root",
+ "files": {
+  "inner/.claude/keep": "",
+  "inner/deep/x.txt": ""
+ },
+ "steps": [
+  {
+   "command": "hook",
+   "event": {
+    "session_id": "s1",
+    "cwd": "<cwd>/inner/deep",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "ls"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  }
+ ],
+ "expect": {
+  "state": null,
+  "events": [],
+  "files": {
+   "cwd/inner/.claude/mcp-enforcement-state.json": {
+    "s1": {
+     "builtin_calls": 1,
+     "last_reset_at": "<now>",
+     "first_seen_at": "<iso>"
+    }
+   }
+  }
+ }
+}

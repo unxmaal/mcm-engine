@@ -1,0 +1,104 @@
+{
+ "name": "lessons-strong-path-stem",
+ "kb": [
+  {
+   "tool": "search",
+   "match": "\"scope\": \"negative\"",
+   "text": "[NEGATIVE #9] changelog drift\n  Why: release_notes ran before the tag\n  Fix: tag first"
+  },
+  {
+   "tool": "search",
+   "text": "No results for 'zz'. Try other keywords."
+  }
+ ],
+ "env": {
+  "MCM_LESSONS_BUDGET_S": "10",
+  "MCM_COVERAGE_GATE": "0"
+ },
+ "steps": [
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Write",
+    "tool_input": {
+     "file_path": "<cwd>/scripts/release_notes.sh",
+     "content": "x"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": {
+     "hookSpecificOutput": {
+      "hookEventName": "PreToolUse",
+      "additionalContext": "[mcm-engine] Lessons matching this action (verify relevance):\n- NEGATIVE #9: changelog drift | Fix: tag first (get_entry('negative', 9))"
+     }
+    },
+    "stderr": "[mcm-engine] Lessons matching this action (verify relevance):\n- NEGATIVE #9: changelog drift | Fix: tag first (get_entry('negative', 9))\n"
+   }
+  }
+ ],
+ "expect": {
+  "state": {
+   "s1": {
+    "builtin_calls": 1,
+    "last_reset_at": "<now>",
+    "first_seen_at": "<iso>",
+    "mutator_calls": 1,
+    "fixation_locus": "<cwd>/scripts/release_notes.sh",
+    "fixation_run": 1,
+    "metrics": {
+     "loc_added": 1,
+     "loc_removed": 0,
+     "comment_lines_added": 0,
+     "code_lines_added": 1,
+     "edit_cycles_max": 1
+    },
+    "edited_files": {
+     "<cwd>/scripts/release_notes.sh": 1
+    },
+    "lesson_calls": 1,
+    "lessons_shown": {
+     "negative:9": 1
+    }
+   }
+  },
+  "events": [
+   {
+    "ts": "<now>",
+    "session_id": "s1",
+    "tool": "Write",
+    "action": "lessons",
+    "status": "injected",
+    "query": "release_notes scripts",
+    "ids": [
+     "negative:9"
+    ],
+    "ms": "<ms>"
+   }
+  ],
+  "files": {},
+  "requests": [
+   {
+    "tool": "search",
+    "arguments": {
+     "query": "release_notes scripts",
+     "scope": "negative",
+     "limit": 4,
+     "detail": "summary"
+    }
+   },
+   {
+    "tool": "search",
+    "arguments": {
+     "query": "release_notes scripts",
+     "scope": "rules",
+     "limit": 4,
+     "detail": "summary"
+    }
+   }
+  ]
+ }
+}

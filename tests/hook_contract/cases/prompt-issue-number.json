@@ -1,0 +1,64 @@
+{
+ "name": "prompt-issue-number",
+ "kb": [
+  {
+   "tool": "search",
+   "text": "[KNOWLEDGE/FINDING #1] finding 1: detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail \n\n[KNOWLEDGE/FINDING #2] finding 2: detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail \n\n[KNOWLEDGE/FINDING #3] finding 3: detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail "
+  }
+ ],
+ "steps": [
+  {
+   "command": "user-prompt-submit",
+   "event": {
+    "hook_event_name": "UserPromptSubmit",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "prompt": "continue with #168 please"
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": {
+     "hookSpecificOutput": {
+      "hookEventName": "UserPromptSubmit",
+      "additionalContext": "[mcm-engine] This request references prior work; auto-retrieved for '168' (verify relevance before relying on it):\n[KNOWLEDGE/FINDING #1] finding 1: detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail \n\n[KNOWLEDGE/FINDING #2] finding 2: detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail \n\n[KNOWLEDGE/FINDING #3] finding 3: detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail "
+     }
+    },
+    "stderr": ""
+   }
+  }
+ ],
+ "expect": {
+  "state": {
+   "s1": {
+    "last_reset_at": "<now>",
+    "injected_topics": {
+     "168": "<now>"
+    },
+    "covered_topics": {
+     "168": "<now>"
+    }
+   }
+  },
+  "events": [
+   {
+    "ts": "<now>",
+    "session_id": "s1",
+    "action": "prompt_lookup",
+    "status": "injected",
+    "query": "168"
+   }
+  ],
+  "files": {},
+  "requests": [
+   {
+    "tool": "search",
+    "arguments": {
+     "query": "168",
+     "scope": "all",
+     "limit": 3,
+     "detail": "summary"
+    }
+   }
+  ]
+ }
+}

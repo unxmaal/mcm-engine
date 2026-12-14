@@ -1,0 +1,62 @@
+{
+ "name": "end-fixation-events-count",
+ "kb": [
+  {
+   "tool": "record_session_metrics",
+   "text": "ok"
+  }
+ ],
+ "state": {
+  "s1": {
+   "last_reset_at": "<now-600>",
+   "first_seen_at": "<iso-600>",
+   "fixation_events": 2
+  }
+ },
+ "steps": [
+  {
+   "command": "session-end",
+   "event": {
+    "hook_event_name": "SessionEnd",
+    "cwd": "<cwd>",
+    "session_id": "s1"
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  }
+ ],
+ "expect": {
+  "state": {
+   "s1": {
+    "last_reset_at": "<now-600>",
+    "first_seen_at": "<iso>",
+    "fixation_events": 2
+   }
+  },
+  "events": [],
+  "files": {},
+  "requests": [
+   {
+    "tool": "record_session_metrics",
+    "arguments": {
+     "cc_session_id": "s1",
+     "first_seen_at": "<iso>",
+     "in_tokens": 0,
+     "out_tokens": 0,
+     "cache_read_tokens": 0,
+     "cache_write_tokens": 0,
+     "fixation_events": 2,
+     "loc_added": 0,
+     "loc_removed": 0,
+     "loc_churned": 0,
+     "comment_lines_added": 0,
+     "code_lines_added": 0,
+     "edit_cycles_max": 0
+    }
+   }
+  ]
+ }
+}

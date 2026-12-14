@@ -7,6 +7,18 @@ versioning.
 ## [Unreleased]
 
 ### Fixed
+- **A state file of the wrong shape crashed the hook** (#305).
+  `.claude/mcp-enforcement-state.json` holding valid JSON that was not a table
+  of session entries (a list, `null`, a number for an entry, a string for a
+  counter) made `mcm-engine hook` and `mcm-engine session-end` exit 1 with a
+  traceback on every call. The file is now cleaned as it is read and healed on
+  the next write, and every hook command exits 0 and says nothing on a fault
+  it did not expect.
+- **A wrapper in front of a denied command hid it** (#306).
+  `timeout -k 5 10 git add .`, `sudo -u root git add -A`, `uv run git add -A`,
+  `sudo -u root gh pr merge 3` and `PYTEST_ADDOPTS='-n auto' make test` were
+  all allowed. Behind a wrapper or a runner the deny table now looks for the
+  command itself, and reads `PYTEST_ADDOPTS`.
 - **A one-shot command on Postgres printed a traceback at exit** (#289). The
   connection pool was never closed, so its worker threads were joined after the
   interpreter stopped allowing it. A pool is now closed at exit.
@@ -43,6 +55,13 @@ versioning.
   counts with the same cleaner.
 
 ### Added
+- **`mcm-engine hook-contract`** (#294). Runs any hook executable against 333
+  recorded cases and compares its stdout, exit code, state file, event log,
+  other files written and the requests it sends the server. `--record` writes
+  what the hook does as the expectation and refuses a case that differs between
+  two runs. The cases in `tests/hook_contract/cases/` cover all six hook
+  commands and are the parity bar for the Go hook. `coverage` is a new dev
+  dependency: the suite fails if the cases stop covering a hook module.
 - **`paired-eval`** (#168). Runs a task battery under four hook arms with
   headless `claude -p`, each run on its own copy of a Postgres store, grades
   each result with the task's own check script, and reports success, regret

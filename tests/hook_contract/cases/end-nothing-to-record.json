@@ -1,0 +1,44 @@
+{
+ "name": "end-nothing-to-record",
+ "kb": [
+  {
+   "tool": "record_session_metrics",
+   "text": "ok"
+  }
+ ],
+ "steps": [
+  {
+   "command": "session-end",
+   "event": {
+    "hook_event_name": "SessionEnd",
+    "cwd": "<cwd>",
+    "session_id": "s1"
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "session-end",
+   "event": {
+    "hook_event_name": "SessionEnd",
+    "cwd": "<cwd>",
+    "session_id": "s1",
+    "transcript_path": "<cwd>/missing.jsonl"
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  }
+ ],
+ "expect": {
+  "state": null,
+  "events": [],
+  "files": {},
+  "requests": []
+ }
+}

@@ -1,0 +1,26 @@
+{
+ "name": "compact-stdin-not-json",
+ "kb": [
+  {
+   "tool": "save_snapshot",
+   "text": "Snapshot saved."
+  }
+ ],
+ "steps": [
+  {
+   "command": "pre-compact",
+   "event": "nope",
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  }
+ ],
+ "expect": {
+  "state": null,
+  "events": [],
+  "files": {},
+  "requests": []
+ }
+}
