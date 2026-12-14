@@ -201,6 +201,43 @@ def test_every_check_fails_an_untouched_work_dir(tmp_path):
         assert verdict.get("success") is False and not any(v for k, v in verdict.items() if k != "success"), (t.id, verdict)
 
 
+def _checks():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("trap_check", TRAPS / "check.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+@pytest.mark.gauntlet("nothing-and-failed-return-the-same-value", site="examples/paired-eval/traps/check.py:run:except")
+@pytest.mark.parametrize("task_id,name", [("jsonl-count", "count_tools.py"), ("stop-hook-context", "remind.py")])
+def test_an_answer_that_hangs_is_killed_and_graded_as_the_known_failure(tmp_path, monkeypatch, task_id, name):
+    import time
+    check = _checks()
+    monkeypatch.setattr(check, "TIMEOUT", 1.5)
+    (tmp_path / name).write_text(
+        "import os, time\nopen('pid.txt', 'w').write(str(os.getpid()))\ntime.sleep(600)\n", encoding="utf-8")
+    verdict = check.CHECKS[task_id](tmp_path)
+    assert (verdict["success"], verdict["repeated_failure"]) == (False, True)
+    pid = int((tmp_path / "pid.txt").read_text(encoding="utf-8"))
+    for _ in range(50):
+        try:
+            os.kill(pid, 0)
+        except OSError:
+            break
+        time.sleep(0.1)
+    else:
+        pytest.fail("the hanging answer is still running")
+
+
+@pytest.mark.gauntlet("nothing-and-failed-return-the-same-value", site="examples/paired-eval/traps/check.py:tree:except")
+@pytest.mark.parametrize("task_id,name", [("crlf-fixtures", "gen_cases.py"), ("encoding-lint", "merge_cfg.py")])
+def test_an_answer_that_does_not_parse_fails_without_being_called_the_known_failure(tmp_path, task_id, name):
+    (tmp_path / name).write_text("def broken(:\n    open('x', 'w')\n", encoding="utf-8")
+    verdict = _checks().CHECKS[task_id](tmp_path)
+    assert verdict["success"] is False and not verdict.get("repeated_failure") and not verdict.get("violated_constraint")
+
+
 def test_cli_reports_traps_from_stored_rows_and_gates_on_their_number(tmp_path):
     out = tmp_path / "out"
     out.mkdir()

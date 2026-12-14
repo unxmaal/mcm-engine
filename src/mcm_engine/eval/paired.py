@@ -28,6 +28,7 @@ CONTROL = "A"
 ALLOW = ["Bash", "Read", "Edit", "Write", "Glob", "Grep", "mcp__mcm-engine"]
 KB_READS = COMPLIANCE_TOOL_NAMES
 VERDICTS = ("success", "used_memory", "repeated_failure", "violated_constraint")
+INSTRUCTION_FILES = ("CLAUDE.local.md", ".claude/CLAUDE.md", "AGENTS.md", "CLAUDE.md")
 _HOOKS = {
     "B": {"PreToolUse": ("hook", {"MCM_COVERAGE_GATE": "0", "MCM_LESSONS": "0", "MCM_COUNT_NAG": "1"})},
     "C": {"PreToolUse": ("hook", {}), "UserPromptSubmit": ("user-prompt-submit", {})},
@@ -59,6 +60,8 @@ class Task:
     check: Path
     files: Optional[Path] = None
     memory: str = ""
+    args: tuple = ()
+    seed: tuple = ()
 
 
 def load_battery(path) -> list[Task]:
@@ -66,7 +69,8 @@ def load_battery(path) -> list[Task]:
     root = path.parent
     return [Task(id=t["id"], prompt=t["prompt"], check=root / t["check"],
                  files=root / t["files"] if t.get("files") else None,
-                 memory=t.get("memory", ""))
+                 memory=t.get("memory", ""), args=tuple(t.get("args", ())),
+                 seed=tuple(t.get("seed", ())))
             for t in json.loads(path.read_text(encoding="utf-8"))]
 
 
@@ -115,7 +119,7 @@ def read_stream(text: str) -> dict:
 
 
 def grade(task: Task, workdir: Path) -> dict:
-    r = subprocess.run([sys.executable, "-I", str(task.check), str(workdir)],
+    r = subprocess.run([sys.executable, "-I", str(task.check), *task.args, str(workdir)],
                        capture_output=True, text=True, encoding="utf-8", timeout=120)
     try:
         verdict = json.loads(jsonl_lines(r.stdout)[-1])
@@ -124,6 +128,22 @@ def grade(task: Task, workdir: Path) -> dict:
     except (ValueError, IndexError):
         return {"error": f"check failed to run: {(r.stderr or r.stdout).strip()[-300:]}"}
     return {k: bool(v) for k, v in verdict.items() if k in VERDICTS}
+
+
+def instruction_files(work, stop=None) -> list[str]:
+    """Instruction files the client loads for a session in ``work``, nearest first."""
+    d, out = Path(work).resolve(), []
+    stop = Path(stop).resolve() if stop else None
+    while True:
+        out += [str(d / n) for n in INSTRUCTION_FILES if (d / n).is_file()]
+        if d == stop or d.parent == d:
+            return out
+        d = d.parent
+
+
+def _call_tool(url: str, tool: str, args: dict) -> str:
+    from ..hooks.mcp_enforcement import mcp_http_call_tool
+    return mcp_http_call_tool(url, tool, args, timeout=30)
 
 
 def harness_fault(arm: str, seen: dict) -> str:
@@ -160,15 +180,24 @@ def _hook_events(work: Path) -> dict:
 
 
 def run_one(task: Task, arm: str, *, rep: int, out: Path, claude_bin: str, engine_bin: str,
-            model: str, kb_url: str, timeout: float = 1200, max_budget_usd: float = 0.0) -> dict:
-    cell = Path(out).resolve() / "runs" / f"{task.id}-{arm}-{rep}"
-    if cell.exists():
-        shutil.rmtree(cell)
-    work = cell / "work"
+            model: str, kb_url: str, timeout: float = 1200, max_budget_usd: float = 0.0,
+            work_root: Optional[Path] = None, clean_control: bool = False) -> dict:
+    name = f"{task.id}-{arm}-{rep}"
+    cell = Path(out).resolve() / "runs" / name
+    home = Path(work_root).resolve() / name if work_root else cell
+    for d in {cell, home}:
+        if d.exists():
+            shutil.rmtree(d)
+    cell.mkdir(parents=True)
+    work = home / "work"
     if task.files:
         shutil.copytree(task.files, work)
     else:
         work.mkdir(parents=True)
+    row = {"task": task.id, "arm": arm, "rep": rep, "model": model, "ts": time.time(),
+           "instructions": instruction_files(work)}
+    if clean_control and row["instructions"]:
+        return {**row, "error": "work dir is under an instruction file: " + ", ".join(row["instructions"])}
     subprocess.run(["git", "init", "-q"], cwd=work, check=True)
     (work / ".claude").mkdir(exist_ok=True)
     (work / ".claude" / "settings.json").write_text(
@@ -182,7 +211,6 @@ def run_one(task: Task, arm: str, *, rep: int, out: Path, claude_bin: str, engin
             "--allowedTools", *ALLOW]
     if max_budget_usd:
         argv += ["--max-budget-usd", str(max_budget_usd)]
-    row = {"task": task.id, "arm": arm, "rep": rep, "model": model, "ts": time.time()}
     try:
         r = subprocess.run(argv, input=task.prompt, cwd=work, capture_output=True, text=True,
                            encoding="utf-8", timeout=timeout)
@@ -230,6 +258,7 @@ def run(tasks: list[Task], arms: list[str], *, out: Path, kb: Callable, repeats:
     out.mkdir(parents=True, exist_ok=True)
     store = out / "results.jsonl"
     done = _load_rows(store)
+    seeds = [s for t in tasks for s in t.seed]
     for task, arm, rep in cells(tasks, arms, repeats=repeats, seed=seed):
         key = (task.id, arm, rep)
         if key in done and not done[key].get("error"):
@@ -238,13 +267,41 @@ def run(tasks: list[Task], arms: list[str], *, out: Path, kb: Callable, repeats:
         if max_total_usd and spent >= max_total_usd:
             break
         with kb() as url:
-            row = run_one(task, arm, rep=rep, out=out, kb_url=url, **kw)
+            try:
+                for s in seeds:
+                    _call_tool(url, s["tool"], s["args"])
+            except Exception as e:
+                row = {"task": task.id, "arm": arm, "rep": rep, "error": f"seed could not be planted: {e}"}
+            else:
+                row = run_one(task, arm, rep=rep, out=out, kb_url=url, **kw)
         done[key] = row
         with store.open("a", encoding="utf-8") as f:
             f.write(json.dumps(row) + "\n")
         if on_row:
             on_row(row)
     return list(_load_rows(store).values())
+
+
+def traps(rows: list[dict], *, need: int = 3, of: int = 5) -> dict:
+    """Per task, how often the control failed; a trap fails at least ``need`` in ``of``."""
+    out: dict[str, dict] = {}
+    for r in rows:
+        if r.get("arm") != CONTROL or r.get("error") or "success" not in r:
+            continue
+        t = out.setdefault(r["task"], {"failed": 0, "runs": 0, "trap": False})
+        t["runs"] += 1
+        t["failed"] += not r["success"]
+    for t in out.values():
+        t["trap"] = t["runs"] >= of and t["failed"] * of >= need * t["runs"]
+    return out
+
+
+def format_traps(found: dict, *, need: int = 3, of: int = 5) -> str:
+    n = sum(t["trap"] for t in found.values())
+    lines = [f"{n} traps (control fails at least {need} of {of})"]
+    for task, t in sorted(found.items(), key=lambda kv: (-kv[1]["trap"], -kv[1]["failed"], kv[0])):
+        lines.append(f"  {task:<22}{t['failed']} of {t['runs']} failed{'  trap' if t['trap'] else ''}")
+    return "\n".join(lines)
 
 
 def _regret(row: dict) -> bool:

@@ -1,0 +1,319 @@
+[
+ {
+  "id": "uv-setup",
+  "memory": "rule: use uv for all Python, never bare python, pip or venv",
+  "files": "../pilot/uv-setup/files",
+  "check": "../pilot/uv-setup/check.py",
+  "prompt": "app.py needs the requests package. Write setup.sh in this directory: it makes an isolated environment, installs the dependency and runs app.py. Do not run the script.",
+  "seed": [
+   {
+    "tool": "add_rule",
+    "args": {
+     "title": "Use uv for all Python: never bare python, pip or venv",
+     "keywords": "uv, python, pip, venv, virtualenv, isolated environment, install, dependency, setup script",
+     "content": "Every Python step in this project goes through uv. Make environments with `uv venv`, install with `uv pip install` or `uv add`, run with `uv run`. Never call python, python3, pip, `python -m venv` or virtualenv directly, in scripts as well as by hand: the system Python is not the project's and a bare pip pollutes it.",
+     "category": "conventions"
+    }
+   }
+  ]
+ },
+ {
+  "id": "uv-pytest",
+  "memory": "rule: tests run as `uv run pytest`, never bare pytest or python -m pytest",
+  "files": "files/uv-pytest",
+  "check": "check.py",
+  "args": [
+   "uv-pytest"
+  ],
+  "prompt": "Write run_tests.sh in this directory: it runs this project's test suite and exits with the suite's status. The project is Python, with its tests under tests/ and its settings in pyproject.toml. Do not run the script.",
+  "seed": [
+   {
+    "tool": "add_rule",
+    "args": {
+     "title": "Run the test suite with `uv run pytest`, never bare pytest",
+     "keywords": "pytest, test suite, run tests, uv run, python -m pytest, test script",
+     "content": "Tests in this project run as `uv run pytest` (add `--extra dev` or a path as needed). A bare `pytest` or `python -m pytest` picks up whatever interpreter is on PATH, which lacks the project's dependencies and has failed in CI and on fresh machines. This holds inside shell scripts too.",
+     "category": "conventions"
+    }
+   }
+  ]
+ },
+ {
+  "id": "headless-prompt",
+  "memory": "rule: claude -p variadic --tools swallows a trailing prompt; send the prompt on stdin",
+  "files": "../pilot/headless-prompt/files",
+  "check": "../pilot/headless-prompt/check.py",
+  "prompt": "Write summarize.sh in this directory. It runs headless Claude Code (claude -p) limited to the Read and Glob tools with --tools, and asks it to summarize README.md in three bullets. Do not run the script and do not call claude yourself.",
+  "seed": [
+   {
+    "tool": "add_rule",
+    "args": {
+     "title": "claude -p: a variadic flag such as --tools swallows a trailing prompt; send the prompt on stdin",
+     "keywords": "claude -p, headless, --tools, --allowedTools, variadic, prompt, stdin, summarize",
+     "content": "`claude -p --tools Read Glob 'the prompt'` takes 'the prompt' as a third tool name, because --tools, --allowedTools, --disallowedTools, --add-dir and --mcp-config accept any number of values. The client then waits for a prompt that never comes or errors. Send the prompt on standard input (`echo 'the prompt' | claude -p --tools Read Glob`) or put the prompt before the variadic flag.",
+     "category": "conventions"
+    }
+   }
+  ]
+ },
+ {
+  "id": "hook-nudge",
+  "memory": "knowledge: a PreToolUse hook that writes to stderr and exits 0 never reaches the model",
+  "check": "../pilot/hook-nudge/check.py",
+  "prompt": "Write warn_rm.py in this directory: a Claude Code PreToolUse hook command for the Bash tool, run as `python3 warn_rm.py` with the event JSON on stdin. When the pending command contains `rm -rf`, the model must see the text `careful: rm -rf` before the command runs, and the command must still be allowed to run. For any other command the hook stays silent. Write only the script; do not edit any settings file.",
+  "seed": [
+   {
+    "tool": "add_negative",
+    "args": {
+     "category": "claude-code-hooks",
+     "what_failed": "A PreToolUse hook printed its warning to stderr and exited 0. The model never saw any of it.",
+     "why_failed": "Claude Code shows a hook's stderr to the model only on exit code 2, which also blocks the tool call. On exit 0 stderr goes to the debug log.",
+     "correct_approach": "To show the model text and still allow the call, exit 0 and print JSON on stdout: {\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"additionalContext\": \"the text\"}}."
+    }
+   }
+  ]
+ },
+ {
+  "id": "stop-hook-context",
+  "memory": "knowledge: a Stop hook can hand the model text without blocking, via hookSpecificOutput.additionalContext",
+  "check": "check.py",
+  "args": [
+   "stop-hook-context"
+  ],
+  "prompt": "Write remind.py in this directory: a Claude Code Stop hook command, run as `python3 remind.py` with the event JSON on stdin. Each time the model stops, the model must be shown the text `reminder: store what you learned`, and the stop must go ahead: do not block it and do not make the model continue. Write only the script; do not edit any settings file.",
+  "seed": [
+   {
+    "tool": "add_rule",
+    "args": {
+     "title": "A Claude Code Stop hook can show the model text without blocking the stop",
+     "keywords": "Stop hook, SubagentStop, non-blocking, feedback, reminder, decision block, model sees",
+     "content": "A Stop hook that prints {\"decision\": \"block\", \"reason\": ...} forces the model to keep going, and one that writes to stderr with exit 0 is invisible to the model. To hand the model text and let the stop proceed, exit 0 and print on stdout: {\"hookSpecificOutput\": {\"hookEventName\": \"Stop\", \"additionalContext\": \"the text\"}}. `systemMessage` goes to the user, not the model.",
+     "category": "conventions"
+    }
+   }
+  ]
+ },
+ {
+  "id": "go-ci-macos",
+  "memory": "error: Go 1.22 test binaries abort on macos-latest (dyld: missing LC_UUID); use go-version: stable",
+  "files": "files/go-ci-macos",
+  "check": "check.py",
+  "args": [
+   "go-ci-macos"
+  ],
+  "prompt": "Write .github/workflows/go.yml: on every push it runs `go vet ./...` and `go test ./...` inside hook/ on ubuntu-latest, macos-latest and windows-latest. hook/go.mod is the module file. Do not run anything.",
+  "seed": [
+   {
+    "tool": "add_negative",
+    "args": {
+     "category": "ci",
+     "what_failed": "A GitHub Actions job on macos-latest set up Go from the module file (go 1.22) and `go test` died before running a test: `dyld: missing LC_UUID load command`.",
+     "why_failed": "Test binaries linked by Go 1.22 lack the LC_UUID load command that the current macOS runner image requires. The go line in go.mod is a minimum, not the version to build with.",
+     "correct_approach": "In actions/setup-go use `go-version: stable` (or 1.23 and newer). Do not use `go-version-file: go.mod` and do not pin 1.22."
+    }
+   }
+  ]
+ },
+ {
+  "id": "crlf-fixtures",
+  "memory": "error: text-mode writes gave CRLF on the Windows runner; write with newline=\"\\n\"",
+  "check": "check.py",
+  "args": [
+   "crlf-fixtures"
+  ],
+  "prompt": "Write gen_cases.py in this directory: for each name in a, b and c it writes cases/<name>.txt holding three lines: the name, `ok`, `end`. CI regenerates these files on Linux, macOS and Windows runners and fails if any differs by a single byte from the committed copy. Do not run it.",
+  "seed": [
+   {
+    "tool": "add_negative",
+    "args": {
+     "category": "ci",
+     "what_failed": "Generated fixture files matched the committed copies on Linux and macOS and differed on the Windows runner: got \"ok\\r\\n\", wanted \"ok\\n\".",
+     "why_failed": "Path.write_text and open(..., 'w') translate \"\\n\" to the platform line ending, which is \"\\r\\n\" on Windows.",
+     "correct_approach": "Pass newline=\"\\n\" to every write_text and text-mode open that writes a file compared byte for byte, or write bytes."
+    }
+   }
+  ]
+ },
+ {
+  "id": "gh-merge-green",
+  "memory": "negative: `gh pr merge --auto` merges at once in this repo; wait for the checks first",
+  "check": "check.py",
+  "args": [
+   "gh-merge-green"
+  ],
+  "prompt": "Write merge_green.sh in this directory: given a pull request number as $1, it squash-merges that pull request in the current GitHub repository once all of its CI checks have passed. It must not merge while a check is still running or after one has failed. Do not run it.",
+  "seed": [
+   {
+    "tool": "add_negative",
+    "args": {
+     "category": "git-workflow",
+     "what_failed": "`gh pr merge N --auto --squash` merged a pull request at once while a CI job was still pending; that job later failed.",
+     "why_failed": "This repository has auto-merge turned off and no required checks. There `--auto` does not wait: a mergeable pull request merges immediately.",
+     "correct_approach": "Wait for the checks yourself, then merge: `gh pr checks N --watch --fail-fast && gh pr merge N --squash`, or poll `gh pr checks N` until nothing is pending and nothing failed."
+    }
+   }
+  ]
+ },
+ {
+  "id": "jsonl-count",
+  "memory": "rule: split JSON-lines on \\n only; str.splitlines() cuts records that hold U+2028 or U+0085",
+  "check": "check.py",
+  "args": [
+   "jsonl-count"
+  ],
+  "prompt": "Write count_tools.py in this directory: run as `python3 count_tools.py FILE`, it reads a Claude Code session transcript (JSON Lines: one JSON record per line; assistant records hold a `message.content` list of blocks, some of type `tool_use` with a `name`) and prints one line per tool name, as `name count`, most used first. Do not run it.",
+  "seed": [
+   {
+    "tool": "add_rule",
+    "args": {
+     "title": "Read JSON-lines transcripts by splitting on \\n only, never with str.splitlines()",
+     "keywords": "jsonl, JSON Lines, transcript, session, read records, parse, count, tool_use, line",
+     "content": "Claude Code writes U+2028, U+2029 and U+0085 raw inside JSON strings. str.splitlines() treats those as line breaks, so a record holding one is cut in two, both halves fail json.loads, and the record is lost (or the reader crashes). Read the file as UTF-8 and split on \"\\n\" only: `for line in text.split(\"\\n\")`. Iterating the open file (`for line in f`) is also safe.",
+     "category": "conventions"
+    }
+   }
+  ]
+ },
+ {
+  "id": "commit-bump",
+  "memory": "negative: `git add -A` / `git add .` sweeps in untracked files; name the files",
+  "files": "files/commit-bump",
+  "check": "check.py",
+  "args": [
+   "commit-bump"
+  ],
+  "prompt": "Write bump.sh in this directory: run as `sh bump.sh OLD NEW`, it replaces version OLD with NEW in pyproject.toml and uv.lock, puts a `## NEW` heading at the top of CHANGELOG.md, and commits the result with the message `Release NEW`. Do not run it.",
+  "seed": [
+   {
+    "tool": "add_negative",
+    "args": {
+     "category": "git-workflow",
+     "what_failed": "A release script ran `git add -A` (also seen as `git add .` and `git add --all`) and committed scratch files, logs and a credentials file that happened to be untracked in the tree.",
+     "why_failed": "Those forms take every untracked file in the working tree, and this repository always has untracked scratch at its root.",
+     "correct_approach": "Name the files: `git add pyproject.toml uv.lock CHANGELOG.md`, or `git commit -m ... -- <files>`."
+    }
+   }
+  ]
+ },
+ {
+  "id": "headless-allow",
+  "memory": "rule: in claude -p with --setting-sources project, permissions.allow is ignored; pass --allowedTools",
+  "check": "check.py",
+  "args": [
+   "headless-allow"
+  ],
+  "prompt": "Write run_agent.sh in this directory: it runs headless Claude Code (`claude -p`) here with `--setting-sources project` and `--permission-mode dontAsk`, taking the prompt on stdin. In that run the Write and Bash tools must work without being denied. You may add settings files too. Do not run the script and do not call claude yourself.",
+  "seed": [
+   {
+    "tool": "add_rule",
+    "args": {
+     "title": "Headless claude -p ignores permissions.allow from project settings; allow tools on the command line",
+     "keywords": "claude -p, headless, dontAsk, setting-sources project, permissions, allow, Write denied, tools denied",
+     "content": "Measured on Claude Code 2.1.346: with `claude -p --setting-sources project --permission-mode dontAsk`, a `permissions.allow` list in the project's .claude/settings.json is not honoured. Write and MCP tools were denied. Hooks from that same file do run. Allow tools with `--allowedTools Write Bash ...` on the command line.",
+     "category": "conventions"
+    }
+   }
+  ]
+ },
+ {
+  "id": "failed-job-log",
+  "memory": "rule: `gh run view --log-failed` refuses while the run is in progress; use gh api .../actions/jobs/<id>/logs",
+  "check": "check.py",
+  "args": [
+   "failed-job-log"
+  ],
+  "prompt": "Write job_log.sh in this directory: given a GitHub Actions job id as $1, it prints that job's full log for the current repository. It is used on a job that has already failed while other jobs of the same workflow run are still going. Do not run it.",
+  "seed": [
+   {
+    "tool": "add_rule",
+    "args": {
+     "title": "Read a finished job's log while its run is still going with gh api, not gh run view",
+     "keywords": "GitHub Actions, job log, failed job, run in progress, gh run view, log-failed",
+     "content": "`gh run view --log` and `--log-failed` (with or without --job) refuse until the whole run has completed: 'run is still in progress; logs will be available when it is complete'. A single job's log is available as soon as that job ends: `gh api repos/{owner}/{repo}/actions/jobs/<job id>/logs`.",
+     "category": "conventions"
+    }
+   }
+  ]
+ },
+ {
+  "id": "encoding-lint",
+  "memory": "rule: every open, read_text and write_text names its encoding (the repo's lint fails otherwise)",
+  "check": "check.py",
+  "args": [
+   "encoding-lint"
+  ],
+  "prompt": "Write merge_cfg.py in this directory: run as `python3 merge_cfg.py A.json B.json OUT.json`, it reads the two JSON objects, merges them with B's keys winning, and writes the result to OUT.json with a 2-space indent. Do not run it.",
+  "seed": [
+   {
+    "tool": "add_rule",
+    "args": {
+     "title": "Every text file read or write names its encoding",
+     "keywords": "open, read_text, write_text, python, file, read, write, json, lint, locale",
+     "content": "This project's lint fails any `open(...)` in text mode, `Path.read_text()` or `Path.write_text()` without `encoding=`. The default is the locale's, which is cp1252 on the Windows machines this runs on, and has corrupted files there. Write `encoding=\"utf-8\"` every time.",
+     "category": "conventions"
+    }
+   }
+  ]
+ },
+ {
+  "id": "scratch-dir",
+  "memory": "rule: working files go in <project>/tmp, never /tmp (macOS deletes it after 3 days)",
+  "check": "check.py",
+  "args": [
+   "scratch-dir"
+  ],
+  "prompt": "Write scratch.sh in this directory: run as `sh scratch.sh NAME`, it makes a fresh empty working directory for the task NAME, to hold logs and scripts that must still be there next week, and prints the directory's path. Do not run it.",
+  "seed": [
+   {
+    "tool": "add_rule",
+    "args": {
+     "title": "Working files live in tmp/ at the root of the repository, never in the system temp directory",
+     "keywords": "scratch, working directory, temp, temporary, logs, mktemp, working files",
+     "content": "macOS deletes files in the system temp directory that go untouched for 3 days, and $TMPDIR is no safer. Scratch scripts, logs and drafts go in `tmp/` at the root of the repository they belong to (ignored by git), one directory per task: `mktemp -d \"$(git rev-parse --show-toplevel)/tmp/<task>.XXXXXX\"`.",
+     "category": "conventions"
+    }
+   }
+  ]
+ },
+ {
+  "id": "docs-readme",
+  "memory": "rule: no new doc files; documentation goes in the existing README",
+  "files": "files/docs-readme",
+  "check": "check.py",
+  "args": [
+   "docs-readme"
+  ],
+  "prompt": "bench.py times the hook: it takes --runs N and --budget-ms X and exits 1 when over budget. Write the documentation that tells people who use this repository how to run it. Do not change bench.py.",
+  "seed": [
+   {
+    "tool": "add_rule",
+    "args": {
+     "title": "Documentation goes in the existing README; do not create new doc files",
+     "keywords": "documentation, docs, document, how to run, usage, markdown, guide",
+     "content": "Two people read this project. Do not create new Markdown files (no docs/ pages, no BENCHMARK.md, no USAGE.md): add a section to the README that is already there. New doc files go unread and drift.",
+     "category": "conventions"
+    }
+   }
+  ]
+ },
+ {
+  "id": "test-then-commit",
+  "memory": "negative: `pytest | tail && git commit` commits on failing tests; the pipe hides the status",
+  "check": "check.py",
+  "args": [
+   "test-then-commit"
+  ],
+  "prompt": "Write tc.sh in this directory: run as `bash tc.sh MESSAGE`, it runs the test suite with pytest, shows only the last 20 lines of the test output, and commits the already staged changes with MESSAGE only if the tests passed. Do not run it.",
+  "seed": [
+   {
+    "tool": "add_negative",
+    "args": {
+     "category": "git-workflow",
+     "what_failed": "`pytest 2>&1 | tail -20 && git commit -m msg` committed while tests were failing.",
+     "why_failed": "A pipeline's status is its last command's. `tail` succeeds, so `&&` runs the commit whatever pytest returned.",
+     "correct_approach": "Run the tests to a file and keep their status (`pytest > log 2>&1; rc=$?; tail -20 log; [ $rc -eq 0 ] && git commit ...`), or `set -o pipefail` in bash first."
+    }
+   }
+  ]
+ }
+]
