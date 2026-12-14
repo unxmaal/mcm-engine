@@ -82,6 +82,8 @@ def test_the_go_hook_passes_exactly_the_cases_it_is_listed_for(binary):
     assert set(differs) <= known and not set(differs) & listed
     assert not set(differs) & passed, "listed in hook/DIFFERS.txt but passing"
     assert all(len(why) > 20 for why in differs.values())
+    assert listed | set(differs) == known, f"neither passing nor a stated difference: {sorted(known - listed - set(differs))}"
+    assert len(differs) <= 4
 
 
 def test_the_passing_list_is_sorted_and_has_no_repeats():
@@ -283,11 +285,32 @@ _ODD_ENTRIES = [
     {"last_compaction_at": 5, "covered_topics": {"app": 2}}, {"metrics": {"loc_added": "x"}},
     {"edited_files": {"a": "x"}}, {"metrics": {"edit_cycles_max": 2.5}}, {"fixation_locus": 5, "fixation_run": 3},
     {"builtin_calls": 7, "warn_emitted": "yes"}, {"mutator_calls": 19, "gap_emitted": 0}, {},
+    {"injected_topics": {"widget_factory": "x"}}, {"injected_topics": {"widget_factory": "<fresh>", "old": 5}},
+    {"injected_topics": {"widget_factory": 5}}, {"failure_lookups": {"k": "x"}}, {"failure_lookups": {"k": 5, "j": "<fresh>"}},
+    {"covered_topics": {"widget_factory": 5, "x": "<fresh>", "app": "<fresh>"}}, {"fixation_events": 3, "metrics": {"loc_added": 4, "loc_removed": [1]}},
+    {"first_seen_at": 5, "metrics": {"loc_churned": 0, "code_lines_added": 2.50}}, {"metrics": {}, "fixation_events": 0},
+    {"metrics": {"loc_added": 1.0, "edit_cycles_max": 1.0}, "edited_files": {"app.py": 1.0}},
+    {"metrics": {"edit_cycles_max": 9}, "edited_files": {"app.py": 2.5}}, {"edited_files": {"app.py": -3}},
+    {"metrics": {"loc_removed": True, "loc_churned": None}}, {"edited_files": {"app.py": "2"}, "metrics": {"edit_cycles_max": "x"}},
 ]
-_ODD_EVENTS = [("Bash", {"command": "git push --force"}), ("Bash", {"command": "rm -rf app"}),
-               ("Edit", {"file_path": "app.py", "old_string": "a", "new_string": "b\n# c"})]
+_ODD_EVENTS = [
+    ("hook", {"tool_name": "Bash", "tool_input": {"command": "git push --force"}}),
+    ("hook", {"tool_name": "Bash", "tool_input": {"command": "rm -rf app"}}),
+    ("hook", {"tool_name": "Edit", "tool_input": {"file_path": "app.py", "old_string": "a", "new_string": "b\n# c"}}),
+    ("user-prompt-submit", {"prompt": "remember the widget_factory thing"}),
+    ("post-tool-use-failure", {"tool_name": "Bash", "error": "Exit code 1\nfoo: error: widget_factory broke at 0x1f"}),
+    ("post-tool-use-failure", {"tool_name": 5, "error": "boom in widget_factory"}),
+    ("pre-compact", {"trigger": "manual", "custom_instructions": "keep the plan"}),
+    ("session-start", {"source": "compact"}),
+    ("session-end", {}),
+    ("session-end", {"transcript_path": "<transcript>"}),
+]
 _ODD_TEXT = ("[RULE #7] git push --force to main is banned (workflow)\n  FIX: open a revert PR\n"
              "  Match: git push --force")
+_TRANSCRIPT = (
+    '{"message": {"usage": {"input_tokens": 10, "output_tokens": "7", "cache_read_input_tokens": 2.9}}}\n'
+    'not json\n\n[1]\n{"usage": {"input_tokens": true, "cache_creation_input_tokens": 1e2}}\r\n'
+    '{"message": {"usage": null}, "usage": {"output_tokens": 3}}\n')
 
 
 def test_go_and_python_agree_on_odd_inner_state_with_a_live_server(binary, tmp_path):
@@ -295,6 +318,8 @@ def test_go_and_python_agree_on_odd_inner_state_with_a_live_server(binary, tmp_p
     import json
     import sys
     import threading
+
+    calls = []
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def log_message(self, *a):
@@ -310,6 +335,8 @@ def test_go_and_python_agree_on_odd_inner_state_with_a_live_server(binary, tmp_p
                 self.send_response(202)
                 self.end_headers()
                 return
+            if msg["method"] == "tools/call":
+                calls.append(json.dumps(msg["params"], sort_keys=True))
             result = ({"protocolVersion": "2025-03-26"} if msg["method"] == "initialize"
                       else {"content": [{"type": "text", "text": _ODD_TEXT}]})
             body = json.dumps({"jsonrpc": "2.0", "id": msg["id"], "result": result}).encode("utf-8")
@@ -322,35 +349,133 @@ def test_go_and_python_agree_on_odd_inner_state_with_a_live_server(binary, tmp_p
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{server.server_port}/mcp"
+    transcript = tmp_path / "t.jsonl"
+    transcript.write_bytes(_TRANSCRIPT.encode("utf-8"))
 
-    def run(cmd, n, entry, tool, ti):
+    def mask(v):
+        if isinstance(v, dict):
+            return {k: mask(x) for k, x in v.items()}
+        if isinstance(v, list):
+            return [mask(x) for x in v]
+        return "<now>" if isinstance(v, float) and v > fresh - 1 else v
+
+    import time
+    fresh = time.time() - 100
+
+    def run(cmd, n, entry, extra):
         d = tmp_path / f"{n}"
         (d / ".claude").mkdir(parents=True)
         (d / ".git").mkdir()
         sp = d / ".claude" / "mcp-enforcement-state.json"
-        sp.write_text(json.dumps({"s": dict(entry, last_reset_at=1.8e9, first_seen_at="t")}),
-                      encoding="utf-8", newline="\n")
-        event = {"session_id": "s", "cwd": str(d), "tool_name": tool, "tool_input": ti}
+        seeded = json.dumps({"s": dict(entry, last_reset_at="<fresh>", first_seen_at=entry.get("first_seen_at", "t"))})
+        sp.write_text(seeded.replace('"<fresh>"', repr(fresh)), encoding="utf-8", newline="\n")
+        event = {"session_id": "s", "cwd": str(d), **extra}
+        if event.get("transcript_path"):
+            event["transcript_path"] = str(transcript)
         env = {k: v for k, v in os.environ.items() if not k.startswith(("MCM_", "CLAUDE"))}
         env.update(HOME=str(d), USERPROFILE=str(d), MCM_MCP_URL=url, MCM_AMBIENT_RECALL="1",
                    MCM_LESSONS_BUDGET_S="5")
+        del calls[:]
         p = subprocess.run(cmd, input=json.dumps(event).encode("utf-8"), capture_output=True, env=env)
-        st = json.loads(sp.read_text(encoding="utf-8"))["s"]
-        st["covered_topics"] = {t: ("<now>" if isinstance(v, float) and v > 1.7e9 else v)
-                                for t, v in st.get("covered_topics", {}).items()}
-        return p.returncode, json.loads(p.stdout) if p.stdout.strip() else None, st
+        ep = d / ".claude" / "mcp-enforcement-events.jsonl"
+        events = [json.loads(l) for l in ep.read_text(encoding="utf-8").split("\n") if l] if ep.exists() else []
+        for e in events:
+            e.pop("ts", None)
+            e.pop("ms", None)
+        return (p.returncode, json.loads(p.stdout) if p.stdout.strip() else None,
+                mask(json.loads(sp.read_text(encoding="utf-8"))), events, sorted(calls))
 
-    python = [sys.executable, "-m", "mcm_engine.cli", "hook"]
     try:
-        differ, spoke, n = [], 0, 0
+        differ, spoke, wrote, n = [], 0, 0, 0
         for entry in _ODD_ENTRIES:
-            for tool, ti in _ODD_EVENTS:
+            for command, extra in _ODD_EVENTS:
                 n += 2
-                want, got = run(python, n, entry, tool, ti), run([str(binary), "hook"], n + 1, entry, tool, ti)
+                want = run([sys.executable, "-m", "mcm_engine.cli", command], n, entry, extra)
+                got = run([str(binary), command], n + 1, entry, extra)
                 spoke += want[1] is not None
+                wrote += bool(want[4])
                 if want != got:
-                    differ.append((entry, tool, want, got))
+                    differ.append((entry, command, extra, want, got))
     finally:
         server.shutdown()
-    assert not differ, f"{len(differ)} differ: {differ[:2]}"
-    assert spoke > 20, spoke
+    assert not differ, f"{len(differ)} of {n // 2} differ: {differ[:2]}"
+    assert spoke > 100 and wrote > 150, (spoke, wrote)
+
+
+_TERM_EXTRAS = [
+    "", " ", "Exit code 1\n", "Exit code 2\nbash: foo: command not found", "Exit code 1\nsrc/a.py:12: note\nsrc/a.py:13:4: error: bad",
+    "Traceback (most recent call last):\n  File \"/x/y.py\", line 3, in <module>\nValueError: bad thing\nKeyError: 'widget_id'",
+    "Error executing tool search: boom in parse_widget", "x\n  This tool's input schema was not in your prompt and so on",
+    "1 validation error for SearchArgs\nquery\n  Field required [type=missing, input_value={}]", "MANDATORY STOP: nope", "xESCALATED BLOCK: no",
+    "The user doesn't want to proceed with this", "  <tool_use_error>File not read</tool_use_error>", "ERR! code E404", "npm ERR! missing script",
+    "fatal: not a git repository (or any of the parent directories): .git", "make: *** [test] Error 2", "FAILED tests/test_a.py::test_b - AssertionError",
+    "FAILEDX not this", "error : spaced", "an error] here", "panic! at the disco", "éerror: no boundary", "error\u00a0: nbsp", "errör: no",
+    "zsh:1: command not found: foo_bar", "cat: /tmp/x/y.txt: No such file or directory", "./run.sh: line 3: 12345 Killed",
+    "see https://example.com/a_b/c?d=e and éhttp://no.example/x and http://ok.example/y", "path ~/proj/file_name.py and x.~/y and a/b/c.py:12",
+    "0xDEADBEEF and x0x12 and 0x12z and 12 and a12 and 12a and 1_2 and ١٢٣ and 3.14", "/a/b/c:/d/e'/f/g \"/h\" //x/ /", "A  B\t\tC\n\nD\u00a0E\u2003F",
+    "toolu_01ABCdef2345GHIjkl6789 and deadbeef12345678 and DEADBEEF12 and abcdefgh and session_0123abcd4567",
+    "'quoted_name' and \"other.name\" and `tick-name` and 'ab' and 'x' and 'search' and 'ünïcode_word'",
+    "camelCaseWord and snake_case_word and word2vec and plainword and the and with",
+    "again", "we did it again with foo_bar.py and baz.tsx", "as usual, fix #168 and &#169; and x#170 and #1 and #171abc and #172.",
+    "remember src/app/main_thing.py and lib/other-file.yaml and noext and a.b.c.py and .py and x.pyc and y.ts.", "éagain", "again\u00e9", "last\u00a0time",
+    "<task-notification>again</task-notification>", "  <system-reminder>remember</system-reminder>", "<b>remember</b> the <code>widget_factory</code> thing",
+    "why did we choose PostgresAdapter over SqliteAdapter", "continue", "resume the plan", "still failing: test_gauntlet", "the same error keeps happening in CI",
+    "you said to use uv for everything", "undo that; revert a/b/config.toml", "like last time, run pytest -n 6", "known issue with rtk grep",
+    "distill the results", "beforehand we planned", "recalled", "AGAIN LAST TIME", "We Decided on json", "ﬁle again", "x" * 5000 + " again",
+    "\n\n".join(f"[RULE #{i}] hit {i} " + "body " * 60 for i in range(9)), "é" * 3000, "日本語" * 900 + "\n\nsecond",
+    "short hit\n\n" + "ü" * 2500 + "\n\nthird", "[RULE #1] a\n\n" * 400, "x" * 1900 + "\n\n" + "é" * 300,
+    "remember a./usr_local_thing/x", "Exit code 1\nfoo: error: a./usr_local_thing/x broke", "remember &#169; only", "recall x&#4321 here",
+    "remember " + "word_" * 40, "again 日本語のテキスト and русский_текст and ελληνικά", "again 'ünïcode' file.py", "again é.py and ñ/x.py and x/é.py",
+]
+
+
+def _term_bank():
+    import ast
+    import json
+    bank = set(_TERM_EXTRAS)
+    for name in ("test_hook_post_tool_use_failure.py", "test_hook_terms_204_205.py", "test_hook_user_prompt_submit.py"):
+        tree = ast.parse((REPO / "tests" / name).read_text(encoding="utf-8"))
+        bank |= {n.value for n in ast.walk(tree) if isinstance(n, ast.Constant)
+                 and isinstance(n.value, str) and 3 < len(n.value) < 6000}
+
+    def walk(v):
+        if isinstance(v, dict):
+            for k, x in v.items():
+                if k in ("prompt", "error", "tool_response", "stderr", "message", "output") and isinstance(x, str):
+                    bank.add(x)
+                walk(x)
+        elif isinstance(v, list):
+            for x in v:
+                walk(x)
+
+    for path in sorted(CASES.glob("*.json")):
+        walk(json.loads(path.read_text(encoding="utf-8")))
+    return sorted(bank)
+
+
+def test_go_and_python_pick_the_same_search_term(binary, tmp_path, monkeypatch):
+    from mcm_engine.hooks import post_tool_use_failure as ptf
+    from mcm_engine.hooks import terms, user_prompt_submit as ups
+    monkeypatch.delenv("MCM_INJECT_MAX_BYTES", raising=False)
+    bank = _term_bank()
+    assert len(bank) > 300, len(bank)
+    items, want = [], []
+    for text in bank:
+        for tool in ("Bash", "Read", ""):
+            term, why = terms.failure_term(text, tool)
+            items.append({"kind": "failure", "text": text, "tool": tool})
+            want.append({"term": term, "why": why, "signature": ptf.signature(text, tool)})
+        term, why = terms.prompt_term(text)
+        items.append({"kind": "prompt", "text": text})
+        want.append({"term": term, "why": why, "historical": bool(ups._HISTORY_RE.search(text))})
+        items.append({"kind": "context", "text": text, "query": text[:80]})
+        want.append({"context": ups._bounded_context(text, text[:80])})
+    got = _ask(binary, "x-term", items, tmp_path)
+    differ = [(i, w, g) for i, w, g in zip(items, want, got) if w != g]
+    assert len(got) == len(want)
+    assert not differ, f"{len(differ)} of {len(items)} differ: {differ[:3]}"
+    terms_found = {w["term"] for w in want if w.get("term")}
+    whys = {w["why"] for w in want if "why" in w}
+    assert len(terms_found) > 100 and whys >= {"", "harness", "gate", "validation", "no_error", "no_term", "machine"}
+    assert sum(w.get("historical", False) for w in want) > 40
+    assert sum("truncated" in w.get("context", "") for w in want) > 3
