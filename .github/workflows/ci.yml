@@ -68,7 +68,7 @@ jobs:
 
       - uses: actions/setup-go@v6
         with:
-          go-version-file: hook/go.mod
+          go-version: stable
           cache: false
 
       - name: Install uv
