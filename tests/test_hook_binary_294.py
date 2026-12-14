@@ -150,6 +150,9 @@ def test_the_settings_snippet_wires_all_six_commands_to_the_binary():
         (group,) = snippet["hooks"][event]
         (hook,) = group["hooks"]
         assert hook == {"type": "command", "command": f'"/opt/x y/mcm-hook" {command}', "timeout": 5}
+    from pathlib import PureWindowsPath
+    win = hookbin.settings_snippet(PureWindowsPath(r"C:\Users\a b\.local\bin\mcm-hook.exe"))
+    assert win["hooks"]["PreToolUse"][0]["hooks"][0]["command"] == '"C:/Users/a b/.local/bin/mcm-hook.exe" hook'
 
 
 def test_bench_times_every_command_and_reports_the_start_cost(dist):
@@ -188,7 +191,7 @@ def test_cli_hook_build_bench_and_install(dist, tmp_path):
     p = _cli("install-hook", "--from-dir", str(out), "--version", "1.2.3", "--dir", str(tmp_path / "bin"))
     assert p.returncode == 0, p.stderr
     snippet = json.loads(p.stdout[p.stdout.index("{"):])
-    assert str(tmp_path / "bin") in snippet["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+    assert (tmp_path / "bin").as_posix() in snippet["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
     p = _cli("install-hook", "--from-dir", str(tmp_path / "missing"), "--version", "1.2.3", "--dir", str(tmp_path / "b2"))
     assert p.returncode == 1 and "Traceback" not in p.stderr and p.stderr.strip()
 

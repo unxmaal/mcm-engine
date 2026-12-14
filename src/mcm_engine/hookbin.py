@@ -108,7 +108,7 @@ def install(dest_dir: Path, *, version: str, from_dir: Optional[Path] = None,
 def settings_snippet(binary: Path) -> dict:
     """The settings.json hooks block that runs every hook command through ``binary``."""
     return {"hooks": {event: [{"hooks": [
-        {"type": "command", "command": f'"{binary}" {command}', "timeout": 5}]}]
+        {"type": "command", "command": f'"{binary.as_posix()}" {command}', "timeout": 5}]}]
         for event, command in EVENTS.items()}}
 
 
