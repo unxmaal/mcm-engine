@@ -445,6 +445,64 @@ def cmd_hook_outcomes(args):
     sys.exit(1 if short else 0)
 
 
+def _package_version() -> str:
+    from importlib.metadata import PackageNotFoundError, version
+    try:
+        return version("mcm-engine")
+    except PackageNotFoundError:
+        return "0.0.0"
+
+
+def cmd_hook_build(args):
+    """Cross-compile the Go hook and write its checksums (#294)."""
+    from . import hookbin
+
+    targets = [hookbin.host_target()] if args.host_only else hookbin.TARGETS
+    try:
+        built = hookbin.build(Path(args.src), Path(args.out), version=args.version or _package_version(),
+                              targets=targets)
+    except hookbin.HookBinaryError as e:
+        print(f"hook-build: {e}", file=sys.stderr)
+        sys.exit(1)
+    for p in built:
+        print(p)
+
+
+def cmd_hook_bench(args):
+    """Time every hook command with no server (#294)."""
+    import shlex
+
+    from . import hookbin
+
+    try:
+        if args.dist:
+            cmd = [str(Path(args.dist) / hookbin.asset_name(*hookbin.host_target()))]
+        else:
+            cmd = shlex.split(args.hook_cmd) if args.hook_cmd else [sys.executable, "-m", "mcm_engine.cli"]
+        rep = hookbin.bench(cmd, runs=args.runs)
+    except hookbin.HookBinaryError as e:
+        print(f"hook-bench: {e}", file=sys.stderr)
+        sys.exit(2)
+    print(json.dumps(rep) if args.json
+          else hookbin.format_bench(rep, args.budget_ms, hookbin.start_ms(cmd, runs=args.runs)))
+    sys.exit(1 if args.budget_ms is not None and hookbin.over_budget(rep, args.budget_ms) else 0)
+
+
+def cmd_install_hook(args):
+    """Install the Go hook binary for this machine and print the settings that use it (#294)."""
+    from . import hookbin
+
+    dest = Path(args.dir).expanduser() if args.dir else Path.home() / ".local" / "bin"
+    try:
+        path = hookbin.install(dest, version=args.version or _package_version(),
+                               from_dir=Path(args.from_dir) if args.from_dir else None)
+    except hookbin.HookBinaryError as e:
+        print(f"install-hook: {e}", file=sys.stderr)
+        sys.exit(1)
+    print(f"installed {path}\nhooks block for settings.json:")
+    print(json.dumps(hookbin.settings_snippet(path), indent=2))
+
+
 def cmd_paired_eval(args):
     """Run the live paired eval of the retrieval hooks, or report stored rows (#168)."""
     import shutil
@@ -1563,6 +1621,32 @@ def main():
                            help="exit 1 when the labelled share is below this (0 to 1)")
     hq_parser.add_argument("--json", action="store_true")
     hq_parser.set_defaults(func=cmd_hook_outcomes)
+
+    hb_parser = subparsers.add_parser(
+        "hook-build", help="Cross-compile the Go hook for every release target and write SHA256SUMS (#294).")
+    hb_parser.add_argument("--src", default="hook")
+    hb_parser.add_argument("--out", default="dist")
+    hb_parser.add_argument("--version", default="", help="defaults to this package's version")
+    hb_parser.add_argument("--host-only", action="store_true", help="build for this machine only")
+    hb_parser.set_defaults(func=cmd_hook_build)
+
+    hn_parser = subparsers.add_parser(
+        "hook-bench", help="Time every hook command with no server; exit 1 over --budget-ms (#294).")
+    hn_parser.add_argument("--hook-cmd", default="",
+                           help="command that takes the hook subcommand as its last argument")
+    hn_parser.add_argument("--dist", default="", help="directory written by hook-build; times this machine's binary")
+    hn_parser.add_argument("--runs", type=int, default=40)
+    hn_parser.add_argument("--budget-ms", type=float, default=None, help="p95 limit per command")
+    hn_parser.add_argument("--json", action="store_true")
+    hn_parser.set_defaults(func=cmd_hook_bench)
+
+    ih_parser = subparsers.add_parser(
+        "install-hook", help="Download the Go hook binary for this machine, check its checksum, "
+                             "install it and print the settings.json hooks block (#294).")
+    ih_parser.add_argument("--version", default="", help="release to install; defaults to this package's version")
+    ih_parser.add_argument("--dir", default="", help="where to put it; defaults to ~/.local/bin")
+    ih_parser.add_argument("--from-dir", default="", help="install from a hook-build directory, not a release")
+    ih_parser.set_defaults(func=cmd_install_hook)
 
     ks_parser = subparsers.add_parser(
         "knob-sweep",

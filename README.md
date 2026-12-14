@@ -328,6 +328,9 @@ find_duplicate_rules / find_conflicting_rules   →   review   →   supersede_r
 | `mcm-engine paired-eval --battery FILE --out DIR` | Live paired eval of the retrieval hooks. Runs each task under four hook arms (A none, B interval only, C gate and inject, D C plus failure recall) with headless `claude -p`, each run on its own copy of a Postgres store (`--kb-dsn`, `--kb-template`), grades the result with the task's check script, and reports success, regret, KB reads, turns and cost per arm, paired by task. `--max-total-usd` stops new runs at a spend cap; `--report-only` reads stored rows. A pilot battery is in `examples/paired-eval/pilot/`. |
 | `mcm-engine hook-contract [--hook-cmd CMD]` | Run a hook executable against the recorded cases in `tests/hook_contract/cases/` and compare its output, exit code, state file, event log and server requests. With no `--hook-cmd` it checks this install's own hook. `--record` rewrites the expectations from what the hook does; `--only a,b` picks cases; `--json` for machines. Exit 1 on any difference. |
 | `mcm-engine hook-outcomes PATH... [--out FILE]` | Read Claude Code transcripts (files or directories) and label what the agent did after each hook message: a gate nag is `complied` or `ignored`, a lesson is `fetched`, `call_failed` or `ran_ok`, a deny is `changed` or `denied_again`, an ask is `approved` or `rejected`, recall is `fetched`, `not_fetched` or `empty`. Also counts hook timeouts and crashes. `--out` writes one JSON row per message; `--min-coverage 0.9` exits 1 when fewer than 90% could be labelled. No model, no store. |
+| `mcm-engine hook-build [--out DIR] [--host-only]` | Cross-compile the Go hook in `hook/` to `mcm-hook-<os>-<arch>` for Linux, macOS and Windows on amd64 and arm64, and write `SHA256SUMS`. Needs Go. CI runs it on every push and attaches the files to the release on a `v*` tag. |
+| `mcm-engine hook-bench [--hook-cmd CMD \| --dist DIR]` | Time all six hook commands with no server, with a start-only line for comparison. `--budget-ms N` exits 1 when a command's p95 is over N. With neither option it times this install's Python hook. |
+| `mcm-engine install-hook [--version X] [--dir DIR]` | Download `mcm-hook` for this machine from the release for `X` (default: this package's version), check it against `SHA256SUMS`, install it to `DIR` (default `~/.local/bin`) and print the `settings.json` hooks block that uses it. `--from-dir` installs from a `hook-build` directory. |
 
 **Nightly hygiene (cron / k8s CronJob):**
 
@@ -614,6 +617,12 @@ uv tool install --reinstall --from /path/to/mcm-engine mcm-engine
 
 The PreToolUse and SessionStart hooks run from this installed binary, so hook changes take
 effect only after a reinstall. A `uv tool` install is sequestered from your working tree.
+
+The hooks also exist as one Go binary, `mcm-hook`, which starts about ten times faster and
+needs no Python: `mcm-engine install-hook` fetches it and prints the settings to use. It
+takes the same subcommands (`mcm-hook hook`, `mcm-hook session-start` and so on). For
+opencode, set `MCM_HOOK_BIN` to its path. It talks to the server over HTTP only; with an
+embedded store and no HTTP server, keep the Python hook.
 
 ### The daemon and container
 

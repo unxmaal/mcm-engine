@@ -13,9 +13,17 @@ var commands = map[string]func([]byte) int{
 	"session-end":           runSessionEnd,
 	"user-prompt-submit":    runUserPromptSubmit,
 	"post-tool-use-failure": runPostToolUseFailure,
+	"version":               printVersion,
 	"x-terms":               debugTerms,
 	"x-rank":                debugRank,
 	"x-term":                debugTerm,
+}
+
+var version = "dev"
+
+func printVersion([]byte) int {
+	os.Stdout.WriteString("mcm-hook " + version + "\n")
+	return 0
 }
 
 func main() {
