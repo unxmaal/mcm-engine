@@ -191,3 +191,43 @@ def test_cli_hook_build_bench_and_install(dist, tmp_path):
     assert str(tmp_path / "bin") in snippet["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
     p = _cli("install-hook", "--from-dir", str(tmp_path / "missing"), "--version", "1.2.3", "--dir", str(tmp_path / "b2"))
     assert p.returncode == 1 and "Traceback" not in p.stderr and p.stderr.strip()
+
+
+def _ci():
+    import yaml
+    return yaml.safe_load((REPO / ".github/workflows/ci.yml").read_text(encoding="utf-8"))["jobs"]
+
+
+def _steps(job):
+    return [s.get("run", "") + " " + str(s.get("uses", "")) for s in job["steps"]]
+
+
+def test_ci_builds_the_six_binaries_and_attaches_them_only_on_a_tag():
+    job = _ci()["hook-binaries"]
+    assert set(job["needs"]) >= {"go-hook", "embedded"}
+    assert job["permissions"] == {"contents": "write"}
+    build = next(s for s in job["steps"] if "hook-build" in s.get("run", ""))
+    assert "--host-only" not in build["run"] and "--out dist" in build["run"]
+    upload = next(s for s in job["steps"] if "gh release upload" in s.get("run", ""))
+    assert upload["if"] == "github.ref_type == 'tag'"
+    assert "dist/*" in upload["run"] and "$GITHUB_REF_NAME" in upload["run"]
+    assert any("upload-artifact" in s for s in _steps(job))
+    assert [s for s in job["steps"] if "gh release" in s.get("run", "")] == [upload]
+
+
+def test_ci_uses_the_stable_go_and_times_the_hook_on_every_system():
+    jobs = _ci()
+    for name in ("go-hook", "hook-binaries"):
+        (setup,) = [s for s in jobs[name]["steps"] if "setup-go" in str(s.get("uses", ""))]
+        assert setup["with"]["go-version"] == "stable", name
+    assert set(jobs["go-hook"]["strategy"]["matrix"]["os"]) == {"ubuntu-latest", "macos-latest", "windows-latest"}
+    bench = next(s for s in jobs["go-hook"]["steps"] if "hook-bench" in s.get("run", ""))
+    assert "--budget-ms" in bench["run"] and "hook-build" in bench["run"]
+
+
+def test_the_readme_and_the_opencode_plugin_name_the_binary():
+    readme = (REPO / "README.md").read_text(encoding="utf-8")
+    for command in ("mcm-engine hook-build", "mcm-engine hook-bench", "mcm-engine install-hook"):
+        assert f"| `{command}" in readme, command
+    assert "MCM_HOOK_BIN" in readme and "mcm-hook" in readme
+    assert "MCM_HOOK_BIN" in (REPO / "examples/opencode/mcp-enforcement.js").read_text(encoding="utf-8")
