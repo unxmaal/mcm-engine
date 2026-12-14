@@ -1,69 +1,88 @@
-// opencode plugin: PreToolUse enforcement adapter for mcm-engine.
-//
-// What this does:
-//   - Fires on every tool.execute.before in opencode.
-//   - Shells out to `mcm-engine hook`, which holds the canonical
-//     enforcement logic (warn at 8 built-in calls, block at 20 — Bash
-//     exempt). The Python script is the single source of truth; this
-//     file is a thin translation layer between opencode's plugin API
-//     and the Python CLI's stdin/exit-code contract.
-//   - If `mcm-engine hook` exits non-zero, throws an Error — opencode
-//     treats the throw as a block on the tool call. stderr from the
-//     Python script becomes the error message.
-//
-// Install:
-//   Copy this file to ONE of:
-//     .opencode/plugins/mcp-enforcement.js              (this project only)
-//     ~/.config/opencode/plugins/mcp-enforcement.js     (all opencode projects)
-//   No other config needed. The `mcm-engine` binary must be on PATH —
-//   `uv tool install mcm-engine` puts it there.
-//
-// Notes for opencode users:
-//   - opencode names its built-ins lowercase (edit / write / bash /
-//     apply_patch). The Python hook recognizes these natively.
-//   - opencode names MCP tools `<server>_<tool>` (e.g. `mcm-engine_search`).
-//     The Python hook recognizes that format too. No translation needed.
-//   - For warnings (allow but message the user), stderr is written to
-//     console.warn so it surfaces in the opencode log without blocking.
-//   - tool_input carries the tool arguments, which the risk-based coverage gate
-//     (#159) needs to classify an op (file path / shell command). opencode's
-//     arg field and its key names (e.g. filePath vs file_path) are not verified
-//     here; if they do not match what the Python hook reads, the gate simply
-//     stays quiet and the fixed-8 net still applies. Verify against the live
-//     opencode tool schema to light up the gate for opencode clients.
+// opencode plugin: runs `mcm-engine hook` before every tool call.
+// Install: copy to .opencode/plugins/ (project) or ~/.config/opencode/plugins/ (all projects).
+// `mcm-engine` must be on PATH, or set MCM_HOOK_BIN. Details: README, "opencode".
+import { spawn } from "node:child_process";
 
-export const MCMEnforcement = async ({ directory }) => {
-  return {
-    "tool.execute.before": async (input, _output) => {
-      const event = JSON.stringify({
-        tool_name: input.tool,
-        session_id: input.sessionID,
-        cwd: directory,
-        tool_input: input.args ?? input.parameters ?? input.input ?? {},
+const KEY = "mcm-engine";
+
+function runHook(event) {
+  return new Promise((resolve) => {
+    let out = "";
+    let proc;
+    try {
+      proc = spawn(process.env.MCM_HOOK_BIN || "mcm-engine", ["hook"], {
+        stdio: ["pipe", "pipe", "ignore"],
       });
+    } catch {
+      return resolve("");
+    }
+    proc.on("error", () => resolve(""));
+    proc.stdout.on("data", (d) => (out += d));
+    proc.on("close", () => resolve(out));
+    proc.stdin.on("error", () => {});
+    proc.stdin.end(JSON.stringify(event));
+  });
+}
 
-      const proc = Bun.spawn(["mcm-engine", "hook"], {
-        stdin: "pipe",
-        stdout: "ignore",
-        stderr: "pipe",
-      });
-      proc.stdin.write(event);
-      proc.stdin.end();
+// The hook always exits 0 and answers in JSON on stdout. No answer means allow.
+async function decide(tool, sessionID, cwd, args) {
+  const out = await runHook({
+    tool_name: tool,
+    session_id: sessionID,
+    cwd,
+    tool_input: args && typeof args === "object" ? args : {},
+  });
+  try {
+    const hso = JSON.parse(out.trim().split("\n").pop()).hookSpecificOutput || {};
+    return {
+      deny: hso.permissionDecision === "deny",
+      ask: hso.permissionDecision === "ask",
+      text: hso.permissionDecisionReason || hso.additionalContext || "",
+    };
+  } catch {
+    return { deny: false, ask: false, text: "" };
+  }
+}
 
-      const exitCode = await proc.exited;
-      const stderr = await new Response(proc.stderr).text();
+export default {
+  id: "mcm-engine.enforcement",
 
-      if (exitCode !== 0) {
-        // Non-zero exit = block. Message comes from mcm-engine's stderr.
-        throw new Error(
-          stderr.trim() || `mcm-engine hook blocked ${input.tool}`,
-        );
+  // opencode 2.x
+  async setup(ctx) {
+    const cwd = ctx.location?.directory;
+    const shown = new Map();
+    const note = async (sessionID, text) => {
+      if ((shown.get(sessionID) || "") === text) return;
+      try {
+        if (text) await ctx.session.instructions.entry.put({ sessionID, key: KEY, value: text });
+        else await ctx.session.instructions.entry.remove({ sessionID, key: KEY });
+        shown.set(sessionID, text);
+      } catch {}
+    };
+    await ctx.tool.hook("execute.before", async (event) => {
+      const d = await decide(event.tool, event.sessionID, cwd, event.input);
+      if (d.deny) throw new Error(d.text || `mcm-engine hook refused ${event.tool}`);
+      await note(event.sessionID, d.text);
+      if (d.ask) {
+        await ctx.permission.assert({
+          sessionID: event.sessionID,
+          agent: event.agent,
+          source: { type: "tool", messageID: event.messageID, id: event.id },
+          action: "mcm_consult",
+          resources: [event.tool],
+        });
       }
+    });
+  },
 
-      // Zero exit with stderr = non-blocking warning. Surface it.
-      if (stderr.trim().length > 0) {
-        console.warn(stderr.trim());
-      }
-    },
-  };
+  // opencode 1.x (object entrypoints, 1.18.29 and newer)
+  async server({ directory }) {
+    return {
+      "tool.execute.before": async (input, output) => {
+        const d = await decide(input.tool, input.sessionID, directory, output?.args ?? input.args);
+        if (d.deny) throw new Error(d.text || `mcm-engine hook refused ${input.tool}`);
+        if (d.text) console.warn(d.text);
+      },
+    };
+  },
 };

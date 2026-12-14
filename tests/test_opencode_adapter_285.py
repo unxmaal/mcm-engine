@@ -72,7 +72,7 @@ def test_a_v1_file_path_key_is_read(tmp_path):
 def test_a_v2_shell_command_is_classified(tmp_path):
     ev = normalize_event({"tool_name": "shell", "tool_input": {"command": "kubectl delete pod x"}})
     assert _consequential_op(ev["tool_name"], ev)[0] is True
-    assert action_terms(ev["tool_name"], ev["tool_input"]).query()
+    assert action_terms(ev["tool_name"], ev["tool_input"]).query
 
 
 def test_the_deny_list_stops_an_opencode_shell_command(tmp_path, monkeypatch):
