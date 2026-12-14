@@ -397,19 +397,36 @@ func commentCodeSplit(text, ext string) (int64, int64) {
 	return comment, code
 }
 
-// bump adds n to an integer field; false when the stored value is not an integer,
-// which is where the Python hook stops with what it has changed so far.
-func bump(m map[string]any, key string, n int64) bool {
-	cur := int64(0)
-	if v, has := m[key]; has {
-		c, ok := asInt(v)
-		if !ok {
-			return false
+// plus is v + n as Python adds them: an integer stays one, a decimal stays one.
+// False when v is not a number, which is where the Python hook stops.
+func plus(v any, n int64) (any, bool) {
+	if flag, ok := v.(bool); ok {
+		v = int64(0)
+		if flag {
+			v = int64(1)
 		}
-		cur = c
 	}
-	m[key] = cur + n
-	return true
+	if i, ok := asInt(v); ok {
+		return i + n, true
+	}
+	if num, ok := v.(json.Number); ok {
+		if f, err := num.Float64(); err == nil {
+			return pyFloat(f + float64(n)), true
+		}
+	}
+	return nil, false
+}
+
+func bump(m map[string]any, key string, n int64) bool {
+	cur, has := m[key]
+	if !has {
+		cur = int64(0)
+	}
+	sum, ok := plus(cur, n)
+	if ok {
+		m[key] = sum
+	}
+	return ok
 }
 
 func accumulateMetrics(tool string, event map[string]any, s map[string]any) {
@@ -455,28 +472,30 @@ func accumulateMetrics(tool string, event map[string]any, s map[string]any) {
 		ef = map[string]any{}
 		s["edited_files"] = ef
 	}
-	prior := int64(0)
-	if v, has := ef[path]; has {
-		p, ok := asInt(v)
+	prior, has := ef[path]
+	if !has {
+		prior = int64(0)
+	}
+	cycles, ok := plus(prior, 1)
+	if !ok {
+		return
+	}
+	ef[path] = cycles
+	if best, has := m["edit_cycles_max"]; has {
+		zero, ok := plus(best, 0)
 		if !ok {
 			return
 		}
-		prior = p
-	}
-	ef[path] = prior + 1
-	maxCycles := int64(0)
-	if v, has := m["edit_cycles_max"]; has {
-		c, ok := asInt(v)
-		if !ok {
-			return
+		was, _ := asFloat(zero)
+		if now, _ := asFloat(cycles); now > was {
+			m["edit_cycles_max"] = cycles
 		}
-		maxCycles = c
+	} else if now, _ := asFloat(cycles); now > 0 {
+		m["edit_cycles_max"] = cycles
+	} else {
+		m["edit_cycles_max"] = int64(0)
 	}
-	if prior+1 > maxCycles {
-		maxCycles = prior + 1
-	}
-	m["edit_cycles_max"] = maxCycles
-	if prior > 0 {
+	if before, _ := asFloat(cycles); before > 1 {
 		bump(m, "loc_churned", addedLines+removed)
 	}
 }
