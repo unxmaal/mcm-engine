@@ -25,6 +25,12 @@ versioning.
   counts with the same cleaner.
 
 ### Added
+- **Response bytes per tool call, on the server** (#260). Every tool result is
+  measured where it is registered: count, total, median, p90 and max by tool,
+  with the tracker's nudge counted apart from the answer. The
+  `response_sizes_report` tool reads the figures (`as_json=True` for JSON).
+  They are kept in memory since the server started; percentiles cover the last
+  5,000 calls per tool.
 - `mcm-engine terms-report`: what both hooks skipped and searched on, from the
   hook event log (`failure_lookup` and `prompt_lookup` events).
 

@@ -13,6 +13,7 @@ from .entries import EntriesBackfillError
 from .plugin import MCMPlugin, SearchScope
 from .registry import AdapterRegistry
 from .schema import migrate_core, migrate_plugin
+from .response_sizes import ResponseSizes
 from .tracker import ScopedTracker
 from .tools.corpus import register_corpus_tools
 from .tools.decisions import register_decisions_tools
@@ -135,6 +136,8 @@ class MCMServer:
             "for session management."
         )
         self.mcp = FastMCP(config.server_name, instructions=instructions)
+        self.response_sizes = ResponseSizes()
+        self.response_sizes.recording(self.mcp)
 
         # Plugins
         self._plugins: list[MCMPlugin] = []
@@ -213,6 +216,15 @@ class MCMServer:
         register_metrics_tools(
             self.mcp, self.ctx, self.tracker, project_name=config.project_name
         )
+
+        sizes = self.response_sizes
+
+        @self.mcp.tool()
+        def response_sizes_report(as_json: bool = False) -> str:
+            """Bytes of tool responses since this server started, by tool:
+            count, total, median, p90, max, and nudge bytes counted apart."""
+            import json as _json
+            return _json.dumps(sizes.report()) if as_json else sizes.format()
 
         # Register plugin tools
         for plugin in self._plugins:

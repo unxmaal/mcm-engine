@@ -744,6 +744,10 @@ mcm-engine replay-compare before.json after.json
 `replay-queries` only reads the store. `--prepare` makes it migrate and repair
 the store first, which writes: use that on a copy, never on the live database.
 
+On a running server, the `response_sizes_report` tool gives the same statistic without a
+transcript: bytes of every tool response since the server started, by tool, with the nudge
+counted apart from the answer.
+
 ### Moving between backends
 
 ```bash
