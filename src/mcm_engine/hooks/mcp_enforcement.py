@@ -10,9 +10,9 @@ after 3 unanswered built-in calls, and blocks file-mutating tools at
 
 Supports both major agent harnesses:
   - Claude Code: capitalized built-in names (Edit, Write, NotebookEdit,
+    Bash); MCP tools as ``mcp__<server>__<tool>``.
   - opencode: lowercase built-in names (edit, write, shell or bash, patch or
     apply_patch); MCP tools as ``<server>_<tool>``.
-    MCP tools as ``<server>_<tool>``.
 The hook normalizes both styles internally; users don't have to pick.
 
 Wire it up in `~/.claude/settings.json` or `.claude/settings.local.json`:
