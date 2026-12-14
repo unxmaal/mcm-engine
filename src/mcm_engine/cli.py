@@ -1621,6 +1621,7 @@ def main():
                            help="exit 1 when the labelled share is below this (0 to 1)")
     hq_parser.add_argument("--json", action="store_true")
     hq_parser.set_defaults(func=cmd_hook_outcomes)
+
     hb_parser = subparsers.add_parser(
         "hook-build", help="Cross-compile the Go hook for every release target and write SHA256SUMS (#294).")
     hb_parser.add_argument("--src", default="hook")
