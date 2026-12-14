@@ -29,6 +29,21 @@ STDOUT_ONLY = [
     "harness/measure.py:837:        if str(progress.get(\"why\") or \"\").startswith(\"failed to\"):",
     "Exit code 1",
     "Exit code 2\n",
+    # stock phrases inside ordinary output
+    "Exit code 1\nCamera:\n\n    Model ID: UVC Camera VendorID_10522\n    Status: device not found in registry",
+]
+
+NO_SUBJECT = [
+    # the shell names nothing searchable once the path is gone
+    "Exit code 1\n(eval):1: no matches found: /Users/someone/projects/*tsatd*",
+    "Exit code 1\nls: .venv/lib/python3.12/site-packages: No such file or directory",
+]
+
+HARNESS = [
+    "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was "
+    "a file edit, the new_string was NOT written to the file).",
+    "The server-side auto mode classifier gave no verdict for Bash: another call in this response "
+    "is still under review.",
 ]
 
 VALIDATION = [
@@ -55,6 +70,16 @@ GATES = [
 @pytest.mark.parametrize("text", STDOUT_ONLY)
 def test_a_failed_command_with_no_error_text_is_not_searched(text):
     assert terms.failure_term(text, "Bash") == ("", "no_error")
+
+
+@pytest.mark.parametrize("text", NO_SUBJECT)
+def test_a_shell_error_with_no_subject_is_not_searched(text):
+    assert terms.failure_term(text, "Bash") == ("", "no_term")
+
+
+@pytest.mark.parametrize("text", HARNESS)
+def test_a_refusal_from_the_harness_is_not_searched(text):
+    assert terms.failure_term(text, "Edit") == ("", "harness")
 
 
 @pytest.mark.parametrize("text", VALIDATION)
@@ -151,6 +176,8 @@ def test_the_prompt_term_is_a_project_word(prompt, want):
     "</tool-use-id>\n<output>continue as before with test_fetch_lock_wait_1238</output></task-notification>",
     "Another Claude session sent a message:\n<agent-message from=\"aa68ef9ce09723e55\">\n"
     "[Subagent hand-back] The text before was tests/test_whisper_group_1024.py</agent-message>",
+    "[Cross-session idle notice] \"other\", which you asked to be notified about before, is idle.",
+    "<bash-stdout>deploy guard: check passed again for terminal_reason_coherent</bash-stdout>",
 ])
 def test_a_message_the_harness_wrote_is_not_a_request(prompt):
     assert terms.prompt_term(prompt) == ("", "machine")

@@ -17,8 +17,8 @@ from mcm_engine.hooks.mcp_enforcement import (
     stamp_compaction_boundary,
 )
 
-PROMPT = "why did we change save_snapshot again"
-HIT = "[RULE #1] the answer for save_snapshot"
+PROMPT = "why did we change serving_lease again"
+HIT = "[RULE #1] the answer for serving_lease"
 
 
 def _prompt(monkeypatch, capsys, tmp_path, search, *, prompt=PROMPT, sid="s"):
@@ -62,8 +62,8 @@ def test_miss_prefix_is_what_the_server_sends(tmp_path):
 
 
 @pytest.mark.parametrize("miss", [
-    "No results for 'save_snapshot'.",
-    "No results for 'save_snapshot'.\n\n---\nstore your findings",
+    "No results for 'serving_lease'.",
+    "No results for 'serving_lease'.\n\n---\nstore your findings",
     "",
 ])
 def test_miss_injects_nothing_and_marks_nothing(monkeypatch, capsys, tmp_path, miss):
@@ -82,7 +82,7 @@ def test_repeat_prompt_does_not_search(monkeypatch, capsys, tmp_path):
 
     assert HIT in _prompt(monkeypatch, capsys, tmp_path, search)
     assert _prompt(monkeypatch, capsys, tmp_path, search) == ""
-    assert calls == ["save_snapshot"]
+    assert calls == ["serving_lease"]
 
 
 @pytest.mark.parametrize("stamp", ["pre_compact", "session_start"])
@@ -92,16 +92,16 @@ def test_compaction_clears_the_injected_mark(monkeypatch, capsys, tmp_path, stam
 
     stamp_compaction_boundary({"cwd": str(tmp_path), "session_id": "s"})
     entry = _read_state(_state_path(tmp_path))["s"]
-    assert coverage.is_covered(entry, "save_snapshot") is False
+    assert coverage.is_covered(entry, "serving_lease") is False
 
     # a prompt that finds nothing must not make the topic resident again
     assert _prompt(monkeypatch, capsys, tmp_path, lambda q, c: "") == ""
     entry = _read_state(_state_path(tmp_path))["s"]
-    assert coverage.is_covered(entry, "save_snapshot") is False
+    assert coverage.is_covered(entry, "serving_lease") is False
 
     assert HIT in _prompt(monkeypatch, capsys, tmp_path, lambda q, c: HIT)
     entry = _read_state(_state_path(tmp_path))["s"]
-    assert coverage.is_covered(entry, "save_snapshot") is True
+    assert coverage.is_covered(entry, "serving_lease") is True
 
 
 @pytest.mark.parametrize("cap", [64, 200, 512, 2048])
@@ -166,7 +166,7 @@ def test_prompt_hook_state_write_is_keyed(monkeypatch, capsys, tmp_path):
     assert HIT in _prompt(monkeypatch, capsys, tmp_path, lambda q, c: HIT)
     state = mcp_enforcement._read_state(sp)
     assert state["other"]["mark"] == "kept"
-    assert "save_snapshot" in state["s"]["injected_topics"]
+    assert "serving_lease" in state["s"]["injected_topics"]
 
 
 def _failure(monkeypatch, capsys, tmp_path, search):

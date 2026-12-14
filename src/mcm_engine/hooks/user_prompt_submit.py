@@ -30,9 +30,11 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from ..tunables import env_int
-from . import coverage
+from . import coverage, terms
 from .mcp_enforcement import (
     _agent_key,
+    _append_event,
+    _events_path,
     _mcp_http_endpoint,
     _read_state,
     _state_path,
@@ -100,44 +102,9 @@ _HISTORY_SIGNALS = (
 )
 _HISTORY_RE = re.compile(r"\b(?:" + "|".join(_HISTORY_SIGNALS) + r")\b", re.I)
 
-# Tokens too common to be a useful FTS query on their own.
-_STOPWORDS = frozenset({
-    "the", "and", "for", "with", "that", "this", "from", "have", "has", "had",
-    "was", "were", "are", "you", "your", "our", "its", "it's", "they", "them",
-    "then", "than", "when", "what", "why", "how", "did", "does", "doing", "done",
-    "can", "could", "should", "would", "will", "shall", "may", "might", "must",
-    "about", "into", "onto", "over", "under", "again", "still", "same", "like",
-    "last", "time", "before", "after", "earlier", "previously", "remember",
-    "recall", "continue", "resume", "revert", "undo", "please", "let", "lets",
-    "want", "need", "make", "made", "get", "got", "set", "use", "used", "using",
-    "work", "working", "thing", "things", "stuff", "some", "any", "all", "one",
-    "two", "now", "here", "there", "which", "where", "while", "been", "being",
-})
-
-_WORD_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
-
-
 def _pick_keyword(prompt: str) -> str:
-    """Pick the single most distinctive token for an ANDed FTS5 query.
-
-    One token, not a sentence: search ANDs every token, so a phrase usually
-    returns nothing. Prefer an identifier-shaped token (snake_case, has a digit,
-    or interior capital — these name project artifacts); otherwise the longest
-    non-stopword word of 4+ chars. Returns "" when nothing usable is found, so
-    the caller skips the search rather than fire a hopeless one."""
-    words = _WORD_RE.findall(prompt)
-
-    def is_identifier(w: str) -> bool:
-        return "_" in w or any(c.isdigit() for c in w) or bool(re.search(r"[a-z][A-Z]", w))
-
-    identifiers = [w for w in words if is_identifier(w)]
-    if identifiers:
-        return max(identifiers, key=len).lower()
-
-    candidates = [w for w in words if len(w) >= 4 and w.lower() not in _STOPWORDS]
-    if not candidates:
-        return ""
-    return max(candidates, key=len).lower()
+    """The one term to search for this prompt, "" for none (hooks/terms.py)."""
+    return terms.prompt_term(prompt)[0]
 
 
 def classify(prompt: str) -> tuple[bool, str]:
@@ -145,7 +112,8 @@ def classify(prompt: str) -> tuple[bool, str]:
     historical or no usable keyword could be extracted (either way: no search)."""
     if not prompt or not _HISTORY_RE.search(prompt):
         return (False, "")
-    return (True, _pick_keyword(prompt))
+    query, why = terms.prompt_term(prompt)
+    return (why != "machine", query)
 
 
 def _http_search(query: str, cwd: Path) -> str:
@@ -214,12 +182,23 @@ def main(
     cwd_raw = event.get("cwd") or os.getcwd()
     cwd = Path(cwd_raw)
 
-    is_historical, query = classify(prompt)
-    if not is_historical or not query:
+    if not prompt or not _HISTORY_RE.search(prompt):
         return 0  # fast path: nothing to inject
+
+    def log(status: str, query: str = "") -> None:
+        _append_event(_events_path(cwd), {
+            "ts": time.time(), "session_id": event.get("session_id", ""),
+            "action": "prompt_lookup", "status": status, "query": query,
+        })
+
+    query, why = terms.prompt_term(prompt)
+    if not query:
+        log(why)
+        return 0
 
     # #172: a topic's material reaches the model once per compaction window.
     if _already_injected(event, query, cwd):
+        log("dedup")
         return 0
 
     retriever = search or _http_search
@@ -227,6 +206,7 @@ def main(
         result = coverage.hits(retriever(query, cwd))
     except Exception:
         result = ""
+    log("injected" if result else "none", query)
     if not result:
         return 0  # a miss or a failure: nothing shown, nothing marked
 
