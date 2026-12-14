@@ -3,7 +3,10 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"runtime"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Helpers that reproduce the Python hook's text handling where Go's differs.
@@ -53,11 +56,43 @@ func pyBasename(p string) string {
 	return p
 }
 
-// pySuffix is pathlib's Path(p).suffix: the last dot-part of the final name, "" for a dotfile.
+// pyPathParts is PurePath(p).parts without the root: empty and "." parts dropped.
+func pyPathParts(p string) []string {
+	if runtime.GOOS == "windows" {
+		p = strings.ReplaceAll(p, "\\", "/")
+	}
+	var parts []string
+	for _, part := range strings.Split(p, "/") {
+		if part != "" && part != "." {
+			parts = append(parts, part)
+		}
+	}
+	return parts
+}
+
+// pyPathName is Path(p).name.
+func pyPathName(p string) string {
+	parts := pyPathParts(p)
+	if len(parts) == 0 {
+		return ""
+	}
+	return parts[len(parts)-1]
+}
+
+// pyParentName is Path(p).parent.name.
+func pyParentName(p string) string {
+	parts := pyPathParts(p)
+	if len(parts) < 2 {
+		return ""
+	}
+	return parts[len(parts)-2]
+}
+
+// pySuffix is Path(p).suffix: the last dot-part of the name, "" for "a." and ".a".
 func pySuffix(p string) string {
-	name := pyBasename(strings.TrimRight(p, "/"))
+	name := pyPathName(p)
 	i := strings.LastIndex(name, ".")
-	if i <= 0 {
+	if i <= 0 || i == len(name)-1 {
 		return ""
 	}
 	return name[i:]
@@ -65,9 +100,41 @@ func pySuffix(p string) string {
 
 // pyStem is Path(p).stem.
 func pyStem(p string) string {
-	name := pyBasename(strings.TrimRight(p, "/"))
+	name := pyPathName(p)
 	return strings.TrimSuffix(name, pySuffix(p))
 }
+
+func runeLen(s string) int { return utf8.RuneCountInString(s) }
+
+// runePrefix is s[:n] counted in code points.
+func runePrefix(s string, n int) string {
+	for i := range s {
+		if n == 0 {
+			return s[:i]
+		}
+		n--
+	}
+	return s
+}
+
+// rsplitSpace is s.rsplit(" ", 1)[0].
+func rsplitSpace(s string) string {
+	if i := strings.LastIndex(s, " "); i >= 0 {
+		return s[:i]
+	}
+	return s
+}
+
+func pyFields(s string) []string { return strings.FieldsFunc(s, isPySpace) }
+
+func isPyWord(r rune) bool { return r == '_' || unicode.IsLetter(r) || unicode.IsNumber(r) }
+
+func isASCIIAlnum(r rune) bool {
+	return r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z'
+}
+
+// pyWS is Python's \s as a Go character class body.
+const pyWS = `\s\x{0b}\x{1c}-\x{1f}\x{85}\x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}\x{205f}\x{3000}`
 
 func decodeJSON(raw []byte) (any, error) {
 	dec := json.NewDecoder(bytes.NewReader(raw))

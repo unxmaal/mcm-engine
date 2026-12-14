@@ -28,6 +28,7 @@ func TestPySuffixAndStem(t *testing.T) {
 	cases := []struct{ in, suffix, stem string }{
 		{"a.py", ".py", "a"}, {"/x/y/a.tar.gz", ".gz", "a.tar"}, {".bashrc", "", ".bashrc"},
 		{"noext", "", "noext"}, {"dir.d/file", "", "file"}, {"UP.PY", ".PY", "UP"}, {"", "", ""},
+		{"a.", "", "a."}, {"x/a.py/", ".py", "a"}, {"x/./a.py/.", ".py", "a"}, {"..", "", ".."}, {"/", "", ""}, {"a..b", ".b", "a."},
 	}
 	for _, c := range cases {
 		if got := pySuffix(c.in); got != c.suffix {

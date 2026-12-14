@@ -7,7 +7,9 @@ import (
 )
 
 var commands = map[string]func([]byte) int{
-	"hook": runPreToolUse,
+	"hook":    runPreToolUse,
+	"x-terms": debugTerms,
+	"x-rank":  debugRank,
 }
 
 func main() {
