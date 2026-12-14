@@ -1,3 +1,4 @@
+compact-server-500	the Python hook asks again through the MCP SDK when it cannot read a reply; the Go hook has no SDK and asks once
 gate-server-error	the Python hook asks again through the MCP SDK when it cannot read a reply; the Go hook has no SDK and asks once
 gate-unknown-tool-on-server	the Python hook asks again through the MCP SDK when it cannot read a reply; the Go hook has no SDK and asks once
 lessons-server-500-is-an-error	the Python hook asks again through the MCP SDK when it cannot read a reply; the Go hook has no SDK and asks once

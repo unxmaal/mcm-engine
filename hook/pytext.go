@@ -194,6 +194,8 @@ func asFloat(v any) (float64, bool) {
 		return f, err == nil
 	case epoch:
 		return float64(n), true
+	case pyFloat:
+		return float64(n), true
 	case float64:
 		return n, true
 	case int64:
@@ -220,6 +222,8 @@ func truthy(v any) bool {
 	case int:
 		return x != 0
 	case epoch:
+		return x != 0
+	case pyFloat:
 		return x != 0
 	case float64:
 		return x != 0

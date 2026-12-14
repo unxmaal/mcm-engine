@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"sort"
+	"strings"
 )
 
 // Internals printed as JSON, so the suite can compare them with the Python hook's.
@@ -60,5 +61,30 @@ func debugRank(raw []byte) int {
 		out = map[string]any{"keys": ks, "scores": scores, "text": renderLessons(ranked)}
 	}
 	json.NewEncoder(os.Stdout).Encode(out)
+	return 0
+}
+
+func debugTerm(raw []byte) int {
+	v, _ := decodeJSON(raw)
+	items, _ := v.([]any)
+	results := []any{}
+	for _, item := range items {
+		in := dict(item)
+		text, tool := truthyStr(in["text"]), truthyStr(in["tool"])
+		out := map[string]any{}
+		switch truthyStr(in["kind"]) {
+		case "failure":
+			term, why := failureTerm(text, tool)
+			out["term"], out["why"], out["signature"] = term, why, failureSignature(text, tool)
+		case "prompt":
+			term, why := promptTerm(text)
+			out["term"], out["why"] = term, why
+			out["historical"] = historyRE.MatchString(strings.ReplaceAll(fold(text), "\x02", "\x01"))
+		case "context":
+			out["context"] = boundedContext(text, truthyStr(in["query"]))
+		}
+		results = append(results, out)
+	}
+	json.NewEncoder(os.Stdout).Encode(results)
 	return 0
 }

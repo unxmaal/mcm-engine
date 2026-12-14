@@ -7,9 +7,15 @@ import (
 )
 
 var commands = map[string]func([]byte) int{
-	"hook":    runPreToolUse,
-	"x-terms": debugTerms,
-	"x-rank":  debugRank,
+	"hook":                  runPreToolUse,
+	"session-start":         runSessionStart,
+	"pre-compact":           runPreCompact,
+	"session-end":           runSessionEnd,
+	"user-prompt-submit":    runUserPromptSubmit,
+	"post-tool-use-failure": runPostToolUseFailure,
+	"x-terms":               debugTerms,
+	"x-rank":                debugRank,
+	"x-term":                debugTerm,
 }
 
 func main() {

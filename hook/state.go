@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -17,6 +18,24 @@ type epoch float64
 
 func (e epoch) MarshalJSON() ([]byte, error) {
 	return []byte(strconv.FormatFloat(float64(e), 'f', 6, 64)), nil
+}
+
+// pyFloat is a decimal written the way Python writes one: 3.0, not 3.
+type pyFloat float64
+
+func (f pyFloat) MarshalJSON() ([]byte, error) {
+	v := float64(f)
+	if v != v || v > 1e308 || v < -1e308 {
+		return []byte("null"), nil
+	}
+	if v > -1e16 && v < 1e16 {
+		s := strconv.FormatFloat(v, 'f', -1, 64)
+		if !strings.Contains(s, ".") {
+			s += ".0"
+		}
+		return []byte(s), nil
+	}
+	return []byte(strconv.FormatFloat(v, 'e', -1, 64)), nil
 }
 
 func nowEpoch() epoch { return epoch(float64(time.Now().UnixNano()) / 1e9) }

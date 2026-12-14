@@ -55,19 +55,21 @@ versioning.
   counts with the same cleaner.
 
 ### Added
-- **Go hook, first part** (#294). `hook/` builds `mcm-hook`, one static binary
+- **Go hook at parity** (#294). `hook/` builds `mcm-hook`, one static binary
   with no dependencies beyond Go's standard library, for Linux, macOS and
-  Windows on amd64 and arm64. It is not installed or released yet. The whole
-  PreToolUse command is ported: counters, the edit-gap ask, the fixation
-  check, code metrics, the deny table, the coverage gate, lessons and ambient
-  recall, over its own MCP HTTP client. It passes 261 of the 333 contract
-  cases; `hook/PASSING.txt` is the list and the suite fails if it shrinks or
-  goes stale. `hook/DIFFERS.txt` lists three cases where it differs on
-  purpose: it does not ask a failing server a second time. The shell lexer,
-  the deny table, the lesson query and the lesson ranking are each compared
-  with the Python hook's own answers. With no HTTP server configured, ambient
-  recall does nothing in the Go hook; the embedded store stays the Python
-  hook's. CI builds and checks it on all three systems.
+  Windows on amd64 and arm64. It is not installed or released yet. All six
+  commands are ported: `hook`, `session-start`, `pre-compact`, `session-end`,
+  `user-prompt-submit` and `post-tool-use-failure`. It passes 329 of the 333
+  contract cases; `hook/PASSING.txt` is the list and the suite fails if it
+  shrinks or goes stale. `hook/DIFFERS.txt` lists the other four, which differ
+  on purpose: the Go hook does not ask a failing server a second time. The
+  shell lexer, the deny table, the lesson query and ranking, the search term
+  picker, the failure signature and the context cut are each compared with
+  the Python hook's own answers, and all six commands are compared on odd
+  state files against a live server. With no HTTP server configured, the Go
+  hook skips ambient recall, the pre-compact snapshot and the session-end
+  metrics row; the embedded store stays the Python hook's. CI builds and
+  checks it on all three systems.
 - **`mcm-engine hook-contract`** (#294). Runs any hook executable against 333
   recorded cases and compares its stdout, exit code, state file, event log,
   other files written and the requests it sends the server. `--record` writes
