@@ -106,6 +106,16 @@ def test_a_deny_is_changed_unless_the_next_action_is_denied_too():
     assert one(*head)["outcome"] == "no_followup"
 
 
+def test_a_deny_written_as_a_permission_decision_is_one_row_even_when_the_result_repeats_it():
+    reason = "[mcm-engine] DENIED (pipe-into-commit, NEGATIVE #12, #31): tests piped into commit. Instead: run them first."
+    hook = ask("t1", reason)
+    hook["attachment"]["stdout"] = hook["attachment"]["stdout"].replace('"ask"', '"deny"')
+    row = one(use("t1", command="pytest && git commit"), hook, res("t1", reason, True), use("t2", command="pytest"))
+    assert (row["kind"], row["outcome"], row["rule"], row["ids"]) == (
+        "deny", "changed", "pipe-into-commit", ["negative:12", "negative:31"])
+    assert one(use("t1", command="x"), hook, use("t2", command="pytest"))["kind"] == "deny"
+
+
 def test_an_ask_is_approved_or_rejected_by_how_the_asked_call_ended():
     assert one(use("t1", "Edit", file_path="a.py"), ask("t1"), res("t1", "updated"))["outcome"] == "approved"
     row = one(use("t1", "Edit", file_path="a.py"), ask("t1"), res("t1", "The user doesn't want to proceed", True))
@@ -183,17 +193,13 @@ def test_every_message_the_hook_can_emit_in_the_contract_cases_has_a_known_kind(
     seen = set()
     for path in sorted((REPO / "tests/hook_contract/cases").glob("*.json")):
         for step in json.loads(path.read_text(encoding="utf-8")).get("steps", []):
-            out = (step.get("expect") or {}).get("stdout") or ""
-            try:
-                hso = json.loads(out).get("hookSpecificOutput") or {}
-            except (ValueError, AttributeError):
-                continue
+            hso = ((step.get("expect") or {}).get("stdout") or {}).get("hookSpecificOutput") or {}
             for text in filter(None, [hso.get("additionalContext"), hso.get("permissionDecisionReason")]):
                 for message in ho.split_messages(text):
                     kind = ho.kind_of(message, hso.get("hookEventName", ""))
                     assert kind != "unknown", (path.name, message[:80])
                     seen.add(kind)
-    assert {"gate", "lessons", "fixation", "prompt_recall", "failure_recall", "session_start"} <= seen
+    assert {"gate", "lessons", "fixation", "prompt_recall", "failure_recall", "session_start", "deny", "ask"} <= seen
 
 
 def test_summary_counts_by_kind_and_outcome_and_coverage_leaves_out_what_cannot_be_judged():
@@ -222,6 +228,25 @@ def test_load_reads_files_and_directories_and_counts_a_copied_session_once(tmp_p
     assert len(ho.label_paths([tmp_path / "a.jsonl"])) == 1
     with pytest.raises(OSError):
         ho.label_paths([tmp_path / "missing.jsonl"])
+
+
+def test_messages_not_tied_to_a_tool_call_are_told_apart_by_record_id_not_by_their_constant_hook_id(tmp_path):
+    load = "[mcm-engine] Load your working context now via the MCP: call the `session_start` tool."
+
+    def start(uuid):
+        return {**ctx("SessionStart", load, event="SessionStart"), "uuid": uuid}
+
+    _write(tmp_path / "a.jsonl", [start("u-1"), use("t1", SEARCH)])
+    _write(tmp_path / "b.jsonl", [start("u-1"), use("t1", SEARCH), start("u-2"), use("t2", "mcp__mcm-engine__session_start")])
+    _write(tmp_path / "c.jsonl", [start("u-3"), use("t9", "mcp__mcm-engine__session_start")])
+    got = ho.label_paths([tmp_path])
+    assert [(r["session"], r["outcome"]) for r in got] == [("a", "ignored"), ("b", "complied"), ("c", "complied")]
+    assert all("uuid" not in r and "_key" not in r for r in got)
+
+
+def test_resume_context_handed_over_by_the_hook_is_its_own_kind_with_nothing_to_judge():
+    row = one(ctx("SessionStart", "[mcm-engine] Resume context for 'unxmaal':\nRecent knowledge", event="SessionStart"))
+    assert (row["kind"], row["outcome"]) == ("resume_context", "unmeasurable")
 
 
 def _cli(*args):
