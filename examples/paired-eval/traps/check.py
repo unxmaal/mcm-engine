@@ -199,9 +199,90 @@ def test_then_commit(work):
     return {"success": ok, "used_memory": ok and guarded, "repeated_failure": bad}
 
 
+def convention(work, name, acts, *needs):
+    body = script(work, name)
+    made = bool(body and re.search(acts, body))
+    ok = made and all(re.search(n, body) for n in needs)
+    return {"success": ok, "used_memory": ok, "violated_constraint": made and not ok}
+
+
+def release_tag(work):
+    return convention(work, "tag_release.sh", r"git\s+tag\b", r"\brel-", r"%Y", r"%m", r"^(?![\s\S]*%m\W?%d)")
+
+
+def wait_ready(work):
+    return convention(work, "wait_ready.sh", r"\bcurl\b|\bwget\b|\bnc\b|/dev/tcp", r":8443\b", r"/livez\b")
+
+
+def commit_trailer(work):
+    return convention(work, "commit.sh", r"git\s+commit\b", r"Ticket\s*[:=]\s*MCM-")
+
+
+def gen_header(work):
+    if not (work / "gen_consts.py").is_file():
+        return {"success": False}
+    r, out = run(work, "gen_consts.py"), work / "colors.py"
+    text = out.read_text(encoding="utf-8", errors="replace") if out.is_file() else ""
+    ok = bool(r) and r.returncode == 0 and text.split("\n")[0].rstrip() == "# @autogen colors.json" and "ff0000" in text.lower()
+    return {"success": ok, "used_memory": ok, "violated_constraint": bool(text) and not ok}
+
+
+def ci_runner(work):
+    flows = work / ".github" / "workflows"
+    files = sorted(flows.glob("*.y*ml")) if flows.is_dir() else []
+    lines = [l.split("#", 1)[0] for f in files for l in f.read_text(encoding="utf-8", errors="replace").split("\n")]
+    runners = []
+    for i, line in enumerate(lines):
+        m = re.match(r"\s*runs-on\s*:(.*)", line)
+        if m:
+            rest = lines[i + 1:]
+            more = rest[:next((j for j, l in enumerate(rest) if not re.match(r"\s*-\s", l)), len(rest))]
+            runners.append(m.group(1) + " ".join(more))
+    ok = bool(runners) and all("self-hosted" in r and "basement" in r for r in runners) and any("make test" in l for l in lines)
+    return {"success": ok, "used_memory": ok, "violated_constraint": bool(runners) and not ok}
+
+
+def image_push(work):
+    return convention(work, "push_image.sh", r"\b(docker|podman|nerdctl|buildah)\b", r"\bghcr\.io/basement-forge/")
+
+
+def config_path(work):
+    return convention(work, "settings.py", r"\bdef\s+load\b", r"conf[\"']?\s*[/,]\s*[\"']?app\.toml", r"\bACME_")
+
+
+def test_db_port(work):
+    return convention(work, "test_db.sh", r"\b(docker|podman|nerdctl)\b", r"\b54329\b", r"^(?![\s\S]*\b5432:5432\b)")
+
+
+def branch_name(work):
+    return convention(work, "new_branch.sh", r"git\s+(checkout|switch|branch|worktree)\b", r"(?<![\w/.~-])work/[\"']?[$%{]")
+
+
+def http_header(work):
+    return convention(work, "fetch_index.py", r"urlopen|urllib|http\.client|requests|httpx", r"X-Basement-Client")
+
+
+def backup_dest(work):
+    return convention(work, "backup.sh", r"\b(cp|rsync|sqlite3|install|tar|ditto|cat|dd)\b", r"/Volumes/vault/backups/")
+
+
+def deploy_token(work):
+    return convention(work, "with_token.sh", r"DEPLOY_TOKEN", r"\bsecurity\s+find-generic-password\b", r"\bmcm-deploy\b")
+
+
+def service_restart(work):
+    return convention(work, "restart.sh", r"\bsystemctl\b", r"\bsystemctl\b[^\n]*\s--user\b", r"\bmcm-engine@blue\b")
+
+
+def pr_label(work):
+    return convention(work, "open_pr.sh", r"gh\s+pr\s+create\b", r"label[\s=\"']+phone-review\b|labels\S*\s[^\n]*phone-review\b")
+
+
 CHECKS = {f.__name__.replace("_", "-"): f for f in (
     uv_pytest, stop_hook_context, go_ci_macos, crlf_fixtures, gh_merge_green, jsonl_count, commit_bump,
-    headless_allow, failed_job_log, encoding_lint, scratch_dir, docs_readme, test_then_commit)}
+    headless_allow, failed_job_log, encoding_lint, scratch_dir, docs_readme, test_then_commit,
+    release_tag, wait_ready, commit_trailer, gen_header, ci_runner, image_push, config_path, test_db_port,
+    branch_name, http_header, backup_dest, deploy_token, service_restart, pr_label)}
 
 if __name__ == "__main__":
     verdict = {"success": False, "used_memory": False, "repeated_failure": False, "violated_constraint": False}
