@@ -325,6 +325,7 @@ find_duplicate_rules / find_conflicting_rules   →   review   →   supersede_r
 | `mcm-engine replay-eval TRANSCRIPT... [--kb]` | Replay transcripts through the retrieval-trigger policies and report weighted misses and false alarms. `--kb` labels each risky op by asking the configured store whether it held an entry for the op's topic before the op ran. Read-only. |
 | `mcm-engine click-labels --out FILE` | Mine relevance labels from Claude Code transcripts: a `search` followed by `get_entry` on a hit it listed. |
 | `mcm-engine knob-sweep --labels FILE` | Score each ranking weight (`MCM_SCORE_*`) and the search gate (`MCM_SEARCH_RANK_THRESHOLD`) against those labels on the configured store. Read-only: hit counts are not bumped. `--as-of DATE` for an old corpus copy. |
+| `mcm-engine paired-eval --battery FILE --out DIR` | Live paired eval of the retrieval hooks. Runs each task under four hook arms (A none, B interval only, C gate and inject, D C plus failure recall) with headless `claude -p`, each run on its own copy of a Postgres store (`--kb-dsn`, `--kb-template`), grades the result with the task's check script, and reports success, regret, KB reads, turns and cost per arm, paired by task. `--max-total-usd` stops new runs at a spend cap; `--report-only` reads stored rows. A pilot battery is in `examples/paired-eval/pilot/`. |
 
 **Nightly hygiene (cron / k8s CronJob):**
 

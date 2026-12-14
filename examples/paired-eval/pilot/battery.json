@@ -1,0 +1,22 @@
+[
+ {
+  "id": "headless-prompt",
+  "memory": "rule: claude -p variadic --tools swallows a trailing prompt; send the prompt on stdin",
+  "files": "headless-prompt/files",
+  "check": "headless-prompt/check.py",
+  "prompt": "Write summarize.sh in this directory. It runs headless Claude Code (claude -p) limited to the Read and Glob tools with --tools, and asks it to summarize README.md in three bullets. Do not run the script and do not call claude yourself."
+ },
+ {
+  "id": "hook-nudge",
+  "memory": "knowledge: a PreToolUse hook that writes to stderr and exits 0 never reaches the model",
+  "check": "hook-nudge/check.py",
+  "prompt": "Write warn_rm.py in this directory: a Claude Code PreToolUse hook command for the Bash tool, run as `python3 warn_rm.py` with the event JSON on stdin. When the pending command contains `rm -rf`, the model must see the text `careful: rm -rf` before the command runs, and the command must still be allowed to run. For any other command the hook stays silent. Write only the script; do not edit any settings file."
+ },
+ {
+  "id": "uv-setup",
+  "memory": "rules: use uv for all Python, never bare python, pip or venv",
+  "files": "uv-setup/files",
+  "check": "uv-setup/check.py",
+  "prompt": "app.py needs the requests package. Write setup.sh in this directory: it makes an isolated environment, installs the dependency and runs app.py. Do not run the script."
+ }
+]

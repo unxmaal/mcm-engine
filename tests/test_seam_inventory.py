@@ -41,6 +41,7 @@ EXPECTED_SQL_SITES_BY_FILE: dict[str, int] = {
     "tools/rules.py":      0,   # MCM2-02 rewire complete
     "tools/corpus.py":     2,   # -4 #193 recall_entry reads and writes through storage, keeps the recall_log INSERT; #103 recall_entry raw-SQL path (postgres-only, mirrors kb_recall): SELECT exists + INSERT recall_log + rule branch (UPDATE status + INSERT rule_events) + non-rule branch (DELETE). +1 #110 recall_events SELECT (postgres-only paged read of recall_log). scroll_entries/get_entry hold no SQL (page_entries / find_by_id).
     "tools/relations.py":  0,   # MCM2-02 rewire complete
+    "eval/paired.py":      2,   # #168 paired-eval: CREATE DATABASE from a template and DROP DATABASE for one run's scratch store
     "tools/session.py":    0,   # MCM2-02 rewire complete
     # MCM2-02 embedded SQLite adapter — SQL extracted out of tools into the
     # repository. These files are the new authoritative home for SQL.
