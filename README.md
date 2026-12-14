@@ -430,6 +430,10 @@ before the model reasons, instead of waiting for the agent to look it up:
 - On a match it searches the configured server over HTTP (bounded, fail-open) and injects the
   result as `additionalContext`, and records the topic as covered in the shared hook state
   (`covered_topics` in `mcp-enforcement-state.json`). Always exits 0.
+- The search term is one project word from the request: a file or module name, then an issue
+  number, then an identifier, then the longest plain word. Tool names, generated ids, paths,
+  URLs and markup are never the term, and a message the harness wrote (a task notification,
+  another session's hand-back) is not searched at all.
 
 #### Wire failure-triggered recall (optional)
 
@@ -451,6 +455,11 @@ injects the match, so a failure you have hit before surfaces its fix immediately
   `additionalContext`.
 - A per-session dedup key suppresses re-lookup for the same failure, so a retry loop fires one
   search, not one per attempt. User interrupts are skipped. Always exits 0 (fail-open).
+- The term comes from the error line, not from the command's output. Nothing is searched when
+  a failed command printed no error text, for an argument-validation error, for this server's
+  own gate messages, or for a refusal from the harness.
+- Both hooks log what they chose. `mcm-engine terms-report --since 7` counts the skips by
+  reason and lists the terms searched.
 
 #### Wire the hook: opencode
 

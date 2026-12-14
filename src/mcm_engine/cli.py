@@ -371,6 +371,18 @@ def cmd_lessons_report(args):
     print(_json.dumps(rep, indent=2) if args.json else f"{path}\n{format_summary(rep)}")
 
 
+def cmd_terms_report(args):
+    """What the failure and prompt hooks searched on, from the event log (#204, #205)."""
+    import json as _json
+    from .hooks.mcp_enforcement import _events_path
+    from .hooks.terms import format_summary, summarize_events
+
+    path = Path(args.events) if args.events else _events_path(Path.cwd())
+    since = time.time() - args.since * 86400 if args.since else 0.0
+    rep = summarize_events(path, since)
+    print(_json.dumps(rep, indent=2) if args.json else f"{path}\n{format_summary(rep)}")
+
+
 def cmd_replay_eval(args):
     """Replay Claude Code transcripts through candidate retrieval-trigger
     policies and print a weighted FN/FP report (issue #160)."""
@@ -1333,6 +1345,17 @@ def main():
     lr_parser.add_argument("--since", type=float, default=0.0, help="Only the last N days.")
     lr_parser.add_argument("--json", action="store_true")
     lr_parser.set_defaults(func=cmd_lessons_report)
+
+    tr_parser = subparsers.add_parser(
+        "terms-report",
+        help="Count what the failure and prompt hooks did in the hook event log: "
+             "skipped (and why), searched, and the terms they searched on.",
+    )
+    tr_parser.add_argument("--events", default="",
+                           help="Event log path (default: this project's .claude/mcp-enforcement-events.jsonl).")
+    tr_parser.add_argument("--since", type=float, default=0.0, help="Only the last N days.")
+    tr_parser.add_argument("--json", action="store_true")
+    tr_parser.set_defaults(func=cmd_terms_report)
 
     cv_parser = subparsers.add_parser(
         "corpus-verify-entries",

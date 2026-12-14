@@ -31,9 +31,11 @@ import time
 from pathlib import Path
 from typing import Callable, Optional
 
-from . import coverage
+from . import coverage, terms
 from .mcp_enforcement import (
     _agent_key,
+    _append_event,
+    _events_path,
     _mcp_http_endpoint,
     _prune_stale,
     _read_state,
@@ -52,18 +54,6 @@ _HEX = re.compile(r"\b0x[0-9a-fA-F]+\b")
 _NUM = re.compile(r"\b\d+\b")
 _ABS_PATH = re.compile(r"(/[^\s:'\"]+)+")
 _WS = re.compile(r"\s+")
-
-_WORD_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
-_CAMEL = re.compile(r"[a-z][A-Z]")
-_QUOTED = re.compile(r"['\"`]([A-Za-z][\w.\-]{2,})['\"`]")
-
-_STOPWORDS = frozenset({
-    "error", "failed", "failure", "exception", "traceback", "the", "and", "for",
-    "with", "that", "this", "from", "not", "was", "were", "are", "you", "cannot",
-    "could", "would", "should", "while", "when", "none", "null", "true", "false",
-    "line", "file", "call", "last", "most", "recent", "during", "object", "value",
-})
-
 
 def _error_text(event: dict) -> str:
     """Pull the error text out of the event, tolerant of shape differences."""
@@ -101,27 +91,16 @@ def _dedup_key(error_text: str, tool_name: str) -> str:
     return hashlib.sha1(signature(error_text, tool_name).encode("utf-8")).hexdigest()[:16]
 
 
-def query_from_error(error_text: str) -> str:
-    """One most-distinctive token for an ANDed FTS5 query: a quoted identifier
-    (a missing module/symbol), else a CamelCase exception class, else the
-    longest identifier-shaped or non-stopword token. "" if nothing usable."""
-    quoted = _QUOTED.findall(error_text)
-    if quoted:
-        return max(quoted, key=len).lower()
+def query_from_error(error_text: str, tool_name: str = "") -> str:
+    """The one term to search for this failure, "" for none (hooks/terms.py)."""
+    return terms.failure_term(error_text, tool_name)[0]
 
-    words = _WORD_RE.findall(error_text)
-    camel = [w for w in words if _CAMEL.search(w)]
-    if camel:
-        return max(camel, key=len).lower()
 
-    ident = [w for w in words if "_" in w or any(c.isdigit() for c in w)]
-    if ident:
-        return max(ident, key=len).lower()
-
-    candidates = [w for w in words if len(w) >= 4 and w.lower() not in _STOPWORDS]
-    if not candidates:
-        return ""
-    return max(candidates, key=len).lower()
+def _log(event: dict, cwd: Path, tool: str, status: str, query: str = "") -> None:
+    _append_event(_events_path(cwd), {
+        "ts": time.time(), "session_id": event.get("session_id", ""),
+        "tool": tool, "action": "failure_lookup", "status": status, "query": query,
+    })
 
 
 def _http_search(query: str, cwd: Path) -> str:
@@ -195,13 +174,15 @@ def main(
     cwd = Path(event.get("cwd") or os.getcwd())
     now = time.time()
 
+    query, why = terms.failure_term(error_text, tool_name)
+    if not query:
+        _log(event, cwd, tool_name, why)
+        return 0
+
     key = _dedup_key(error_text, tool_name)
     if _seen_before(event, key, cwd, now=now):
+        _log(event, cwd, tool_name, "dedup")
         return 0  # already looked this failure up this session
-
-    query = query_from_error(error_text)
-    if not query:
-        return 0
 
     retriever = search or _http_search
     try:
@@ -210,6 +191,7 @@ def main(
         result = ""
 
     _record_coverage(event, query, cwd, now=now)
+    _log(event, cwd, tool_name, "injected" if result else "none", query)
 
     if not result:
         return 0

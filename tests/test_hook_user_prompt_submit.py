@@ -58,7 +58,7 @@ def test_history_signal_respects_word_boundary():
 
 
 def test_pick_keyword_prefers_identifier():
-    assert _pick_keyword("we changed the save_snapshot behavior again") == "save_snapshot"
+    assert _pick_keyword("we changed the serving_lease behavior again") == "serving_lease"
     assert _pick_keyword("remember the MCM_PORT value we used") == "mcm_port"
 
 
@@ -98,12 +98,12 @@ def test_non_historical_prompt_is_fast_noop(monkeypatch, capsys, tmp_path):
 
 def test_historical_prompt_injects_and_records_coverage(monkeypatch, capsys, tmp_path):
     def fake_search(q, cwd):
-        assert q == "save_snapshot"
+        assert q == "serving_lease"
         return "[RULE #156] coverage ledger ..."
 
     rc, out = _run(
         monkeypatch, capsys,
-        {"prompt": "why did we change save_snapshot again", "cwd": str(tmp_path),
+        {"prompt": "why did we change serving_lease again", "cwd": str(tmp_path),
          "session_id": "s1"},
         search=fake_search,
     )
@@ -111,13 +111,13 @@ def test_historical_prompt_injects_and_records_coverage(monkeypatch, capsys, tmp
     payload = json.loads(out)
     hso = payload["hookSpecificOutput"]
     assert hso["hookEventName"] == "UserPromptSubmit"
-    assert "save_snapshot" in hso["additionalContext"]
+    assert "serving_lease" in hso["additionalContext"]
     assert "[RULE #156]" in hso["additionalContext"]
 
     # coverage recorded under the agent key in the shared state file
     state = _read_state(_state_path(tmp_path))
     entry = state["s1"]
-    assert coverage.is_covered(entry, "save_snapshot") is True
+    assert coverage.is_covered(entry, "serving_lease") is True
 
 
 def test_empty_search_marks_nothing(monkeypatch, capsys, tmp_path):
@@ -138,7 +138,7 @@ def test_search_exception_is_fail_open(monkeypatch, capsys, tmp_path):
 
     rc, out = _run(
         monkeypatch, capsys,
-        {"prompt": "continue the save_snapshot work", "cwd": str(tmp_path)},
+        {"prompt": "continue the serving_lease work", "cwd": str(tmp_path)},
         search=boom,
     )
     assert rc == 0
@@ -187,9 +187,9 @@ def test_topic_injected_once_per_session(monkeypatch, capsys, tmp_path):
 
     def fake_search(q, cwd):
         runs.append(q)
-        return "[RULE #1] the answer for save_snapshot"
+        return "[RULE #1] the answer for serving_lease"
 
-    ev = {"prompt": "why did we change save_snapshot again", "cwd": str(tmp_path),
+    ev = {"prompt": "why did we change serving_lease again", "cwd": str(tmp_path),
           "session_id": "dedup"}
     rc1, out1 = _run(monkeypatch, capsys, ev, search=fake_search)
     rc2, out2 = _run(monkeypatch, capsys, ev, search=fake_search)
@@ -204,7 +204,7 @@ def test_different_topic_still_injects_same_session(monkeypatch, capsys, tmp_pat
 
     base = {"cwd": str(tmp_path), "session_id": "multi"}
     _run(monkeypatch, capsys,
-         {**base, "prompt": "why did we change save_snapshot again"},
+         {**base, "prompt": "why did we change serving_lease again"},
          search=fake_search)
     _, out2 = _run(monkeypatch, capsys,
                    {**base, "prompt": "remember the healthcheck we discussed"},

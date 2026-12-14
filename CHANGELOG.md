@@ -6,6 +6,19 @@ versioning.
 
 ## [Unreleased]
 
+### Fixed
+- **The failure hook searched on echoed output or input** (#204). It now reads
+  the error line only, and searches nothing for a failed command with no error
+  text, an argument-validation error, the server's own gate messages or a
+  harness refusal.
+- **The prompt hook searched on tool names and generated ids** (#205). Tool
+  names, ids, paths, URLs and markup are never the term; a file name or an
+  issue number is preferred; a harness-written message is not searched.
+
+### Added
+- `mcm-engine terms-report`: what both hooks skipped and searched on, from the
+  hook event log (`failure_lookup` and `prompt_lookup` events).
+
 ## [5.0.0] — 2026-12-13
 
 ### Added
