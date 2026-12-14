@@ -373,3 +373,91 @@ func TestThePictureCommandWritesTheCacheAndSaysNothing(t *testing.T) {
 		t.Fatal("a bad event is not a fault")
 	}
 }
+
+func TestOnlyCommandsAndEditsOpenFailures(t *testing.T) {
+	p := feed(tAsk("x"), tUse("a", "mcp__claude-in-chrome__navigate", map[string]any{"url": "u"}), tRes("a", "Tab 1 is not in the group", true),
+		tUse("b", "mcp__mcm-engine__read_rule", map[string]any{"title": "t"}), tRes("b", "Error executing tool read_rule: 1 validation error", true),
+		tUse("c", "mcp__mcm-engine__session_handoff", map[string]any{}), tRes("c", "Error executing tool session_handoff", true),
+		tUse("d", "Agent", map[string]any{}), tRes("d", "Cannot create agent worktree", true))
+	if len(p.Open) != 0 {
+		t.Fatalf("open = %+v", p.Open)
+	}
+}
+
+func TestACompoundCommandCountsEachThingItDoes(t *testing.T) {
+	recent := func(cmd string) string {
+		return strings.Join(feed(tAsk("x"), bash("a", cmd), tRes("a", "ok", false)).Recent, " ")
+	}
+	want := map[string]string{
+		"cat > tests/test_a.py <<'EOF'\nimport pytest\nEOF\nuv run pytest tests/test_a.py -q 2>&1 | tail -3": "edit test",
+		"uv run pytest -q && git add a.py && git commit -m x":                                                "test wrap",
+		"cd /p && git status --short; git log --oneline -3":                                                  "read",
+		"sed -i '' s/a/b/ f.txt && sed -i '' s/c/d/ f.txt && make check":                                     "edit test",
+		"git commit -m x && git push -q origin b && gh pr create --title t":                                  "wrap",
+	}
+	for cmd, kinds := range want {
+		if got := recent(cmd); got != kinds {
+			t.Errorf("recent(%q) = %q, want %q", cmd, got, kinds)
+		}
+	}
+	p := feed(tAsk("x"), bash("a", "cat > tests/test_a.py <<'EOF'\nx\nEOF\nuv run pytest tests/test_a.py -q"), tRes("a", "collected 1 item\n\ntests/test_a.py F\nFAILED tests/test_a.py::test_x - assert 1 == 2\n1 failed in 0.1s", false))
+	if len(p.Open) != 1 || p.Open[0].Sig != "test:pytest tests/test_a.py" || !strings.HasPrefix(p.Open[0].Text, "FAILED tests/test_a.py::test_x") {
+		t.Fatalf("open = %+v", p.Open)
+	}
+}
+
+func TestCommandsThatOnlyLookLikeEdits(t *testing.T) {
+	want := map[string]string{
+		"uv run reorg run /x --designs 3 > tmp/pilot.log 2>&1":         "read",
+		"timeout 540 uv run pytest -q -p no:randomly 2>&1 > tmp/s.txt": "test",
+		"git fetch -q origin && git switch -q -c readme origin/main":   "read",
+		"git add a.py b.py":                                       "read",
+		"mkdir -p tmp/issues && ls tmp":                           "read",
+		"python3 - <<'PY'\nimport sys\nsys.stdout.write('x')\nPY": "read",
+		"python3 - <<'PY'\nfrom pathlib import Path\nPath('a').write_text(s, encoding='utf-8')\nPY": "edit",
+		"echo done > notes.txt":       "edit",
+		"printf 'a\\n' >> .gitignore": "edit",
+		"git rebase origin/main":      "edit",
+		"git stash push -m x":         "edit",
+	}
+	for cmd, kind := range want {
+		if got := bashKind(cmd); got != kind {
+			t.Errorf("bashKind(%q) = %q, want %q", cmd, got, kind)
+		}
+	}
+	if _, sig, _ := picBash("timeout 540 uv run pytest -q tests/test_a.py"); sig != "test:pytest tests/test_a.py" {
+		t.Errorf("sig behind timeout = %q", sig)
+	}
+	if _, sig, _ := picBash("cd /p; python3 - <<'PY'\nPath('a').write_text(s)\nPY"); sig != "bash:python3" {
+		t.Errorf("sig of a scripted write = %q", sig)
+	}
+}
+
+func TestStoringWhatWasLearnedIsWrapUpAndACommitOutranksAnOldFailure(t *testing.T) {
+	edit := tUse("c", "Edit", map[string]any{"file_path": "/p/a.py"}) + tRes("c", "ok", false)
+	for _, tool := range []string{"add_rule", "add_knowledge", "add_negative", "session_handoff", "save_snapshot"} {
+		if got := phaseOf(tAsk("x"), edit, tUse("k", "mcp__mcm-engine__"+tool, map[string]any{}), tRes("k", "ok", false)); got != "wrap-up" {
+			t.Errorf("%s: %q", tool, got)
+		}
+	}
+	if got := phaseOf(tAsk("x"), edit, tUse("k", "mcp__mcm-engine__search", map[string]any{}), tRes("k", "ok", false)); got != "edit" {
+		t.Errorf("a search is not wrap-up: %q", got)
+	}
+	fail := bash("a", "uv run pytest tests/test_a.py -q") + tRes("a", "Exit code 1\n1 failed", true)
+	p := feed(tAsk("x"), fail, edit, bash("d", "git add a.py && git commit -m wip"), tRes("d", "ok", false))
+	if p.Phase != "wrap-up" || len(p.Open) != 1 {
+		t.Fatalf("commit after a failure: %s %+v", p.Phase, p.Open)
+	}
+}
+
+func TestAPassingRunOfOneFileClosesAWholeSuiteFailure(t *testing.T) {
+	p := feed(tAsk("x"), bash("a", "uv run pytest -q"), tRes("a", "Exit code 1\n1 failed, 80 passed", true),
+		bash("b", "uv run pytest tests/test_a.py -q"), tRes("b", "3 passed", false))
+	if len(p.Open) != 0 {
+		t.Fatalf("open = %+v", p.Open)
+	}
+	q := feed(tAsk("x"), bash("a", "make check"), tRes("a", "Exit code 2", true), bash("b", "uv run pytest -q"), tRes("b", "3 passed", false))
+	if len(q.Open) != 1 {
+		t.Fatalf("another program passing closed it: %+v", q.Open)
+	}
+}

@@ -166,3 +166,13 @@ def test_the_go_hook_agrees_with_the_labels_of_a_known_session(tmp_path):
     rep = pic.score(points, [str(binary)])
     assert rep["misses"] == [] and rep["phase_agreement"] == 1.0 and rep["failing_agreement"] == 1.0
     assert rep["max_ms"] < 2000
+
+
+def test_the_view_folds_heredoc_bodies_so_the_commands_after_them_show(tmp_path):
+    body = "\n".join(f"line {i} of the new test file" for i in range(60))
+    cmd = f"cat > tests/test_a.py <<'EOF'\n{body}\nEOF\nuv run pytest tests/test_a.py -q 2>&1 | tail -3"
+    t = write(tmp_path / "s.jsonl", [ask("x"), use("a", command=cmd), res("a", "1 failed")])
+    (point,) = pic.sample([t], per_session=1, seed=1)
+    call = next(line for line in point["view"] if line.startswith("CALL Bash"))
+    assert "cat > tests/test_a.py <<'EOF' [60 lines]" in call and "uv run pytest tests/test_a.py -q" in call
+    assert "line 3 of" not in call
