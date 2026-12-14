@@ -40,6 +40,12 @@ versioning.
   counts with the same cleaner.
 
 ### Added
+- **`click-labels` and `knob-sweep`** (#168). `click-labels` mines relevance
+  labels from transcripts: a `search` followed by `get_entry` on a hit it
+  listed. `knob-sweep` scores each ranking weight and the search gate against
+  them on the real search path, one knob at a time, with a paired 95% interval
+  against the current values, and names the weights a store cannot test. It
+  does not bump hit counts.
 - **Response bytes per tool call, on the server** (#260). Every tool result is
   measured where it is registered: count, total, median, p90 and max by tool,
   with the tracker's nudge counted apart from the answer. The
