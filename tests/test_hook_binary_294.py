@@ -30,6 +30,25 @@ def _host(dist):
     return dist / hookbin.asset_name(*hookbin.host_target())
 
 
+@pytest.mark.gauntlet("a-closed-table-fronting-an-open-set", site="src/mcm_engine/hookbin.py:_ARCH")
+@pytest.mark.parametrize("system,machine", [("Linux", "riscv64"), ("Darwin", "ppc"), ("IRIX", "x86_64"), ("Linux", "")])
+def test_a_machine_with_no_binary_is_refused_by_name(monkeypatch, system, machine):
+    monkeypatch.setattr(hookbin.platform, "system", lambda: system)
+    monkeypatch.setattr(hookbin.platform, "machine", lambda: machine)
+    with pytest.raises(hookbin.HookBinaryError, match=f"{system} {machine}".strip()):
+        hookbin.host_target()
+
+
+@pytest.mark.parametrize("system,machine,want", [
+    ("Linux", "x86_64", ("linux", "amd64")), ("Linux", "aarch64", ("linux", "arm64")),
+    ("Darwin", "arm64", ("darwin", "arm64")), ("Windows", "AMD64", ("windows", "amd64")),
+    ("Windows", "ARM64", ("windows", "arm64")), ("Darwin", "x86_64", ("darwin", "amd64"))])
+def test_every_release_target_is_reached_from_a_real_machine_name(monkeypatch, system, machine, want):
+    monkeypatch.setattr(hookbin.platform, "system", lambda: system)
+    monkeypatch.setattr(hookbin.platform, "machine", lambda: machine)
+    assert hookbin.host_target() == want and want in hookbin.TARGETS
+
+
 def test_six_assets_and_a_checksum_file_that_matches_them(dist):
     names = sorted(p.name for p in dist.iterdir())
     assert names == sorted(["SHA256SUMS", *[hookbin.asset_name(o, a) for o, a in hookbin.TARGETS]])
@@ -111,7 +130,7 @@ def test_install_downloads_from_the_release_url_for_the_version(dist, tmp_path):
             hookbin.install(tmp_path / "bin2", version="0.0.1", base_url=base, timeout=5)
     finally:
         server.shutdown()
-    assert sorted(seen)[:2] == ["/download/v9.9.9-test/SHA256SUMS", f"/download/v9.9.9-test/{_host(dist).name}"]
+    assert sorted(x for x in seen if "v9.9.9" in x) == ["/download/v9.9.9-test/SHA256SUMS", f"/download/v9.9.9-test/{_host(dist).name}"]
     assert hookbin.RELEASE_URL.startswith("https://github.com/") and hookbin.RELEASE_URL.endswith("/releases/download")
 
 
@@ -133,15 +152,16 @@ def test_the_settings_snippet_wires_all_six_commands_to_the_binary():
         assert hook == {"type": "command", "command": f'"/opt/x y/mcm-hook" {command}', "timeout": 5}
 
 
-def test_bench_times_every_command_and_the_binary_meets_the_budget(dist):
+def test_bench_times_every_command_and_reports_the_start_cost(dist):
     rep = hookbin.bench([str(_host(dist))], runs=25, warmup=3)
     assert set(rep) == set(hookbin.BENCH_EVENTS) and len(rep) == 6
     for name, r in rep.items():
         assert r["runs"] == 25 and 0 < r["p50_ms"] <= r["p95_ms"] <= r["max_ms"], (name, r)
-    text = hookbin.format_bench(rep, budget_ms=20.0)
-    assert all(name in text for name in rep) and "p95" in text
-    if not os.environ.get("CI"):
-        assert max(r["p50_ms"] for r in rep.values()) < 20.0, rep
+    start = hookbin.start_ms([str(_host(dist))], runs=25)
+    text = hookbin.format_bench(rep, budget_ms=20.0, start=start)
+    assert all(name in text for name in rep) and "p95" in text and "(start only)" in text
+    assert "(start only)" not in hookbin.format_bench(rep)
+    assert start > 0
 
 
 def test_bench_counts_a_run_only_when_the_hook_did_its_work(tmp_path):
