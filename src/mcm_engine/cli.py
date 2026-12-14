@@ -428,6 +428,23 @@ def cmd_hook_contract(args):
     sys.exit(0 if passed == len(results) else 1)
 
 
+def cmd_hook_outcomes(args):
+    """Label what the agent did after each hook message in transcripts (#293)."""
+    from .eval import hook_outcomes as ho
+
+    try:
+        rows = ho.label_paths([Path(p) for p in args.transcript], window=args.window)
+    except OSError as e:
+        print(f"hook-outcomes: cannot read {e.filename}: {e.strerror}", file=sys.stderr)
+        sys.exit(2)
+    if args.out:
+        Path(args.out).write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8", newline="\n")
+    rep = ho.summarize(rows)
+    print(json.dumps(rep) if args.json else ho.format_report(rep))
+    short = args.min_coverage is not None and (rep["coverage"] or 0.0) < args.min_coverage
+    sys.exit(1 if short else 0)
+
+
 def cmd_paired_eval(args):
     """Run the live paired eval of the retrieval hooks, or report stored rows (#168)."""
     import shutil
@@ -1532,6 +1549,20 @@ def main():
     hk_parser.add_argument("--step-timeout", type=float, default=30.0)
     hk_parser.add_argument("--json", action="store_true")
     hk_parser.set_defaults(func=cmd_hook_contract)
+
+    hq_parser = subparsers.add_parser(
+        "hook-outcomes",
+        help="Label what the agent did after each hook message, deny and ask in Claude Code "
+             "transcripts, and count hook timeouts (#293).",
+    )
+    hq_parser.add_argument("transcript", nargs="+", help="transcript .jsonl files or directories of them")
+    hq_parser.add_argument("--out", default="", help="write one JSON row per message to this file")
+    hq_parser.add_argument("--window", type=int, default=5,
+                           help="tool calls after a message in which a get_entry counts as a fetch")
+    hq_parser.add_argument("--min-coverage", type=float, default=None,
+                           help="exit 1 when the labelled share is below this (0 to 1)")
+    hq_parser.add_argument("--json", action="store_true")
+    hq_parser.set_defaults(func=cmd_hook_outcomes)
 
     ks_parser = subparsers.add_parser(
         "knob-sweep",

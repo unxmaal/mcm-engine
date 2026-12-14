@@ -76,10 +76,27 @@ def test_the_next_action_is_the_one_after_the_hooked_calls_result_not_a_sibling_
     assert one(*recs)["outcome"] == "ignored"
 
 
-def test_a_lesson_is_failed_anyway_when_the_warned_call_errors_and_fetched_when_its_entry_is_read():
+def test_a_sibling_call_written_between_the_message_and_the_result_is_not_the_next_action():
+    recs = [use("t1", command="a"), ctx("t1", STOP), use("t2", SEARCH, query="q"), res("t1"), res("t2"),
+            use("t3", command="b")]
+    assert one(*recs)["outcome"] == "ignored"
+
+
+def test_text_that_quotes_a_deny_in_a_successful_result_is_not_a_deny():
+    quoted = "log line: PreToolUse:Bash hook error: [mcm-engine] DENIED (git-add-all, NEGATIVE #7): sweeps."
+    assert rows(use("t1", command="cat log"), res("t1", quoted), use("t2", command="x")) == []
+
+
+def test_a_hook_cancelled_without_timing_out_is_not_counted_as_lost():
+    cancelled = {"type": "attachment", "attachment": {"type": "hook_cancelled", "hookEvent": "PostToolUseFailure",
+                 "toolUseID": "t1", "command": "mcm-engine post-tool-use-failure"}}
+    assert rows(use("t1"), res("t1", "x", True), cancelled) == []
+
+
+def test_a_lesson_is_call_failed_when_the_hooked_call_errors_and_fetched_when_its_entry_is_read():
     head = [use("t1", command="gh pr checks 1 --watch"), ctx("t1", LESSON)]
     row = one(*head, res("t1", "boom", True), use("t2", "mcp__mcm-engine__get_entry", type="negative", id=44))
-    assert (row["kind"], row["outcome"], row["fetched"], row["ids"]) == ("lessons", "failed_anyway", True,
+    assert (row["kind"], row["outcome"], row["fetched"], row["ids"]) == ("lessons", "call_failed", True,
                                                                          ["negative:44", "rule:2074"])
     row = one(*head, res("t1"), use("t2", command="x"), res("t2"),
               use("t3", "mcp__mcm-engine__get_entry", type="rule", id="2074"))
@@ -130,6 +147,7 @@ def test_a_fixation_check_is_unchanged_when_the_next_action_edits_the_same_file(
     assert one(*head, use("t2", "Edit", file_path="/r/src/b.py"))["outcome"] == "changed"
     row = one(*head, use("t2", command="pytest"))
     assert (row["kind"], row["outcome"]) == ("fixation", "changed")
+    assert one(*head, use("t2", "Read", file_path="/r/src/a.py"))["outcome"] == "changed"
 
 
 def test_recall_is_empty_fetched_or_not_fetched():
@@ -142,6 +160,8 @@ def test_recall_is_empty_fetched_or_not_fetched():
     assert one(ctx("u1", none, event="UserPromptSubmit"), use("t1", command="x"))["outcome"] == "empty"
     assert one(ctx("u1", none, event="UserPromptSubmit"))["outcome"] == "empty"
     assert one(ctx("u1", hit, event="UserPromptSubmit"))["outcome"] == "no_followup"
+    mixed = none + "\n[RULE #9] a hit for a second term"
+    assert one(ctx("u1", mixed, event="UserPromptSubmit"), use("t1", command="x"))["outcome"] == "not_fetched"
 
 
 def test_failure_recall_is_failed_again_when_the_same_tool_errors_next():
@@ -247,6 +267,17 @@ def test_messages_not_tied_to_a_tool_call_are_told_apart_by_record_id_not_by_the
 def test_resume_context_handed_over_by_the_hook_is_its_own_kind_with_nothing_to_judge():
     row = one(ctx("SessionStart", "[mcm-engine] Resume context for 'unxmaal':\nRecent knowledge", event="SessionStart"))
     assert (row["kind"], row["outcome"]) == ("resume_context", "unmeasurable")
+
+
+def test_a_record_holding_a_unicode_line_separator_is_still_one_record(tmp_path):
+    odd = use("t0", command="echo a\u2028b\x0bc\x85d")
+    path = tmp_path / "a.jsonl"
+    path.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in [odd, use("t1"), ctx("t1", STOP), res("t1")]),
+                    encoding="utf-8", newline="\n")
+    recs = ho.load_records(path)
+    assert len(recs) == 4 and recs[0]["message"]["content"][0]["input"]["command"] == "echo a\u2028b\x0bc\x85d"
+    path.write_bytes(path.read_bytes().replace(b"\n", b"\r\n"))
+    assert len(ho.load_records(path)) == 4
 
 
 def _cli(*args):
