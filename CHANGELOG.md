@@ -58,10 +58,12 @@ versioning.
 - **Go hook, first part** (#294). `hook/` builds `mcm-hook`, one static binary
   with no dependencies beyond Go's standard library, for Linux, macOS and
   Windows on amd64 and arm64. It is not installed or released yet. This part
-  ports the PreToolUse counters, the edit-gap ask, the fixation check and the
-  code metrics, and passes 138 of the 333 contract cases; `hook/PASSING.txt`
-  is the list and the suite fails if it shrinks or goes stale. CI builds and
-  checks it on all three systems.
+  ports the PreToolUse counters, the edit-gap ask, the fixation check, the
+  code metrics and the deny table, and passes 201 of the 333 contract cases;
+  `hook/PASSING.txt` is the list and the suite fails if it shrinks or goes
+  stale. The deny table rests on a port of Python's shell lexer, checked
+  against Python's own output, and the Go and Python tables are compared
+  over 201 commands. CI builds and checks it on all three systems.
 - **`mcm-engine hook-contract`** (#294). Runs any hook executable against 333
   recorded cases and compares its stdout, exit code, state file, event log,
   other files written and the requests it sends the server. `--record` writes
