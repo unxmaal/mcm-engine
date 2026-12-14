@@ -1,0 +1,19 @@
+{
+ "name": "pre-stdin-a-string",
+ "steps": [
+  {
+   "command": "hook",
+   "event": "\"x\"",
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  }
+ ],
+ "expect": {
+  "state": null,
+  "events": [],
+  "files": {}
+ }
+}

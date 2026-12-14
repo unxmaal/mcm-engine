@@ -19,6 +19,14 @@ _WRAPPERS = frozenset({
     "sudo", "env", "rtk", "time", "nohup", "command", "exec", "nice", "builtin",
     "caffeinate", "xargs", "!",
 })
+_RUNNERS = frozenset({
+    "timeout", "uv", "uvx", "poetry", "hatch", "pipenv", "pdm", "stdbuf", "ionice",
+    "doas", "arch", "chrt", "setsid", "unbuffer",
+})
+_COMMANDS = frozenset({
+    "git", "gh", "launchctl", "pgrep", "pytest", "py.test", "make", "gmake", "tox",
+    "nox", "npm", "yarn", "pnpm", "go", "cargo",
+})
 _ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 _HEREDOC_RE = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_][\w.-]*)\1")
 _FD_DUP_RE = re.compile(r"\d*[<>]&(?:\d+|-)")
@@ -94,23 +102,34 @@ def _segments(tokens: list[str]) -> list[tuple[list[str], str]]:
 
 def _head(seg: list[str]) -> list[str]:
     """The segment from its command word on: leading assignments and wrappers
-    (sudo, env, rtk, timeout N, ...) dropped."""
+    (sudo, env, rtk, timeout N, ...) dropped. Behind a wrapper or a runner the
+    command word is the first token naming a command the table checks (#306),
+    so a wrapper flag's value does not stand in for it."""
     i = 0
+    wrapped = None
     while i < len(seg):
         t = seg[i]
         if _ASSIGN_RE.match(t):
             i += 1
         elif os.path.basename(t) in _WRAPPERS:
+            wrapped = i if wrapped is None else wrapped
             i += 1
             while i < len(seg) and seg[i].startswith("-"):
                 i += 1
         elif os.path.basename(t) == "timeout":
+            wrapped = i if wrapped is None else wrapped
             i += 1
             while i < len(seg) and seg[i].startswith("-"):
                 i += 1
             i += 1
         else:
+            if wrapped is None and os.path.basename(t) in _RUNNERS:
+                wrapped = i
             break
+    if wrapped is not None:
+        for j in range(wrapped + 1, len(seg)):
+            if os.path.basename(seg[j]) in _COMMANDS:
+                return seg[j:]
     return seg[i:]
 
 
@@ -226,6 +245,9 @@ def _launchctl_harness(segs, ctx) -> bool:
 
 def _pytest_n_auto(segs, ctx) -> bool:
     for seg, _ in segs:
+        for t in seg:
+            if t.startswith("PYTEST_ADDOPTS=") and _N_AUTO_RE.search(t.split("=", 1)[1]):
+                return True
         if not _is_test_runner(seg):
             continue
         h = _head(seg)

@@ -1,0 +1,19 @@
+{
+ "name": "pre-stdin-truncated",
+ "steps": [
+  {
+   "command": "hook",
+   "event": "{\"tool_name\": \"Ba",
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  }
+ ],
+ "expect": {
+  "state": null,
+  "events": [],
+  "files": {}
+ }
+}

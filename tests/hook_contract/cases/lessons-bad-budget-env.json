@@ -1,0 +1,97 @@
+{
+ "name": "lessons-bad-budget-env",
+ "kb": [
+  {
+   "tool": "search",
+   "match": "\"scope\": \"rules\"",
+   "text": "[RULE #7] git push --force to main is banned (workflow)\n  Never rewrite published history. FIX: open a revert PR instead of forcing.\n  Match: git push --force rewrites history"
+  },
+  {
+   "tool": "search",
+   "match": "\"scope\": \"negative\"",
+   "text": "[NEGATIVE #3] git push --force clobbered a teammate's commits\n  Why: forced over a shared branch\n  Fix: use --force-with-lease after fetching\n  Match: push --force"
+  },
+  {
+   "tool": "search",
+   "text": "[RULE #7] git push --force to main is banned (workflow)\n  Never rewrite published history. FIX: open a revert PR instead of forcing.\n  Match: git push --force rewrites history\n\n[NEGATIVE #3] git push --force clobbered a teammate's commits\n  Why: forced over a shared branch\n  Fix: use --force-with-lease after fetching\n  Match: push --force"
+  }
+ ],
+ "env": {
+  "MCM_LESSONS_BUDGET_S": "soon",
+  "MCM_COVERAGE_GATE": "0"
+ },
+ "steps": [
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "git push --force origin main"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": {
+     "hookSpecificOutput": {
+      "hookEventName": "PreToolUse",
+      "additionalContext": "[mcm-engine] Lessons matching this action (verify relevance):\n- RULE #7: git push --force to main is banned | Fix: open a revert PR instead of ... (get_entry('rule', 7))\n- NEGATIVE #3: git push --force clobbered a teammate's commits | Fix: use --force-with-lease after fetching (get_entry('negative', 3))"
+     }
+    },
+    "stderr": "[mcm-engine] Lessons matching this action (verify relevance):\n- RULE #7: git push --force to main is banned | Fix: open a revert PR instead of ... (get_entry('rule', 7))\n- NEGATIVE #3: git push --force clobbered a teammate's commits | Fix: use --force-with-lease after fetching (get_entry('negative', 3))\n"
+   }
+  }
+ ],
+ "expect": {
+  "state": {
+   "s1": {
+    "builtin_calls": 1,
+    "last_reset_at": "<now>",
+    "first_seen_at": "<iso>",
+    "lesson_calls": 1,
+    "lessons_shown": {
+     "rule:7": 1,
+     "negative:3": 1
+    }
+   }
+  },
+  "events": [
+   {
+    "ts": "<now>",
+    "session_id": "s1",
+    "tool": "Bash",
+    "action": "lessons",
+    "status": "injected",
+    "query": "push git",
+    "ids": [
+     "rule:7",
+     "negative:3"
+    ],
+    "ms": "<ms>"
+   }
+  ],
+  "files": {},
+  "requests": [
+   {
+    "tool": "search",
+    "arguments": {
+     "query": "push git",
+     "scope": "negative",
+     "limit": 4,
+     "detail": "summary"
+    }
+   },
+   {
+    "tool": "search",
+    "arguments": {
+     "query": "push git",
+     "scope": "rules",
+     "limit": 4,
+     "detail": "summary"
+    }
+   }
+  ]
+ }
+}

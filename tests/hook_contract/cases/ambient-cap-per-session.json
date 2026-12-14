@@ -1,0 +1,86 @@
+{
+ "name": "ambient-cap-per-session",
+ "kb": [
+  {
+   "tool": "search",
+   "text": "[RULE #5] Deploy checklist (ops)\n  File: rules/ops/deploy.md"
+  }
+ ],
+ "env": {
+  "MCM_AMBIENT_RECALL": "1",
+  "MCM_LESSONS": "0",
+  "MCM_COVERAGE_GATE": "0"
+ },
+ "state": {
+  "s1": {
+   "builtin_calls": 0,
+   "last_reset_at": "<now-600>",
+   "ambient_suggested": [
+    "k0",
+    "k1",
+    "k2",
+    "k3",
+    "k4",
+    "k5",
+    "k6",
+    "k7"
+   ]
+  }
+ },
+ "steps": [
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Edit",
+    "tool_input": {
+     "file_path": "<cwd>/deploy_checklist.py",
+     "old_string": "a",
+     "new_string": "b"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  }
+ ],
+ "expect": {
+  "state": {
+   "s1": {
+    "builtin_calls": 1,
+    "last_reset_at": "<now-600>",
+    "ambient_suggested": [
+     "k0",
+     "k1",
+     "k2",
+     "k3",
+     "k4",
+     "k5",
+     "k6",
+     "k7"
+    ],
+    "first_seen_at": "<iso>",
+    "mutator_calls": 1,
+    "fixation_locus": "<cwd>/deploy_checklist.py",
+    "fixation_run": 1,
+    "metrics": {
+     "loc_added": 1,
+     "loc_removed": 1,
+     "comment_lines_added": 0,
+     "code_lines_added": 1,
+     "edit_cycles_max": 1
+    },
+    "edited_files": {
+     "<cwd>/deploy_checklist.py": 1
+    }
+   }
+  },
+  "events": [],
+  "files": {},
+  "requests": []
+ }
+}

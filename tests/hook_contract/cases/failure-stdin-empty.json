@@ -1,0 +1,26 @@
+{
+ "name": "failure-stdin-empty",
+ "kb": [
+  {
+   "tool": "search",
+   "text": "[ERROR #4] ModuleNotFoundError fix\n  Fix: uv sync --extra dev"
+  }
+ ],
+ "steps": [
+  {
+   "command": "post-tool-use-failure",
+   "event": "",
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  }
+ ],
+ "expect": {
+  "state": null,
+  "events": [],
+  "files": {},
+  "requests": []
+ }
+}

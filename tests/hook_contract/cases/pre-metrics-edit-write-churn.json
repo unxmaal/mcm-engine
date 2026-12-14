@@ -1,0 +1,203 @@
+{
+ "name": "pre-metrics-edit-write-churn",
+ "steps": [
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Write",
+    "tool_input": {
+     "file_path": "<cwd>/a.py",
+     "content": "# header\nx = 1\n\ny = 2\n"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Edit",
+    "tool_input": {
+     "file_path": "<cwd>/a.py",
+     "old_string": "x = 1\ny",
+     "new_string": "# note\nx = 3"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Write",
+    "tool_input": {
+     "file_path": "<cwd>/b.ts",
+     "content": "// c\nconst a = 1;\n"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Write",
+    "tool_input": {
+     "file_path": "<cwd>/notes.txt",
+     "content": "# not a comment here\nplain"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Write",
+    "tool_input": {
+     "file_path": "<cwd>/empty.py",
+     "content": ""
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "NotebookEdit",
+    "tool_input": {
+     "notebook_path": "<cwd>/n.ipynb",
+     "new_source": "a\nb"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Edit",
+    "tool_input": {
+     "old_string": "q",
+     "new_string": "r"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Write",
+    "tool_input": {
+     "file_path": "<cwd>/UP.PY",
+     "content": "# c\n"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": {
+     "hookSpecificOutput": {
+      "hookEventName": "PreToolUse",
+      "additionalContext": "[mcm-engine] STOP. Project contract requires a knowledge-base search before further work.\nYou have made 8 built-in tool calls (8 edits) this session with no look-first MCP read. This is not a runway counter — it is a directive. The next action should be the MCP knowledge `search` tool with a query matching the topic at hand, NOT another Edit/Write/Bash. If the search returns nothing relevant, say so explicitly in your reply and then continue. Confidently asserting project-specific facts from pretrained memory is the failure mode this hook exists to catch.\n\nAt 20 edits this asks Eric to approve instead. Reset tools: get_resume_context, read_rule, report_error, search, session_start, sync_rules."
+     }
+    },
+    "stderr": "[mcm-engine] STOP. Project contract requires a knowledge-base search before further work.\nYou have made 8 built-in tool calls (8 edits) this session with no look-first MCP read. This is not a runway counter — it is a directive. The next action should be the MCP knowledge `search` tool with a query matching the topic at hand, NOT another Edit/Write/Bash. If the search returns nothing relevant, say so explicitly in your reply and then continue. Confidently asserting project-specific facts from pretrained memory is the failure mode this hook exists to catch.\n\nAt 20 edits this asks Eric to approve instead. Reset tools: get_resume_context, read_rule, report_error, search, session_start, sync_rules.\n"
+   }
+  }
+ ],
+ "expect": {
+  "state": {
+   "s1": {
+    "builtin_calls": 8,
+    "last_reset_at": "<now>",
+    "first_seen_at": "<iso>",
+    "mutator_calls": 8,
+    "covered_topics": {
+     "a": "<now>",
+     "b": "<now>",
+     "notes": "<now>",
+     "empty": "<now>",
+     "n": "<now>",
+     "up": "<now>"
+    },
+    "fixation_locus": "<cwd>/UP.PY",
+    "fixation_run": 1,
+    "metrics": {
+     "loc_added": 17,
+     "loc_removed": 3,
+     "comment_lines_added": 4,
+     "code_lines_added": 9,
+     "edit_cycles_max": 2,
+     "loc_churned": 4
+    },
+    "edited_files": {
+     "<cwd>/a.py": 2,
+     "<cwd>/b.ts": 1,
+     "<cwd>/notes.txt": 1,
+     "<cwd>/empty.py": 1,
+     "<cwd>/n.ipynb": 1,
+     "<cwd>/UP.PY": 1
+    },
+    "warn_emitted": true
+   }
+  },
+  "events": [
+   {
+    "ts": "<now>",
+    "session_id": "s1",
+    "tool": "Write",
+    "action": "warn",
+    "builtin_calls": 8,
+    "mutator_calls": 8
+   }
+  ],
+  "files": {}
+ }
+}

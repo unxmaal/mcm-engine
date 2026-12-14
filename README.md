@@ -326,6 +326,7 @@ find_duplicate_rules / find_conflicting_rules   →   review   →   supersede_r
 | `mcm-engine click-labels --out FILE` | Mine relevance labels from Claude Code transcripts: a `search` followed by `get_entry` on a hit it listed. |
 | `mcm-engine knob-sweep --labels FILE` | Score each ranking weight (`MCM_SCORE_*`) and the search gate (`MCM_SEARCH_RANK_THRESHOLD`) against those labels on the configured store. Read-only: hit counts are not bumped. `--as-of DATE` for an old corpus copy. |
 | `mcm-engine paired-eval --battery FILE --out DIR` | Live paired eval of the retrieval hooks. Runs each task under four hook arms (A none, B interval only, C gate and inject, D C plus failure recall) with headless `claude -p`, each run on its own copy of a Postgres store (`--kb-dsn`, `--kb-template`), grades the result with the task's check script, and reports success, regret, KB reads, turns and cost per arm, paired by task. `--max-total-usd` stops new runs at a spend cap; `--report-only` reads stored rows. A pilot battery is in `examples/paired-eval/pilot/`. |
+| `mcm-engine hook-contract [--hook-cmd CMD]` | Run a hook executable against the recorded cases in `tests/hook_contract/cases/` and compare its output, exit code, state file, event log and server requests. With no `--hook-cmd` it checks this install's own hook. `--record` rewrites the expectations from what the hook does; `--only a,b` picks cases; `--json` for machines. Exit 1 on any difference. |
 
 **Nightly hygiene (cron / k8s CronJob):**
 

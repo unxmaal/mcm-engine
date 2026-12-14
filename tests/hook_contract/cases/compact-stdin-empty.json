@@ -1,0 +1,39 @@
+{
+ "name": "compact-stdin-empty",
+ "kb": [
+  {
+   "tool": "save_snapshot",
+   "text": "Snapshot saved."
+  }
+ ],
+ "steps": [
+  {
+   "command": "pre-compact",
+   "event": "",
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  }
+ ],
+ "expect": {
+  "state": {
+   "default": {
+    "last_reset_at": "<now>",
+    "last_compaction_at": "<now>"
+   }
+  },
+  "events": [],
+  "files": {},
+  "requests": [
+   {
+    "tool": "save_snapshot",
+    "arguments": {
+     "progress": "Auto-checkpoint before auto compaction.",
+     "compaction": true
+    }
+   }
+  ]
+ }
+}

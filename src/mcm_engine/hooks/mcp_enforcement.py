@@ -235,14 +235,43 @@ def _append_event(path: Path, record: dict[str, Any]) -> None:
         pass
 
 
+_INT_FIELDS = ("builtin_calls", "mutator_calls", "lesson_calls", "fixation_run",
+               "fixation_events", "interval_only_warns")
+_NUMBER_FIELDS = ("last_reset_at", "last_compaction_at")
+_DICT_FIELDS = ("metrics", "edited_files", "covered_topics", "injected_topics",
+                "lessons_shown", "failure_lookups")
+_LIST_FIELDS = ("ambient_suggested",)
+
+
+def _clean_entry(entry: dict[str, Any]) -> dict[str, Any]:
+    """Drop fields of the wrong type (#305), so a hand-edited or half-written
+    entry costs its bad fields and not the hook."""
+    def wrong(k: str, v: Any) -> bool:
+        if k in _INT_FIELDS:
+            return isinstance(v, bool) or not isinstance(v, int)
+        if k in _NUMBER_FIELDS:
+            return isinstance(v, bool) or not isinstance(v, (int, float))
+        if k in _DICT_FIELDS:
+            return not isinstance(v, dict)
+        if k in _LIST_FIELDS:
+            return not isinstance(v, list)
+        return False
+    for k in [k for k, v in entry.items() if wrong(k, v)]:
+        del entry[k]
+    return entry
+
+
 def _read_state(path: Path) -> dict[str, Any]:
     if not path.exists():
         return {}
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
         # Corrupt or unreadable — start fresh rather than fail the tool call.
         return {}
+    if not isinstance(data, dict):
+        return {}
+    return {k: _clean_entry(v) for k, v in data.items() if isinstance(v, dict)}
 
 
 @contextmanager
@@ -1034,6 +1063,7 @@ def main(argv: list[str] | None = None) -> int:
         "first_seen_at": _now_iso(),
     })
     s.setdefault("first_seen_at", _now_iso())
+    s.setdefault("last_reset_at", time.time())
 
     # Known-bad Bash commands are denied outright (#208), the one place this
     # hook says no. A fault inside the check allows the call.

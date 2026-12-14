@@ -1,0 +1,26 @@
+{
+ "name": "end-stdin-empty",
+ "kb": [
+  {
+   "tool": "record_session_metrics",
+   "text": "ok"
+  }
+ ],
+ "steps": [
+  {
+   "command": "session-end",
+   "event": "",
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  }
+ ],
+ "expect": {
+  "state": null,
+  "events": [],
+  "files": {},
+  "requests": []
+ }
+}

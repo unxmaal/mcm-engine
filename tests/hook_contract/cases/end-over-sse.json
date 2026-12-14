@@ -1,0 +1,56 @@
+{
+ "name": "end-over-sse",
+ "kb": [
+  {
+   "tool": "record_session_metrics",
+   "text": "ok"
+  }
+ ],
+ "files": {
+  "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"hi\"}}\n{\"type\": \"assistant\", \"message\": {\"usage\": {\"input_tokens\": 10, \"output_tokens\": 20, \"cache_read_input_tokens\": 300, \"cache_creation_input_tokens\": 40}}}\nnot json at all\n\n[1, 2]\n{\"usage\": {\"input_tokens\": 1, \"output_tokens\": 2}}\n{\"message\": {\"usage\": null}, \"usage\": {\"output_tokens\": 5, \"input_tokens\": null}}\n{\"message\": \"text\"}"
+ },
+ "kb_mode": {
+  "sse": true
+ },
+ "steps": [
+  {
+   "command": "session-end",
+   "event": {
+    "hook_event_name": "SessionEnd",
+    "cwd": "<cwd>",
+    "session_id": "s9",
+    "transcript_path": "<cwd>/t.jsonl"
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  }
+ ],
+ "expect": {
+  "state": null,
+  "events": [],
+  "files": {},
+  "requests": [
+   {
+    "tool": "record_session_metrics",
+    "arguments": {
+     "cc_session_id": "s9",
+     "first_seen_at": "",
+     "in_tokens": 11,
+     "out_tokens": 27,
+     "cache_read_tokens": 300,
+     "cache_write_tokens": 40,
+     "fixation_events": 0,
+     "loc_added": 0,
+     "loc_removed": 0,
+     "loc_churned": 0,
+     "comment_lines_added": 0,
+     "code_lines_added": 0,
+     "edit_cycles_max": 0
+    }
+   }
+  ]
+ }
+}

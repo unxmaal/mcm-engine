@@ -1,0 +1,61 @@
+{
+ "name": "failure-miss",
+ "kb": [
+  {
+   "tool": "search",
+   "text": "No results for 'psycopg_pool'."
+  }
+ ],
+ "steps": [
+  {
+   "command": "post-tool-use-failure",
+   "event": {
+    "hook_event_name": "PostToolUseFailure",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Bash",
+    "error": "Exit code 1\nTraceback (most recent call last):\n  File \"/Users/x/app.py\", line 12, in <module>\n    import psycopg_pool\nModuleNotFoundError: No module named 'psycopg_pool'\n"
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  }
+ ],
+ "expect": {
+  "state": {
+   "s1": {
+    "last_reset_at": "<now>",
+    "failure_lookups": {
+     "983f8b73c494d9f6": "<now>"
+    },
+    "covered_topics": {
+     "psycopg_pool": "<now>"
+    }
+   }
+  },
+  "events": [
+   {
+    "ts": "<now>",
+    "session_id": "s1",
+    "tool": "Bash",
+    "action": "failure_lookup",
+    "status": "none",
+    "query": "psycopg_pool"
+   }
+  ],
+  "files": {},
+  "requests": [
+   {
+    "tool": "search",
+    "arguments": {
+     "query": "psycopg_pool",
+     "scope": "all",
+     "limit": 3,
+     "detail": "summary"
+    }
+   }
+  ]
+ }
+}

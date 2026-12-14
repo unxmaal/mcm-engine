@@ -1,0 +1,51 @@
+{
+ "name": "compact-server-500",
+ "kb": [
+  {
+   "tool": "save_snapshot",
+   "http": 500
+  }
+ ],
+ "steps": [
+  {
+   "command": "pre-compact",
+   "event": {
+    "hook_event_name": "PreCompact",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "trigger": "auto"
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  }
+ ],
+ "expect": {
+  "state": {
+   "s1": {
+    "last_reset_at": "<now>",
+    "last_compaction_at": "<now>"
+   }
+  },
+  "events": [],
+  "files": {},
+  "requests": [
+   {
+    "tool": "save_snapshot",
+    "arguments": {
+     "progress": "Auto-checkpoint before auto compaction.",
+     "compaction": true
+    }
+   },
+   {
+    "tool": "save_snapshot",
+    "arguments": {
+     "progress": "Auto-checkpoint before auto compaction.",
+     "compaction": true
+    }
+   }
+  ]
+ }
+}

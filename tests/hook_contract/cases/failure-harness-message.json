@@ -1,0 +1,64 @@
+{
+ "name": "failure-harness-message",
+ "kb": [
+  {
+   "tool": "search",
+   "text": "[ERROR #4] ModuleNotFoundError fix\n  Fix: uv sync --extra dev"
+  }
+ ],
+ "steps": [
+  {
+   "command": "post-tool-use-failure",
+   "event": {
+    "hook_event_name": "PostToolUseFailure",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Bash",
+    "error": "The user doesn't want to proceed with this tool use."
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  },
+  {
+   "command": "post-tool-use-failure",
+   "event": {
+    "hook_event_name": "PostToolUseFailure",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Edit",
+    "error": "<tool_use_error>File has not been read yet</tool_use_error>"
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  }
+ ],
+ "expect": {
+  "state": null,
+  "events": [
+   {
+    "ts": "<now>",
+    "session_id": "s1",
+    "tool": "Bash",
+    "action": "failure_lookup",
+    "status": "harness",
+    "query": ""
+   },
+   {
+    "ts": "<now>",
+    "session_id": "s1",
+    "tool": "Edit",
+    "action": "failure_lookup",
+    "status": "harness",
+    "query": ""
+   }
+  ],
+  "files": {},
+  "requests": []
+ }
+}

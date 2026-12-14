@@ -39,6 +39,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = [
+    "coverage>=7.6",
     "pytest>=8.0",
     "pytest-asyncio>=0.24",
 ]

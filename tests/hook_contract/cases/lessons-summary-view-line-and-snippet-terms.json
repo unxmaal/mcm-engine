@@ -1,0 +1,90 @@
+{
+ "name": "lessons-summary-view-line-and-snippet-terms",
+ "env": {
+  "MCM_LESSONS_BUDGET_S": "10",
+  "MCM_COVERAGE_GATE": "0"
+ },
+ "kb": [
+  {
+   "tool": "search",
+   "match": "\"scope\": \"rules\"",
+   "text": "[RULE #41] terraform state must be locked (infra)\n  FIX: pass -lock-timeout and never apply\n\n[RULE #42] apply needs a plan file (infra)\n  Match: terraform apply -auto-approve skipped review\n\n(summary view — fetch any full body with get_entry)"
+  },
+  {
+   "tool": "search",
+   "text": "[RULE #41] terraform state must be locked (infra)\n  dup across scopes"
+  }
+ ],
+ "steps": [
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "terraform apply -auto-approve"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": {
+     "hookSpecificOutput": {
+      "hookEventName": "PreToolUse",
+      "additionalContext": "[mcm-engine] Lessons matching this action (verify relevance):\n- RULE #42: apply needs a plan file (get_entry('rule', 42))"
+     }
+    },
+    "stderr": "[mcm-engine] Lessons matching this action (verify relevance):\n- RULE #42: apply needs a plan file (get_entry('rule', 42))\n"
+   }
+  }
+ ],
+ "expect": {
+  "state": {
+   "s1": {
+    "builtin_calls": 1,
+    "last_reset_at": "<now>",
+    "first_seen_at": "<iso>",
+    "lesson_calls": 1,
+    "lessons_shown": {
+     "rule:42": 1
+    }
+   }
+  },
+  "events": [
+   {
+    "ts": "<now>",
+    "session_id": "s1",
+    "tool": "Bash",
+    "action": "lessons",
+    "status": "injected",
+    "query": "terraform apply",
+    "ids": [
+     "rule:42"
+    ],
+    "ms": "<ms>"
+   }
+  ],
+  "files": {},
+  "requests": [
+   {
+    "tool": "search",
+    "arguments": {
+     "query": "terraform apply",
+     "scope": "negative",
+     "limit": 4,
+     "detail": "summary"
+    }
+   },
+   {
+    "tool": "search",
+    "arguments": {
+     "query": "terraform apply",
+     "scope": "rules",
+     "limit": 4,
+     "detail": "summary"
+    }
+   }
+  ]
+ }
+}

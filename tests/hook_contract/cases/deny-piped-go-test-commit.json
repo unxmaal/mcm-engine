@@ -1,0 +1,44 @@
+{
+ "name": "deny-piped-go-test-commit",
+ "env": {
+  "MCM_LESSONS": "0"
+ },
+ "steps": [
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "go test ./... 2>&1 | tail -5 && git -C . commit -m x"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": {
+     "hookSpecificOutput": {
+      "hookEventName": "PreToolUse",
+      "permissionDecision": "deny",
+      "permissionDecisionReason": "[mcm-engine] DENIED (piped-test-then-commit, NEGATIVE #41): piping tests into another command hides their exit status, so `&& git commit` commits on red. Instead: `set -o pipefail` first, or run the tests, check the exit code, then commit."
+     }
+    },
+    "stderr": "[mcm-engine] DENIED (piped-test-then-commit, NEGATIVE #41): piping tests into another command hides their exit status, so `&& git commit` commits on red. Instead: `set -o pipefail` first, or run the tests, check the exit code, then commit.\n"
+   }
+  }
+ ],
+ "expect": {
+  "state": null,
+  "events": [
+   {
+    "ts": "<now>",
+    "session_id": "s1",
+    "tool": "Bash",
+    "action": "deny",
+    "pattern": "piped-test-then-commit"
+   }
+  ],
+  "files": {}
+ }
+}
