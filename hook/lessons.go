@@ -524,7 +524,16 @@ func lessonKeys(ls []lesson) []string {
 }
 
 // lessonsFor is the outcome for an eligible call, nil when the call is not eligible.
-func lessonsFor(tool string, event, s map[string]any, cwd string) *lessonOutcome {
+func lessonsFor(tool string, event, s map[string]any, cwd string) (out *lessonOutcome) {
+	defer func() {
+		if recover() != nil {
+			out = nil
+		}
+	}()
+	return lessonsLookup(tool, event, s, cwd)
+}
+
+func lessonsLookup(tool string, event, s map[string]any, cwd string) *lessonOutcome {
 	if !lessonsEnabled() || !lessonTools[strings.ToLower(tool)] {
 		return nil
 	}

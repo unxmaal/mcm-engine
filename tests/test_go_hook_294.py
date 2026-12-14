@@ -274,3 +274,83 @@ def test_go_and_python_rank_and_render_the_same_lessons(binary, tmp_path, monkey
             differ.append((tool, ti, want, got))
     assert not differ, f"{len(differ)} of {len(uniq)} differ: {differ[:2]}"
     assert ranked_any > 10, ranked_any
+
+
+_ODD_ENTRIES = [
+    {"lessons_shown": {"rule:7": "x"}}, {"lessons_shown": {"rule:7": None}}, {"lessons_shown": {"rule:7": 1.5}},
+    {"lessons_shown": {"rule:7": [1]}}, {"lesson_calls": 70, "lessons_shown": {"rule:7": 3, "rule:9": 60}},
+    {"ambient_suggested": [1, None, "x"]}, {"covered_topics": {"app": "x"}}, {"covered_topics": {"app": None}},
+    {"last_compaction_at": 5, "covered_topics": {"app": 2}}, {"metrics": {"loc_added": "x"}},
+    {"edited_files": {"a": "x"}}, {"metrics": {"edit_cycles_max": 2.5}}, {"fixation_locus": 5, "fixation_run": 3},
+    {"builtin_calls": 7, "warn_emitted": "yes"}, {"mutator_calls": 19, "gap_emitted": 0}, {},
+]
+_ODD_EVENTS = [("Bash", {"command": "git push --force"}), ("Bash", {"command": "rm -rf app"}),
+               ("Edit", {"file_path": "app.py", "old_string": "a", "new_string": "b\n# c"})]
+_ODD_TEXT = ("[RULE #7] git push --force to main is banned (workflow)\n  FIX: open a revert PR\n"
+             "  Match: git push --force")
+
+
+def test_go_and_python_agree_on_odd_inner_state_with_a_live_server(binary, tmp_path):
+    import http.server
+    import json
+    import sys
+    import threading
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_DELETE(self):
+            self.send_response(200)
+            self.end_headers()
+
+        def do_POST(self):
+            msg = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            if "id" not in msg:
+                self.send_response(202)
+                self.end_headers()
+                return
+            result = ({"protocolVersion": "2025-03-26"} if msg["method"] == "initialize"
+                      else {"content": [{"type": "text", "text": _ODD_TEXT}]})
+            body = json.dumps({"jsonrpc": "2.0", "id": msg["id"], "result": result}).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_port}/mcp"
+
+    def run(cmd, n, entry, tool, ti):
+        d = tmp_path / f"{n}"
+        (d / ".claude").mkdir(parents=True)
+        (d / ".git").mkdir()
+        sp = d / ".claude" / "mcp-enforcement-state.json"
+        sp.write_text(json.dumps({"s": dict(entry, last_reset_at=1.8e9, first_seen_at="t")}),
+                      encoding="utf-8", newline="\n")
+        event = {"session_id": "s", "cwd": str(d), "tool_name": tool, "tool_input": ti}
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("MCM_", "CLAUDE"))}
+        env.update(HOME=str(d), USERPROFILE=str(d), MCM_MCP_URL=url, MCM_AMBIENT_RECALL="1",
+                   MCM_LESSONS_BUDGET_S="5")
+        p = subprocess.run(cmd, input=json.dumps(event).encode("utf-8"), capture_output=True, env=env)
+        st = json.loads(sp.read_text(encoding="utf-8"))["s"]
+        st["covered_topics"] = {t: ("<now>" if isinstance(v, float) and v > 1.7e9 else v)
+                                for t, v in st.get("covered_topics", {}).items()}
+        return p.returncode, json.loads(p.stdout) if p.stdout.strip() else None, st
+
+    python = [sys.executable, "-m", "mcm_engine.cli", "hook"]
+    try:
+        differ, spoke, n = [], 0, 0
+        for entry in _ODD_ENTRIES:
+            for tool, ti in _ODD_EVENTS:
+                n += 2
+                want, got = run(python, n, entry, tool, ti), run([str(binary), "hook"], n + 1, entry, tool, ti)
+                spoke += want[1] is not None
+                if want != got:
+                    differ.append((entry, tool, want, got))
+    finally:
+        server.shutdown()
+    assert not differ, f"{len(differ)} differ: {differ[:2]}"
+    assert spoke > 20, spoke

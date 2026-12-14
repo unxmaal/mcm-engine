@@ -70,7 +70,12 @@ func parseTopRule(text string) (title, file string) {
 
 // ambientRecall is one advisory line, or "". Without an HTTP server it does
 // nothing: the embedded store is the Python hook's to read.
-func ambientRecall(tool string, event, s map[string]any, cwd string) string {
+func ambientRecall(tool string, event, s map[string]any, cwd string) (line string) {
+	defer func() {
+		if recover() != nil {
+			line = ""
+		}
+	}()
 	switch strings.ToLower(pyStrip(os.Getenv("MCM_AMBIENT_RECALL"))) {
 	case "1", "true", "on", "yes":
 	default:
@@ -127,7 +132,7 @@ func ambientRecall(tool string, event, s map[string]any, cwd string) string {
 		}
 	}
 	s["ambient_suggested"] = append(suggested, key)
-	line := "💡 relevant memory: " + title
+	line = "💡 relevant memory: " + title
 	if file != "" {
 		line += " (read_rule " + file + ")"
 	}
