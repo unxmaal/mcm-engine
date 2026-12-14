@@ -49,6 +49,7 @@ class TraceEvent:
     led_to_failure: bool = False  # the op failed / a fixation followed
     counted: bool = True          # the live hook counts this call toward its interval
     resets_interval: bool = False  # a compliance read: the live hook zeroes its count
+    ts: str = ""                  # when the op ran (ISO), if the trace knows
 
 
 def should_retrieve(ev: TraceEvent, already_looked_up: bool = False) -> Optional[bool]:
