@@ -444,6 +444,19 @@ def cmd_replay_eval(args):
         print(_json.dumps({"error": "no tool-call events parsed", "events": 0}))
         return
 
+    kb = None
+    if args.kb:
+        from .config import load_config
+        from .eval.kb_oracle import kb_oracle, label_traces
+        from .server import MCMServer
+        project_root = Path(args.project_root) if args.project_root else None
+        config = load_config(config_path=Path(args.config) if args.config else None,
+                             project_root=project_root)
+        server = MCMServer(config, project_root=project_root or Path.cwd())
+        kb = {"kb_labeled": label_traces(sessions, kb_oracle(server)),
+              "kb_store": str(server.ctx.storage.identity)}
+        kb["kb_positive"] = sum(1 for e in trace if e.kb_has_hit)
+
     scores = evaluate_sessions(
         sessions, default_policies(),
         fn_weight=args.fn_weight, fp_weight=args.fp_weight,
@@ -465,6 +478,7 @@ def cmd_replay_eval(args):
         "policies": [s.as_dict() for s in scores],
         "best_by_weighted_cost": min(scores, key=lambda s: s.weighted_cost).name,
     }
+    report.update(kb or {})
     print(_json.dumps(report, indent=2))
 
 
@@ -1318,6 +1332,12 @@ def main():
     re_parser.add_argument("--failure-multiplier", type=float, default=2.0,
                            help="Extra FN weight when the miss preceded a failure "
                                 "(default 2.0).")
+    re_parser.add_argument("--kb", action="store_true",
+                           help="Label each consequential op by asking the configured "
+                                "store whether it held an entry for the op's topic "
+                                "before the op ran (#168). Read-only.")
+    re_parser.add_argument("--config", help="Path to mcm-engine.yaml (with --kb)")
+    re_parser.add_argument("--project-root", help="Project root directory (with --kb)")
     re_parser.set_defaults(func=cmd_replay_eval)
 
     # corpus-snapshot / corpus-census (4.0 program, #177)

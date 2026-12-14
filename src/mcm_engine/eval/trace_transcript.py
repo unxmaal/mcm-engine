@@ -97,7 +97,8 @@ def load_transcript(path: str | Path, seen_ids: set | None = None) -> list[Trace
                 conseq, topic = _consequential_op(tool, {"tool_input": tool_input})
                 ev = TraceEvent(seq=seq, tool=tool, consequential=conseq, topic=topic,
                                 led_to_failure=bool(errored.get(tid, False)),
-                                counted=counted, resets_interval=resets)
+                                counted=counted, resets_interval=resets,
+                                ts=str(rec.get("timestamp") or ""))
             trace.append(ev)
             seq += 1
     return trace

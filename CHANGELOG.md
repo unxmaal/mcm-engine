@@ -40,6 +40,10 @@ versioning.
   counts with the same cleaner.
 
 ### Added
+- **`replay-eval --kb`** (#168). Replay labels each consequential op by asking
+  the store whether it held an entry for the op's topic before the op ran, so
+  a policy that fires on such ops can be charged a false alarm. On 30 sessions
+  it labels 2,086 of 2,088 consequential ops; without it, 34.
 - **`click-labels` and `knob-sweep`** (#168). `click-labels` mines relevance
   labels from transcripts: a `search` followed by `get_entry` on a hit it
   listed. `knob-sweep` scores each ranking weight and the search gate against
