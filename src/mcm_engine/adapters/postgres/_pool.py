@@ -25,9 +25,11 @@ See docs/scaling.md for where this sits (Layer B) and what still rides on top
 """
 from __future__ import annotations
 
+import atexit
 import contextvars
 import functools
 import inspect
+import weakref
 from contextlib import contextmanager
 from typing import Any, Optional
 
@@ -64,13 +66,31 @@ def make_pool(dsn: str, *, min_size: int = 1, max_size: int = 10):
     from psycopg.rows import dict_row
     from psycopg_pool import ConnectionPool
 
-    return ConnectionPool(
+    pool = ConnectionPool(
         dsn,
         min_size=min_size,
         max_size=max_size,
         open=True,
         kwargs={"row_factory": dict_row},
     )
+    atexit.register(_close_at_exit(pool))
+    return pool
+
+
+def _close_at_exit(pool):
+    """A hook that closes ``pool`` if it is still alive (#289). Without it the
+    pool's worker threads are joined after the interpreter stops allowing it."""
+    ref = weakref.ref(pool)
+
+    def close() -> None:
+        live = ref()
+        if live is not None:
+            try:
+                live.close()
+            except Exception:
+                pass
+
+    return close
 
 
 def resolve_pool(dsn: str, conn: Any = None, pool: Any = None):

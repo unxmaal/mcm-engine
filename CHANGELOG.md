@@ -7,6 +7,9 @@ versioning.
 ## [Unreleased]
 
 ### Fixed
+- **A one-shot command on Postgres printed a traceback at exit** (#289). The
+  connection pool was never closed, so its worker threads were joined after the
+  interpreter stopped allowing it. A pool is now closed at exit.
 - **The failure hook searched on echoed output or input** (#204). It now reads
   the error line only, and searches nothing for a failed command with no error
   text, an argument-validation error, the server's own gate messages or a
