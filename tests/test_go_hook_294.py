@@ -84,3 +84,15 @@ def test_a_fault_or_an_unknown_command_exits_0_and_says_nothing(binary):
         p = subprocess.run([str(binary), *args], input=stdin.encode("utf-8", "surrogateescape"),
                            capture_output=True)
         assert (p.returncode, p.stdout, p.stderr) == (0, b"", b""), (args, stdin, p)
+
+
+def test_the_runner_and_the_go_sources_never_take_the_platform_line_ending():
+    import ast
+    tree = ast.parse((REPO / "src/mcm_engine/eval/hook_contract.py").read_text(encoding="utf-8"))
+    loose = [n.lineno for n in ast.walk(tree)
+             if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+             and n.func.attr == "write_text" and "newline" not in {k.arg for k in n.keywords}]
+    assert not loose, f"write_text without newline= at lines {loose}: CRLF on Windows"
+    attrs = (REPO / ".gitattributes").read_text(encoding="utf-8").split("\n")
+    assert "hook/** text eol=lf" in attrs
+    assert "tests/hook_contract/cases/*.json text eol=lf" in attrs
