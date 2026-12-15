@@ -614,6 +614,8 @@ def cmd_hook_fit(args):
         print(f"hook-fit: {e}", file=sys.stderr)
         sys.exit(2)
 
+    label = [args.store]
+
     @contextmanager
     def served():
         if not args.store or args.store.startswith(("http://", "https://")):
@@ -623,13 +625,15 @@ def cmd_hook_fit(args):
 
         from .eval import paired
         engine = args.engine_bin or shutil.which("mcm-engine") or "mcm-engine"
-        with paired.scratch_kb(make_conninfo(args.store, dbname="postgres"), conninfo_to_dict(args.store)["dbname"],
+        template = conninfo_to_dict(args.store)["dbname"]
+        label[0] = f"a copy of the database {template}"
+        with paired.scratch_kb(make_conninfo(args.store, dbname="postgres"), template,
                                engine, Path(tempfile.mkdtemp(prefix="hook-fit-"))) as url:
             yield url
 
     with served() as url:
         rows = fit.replay(pts, shlex.split(args.hook_cmd, posix=os.name != "nt"), kb_url=url)
-    rep = fit.report(rows)
+    rep = {"store": label[0], **fit.report(rows)}
     if args.out:
         out = Path(args.out)
         out.mkdir(parents=True, exist_ok=True)

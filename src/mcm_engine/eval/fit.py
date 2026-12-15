@@ -12,6 +12,7 @@ from . import lesson_labels as ll
 
 SOURCES = ("candidates", "store", "line")
 PATHS = ("kind", "stand-out")
+MISSING = ("window", "hook", "store")
 TOP_TERMS = 12
 
 
@@ -106,6 +107,8 @@ def replay(pts: list[dict], hook_cmd: Sequence[str], *, kb_url: str = "") -> lis
                 continue
             for i, one in zip(idx, got):
                 rows[i].update(one)
+                if one.get("lookup_failed"):
+                    rows[i]["missing"] = "store"
     return rows
 
 
@@ -158,10 +161,11 @@ def report(rows: list[dict]) -> dict:
 
     return {
         "labels": len(rows), "replayed": len(done),
-        "not_replayed": {why: sum(1 for r in rows if r.get("missing") == why) for why in ("window", "hook")},
+        "not_replayed": {why: sum(1 for r in rows if r.get("missing") == why) for why in MISSING},
         "answers": {a: sum(1 for _, got in both if got == a) for a in ll.ANSWERS},
         "disagreed": sum(1 for _, got in both if got is None),
         "sources": {s: sum(1 for r in done if r["source"] == s) for s in SOURCES},
+        "line_page_full": sum(1 for r in done if r["source"] == "line" and r.get("lookup_full")),
         "not_applicable": {
             **_unfit(unfit),
             "not_admissible": sum(1 for r in unfit if not r["admissible"]),
@@ -182,14 +186,22 @@ def _share(n: int, of: int) -> str:
 def format_report(rep: dict) -> str:
     na, kept, src, miss = rep["not_applicable"], rep["followed"], rep["sources"], rep["not_replayed"]
     out = [f"{rep['labels']} labelled windows; {rep['replayed']} replayed through the hook's admission"]
+    if "store" in rep:
+        out.insert(0, f"store: {rep['store']}" if rep["store"] else "no store: every entry is built from its lesson line")
     if miss["window"]:
         out.append(f"{miss['window']} name a window or call that is not in these transcripts")
     if miss["hook"]:
         out.append(f"{miss['hook']} got no answer from the hook")
+    if miss["store"]:
+        out.append(f"{miss['store']} could not be looked up in the store (it did not answer, or the entry's kind "
+                   "has no lookup), left out")
     out.append("both readers: " + ", ".join(f"{a} {n}" for a, n in rep["answers"].items())
                + f"; {rep['disagreed']} disagreed, left out")
     out.append(f"the entry shown was: among the prepared candidates {src['candidates']}, in the store but not "
                f"among them {src['store']}, in neither (built from its lesson line) {src['line']}")
+    if rep["line_page_full"]:
+        out.append(f"  for {rep['line_page_full']} of them the lookup filled its page without the entry, so the "
+                   "store may hold it below the cut")
     out.append(f"not applicable, admission stays silent when offered the entry: {_share(na['silent'], na['windows'])}")
     out.append(f"  silent because the call is not one admission acts on: {na['not_admissible']}; "
                f"scored and turned down: {na['turned_down']}")
