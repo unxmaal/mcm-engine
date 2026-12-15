@@ -479,3 +479,13 @@ def test_go_and_python_pick_the_same_search_term(binary, tmp_path, monkeypatch):
     assert len(terms_found) > 100 and whys >= {"", "harness", "gate", "validation", "no_error", "no_term", "machine"}
     assert sum(w.get("historical", False) for w in want) > 40
     assert sum("truncated" in w.get("context", "") for w in want) > 3
+
+
+def test_the_go_hook_names_every_server_tool_the_python_hook_names():
+    import re
+
+    from mcm_engine.hooks import terms
+
+    src = (Path(__file__).resolve().parents[1] / "hook" / "terms.go").read_text(encoding="utf-8")
+    block = re.search(r"toolNames = set\(strings\.Fields\(`([^`]*)`", src).group(1)
+    assert set(terms._SERVER_TOOLS.split()) - set(block.split()) == set()

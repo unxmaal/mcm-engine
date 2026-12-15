@@ -145,6 +145,50 @@ def cmd_consolidate(args):
     print(format_report(rep))
 
 
+def cmd_cognition_scan(args):
+    """One manual scan for unprompted observations (#301): counts and references, nothing written."""
+    import json as _json
+    from . import cognition
+
+    if args.store:
+        from .replay_queries import open_context
+        if "://" not in args.store and not Path(args.store).is_file():
+            print(f"cognition scan: no store at {args.store}", file=sys.stderr)
+            sys.exit(2)
+        storage, project = open_context(args.store, ensure=False).storage, args.project
+    else:
+        from .config import load_config
+        from .wiring import build_verified_context
+        config_path = Path(args.config) if args.config else None
+        project_root = Path(args.project_root) if args.project_root else Path.cwd()
+        config = load_config(config_path=config_path, project_root=project_root)
+        if config.backends.storage == "embedded":
+            db_path = Path(config.backends.storage_options.get("db_path")
+                           or config.resolve_db_path(project_root))
+            if not db_path.is_file():
+                print(f"cognition scan: no store at {db_path}", file=sys.stderr)
+                sys.exit(2)
+            config.backends.storage_options["db_path"] = str(db_path)
+        storage, project = build_verified_context(config).storage, args.project or config.project_name
+
+    def split(value: str) -> list[str]:
+        return [v.strip() for v in value.split(",") if v.strip()]
+
+    def one(cursor: str, seed: int) -> dict:
+        return cognition.scan_store(
+            storage, workspace=args.workspace, project=project, principal=args.principal or None,
+            watched=split(args.watched), producers=split(args.producers) or None,
+            cursor=cursor, seed=seed, limit=args.limit)
+
+    if args.all:
+        doc, show = cognition.scan_all(one, seed=args.seed, max_scans=args.max_scans), cognition.format_scan_all
+    else:
+        doc, show = one(args.cursor, args.seed), cognition.format_scan
+    print(_json.dumps(doc, indent=2) if args.json else show(doc))
+    if doc.get("error"):
+        sys.exit(2)
+
+
 def _exit_fail_open(hook_main) -> None:
     """Run a hook entry point; an unexpected fault allows the call and says nothing (#305)."""
     try:
@@ -1927,6 +1971,30 @@ def main():
     pf_parser.add_argument("--verbose", action="store_true",
                            help="List every repair, not only the count per kind of repair.")
     pf_parser.set_defaults(func=cmd_corpus_preflight)
+
+    cog_parser = subparsers.add_parser(
+        "cognition", help="Unprompted observations (#301). `scan` reads once and writes nothing.")
+    cog_sub = cog_parser.add_subparsers(dest="cognition_command", required=True)
+    scan_parser = cog_sub.add_parser(
+        "scan", help="Run the producers once and print counts and references.")
+    scan_parser.add_argument("--store", default="", help="SQLite path or Postgres DSN (default: the configured store).")
+    scan_parser.add_argument("--project", default="", help="Project scope (default: the configured project).")
+    scan_parser.add_argument("--workspace", default="", help="Workspace label of the handoffs to read.")
+    scan_parser.add_argument("--principal", default="", help="Principal whose handoffs to read on a shared store.")
+    scan_parser.add_argument("--watched", default="", help="Comma-separated typed refs, e.g. rule#12,knowledge#41.")
+    scan_parser.add_argument("--producers", default="",
+                             help="Comma-separated: changed_basis, conflicting_evidence, "
+                                  "pending_intention, exploration (default: all).")
+    scan_parser.add_argument("--cursor", default="", help="Continue from a previous scan's cursor.")
+    scan_parser.add_argument("--seed", type=int, default=0, help="Sampling seed.")
+    scan_parser.add_argument("--limit", type=int, default=8, help="Most candidates to print (at most 8).")
+    scan_parser.add_argument("--all", action="store_true",
+                             help="Follow the cursor from the start until it wraps and print totals.")
+    scan_parser.add_argument("--max-scans", type=int, default=500, help="With --all: most scans to make (at most 500).")
+    scan_parser.add_argument("--json", action="store_true")
+    scan_parser.add_argument("--config", help="Path to mcm-engine.yaml")
+    scan_parser.add_argument("--project-root", help="Project root directory")
+    scan_parser.set_defaults(func=cmd_cognition_scan)
 
     # ingest (polymorphic bulk import)
     ingest_parser = subparsers.add_parser(
