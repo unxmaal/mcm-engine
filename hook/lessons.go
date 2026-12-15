@@ -492,7 +492,11 @@ func rankLessons(at *actionTerms, texts []string) []lesson {
 }
 
 func renderLessons(lessons []lesson) string {
-	lines := []string{"[mcm-engine] Lessons matching this action (verify relevance):"}
+	return strings.Join(append([]string{"[mcm-engine] Lessons matching this action (verify relevance):"}, lessonLines(lessons)...), "\n")
+}
+
+func lessonLines(lessons []lesson) []string {
+	var lines []string
 	for _, l := range lessons {
 		title, entry := l.title, "rule"
 		if l.kind == "RULE" {
@@ -509,7 +513,7 @@ func renderLessons(lessons []lesson) string {
 		}
 		lines = append(lines, line+" (get_entry('"+entry+"', "+l.id+"))")
 	}
-	return strings.Join(lines, "\n")
+	return lines
 }
 
 func lessonKeys(ls []lesson) []string {

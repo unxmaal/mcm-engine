@@ -150,7 +150,11 @@ func scoreCandidates(c *candFile, tool string, ti map[string]any) []admitted {
 		return nil
 	}
 	at := actionTermsFor(tool, ti)
-	extras := extraTerms(tool, ti, at)
+	return scoreWith(c, at, extraTerms(tool, ti, at), c.Ask)
+}
+
+// scoreWith is the admission score of every candidate for the given call terms and ask, best first.
+func scoreWith(c *candFile, at *actionTerms, extras []extraTerm, askText string) []admitted {
 	found := map[string]int{}
 	for _, e := range c.Entries {
 		found[e.Kind+":"+e.ID] = len(e.Queries)
@@ -158,7 +162,7 @@ func scoreCandidates(c *candFile, tool string, ti map[string]any) []admitted {
 	var out []admitted
 	var titles, bodies []string
 	done := map[string]bool{}
-	ask := prepTerms(c.Ask, admitAskTerms)
+	ask := prepTerms(askText, admitAskTerms)
 	for i := range ask {
 		ask[i] = strings.ToLower(ask[i])
 	}

@@ -154,7 +154,13 @@ func runSessionStart(raw []byte) int {
 		stampCompaction(event)
 		directive = compactDirective
 	}
-	emit(map[string]any{"hookEventName": "SessionStart", "additionalContext": directive + "\n\n" + voiceExemplar})
+	context := directive + "\n\n" + voiceExemplar
+	if source == "compact" && prepared() {
+		if added := compactPicture(event); added != "" {
+			context += "\n\n" + added
+		}
+	}
+	emit(map[string]any{"hookEventName": "SessionStart", "additionalContext": context})
 	if named, _ := event["cwd"].(string); !prepared() {
 		fetchTriggers(event, named, triggerStart)
 	}
