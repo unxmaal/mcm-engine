@@ -242,6 +242,12 @@ def test_cost_is_the_spread_of_time_and_query_count_per_lookup(tmp_path):
     assert rep["cost"]["queries"] == {"median": 2, "p95": 4, "max": 4}
     assert rep["cost"]["status"] == {"error": 1, "ok": 18, "timeout": 1}
     assert rep["cost"]["not_ok"] == 2 and rep["cost"]["not_ok_share"] == 0.1
+    assert rep["cost"]["by_asked"] == [
+        {"asked": 1, "lookups": 6, "ms": {"median": 90, "p95": 8500, "max": 8500}},
+        {"asked": 2, "lookups": 6, "ms": {"median": 60, "p95": 180, "max": 180}},
+        {"asked": 3, "lookups": 4, "ms": {"median": 70, "p95": 150, "max": 150}},
+        {"asked": 4, "lookups": 4, "ms": {"median": 80, "p95": 160, "max": 160}}]
+    assert "ms by queries asked (median, lookups): 1: 90 (6), 2: 60 (6), 3: 70 (4), 4: 80 (4)" in qy.format_report(rep)
     slow = by(rep, "queries", "slow")
     assert slow["sent"] == 1 and slow["measured"] == 0 and slow["returned"] is None, "a failed round returned nothing to count"
 
