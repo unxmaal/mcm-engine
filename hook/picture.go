@@ -114,7 +114,7 @@ func newPicture() *picture {
 var (
 	picIDRE     = regexp.MustCompile(`(RULE|NEGATIVE|KNOWLEDGE|ERROR)(?:/[A-Z]+)? #(\d+)`)
 	picFailRE   = regexp.MustCompile(`(?m)(?:^|[^\d.])[1-9]\d* (?:failed|errors?)\b|^--- FAIL|^FAIL\b|^FAILED |\b(?:rc|RC|exit|EXIT|exit code|exit status)[=:] ?[1-9]|^\s*✖|ℹ fail [1-9]|^not ok\b|^make(?:\[\d+\])?: \*\*\*|^Traceback \(most recent|^E {2,}\S|^[A-Z]{1,4}\d{3,4} (?:\[\*\] )?[A-Z\x60]|^\s*--> \S+:\d+:\d+|^\S+:\d+:(?:\d+:)? (?:error|[A-Z]+\d{3,4})\b|^error(?:\[\w+\])?:`)
-	picPassRE   = regexp.MustCompile(`(?:^|[^\d.])[1-9]\d* (?:passed|passing)\b|\b(?:rc|RC|exit|EXIT|exit code|exit status)[=:] ?0\b|ℹ pass [1-9]|^ok\s+\S+\s+(?:\(cached\)|[\d.]+s)|^PASS\b|^All checks passed|^Success: no issues|^OK(?: \(.*\))?$|\bpass(?:ed)?[ :=]+[1-9]\d*\b`)
+	picPassRE   = regexp.MustCompile(`(?:^|[^\d.])[1-9]\d* (?:passed|passing)\b|\b(?:rc|RC|exit|EXIT|exit code|exit status)[=:] ?0\b|\bfail(?:ed|ures)?[ :=]+0\b|^ok\s+\S+\s+(?:\(cached\)|[\d.]+s)|^PASS\b|^All checks passed|^Success: no issues|^OK(?: \(.*\))?$`)
 	picTestsRE  = regexp.MustCompile(`\d+ (?:passed|passing|failed)\b|FAILED |^--- FAIL|^FAIL\b|✖|ℹ (?:pass|fail) \d|^not ok|^ok\s+\S+\s|^PASS\b|\bpass(?:ed)?[ :=]+\d`)
 	picUndoRE   = regexp.MustCompile(`\.bak\b|\.orig\b|\bgit stash\b|\bgit (?:checkout|restore) (?:-- |\S*[/.]\S)|(?i:mutat|red.?proof)`)
 	picSigpipe  = "Exit code 141"
