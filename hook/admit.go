@@ -17,6 +17,7 @@ const (
 	admitStandOut     = 3.5
 	admitSpreadMin    = 0.25
 	admitSetMin       = 6
+	admitFewTied      = 2
 	admitExtraMax     = 3.0
 	admitAskMax       = 2.0
 	admitFoundMax     = 1.5
@@ -422,7 +423,10 @@ func scoreWith(c *candFile, at *actionTerms, extras []extraTerm, askText string,
 	for i := range out {
 		w := out[i].why
 		out[i].byKind = w["kind_title"] > 0
-		out[i].stands = (w["action"] > 0 || w["anchor"] > 0) && out[i].score >= admitSmallMin
+		if len(out) < admitSetMin {
+			w["tied"] = tied(at, extras, out[i].title, out[i].body) + w["ask_title"]
+		}
+		out[i].stands = (w["action"] > 0 || w["anchor"] > 0) && out[i].score >= admitSmallMin && w["tied"] >= admitFewTied
 		if len(out) >= admitSetMin {
 			mean := (sum - out[i].score) / rest
 			sd := math.Sqrt(math.Max((sq-out[i].score*out[i].score)/rest-mean*mean, 0))
@@ -432,6 +436,27 @@ func scoreWith(c *candFile, at *actionTerms, extras []extraTerm, askText string,
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].score > out[j].score })
 	return out
+}
+
+// tied counts the call's own non-generic words that the entry holds, a strong one twice.
+func tied(at *actionTerms, extras []extraTerm, title, body string) float64 {
+	n := 0.0
+	text := title + "\n" + scoringText(body)
+	for _, t := range at.terms {
+		switch {
+		case at.strong[t] && termHit(t, title+"\n"+body):
+			n += 2
+		case !genericTerm(t) && termHit(t, text):
+			n++
+		}
+	}
+	low := strings.ToLower(title + "\n" + body)
+	for _, e := range extras {
+		if !genericTerm(e.term) && hitLower(e.term, low) {
+			n++
+		}
+	}
+	return n
 }
 
 // rarity adds, per entry, the sum over its matching terms of 1/(candidates the term matches).
