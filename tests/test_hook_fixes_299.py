@@ -118,3 +118,29 @@ def test_cli_prints_counts_and_fails_under_the_bars(binary, transcript, tmp_path
     with pytest.raises(SystemExit) as e:
         cli.main()
     assert e.value.code == 1
+
+
+def test_prepared_settings_run_stop_through_the_binary_and_plain_settings_do_not():
+    from mcm_engine import hookbin
+
+    plain = hookbin.settings_snippet(Path("/opt/mcm-hook"))["hooks"]
+    assert "Stop" not in plain
+    snip = hookbin.settings_snippet(Path("/opt/mcm-hook"), prepared=True)["hooks"]
+    (stop,) = snip["Stop"][0]["hooks"]
+    assert stop["command"] == '"/opt/mcm-hook" prepared stop' and stop["timeout"] == 5 and "async" not in stop
+
+
+def test_stop_reads_the_transcript_itself_and_hands_over_the_fix(binary, tmp_path):
+    root = tmp_path / "proj"
+    (root / ".git").mkdir(parents=True)
+    (root / ".claude").mkdir()
+    t = write(tmp_path / "s.jsonl", [{"type": "user", "message": {"content": "fix the tests"}}] + cycle("a"))
+    event = {"hook_event_name": "Stop", "session_id": "s1", "cwd": str(root), "transcript_path": str(t)}
+    env = {k: v for k, v in os.environ.items() if not k.startswith("MCM_")}
+    run = lambda: subprocess.run([str(binary), "prepared", "stop"], input=json.dumps(event).encode(),
+                                 capture_output=True, env=env, cwd=str(root))
+    first = json.loads(run().stdout)
+    assert first["decision"] == "block" and "KeyError" in first["reason"] and "add_rule" in first["reason"]
+    assert run().stdout == b"", "asked twice"
+    assert subprocess.run([str(binary), "stop"], input=json.dumps({**event, "session_id": "s2"}).encode(),
+                          capture_output=True, env=env, cwd=str(root)).stdout == b"", "spoke without prepared mode"
