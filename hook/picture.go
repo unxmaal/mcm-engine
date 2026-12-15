@@ -610,7 +610,7 @@ func (p *picture) toolResult(b map[string]any) {
 		scan = scan[:picHeadCut] + "\n" + scan[len(scan)-picTrailCut:]
 	}
 	shown := pyStrip(scan)
-	failed, passed, known, inCall, tests := false, false, true, false, false
+	failed, passed, known, inCall, tests, passTests, clean, marked := false, false, true, false, false, false, false, false
 	if !check {
 		failed = isErr && (call.Kind != "read" || picErrRE.MatchString(picExitRE.ReplaceAllString(scan, "")))
 	} else if marks := picMarks(scan); len(marks) == 0 {
@@ -623,21 +623,27 @@ func (p *picture) toolResult(b map[string]any) {
 			if tests = tests || m.tests; m.fail && first < 0 {
 				first = i
 			}
+			passTests = passTests || first < 0 && m.tests
 		}
+		clean, marked = first < 0, true
 		failed = last.fail || isErr && !strings.HasPrefix(pyLstrip(text), picSigpipe)
 		passed = !call.Undo && (first != 0 || !failed)
 		inCall = first >= 0 && !failed && call.Mid && !call.Undo
-		known = failed || passed
 		if first >= 0 {
 			shown = pyStrip(scan[marks[first].at:])
 		}
+		if call.Undo {
+			failed, passed, inCall = false, false, false
+		}
+		known = failed || passed
 	}
 	kept := p.Open[:0]
-	trail := picTrail{Opened: call.At}
+	trail, closed := picTrail{Opened: call.At}, false
 	for _, f := range p.Open {
 		same := f.Sig == call.Sig || check && len(f.Progs) > 0 && (call.Wide && f.Tests && tests ||
 			overlap(f.Progs, call.Progs) && (call.Wide || f.Wide || overlap(f.Targets, call.Targets)))
-		if !same || !known {
+		ok := passed && (!marked || f.Tests && passTests || !f.Tests && clean)
+		if !same || !known || !ok && !failed && check {
 			kept = append(kept, f)
 			continue
 		}
@@ -648,7 +654,7 @@ func (p *picture) toolResult(b map[string]any) {
 		for _, e := range f.Edits {
 			trail.Edits = addFile(trail.Edits, e)
 		}
-		if passed && f.Edited {
+		if closed = closed || ok; ok && f.Edited {
 			inCall = false
 			p.fixed(picFix{Sig: f.Sig, Cmd: call.Cmd, Text: f.Text, Term: f.Term, Files: f.Edits,
 				Opened: f.Opened, At: call.At, Reported: f.Reported})
@@ -660,7 +666,7 @@ func (p *picture) toolResult(b map[string]any) {
 		p.fixed(picFix{Sig: call.Sig, Cmd: call.Cmd, Text: cutRunes(shown, picTextBytes), Term: term, Files: []string{},
 			Opened: call.At, At: call.At})
 	}
-	if passed {
+	if closed {
 		trail = picTrail{Opened: call.At}
 	}
 	if failed {
