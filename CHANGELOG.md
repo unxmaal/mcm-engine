@@ -95,6 +95,14 @@ versioning.
   into count and risk.
 
 ### Added
+- **The hook as a Claude Code plugin** (#304). `mcm-engine hook-plugin` builds
+  one plugin per platform (six), zips with reproducible checksums and a
+  marketplace file; a tagged release attaches them. Hooks start the binary
+  directly, with no shell. Plugin options stand in for unset `MCM_` variables.
+  Installed with no options it is the plain hook; `prepared` turns the prepared
+  mode on. `mcm-engine hook-switches` lists each stage's switch, default and
+  whether its acceptance is met. The opencode adapter drives the Go binary on
+  the five events opencode has.
 - **Learned usefulness for hook entries, off by default** (#303).
   `MCM_FEEDBACK=shadow|live` makes the Go hook count showings and effects per
   entry, weigh ranking by them and stop showing an entry after five showings

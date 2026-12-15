@@ -71,7 +71,7 @@ func member(obj []kv, key string) (json.RawMessage, bool) {
 // mcpEndpoint is the server URL and headers: MCM_MCP_URL, else the first http
 // server in .mcp.json; MCM_MCP_TOKEN adds a bearer token when no auth header is set.
 func mcpEndpoint(cwd string) (string, map[string]string) {
-	envURL := pyStrip(os.Getenv("MCM_MCP_URL"))
+	envURL := pyStrip(settingValue("MCP_URL"))
 	url := envURL
 	headers := map[string]string{}
 	seen := map[string]bool{}
@@ -135,7 +135,7 @@ files:
 			break files
 		}
 	}
-	if token := pyStrip(os.Getenv("MCM_MCP_TOKEN")); token != "" {
+	if token := pyStrip(settingValue("MCP_TOKEN")); token != "" {
 		hasAuth := false
 		for k := range headers {
 			if strings.EqualFold(k, "authorization") {

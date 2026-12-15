@@ -28,7 +28,11 @@ var commands = map[string]func([]byte) int{
 	"x-rank":                debugRank,
 	"x-term":                debugTerm,
 	"x-weight":              debugWeight,
+	"x-switches":            debugSwitches,
 }
+
+// preparedOnly are the commands the plain settings never wire; after the word "plugin" they run only in prepared mode.
+var preparedOnly = map[string]bool{"prepare": true, "stop": true, "subagent-start": true, "cognition-wake": true}
 
 var version = "dev"
 
@@ -51,12 +55,18 @@ func run(args []string) (code int) {
 	if len(args) == 0 {
 		return 0
 	}
+	pluginArg := false
 	for _, a := range args[:len(args)-1] {
 		preparedArg = preparedArg || a == "prepared"
 		noscanArg = noscanArg || a == "noscan"
+		pluginArg = pluginArg || a == "plugin"
 	}
-	cmd, ok := commands[args[len(args)-1]]
+	name := args[len(args)-1]
+	cmd, ok := commands[name]
 	if !ok {
+		return 0
+	}
+	if pluginArg && preparedOnly[name] && !prepared() {
 		return 0
 	}
 	raw, err := io.ReadAll(os.Stdin)

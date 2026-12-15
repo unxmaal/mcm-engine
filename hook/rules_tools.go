@@ -407,7 +407,7 @@ func ruleDocs(cwd string) (docs [][]byte, kbAt int) {
 	if raw := readRules(filepath.Join(root, ".claude", "mcm-rules.json")); raw != nil {
 		docs = append(docs, raw)
 	}
-	if name := os.Getenv("MCM_RULES_FILE"); name != "" {
+	if name := settingValue("RULES_FILE"); name != "" {
 		if raw := readRules(name); raw != nil {
 			docs = append(docs, raw)
 		}

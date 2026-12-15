@@ -49,7 +49,7 @@ var (
 
 // cognitionMode is "live", "off" or "invalid"; only MCM_COGNITION=live turns it on.
 func cognitionMode() string {
-	switch strings.ToLower(pyStrip(os.Getenv("MCM_COGNITION"))) {
+	switch strings.ToLower(pyStrip(settingValue("COGNITION"))) {
 	case "live":
 		return "live"
 	case "", "off":
@@ -298,7 +298,7 @@ type cogStat struct {
 
 // cogProject is the project the scan is for: MCM_COGNITION_PROJECT, else the name of the project root.
 func cogProject(cwd string) string {
-	name := pyStrip(os.Getenv("MCM_COGNITION_PROJECT"))
+	name := pyStrip(settingValue("COGNITION_PROJECT"))
 	if name == "" {
 		name = filepath.Base(findProjectRoot(cwd))
 	}

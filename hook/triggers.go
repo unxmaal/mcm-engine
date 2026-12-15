@@ -38,7 +38,7 @@ type triggerFile struct {
 
 // kbRulesOn is false with MCM_KB_RULES=0: no fetch, and the cache is not read.
 func kbRulesOn() bool {
-	switch strings.ToLower(pyStrip(os.Getenv("MCM_KB_RULES"))) {
+	switch strings.ToLower(pyStrip(settingValue("KB_RULES"))) {
 	case "0", "false", "off", "no":
 		return false
 	}

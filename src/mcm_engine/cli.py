@@ -742,6 +742,33 @@ def cmd_hook_prepared(args):
     sys.exit(1 if args.min_recall is not None and (rep["recall"] or 0.0) < args.min_recall else 0)
 
 
+def cmd_hook_plugin(args):
+    """Package the Go hook as one Claude Code plugin per target (#304)."""
+    from . import hookbin
+
+    try:
+        zips = hookbin.plugin_build(Path(args.src), Path(args.out), version=args.version or _package_version(),
+                                    targets=hookbin.parse_targets(args.targets), base_url=args.base_url,
+                                    wake=args.wake, dist=Path(args.dist) if args.dist else None)
+    except hookbin.HookBinaryError as e:
+        print(f"hook-plugin: {e}", file=sys.stderr)
+        sys.exit(1)
+    for p in zips:
+        print(p)
+
+
+def cmd_hook_switches(args):
+    """Every stage switch of the hook: its default and whether its acceptance is met (#304)."""
+    from . import hookbin
+
+    try:
+        stages = hookbin.switches(Path(args.src))["stages"]
+    except hookbin.HookBinaryError as e:
+        print(f"hook-switches: {e}", file=sys.stderr)
+        sys.exit(1)
+    print(json.dumps(stages, indent=2) if args.json else hookbin.format_switches(stages))
+
+
 def cmd_hook_bench(args):
     """Time every hook command with no server (#294)."""
     import shlex
@@ -1999,6 +2026,26 @@ def main():
     hb_parser.add_argument("--version", default="", help="defaults to this package's version")
     hb_parser.add_argument("--host-only", action="store_true", help="build for this machine only")
     hb_parser.set_defaults(func=cmd_hook_build)
+
+    hp_parser = subparsers.add_parser(
+        "hook-plugin", help="Package the Go hook as one Claude Code plugin per target, with zips, "
+                            "checksums and a marketplace file (#304).")
+    hp_parser.add_argument("--src", default="hook")
+    hp_parser.add_argument("--out", default="dist-plugins")
+    hp_parser.add_argument("--dist", default="", help="take the binaries from this hook-build directory")
+    hp_parser.add_argument("--targets", default="all", help="all, or a comma list such as linux/amd64,darwin/arm64")
+    hp_parser.add_argument("--version", default="", help="defaults to this package's version")
+    hp_parser.add_argument("--base-url", default="",
+                           help="where the zips will be served; the marketplace then names each by URL and checksum")
+    hp_parser.add_argument("--wake", action="store_true", help="add the cognition-wake hook (asyncRewake, #301)")
+    hp_parser.set_defaults(func=cmd_hook_plugin)
+
+    hs_parser = subparsers.add_parser(
+        "hook-switches", help="List each smart-hook stage's switch, its default and whether "
+                              "its acceptance is met (#304).")
+    hs_parser.add_argument("--src", default="hook", help="the hook's source directory")
+    hs_parser.add_argument("--json", action="store_true")
+    hs_parser.set_defaults(func=cmd_hook_switches)
 
     hn_parser = subparsers.add_parser(
         "hook-bench", help="Time every hook command with no server; exit 1 over --budget-ms (#294).")
