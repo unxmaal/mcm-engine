@@ -395,7 +395,9 @@ Add to `~/.claude/settings.json` or a project's `.claude/settings.local.json`:
   `src/mcm_engine/hooks/deny_table.py` (pgrep wait loops, `git add -A`, piped tests chained into
   `git commit`, `-n auto`, `gh pr merge` without `--auto`, ...) gets `permissionDecision: "deny"`
   with the reason and the replacement, and a `deny` event naming the pattern. There is no
-  override; edit the table. An error inside the check allows the call.
+  override; edit the table. An error inside the check allows the call. In the Go hook the same
+  rows are data (#300): `hook/rules.json`, embedded in the binary and read by one condition
+  engine, so a new row needs no new code. A row that does not parse is skipped.
 
 #### Wire the compaction hooks (optional)
 
