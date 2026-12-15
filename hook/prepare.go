@@ -90,17 +90,8 @@ func loadCandidates(path string) *candFile {
 }
 
 func saveCandidates(path string, c *candFile) {
-	raw, err := json.Marshal(c)
-	if err != nil || os.MkdirAll(filepath.Dir(path), 0o755) != nil {
-		return
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*.tmp")
-	if err != nil {
-		return
-	}
-	_, werr := tmp.Write(raw)
-	if cerr := tmp.Close(); werr != nil || cerr != nil || os.Rename(tmp.Name(), path) != nil {
-		os.Remove(tmp.Name())
+	if raw, err := json.Marshal(c); err == nil {
+		writeAtomic(path, raw)
 	}
 }
 
@@ -340,6 +331,9 @@ func prepSearch(url string, headers map[string]string, queries []string) ([]stri
 
 func prepare(event map[string]any) {
 	cwd, ok := eventCwd(event)
+	if named, _ := event["cwd"].(string); named != "" {
+		defer fetchTriggers(event, named)
+	}
 	session, _ := event["session_id"].(string)
 	if !ok || session == "" {
 		return

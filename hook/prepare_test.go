@@ -55,6 +55,7 @@ func fakeKB(t *testing.T, answer func(query string) string) *fakeStore {
 	t.Cleanup(srv.Close)
 	f.url = srv.URL
 	t.Setenv("MCM_MCP_URL", srv.URL)
+	t.Setenv("MCM_KB_RULES", "0")
 	return f
 }
 

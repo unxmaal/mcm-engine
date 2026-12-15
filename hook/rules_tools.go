@@ -396,10 +396,15 @@ func readRules(path string) []byte {
 	return raw
 }
 
-// ruleDocs are the embedded table, then the project's rows, then the rows MCM_RULES_FILE names.
-func ruleDocs(cwd string) [][]byte {
-	docs := [][]byte{embeddedRules}
-	if raw := readRules(filepath.Join(findProjectRoot(cwd), ".claude", "mcm-rules.json")); raw != nil {
+// ruleDocs are the embedded table, the knowledge base's rows (at kbAt), the project's rows, then the rows MCM_RULES_FILE names.
+func ruleDocs(cwd string) (docs [][]byte, kbAt int) {
+	docs, kbAt = [][]byte{embeddedRules}, -1
+	root := findProjectRoot(cwd)
+	if raw := cachedTriggers(root); raw != nil {
+		kbAt = len(docs)
+		docs = append(docs, raw)
+	}
+	if raw := readRules(filepath.Join(root, ".claude", "mcm-rules.json")); raw != nil {
 		docs = append(docs, raw)
 	}
 	if name := os.Getenv("MCM_RULES_FILE"); name != "" {
@@ -407,14 +412,14 @@ func ruleDocs(cwd string) [][]byte {
 			docs = append(docs, raw)
 		}
 	}
-	return docs
+	return docs, kbAt
 }
 
-func tableOf(docs [][]byte) *ruleTable {
+func tableOf(docs [][]byte, kbAt int) *ruleTable {
 	if len(docs) == 1 {
 		return defaultRules()
 	}
-	return loadRuleDocs(docs...)
+	return loadTables(kbAt, docs)
 }
 
 func rulesFor(cwd string) *ruleTable { return tableOf(ruleDocs(cwd)) }
@@ -440,11 +445,11 @@ func docsName(docs [][]byte, tool string) bool {
 
 // tableFor is the table for a call of this tool, or nil when no row can concern it.
 func tableFor(tool, cwd string) *ruleTable {
-	docs := ruleDocs(cwd)
+	docs, kbAt := ruleDocs(cwd)
 	if !docsName(docs, ruleTool(tool)) {
 		return nil
 	}
-	return tableOf(docs)
+	return tableOf(docs, kbAt)
 }
 
 func rulesOutcome(tool string, event, s map[string]any, cwd string, now epoch) (o ruleOutcome) {
