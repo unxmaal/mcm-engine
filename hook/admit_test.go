@@ -1,0 +1,134 @@
+package main
+
+import (
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+)
+
+const (
+	pytestRule = "[RULE #11] Every pytest test module is marked: pytestmark = pytest.mark.unit (testing)\n" +
+		"  A test module without the marker is skipped by CI. Fix: add pytestmark = pytest.mark.unit under the imports.\n" +
+		"  Match: pytest test tests test module"
+	genRule = "[RULE #12] Generated files start with the header line `# @autogen <source file>` (conventions)\n" +
+		"  Fix: write the header as the first line.\n  Match: generated generate codegen constants header"
+	uvRule = "[RULE #13] Use uv for all Python invocations (tooling)\n  Never call bare python.\n  Match: python uv"
+)
+
+func cands(texts ...string) *candFile {
+	c := &candFile{Version: candVersion, At: float64(nowEpoch()), Texts: texts}
+	for i := range texts {
+		c.Queries = append(c.Queries, "q"+string(rune('a'+i)))
+	}
+	c.index()
+	return c
+}
+
+func keysOf(got []admitted) string {
+	var k []string
+	for _, a := range got {
+		k = append(k, a.kind+":"+a.id)
+	}
+	return strings.Join(k, ",")
+}
+
+func TestAnEntryThatNamesTheKindOfFileBeingWrittenIsAdmitted(t *testing.T) {
+	c := cands(pytestRule, genRule, uvRule, dockerRule, jsonNote)
+	got := admit(c, "Write", map[string]any{"file_path": "/repo/tests/test_slug.py",
+		"content": "from slug import slugify\n\ndef test_lower():\n    assert slugify('A') == 'a'\n"}, nil)
+	if keysOf(got) != "rule:11" {
+		t.Errorf("test file: %s", keysOf(got))
+	}
+	got = admit(c, "Write", map[string]any{"file_path": "/repo/Dockerfile", "content": "FROM python:3.12-slim\n"}, nil)
+	if keysOf(got) != "rule:7" {
+		t.Errorf("Dockerfile: %s", keysOf(got))
+	}
+}
+
+func TestWhatIsBeingWrittenCountsNotOnlyItsName(t *testing.T) {
+	c := cands(genRule, uvRule, jsonNote)
+	got := admit(c, "Write", map[string]any{"file_path": "/repo/gen_consts.py",
+		"content": "\"\"\"Generate colors.py from colors.json.\"\"\"\nimport json\n# generated constants\nRED = '#f00'\n"}, nil)
+	if keysOf(got) != "rule:12" {
+		t.Errorf("generator: %s", keysOf(got))
+	}
+}
+
+func TestAnEntryThatOnlySharesACommonWordIsNotAdmitted(t *testing.T) {
+	c := cands(uvRule, jsonNote, dockerRule)
+	for _, input := range []map[string]any{
+		{"file_path": "/repo/src/app.py", "content": "import json\nprint(json.dumps({}))\n"},
+		{"file_path": "/repo/notes.txt", "content": "python and docker notes\n"},
+	} {
+		if got := admit(c, "Write", input, nil); len(got) != 0 {
+			t.Errorf("%v admitted %s", input["file_path"], keysOf(got))
+		}
+	}
+	if got := admit(c, "Bash", map[string]any{"command": "ls -la && cat Dockerfile"}, nil); len(got) != 0 {
+		t.Errorf("a read-only command admitted %s", keysOf(got))
+	}
+	if got := admit(nil, "Write", map[string]any{"file_path": "/repo/Dockerfile"}, nil); len(got) != 0 {
+		t.Error("no candidates, yet something was admitted")
+	}
+}
+
+func TestAtMostTwoPerCallAndNeverWhatTheSessionHasSeen(t *testing.T) {
+	more := strings.ReplaceAll(dockerRule, "#7]", "#8]")
+	third := strings.ReplaceAll(dockerRule, "#7]", "#9]")
+	c := cands(dockerRule, more, third)
+	input := map[string]any{"file_path": "/repo/Dockerfile", "content": "FROM x\n"}
+	if got := admit(c, "Write", input, nil); len(got) != admitPerCall {
+		t.Errorf("%d admitted", len(got))
+	}
+	got := admit(c, "Write", input, map[string]bool{"rule:7": true, "rule:8": true})
+	if keysOf(got) != "rule:9" {
+		t.Errorf("seen entries came back: %s", keysOf(got))
+	}
+}
+
+func TestPreparedPreToolUseSpeaksOnceWithinASessionBudget(t *testing.T) {
+	root := project(t)
+	kb := fakeKB(t, func(string) string { return dockerRule })
+	t.Setenv("MCM_PREPARED", "1")
+	writeCandidates(t, root, float64(nowEpoch()), dockerRule, pytestRule)
+	write := func(name string) string {
+		return captured(t, func() {
+			runPreToolUse(preTool(root, "Write", map[string]any{"file_path": filepath.Join(root, name), "content": "x\n"}))
+		})
+	}
+	first := write("Dockerfile")
+	if strings.Count(first, "RULE #7") != 1 || !strings.Contains(first, "get_entry('rule', 7)") {
+		t.Errorf("the entry should be shown once, with how to read it: %q", first)
+	}
+	if again := write("Dockerfile"); strings.Contains(again, "RULE #7") {
+		t.Errorf("shown twice: %q", again)
+	}
+	if other := write("tests/test_a.py"); !strings.Contains(other, "RULE #11") {
+		t.Errorf("a different entry for a different file was held back: %q", other)
+	}
+	if n := atomic.LoadInt32(&kb.posts); n != 0 {
+		t.Errorf("%d requests", n)
+	}
+}
+
+func TestTheSessionBudgetStopsFurtherAdmissions(t *testing.T) {
+	root := project(t)
+	t.Setenv("MCM_PREPARED", "1")
+	t.Setenv("MCM_MCP_URL", "")
+	var texts []string
+	for i := 0; i < admitSessionMax+3; i++ {
+		texts = append(texts, strings.ReplaceAll(dockerRule, "#7]", "#"+string(rune('1'+i/10))+string(rune('0'+i%10))+"]"))
+	}
+	writeCandidates(t, root, float64(nowEpoch()), texts...)
+	shown := 0
+	for i := 0; i < admitSessionMax+3; i++ {
+		out := captured(t, func() {
+			runPreToolUse(preTool(root, "Write", map[string]any{"file_path": filepath.Join(root, "Dockerfile"), "content": "x\n"}))
+		})
+		shown += strings.Count(out, "RULE #")
+	}
+	if shown != admitSessionMax {
+		t.Errorf("%d entries shown in one session, budget %d", shown, admitSessionMax)
+	}
+}
