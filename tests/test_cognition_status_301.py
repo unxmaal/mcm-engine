@@ -92,7 +92,7 @@ def test_the_project_name_is_the_setting_or_the_folder_cut_as_the_hook_cuts_it(p
 def test_an_unwired_project_says_so(proj):
     wiring = status(proj)["wiring"]
     assert wiring == {"settings_file": str(proj / ".claude" / "settings.json"), "found": False, "prompt_hook": False,
-                      "prepare": False, "wake": False, "binary": "", "binary_exists": None}
+                      "prepare": False, "wake": False, "binary": "", "binary_exists": None, "checked": []}
     assert "not wired" in run(proj).stdout
     wire(proj, fake_binary(proj))
     plain = status(proj)["wiring"]
@@ -106,10 +106,26 @@ def test_prepared_wiring_is_recognised_with_and_without_the_wake_hook(proj):
     wire(proj, binary, prepared=True)
     wiring = status(proj)["wiring"]
     assert wiring == {"settings_file": str(proj / ".claude" / "settings.json"), "found": True, "prompt_hook": True,
-                      "prepare": True, "wake": False, "binary": binary.as_posix(), "binary_exists": True}
+                      "prepare": True, "wake": False, "binary": binary.as_posix(), "binary_exists": True,
+                      "checked": [str(proj / ".claude" / "settings.json")]}
     wire(proj, binary, prepared=True, wake=True)
     wiring = status(proj)["wiring"]
     assert (wiring["prompt_hook"], wiring["prepare"], wiring["wake"]) == (True, True, True)
+
+
+@pytest.mark.parametrize("where", ["local", "user"])
+def test_wiring_in_the_local_or_the_user_settings_counts_and_is_named(proj, where):
+    binary = fake_binary(proj)
+    path = proj / ".claude" / "settings.local.json" if where == "local" else proj.parent / ".claude" / "settings.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(hookbin.settings_snippet(binary, prepared=True, wake=True)), encoding="utf-8")
+    (proj / ".claude").mkdir(exist_ok=True)
+    (proj / ".claude" / "settings.json").write_text(json.dumps({"permissions": {}}), encoding="utf-8")
+    wiring = status(proj)["wiring"]
+    assert (wiring["prompt_hook"], wiring["prepare"], wiring["wake"], wiring["binary_exists"]) == (True, True, True, True)
+    assert wiring["settings_file"] == str(path) and wiring["found"] is True
+    assert set(wiring["checked"]) == {str(proj / ".claude" / "settings.json"), str(path)} and len(wiring["checked"]) == 2
+    assert str(path) in run(proj).stdout
 
 
 def test_a_hook_binary_that_is_not_there_is_reported(proj):
