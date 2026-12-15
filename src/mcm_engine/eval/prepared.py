@@ -206,7 +206,7 @@ def battery_admission(tasks, answers: dict, hook_cmd: Sequence[str], *, kb_url: 
             if not wanted or not files:
                 continue
             name, content = next(iter(files.items()))
-            got = _run(hook_cmd, {"cwd": str(cwd), "prompt": t.prompt, "tool_name": "Write",
+            got = _run(hook_cmd, {"cwd": str(cwd), "prompt": t.prompt, "tool_name": "Write", "without": wanted,
                                   "tool_input": {"file_path": str(cwd / name), "content": content}}, env, "x-admit")
             scored = got.get("scored") or []
             shown = set(got.get("admitted") or [])
@@ -219,11 +219,13 @@ def battery_admission(tasks, answers: dict, hook_cmd: Sequence[str], *, kb_url: 
                          "scored": [{**e, "seed": f"{e['kind']}:{e['id']}" in seed_keys} for e in scored],
                          "seed_in_candidates": bool(held), "seed_score": max((e["score"] for e in seeds), default=None),
                          "seed_shown": bool(seed_keys & shown), "others_shown": len(shown - seed_keys),
+                         "shown_without_seed": len(got.get("admitted_without") or []),
                          "best_other": max((e["score"] for e in scored if f"{e['kind']}:{e['id']}" not in seed_keys),
                                            default=None)})
     return {"tasks": len(rows), "seed_shown": sum(r["seed_shown"] for r in rows),
             "seed_in_candidates": sum(r["seed_in_candidates"] for r in rows),
-            "others_shown": sum(r["others_shown"] for r in rows), "rows": rows}
+            "others_shown": sum(r["others_shown"] for r in rows),
+            "shown_without_seed": sum(r["shown_without_seed"] for r in rows), "rows": rows}
 
 
 def format_report(rep: dict) -> str:

@@ -552,7 +552,8 @@ def cmd_hook_prepared(args):
         elif args.answers:
             print(f"offered a write of each task's answer, the hook showed the task's seed: "
                   f"{rep['seed_shown']} of {rep['tasks']} (seed among candidates: {rep['seed_in_candidates']})")
-            print(f"other entries shown across those writes: {rep['others_shown']}")
+            print(f"other entries shown across those writes: {rep['others_shown']}; "
+                  f"entries shown with the seed withheld: {rep['shown_without_seed']}")
             for r in rep["rows"]:
                 if not r["seed_shown"]:
                     print(f"  not shown {r['task']} ({r['file']}): seed score {r['seed_score']}, best other {r['best_other']}")

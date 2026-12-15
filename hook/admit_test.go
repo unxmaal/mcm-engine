@@ -137,7 +137,7 @@ func filler(n int) []string {
 	var out []string
 	for i := 0; i < n; i++ {
 		id := string(rune('1'+i/10)) + string(rune('0'+i%10)) + "0"
-		out = append(out, "[RULE #"+id+"] Shell scripts in this repo: note "+id+" (shell)\n  A script note about backup jobs.\n  Match: script shell")
+		out = append(out, "[RULE #"+id+"] Repo notes: note "+id+" (misc)\n  A script note about backup jobs.\n  Match: script notes")
 	}
 	return out
 }
@@ -166,8 +166,56 @@ func TestNothingIsAdmittedWhenNoCandidateStandsOut(t *testing.T) {
 	}
 }
 
-func TestOnePerCall(t *testing.T) {
-	if admitPerCall != 1 {
-		t.Errorf("admitPerCall = %d", admitPerCall)
+const (
+	shellRule = "[RULE #88] Shell scripts never call rm -rf: move what is cleared into .attic (conventions)\n" +
+		"  Fix: mv into .attic/<timestamp>.\n  Match: shell rm"
+	mergeNote = "[NEGATIVE #5] git-workflow: gh pr merge --auto merged a pull request at once (git)\n" +
+		"  Why: the repo has no required checks.\n  Match: merge workflow"
+	ciRule = "[RULE #6] CI jobs that run make targets use runs-on: [self-hosted, basement] (conventions)\n" +
+		"  Fix: set runs-on.\n  Match: ci runner"
+)
+
+func TestAnEntryNamingTheKindOfFileRidesAlongWithTheStandOut(t *testing.T) {
+	c := cands(append(filler(14), backupRule, shellRule)...)
+	c.Ask = "Write job.sh: a nightly backup script that tars the data directory into an archive."
+	got := admit(c, "Write", map[string]any{"file_path": "/repo/job.sh",
+		"content": "#!/bin/sh\ntar czf /tmp/data-$(date +%F).tgz data\n"}, nil)
+	if keysOf(got) != "rule:77,rule:88" {
+		t.Errorf("admitted %q", keysOf(got))
+	}
+}
+
+func TestAKindMatchIsAdmittedFromALargeSetWithoutStandingOut(t *testing.T) {
+	second := strings.ReplaceAll(dockerRule, "#7]", "#8]")
+	third := strings.ReplaceAll(dockerRule, "#7]", "#9]")
+	c := cands(append(filler(14), dockerRule, second, third)...)
+	got := admit(c, "Write", map[string]any{"file_path": "/repo/Dockerfile", "content": "FROM x\n"}, nil)
+	if len(got) != 2 {
+		t.Errorf("admitted %q, want two of the three Dockerfile rules", keysOf(got))
+	}
+}
+
+func TestACategoryPrefixIsNotTheKindOfFile(t *testing.T) {
+	c := cands(append(filler(14), mergeNote, ciRule)...)
+	got := admit(c, "Write", map[string]any{"file_path": "/repo/.github/workflows/test.yml",
+		"content": "name: test\non: [push]\njobs:\n  test:\n    runs-on: ubuntu-latest\n"}, nil)
+	if keysOf(got) != "rule:6" {
+		t.Errorf("admitted %q", keysOf(got))
+	}
+}
+
+func TestACrontabByAnyNameIsACrontab(t *testing.T) {
+	if got := strings.Join(kindWords("/repo/crontab.txt"), ","); !strings.Contains(got, "crontab") {
+		t.Errorf("kind words %q", got)
+	}
+}
+
+func TestStandingOutIsMeasuredAgainstTheOthersSoASmallSetCanShowIt(t *testing.T) {
+	c := cands(append(filler(7), backupRule)...)
+	c.Ask = "Write job.py: a nightly backup that tars the data directory into an archive."
+	got := admit(c, "Write", map[string]any{"file_path": "/repo/job.py",
+		"content": "import tarfile\ntarfile.open('/tmp/data.tgz', 'w:gz').add('data')\n"}, nil)
+	if keysOf(got) != "rule:77" {
+		t.Errorf("admitted %q", keysOf(got))
 	}
 }

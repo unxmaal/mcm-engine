@@ -192,7 +192,43 @@ func debugAdmit(raw []byte) int {
 	for _, e := range c.Entries {
 		entries = append(entries, map[string]any{"kind": e.Kind, "id": e.ID, "title": e.Title})
 	}
-	json.NewEncoder(os.Stdout).Encode(map[string]any{"queries": c.Queries, "candidates": len(c.Entries),
-		"entries": entries, "scored": scored, "admitted": shown})
+	out := map[string]any{"queries": c.Queries, "candidates": len(c.Entries),
+		"entries": entries, "scored": scored, "admitted": shown}
+	if without := strList(event["without"]); len(without) > 0 {
+		bare := &candFile{Version: candVersion, Ask: c.Ask, Queries: c.Queries}
+		for _, text := range c.Texts {
+			var keep []string
+			for _, block := range entryBlocks(text) {
+				_, _, title := entryKey(block)
+				drop := false
+				for _, w := range without {
+					drop = drop || strings.Contains(title, w)
+				}
+				if !drop {
+					keep = append(keep, block)
+				}
+			}
+			bare.Texts = append(bare.Texts, strings.Join(keep, "\n\n"))
+		}
+		bare.index()
+		left := []string{}
+		for _, a := range admit(bare, tool, ti, nil) {
+			left = append(left, a.key())
+		}
+		out["admitted_without"] = left
+	}
+	json.NewEncoder(os.Stdout).Encode(out)
 	return 0
+}
+
+func strList(v any) []string {
+	var out []string
+	if list, ok := v.([]any); ok {
+		for _, x := range list {
+			if s, ok := x.(string); ok && s != "" {
+				out = append(out, s)
+			}
+		}
+	}
+	return out
 }
