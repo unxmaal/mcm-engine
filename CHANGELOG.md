@@ -95,6 +95,14 @@ versioning.
   into count and risk.
 
 ### Added
+- **Subagents start with what the parent learned; a compaction keeps the
+  picture** (#302). In the prepared mode a `SubagentStart` hook gives a new
+  subagent the parent's open failures, unstored fixes and top prepared entries
+  (at most 1,500 bytes), and `SessionStart` after a compaction adds the ask,
+  phase, open failures, unstored fixes and files in play. `hook-outcomes`
+  labels a brief `used`, `not_used` or `unknown`. A paired-eval battery task can
+  name extra allowed tools (`allow`). Live, one delegated task: 3/3 with the
+  brief, 0/3 without.
 - **Measuring unprompted observations** (#301, part C). `mcm-engine cognition
   status` (wiring, mode, last scan, budget, latest reason for silence; no
   secrets, read only), `report` (reach, silence by reason, scan reliability
