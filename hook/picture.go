@@ -627,9 +627,39 @@ func callWords(name, suffix string, input map[string]any) []string {
 	case picEditTools[name]:
 		names(truthyStr(input["old_string"])+" "+truthyStr(input["new_string"]), 4)
 	case name == "Bash":
-		for _, w := range wordRE.FindAllString(runLine(truthyStr(input["command"])), -1) {
+		cmd := truthyStr(input["command"])
+		texts := searchPatterns(cmd)
+		for _, a := range argRE.FindAllString(runLine(cmd), -1) {
+			if !strings.HasPrefix(a, "-") {
+				texts = append(texts, a)
+			}
+		}
+		for _, w := range wordRE.FindAllString(strings.Join(texts, " "), -1) {
 			if len(out) < 3 && nameLike(w) && w != strings.ToUpper(w) && !contains(out, w) {
 				out = append(out, w)
+			}
+		}
+	}
+	return out
+}
+
+var picSearchers = set("grep", "egrep", "fgrep", "rg", "ag", "ack")
+
+// searchPatterns are the patterns a command gives grep and its kin: the Bash spelling of a Grep call (#353).
+func searchPatterns(cmd string) []string {
+	var out []string
+	for _, seg := range segments(denyTokens(cmd)) {
+		w := picWords(seg.toks)
+		if len(w) > 1 && cmdBase(w[0]) == "git" && w[1] == "grep" {
+			w = w[1:]
+		}
+		if len(w) == 0 || !picSearchers[cmdBase(w[0])] {
+			continue
+		}
+		for _, a := range w[1:] {
+			if !strings.HasPrefix(a, "-") {
+				out = append(out, a)
+				break
 			}
 		}
 	}
