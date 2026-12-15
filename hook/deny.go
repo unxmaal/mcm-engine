@@ -37,6 +37,8 @@ var (
 	runners  = set("timeout", "uv", "uvx", "poetry", "hatch", "pipenv", "pdm", "stdbuf", "ionice", "doas", "arch", "chrt", "setsid", "unbuffer")
 	shells   = set("bash", "sh", "zsh", "dash", "ksh")
 	loopOpen = set("while", "until", "for", "select")
+	// A wrapper cannot run a builtin, so head never looks for one behind it.
+	shellBuiltins = set("set", "cd", "export", "unset", "source", ".", "eval", "alias", "shopt", "trap", "ulimit", "umask")
 
 	assignRE     = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
 	heredocRE    = regexp.MustCompile(`<<-?\s*(?:'([A-Za-z_][\w.-]*)'|"([A-Za-z_][\w.-]*)"|([A-Za-z_][\w.-]*))`)

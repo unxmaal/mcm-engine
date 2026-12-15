@@ -260,6 +260,9 @@ func loadRules(data []byte) (table *ruleTable) {
 		}
 		table.rules = append(table.rules, r)
 		r.When.commandNames(table.checked, seen)
+		for name := range shellBuiltins {
+			delete(table.checked, name)
+		}
 		if r.Action == "deny" && normalizeBuiltin(r.Tool) == "bash" {
 			table.deny = append(table.deny, r)
 		}
