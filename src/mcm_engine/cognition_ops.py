@@ -581,3 +581,42 @@ def format_status(doc: dict) -> str:
         f"checked {_when(doc['checked_at'])}; nothing was written",
     ]
     return "\n".join(lines)
+
+
+def _is_cognition_line(line: bytes) -> bool:
+    try:
+        rec = json.loads(line.decode("utf-8", "replace"))
+    except ValueError:
+        return False
+    return isinstance(rec, dict) and isinstance(rec.get("action"), str) and rec["action"].startswith(PREFIX)
+
+
+def clean(root: Path, *, yes: bool = False) -> dict:
+    """The cognition files and events of one project; removed only with ``yes``. Nothing else is touched."""
+    root = Path(root)
+    ledger, events_path = root / LEDGER, root / EVENTS
+    files = [p for p in (root / SCAN, ledger, Path(str(ledger) + ".lock"), Path(str(ledger) + ".lock.held")) if p.is_file()]
+    try:
+        lines = events_path.read_bytes().split(b"\n")
+    except FileNotFoundError:
+        lines = []
+    stay = [line for line in lines if not _is_cognition_line(line)]
+    dropped = len(lines) - len(stay)
+    if yes:
+        if dropped:
+            _write_atomic(events_path, b"\n".join(stay))
+        for path in files:
+            path.unlink(missing_ok=True)
+    return {"root": str(root), "files": [str(p) for p in files], "events_file": str(events_path),
+            "cognition_events": dropped, "removed": bool(yes and (files or dropped))}
+
+
+def format_clean(doc: dict, yes: bool) -> str:
+    if not doc["files"] and not doc["cognition_events"]:
+        return f"nothing to remove: no cognition files or events under {doc['root']}"
+    verb = "removed" if yes else "would remove"
+    lines = [f"{verb} {path}" for path in doc["files"]]
+    lines.append(f"{verb} {doc['cognition_events']} cognition events from {doc['events_file']}; its other lines are kept as they are")
+    if not yes:
+        lines.append("nothing was removed; run again with --yes to remove these. The KB is never touched.")
+    return "\n".join(lines)

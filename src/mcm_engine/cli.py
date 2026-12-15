@@ -223,6 +223,18 @@ def cmd_cognition_status(args):
     print(json.dumps(doc) if args.json else ops.format_status(doc))
 
 
+def cmd_cognition_clean(args):
+    """Preview, or with --yes remove, this project's cognition files and events (#301)."""
+    from . import cognition_ops as ops
+
+    try:
+        doc = ops.clean(ops.root_of(Path(args.cwd) if args.cwd else Path.cwd()), yes=args.yes)
+    except OSError as e:
+        print(f"cognition clean: {e}", file=sys.stderr)
+        sys.exit(1)
+    print(ops.format_clean(doc, args.yes))
+
+
 def _exit_fail_open(hook_main) -> None:
     """Run a hook entry point; an unexpected fault allows the call and says nothing (#305)."""
     try:
@@ -2015,7 +2027,8 @@ def main():
     pf_parser.set_defaults(func=cmd_corpus_preflight)
 
     cog_parser = subparsers.add_parser(
-        "cognition", help="Unprompted observations (#301). `scan` reads once and writes nothing.")
+        "cognition", help="Unprompted observations (#301): scan the store by hand, report what the hook logged, "
+                          "rate a notice, check a project's setup, clean up.")
     cog_sub = cog_parser.add_subparsers(dest="cognition_command", required=True)
     scan_parser = cog_sub.add_parser(
         "scan", help="Run the producers once and print counts and references.")
@@ -2069,6 +2082,13 @@ def main():
     cst_parser.add_argument("--cwd", default="", help="A directory inside the project (default: here).")
     cst_parser.add_argument("--json", action="store_true")
     cst_parser.set_defaults(func=cmd_cognition_status)
+
+    ccl_parser = cog_sub.add_parser(
+        "clean", help="List this project's cognition files (scan file, ledger, lock) and events; "
+                      "--yes removes them. Nothing else, and never the KB.")
+    ccl_parser.add_argument("--cwd", default="", help="A directory inside the project (default: here).")
+    ccl_parser.add_argument("--yes", action="store_true", help="Remove what the preview lists.")
+    ccl_parser.set_defaults(func=cmd_cognition_clean)
 
     # ingest (polymorphic bulk import)
     ingest_parser = subparsers.add_parser(

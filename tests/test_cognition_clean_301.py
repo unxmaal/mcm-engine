@@ -55,7 +55,7 @@ def test_the_preview_lists_what_would_go_and_changes_nothing(tmp_path):
     for name in (SCAN, LEDGER, LEDGER + ".lock"):
         assert str(root / name) in p.stdout
     assert "5 cognition events" in p.stdout and "--yes" in p.stdout and "nothing was removed" in p.stdout
-    assert STATE not in p.stdout and "s.json" not in p.stdout and "settings.json" not in p.stdout
+    assert STATE not in p.stdout and "mcm-picture/s." not in p.stdout and "settings.json" not in p.stdout
     assert tree(root) == before
 
 
