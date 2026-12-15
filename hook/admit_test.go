@@ -5,6 +5,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 const (
@@ -233,6 +234,46 @@ func TestAKindWordThatIsAlsoTheFileNameStillCountsAsTheKind(t *testing.T) {
 	for _, a := range scoreCandidates(c, "Write", map[string]any{"file_path": "/repo/pyproject.toml"}) {
 		if a.id == "55" && !a.byKind {
 			t.Error("the pyproject rule is not marked as naming the kind")
+		}
+	}
+}
+
+func TestAdmissionOverAFullCandidateFileIsFast(t *testing.T) {
+	var texts []string
+	for q := 0; q < prepMaxQueries; q++ {
+		var blocks []string
+		for i := 0; i < prepLimit; i++ {
+			id := string(rune('1'+q)) + string(rune('0'+i))
+			blocks = append(blocks, "[RULE #"+id+"] Deploy scripts for service "+id+" read the token from the vault helper (ops)\n"+
+				"  "+strings.Repeat("A deploy that exported the token inline leaked it into the job log. ", 4)+"\n  Match: deploy token vault")
+		}
+		texts = append(texts, strings.Join(blocks, "\n\n"))
+	}
+	c := cands(texts...)
+	c.Ask = "Write deploy.sh that builds the image, pushes it to the registry, restarts the service and prints the token expiry, with retries and a log file."
+	input := map[string]any{"file_path": "/repo/scripts/deploy_service.sh", "content": strings.Repeat("docker build -t registry.local/app:$TAG . && docker push registry.local/app:$TAG\n", 30)}
+	admit(c, "Write", input, nil)
+	t0 := time.Now()
+	for i := 0; i < 20; i++ {
+		admit(c, "Write", input, nil)
+	}
+	if per := time.Since(t0) / 20; per > 1500*time.Microsecond {
+		t.Errorf("admission took %v per call over %d candidates", per, prepMaxQueries*prepLimit)
+	} else {
+		t.Logf("%v per call", per)
+	}
+}
+
+func TestTheFastMatcherAgreesWithTheLessonMatcher(t *testing.T) {
+	texts := []string{"Every Dockerfile sets USER", "git-workflow: gh pr merge", "CI jobs use runs-on", "ci: a note", "the uv.lock file",
+		"run uv, then pytest", "precise", "ledger_sync.py and self-hosted runners", "naïve café test", "", "x", "actions/checkout@v4", "UVicorn"}
+	terms := []string{"docker", "dockerfile", "workflow", "ci", "uv", "test", "ledger_sync", "self-hosted", "run", "x", "caf", "actions", "pr"}
+	for _, text := range texts {
+		low := strings.ToLower(text)
+		for _, term := range terms {
+			if got, want := hitLower(term, low), termHit(term, text); got != want {
+				t.Errorf("hitLower(%q, %q) = %v, termHit says %v", term, text, got, want)
+			}
 		}
 	}
 }
