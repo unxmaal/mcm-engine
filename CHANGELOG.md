@@ -7,6 +7,10 @@ versioning.
 ## [Unreleased]
 
 ### Fixed
+- The Python hook keeps a session's state, events log and `.mcp.json` lookup
+  under the project the session started in, as the Go hook does since #349
+  (#350). A test runs both hooks over one moving session and compares where
+  their files land.
 - **One session, one set of hook files** (#349). The Go hook kept state under the
   project found from each event's `cwd`, so a session that changed into a worktree
   or another repository got a second picture and state there: the "fix was not
