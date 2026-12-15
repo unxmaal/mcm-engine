@@ -692,7 +692,8 @@ def cmd_paired_eval(args):
                           claude_bin=args.claude_bin, engine_bin=engine, model=args.model,
                           timeout=args.timeout, max_budget_usd=args.max_budget_usd,
                           work_root=Path(args.work_root).expanduser() if args.work_root else None,
-                          clean_control=args.clean_control, hook_bin=args.hook_bin)
+                          clean_control=args.clean_control, hook_bin=args.hook_bin,
+                          keep_sessions=args.keep_sessions)
     found = paired.traps(rows)
     if args.json:
         print(json.dumps({**paired.summarize(rows), "traps": found}, indent=1))
@@ -1753,6 +1754,8 @@ def main():
     pe_parser.add_argument("--work-root", default="",
                            help="Directory for the runs' work dirs; use one outside any CLAUDE.md.")
     pe_parser.add_argument("--hook-bin", default="", help="the Go hook binary, for arm P")
+    pe_parser.add_argument("--keep-sessions", action="store_true",
+                           help="Let Claude write the session transcript, which the Go hook's picture reads.")
     pe_parser.add_argument("--clean-control", action="store_true",
                            help="Refuse a run whose work dir is under a CLAUDE.md or AGENTS.md.")
     pe_parser.add_argument("--min-traps", type=int, default=0,
