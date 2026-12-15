@@ -8,7 +8,6 @@ import shutil
 import socket
 import subprocess
 import sys
-import tarfile
 import threading
 import time
 from pathlib import Path
@@ -126,15 +125,21 @@ def main_binary(tmp_path_factory):
     if GO is None:
         pytest.skip("no Go toolchain")
     src = tmp_path_factory.mktemp("mainhook")
-    tar = src / "hook.tar"
+
+    def git(*args):
+        return subprocess.run(["git", *args], cwd=str(REPO), capture_output=True)
+
     for ref in ("origin/main", "main"):
-        p = subprocess.run(["git", "archive", "--format=tar", "-o", str(tar), ref, "hook"], cwd=str(REPO), capture_output=True)
-        if p.returncode == 0:
+        listed = git("ls-tree", "-r", "--name-only", ref, "hook")
+        if listed.returncode == 0 and listed.stdout.strip():
             break
     else:
         pytest.skip("no origin/main to build from")
-    with tarfile.open(tar) as t:
-        t.extractall(src, filter="data")
+    for name in listed.stdout.decode("utf-8").split("\n"):
+        if name:
+            dest = src / name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(git("show", f"{ref}:{name}").stdout)
     out = src / ("mcm-hook-main.exe" if os.name == "nt" else "mcm-hook-main")
     p = subprocess.run([GO, "build", "-o", str(out), "."], cwd=str(src / "hook"), capture_output=True, text=True,
                        env={**os.environ, "CGO_ENABLED": "0", "GOFLAGS": "-buildvcs=false"})
