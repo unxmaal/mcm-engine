@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -154,3 +155,12 @@ func readWork(data []byte, now time.Time) workState {
 	}
 	return out
 }
+
+var workOpen = os.Open
+
+func workShownPath(path string) string { return "" }
+
+func workAge(d time.Duration) string { return "" }
+
+// workBlock is the work-state text for a session in cwd and its event-log row; both empty when there is no file.
+func workBlock(cwd string, now time.Time) (string, map[string]any) { return "", nil }
