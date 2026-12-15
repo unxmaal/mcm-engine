@@ -327,7 +327,35 @@ func workBlock(cwd string, now time.Time) (string, map[string]any) {
 	return text, rec
 }
 
-func workStateOn() bool { return false }
+func workStateOn() bool {
+	switch strings.ToLower(pyStrip(settingValue("WORK_STATE"))) {
+	case "1", "true", "on", "yes":
+		return true
+	}
+	return false
+}
 
 // workContext is the block for this session start, logged as one row of counts, when the switch is on.
-func workContext(event map[string]any) string { return "" }
+func workContext(event map[string]any) (out string) {
+	defer func() {
+		if recover() != nil {
+			out = ""
+		}
+	}()
+	if !workStateOn() {
+		return ""
+	}
+	cwd, ok := eventCwd(event)
+	if !ok {
+		return ""
+	}
+	start := time.Now()
+	text, rec := workBlock(cwd, start)
+	if rec == nil {
+		return ""
+	}
+	rec["ts"], rec["session_id"], rec["action"] = nowEpoch(), sessionIDOf(event), "work"
+	rec["ms"] = float64(time.Since(start).Microseconds()) / 1000
+	appendEvent(eventsPath(cwd), rec)
+	return text
+}
