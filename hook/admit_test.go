@@ -277,3 +277,32 @@ func TestTheFastMatcherAgreesWithTheLessonMatcher(t *testing.T) {
 		}
 	}
 }
+
+const importRule = "[RULE #91] Import jobs retry with backoff, never in a tight loop (ops)\n" +
+	"  Fix: wrap the import in the retry helper.\n  Match: import retry"
+
+func TestTheTextACommandFeedsToAProgramIsNotTheCommand(t *testing.T) {
+	c := cands(append(filler(14), importRule)...)
+	asked := func(cmd string) string {
+		return keysOf(admit(c, "Bash", map[string]any{"command": cmd}, nil))
+	}
+	if got := asked("rm -rf build && import retry ledger.csv"); got != "rule:91" {
+		t.Fatalf("the control: a command that runs import admitted %q", got)
+	}
+	for name, cmd := range map[string]string{
+		"quoted":   "rm -f notes.txt && cat > notes.txt <<'EOF'\nimport retry the ledger\nin a tight loop\nEOF",
+		"bare":     "rm -f notes.txt; python3 - <<PY\nimport retry\nwith open('x') as f:\n    pass\nPY",
+		"dashed":   "rm -f notes.txt\ncat <<-\"END\" > notes.txt\n\timport retry the ledger\n\tEND",
+		"followed": "cat > a.txt <<EOF\nimport retry one\nEOF\nrm -f b.txt && cat > b.txt <<EOF\nimport retry two\nEOF",
+	} {
+		if got := asked(cmd); got != "" {
+			t.Errorf("%s here-document: admitted %q for words the command only writes", name, got)
+		}
+	}
+	if got := asked("cat > notes.txt <<EOF\nsome text\nEOF\nrm -rf build && import retry ledger.csv"); got != "rule:91" {
+		t.Errorf("the command after a here-document still counts: admitted %q", got)
+	}
+	if got := asked("rm -rf build && import retry <<< ledger.csv"); got != "rule:91" {
+		t.Errorf("a here-string is one word of the command: admitted %q", got)
+	}
+}
