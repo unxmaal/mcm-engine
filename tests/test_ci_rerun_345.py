@@ -123,6 +123,14 @@ def test_a_tag_push_is_not_a_push_to_the_default_branch():
     assert _decide("main_no_runner", default_branch="trunk") == (False, "push to main, not to trunk")
 
 
+def test_a_push_of_a_tag_that_still_points_at_the_run_is_rerun():
+    def edit(run):
+        run["head_branch"] = "v6.0.0"
+    assert _decide("main_no_runner", run_edit=edit, tag=True) == (True, f"cancelled before a runner took it: {MACOS}")
+    assert _decide("main_no_runner", run_edit=edit, tag=True, tip="e8889a89" + "0" * 32) == (
+        False, "head 998ef81 is not the tip e8889a8")
+
+
 def test_other_events_are_never_rerun():
     def edit(run):
         run["event"] = "schedule"
@@ -212,6 +220,44 @@ def test_the_entry_point_reruns_a_no_runner_cancel_on_main(tmp_path):
         ["api", f"repos/{R}/git/ref/heads/main"],
         ["run", "rerun", str(rid), "--repo", R, "--failed"],
     ]
+
+
+def _tag_answers(refs, tags=None):
+    rid, answers = _answers("main_no_runner", extra_run={"head_branch": "v6.0.0"})
+    answers[f"api repos/{R}/git/matching-refs/tags/v6.0.0"] = refs
+    for sha, commit in (tags or {}).items():
+        answers[f"api repos/{R}/git/tags/{sha}"] = {"object": {"type": "commit", "sha": commit}}
+    return rid, answers, _load("main_no_runner")[0]["head_sha"]
+
+
+@POSIX
+@pytest.mark.parametrize("annotated", [True, False])
+def test_the_entry_point_reruns_a_no_runner_cancel_on_a_tag_push(tmp_path, annotated):
+    head = _load("main_no_runner")[0]["head_sha"]
+    obj = {"type": "tag", "sha": "a" * 40} if annotated else {"type": "commit", "sha": head}
+    refs = [{"ref": "refs/tags/v6.0.0-rc1", "object": {"type": "commit", "sha": "b" * 40}},
+            {"ref": "refs/tags/v6.0.0", "object": obj}]
+    rid, answers, _ = _tag_answers(refs, {"a" * 40: head} if annotated else None)
+    p, calls = _run(tmp_path, answers, str(rid))
+    assert p.returncode == 0, p.stderr
+    assert p.stdout == f"run {rid}: rerun, cancelled before a runner took it: {MACOS}\n"
+    assert calls[3] == ["api", f"repos/{R}/git/matching-refs/tags/v6.0.0"]
+    assert calls[-1] == ["run", "rerun", str(rid), "--repo", R, "--failed"]
+    assert not [c for c in calls if "heads/main" in " ".join(c)]
+
+
+@POSIX
+def test_a_push_to_another_branch_or_a_moved_tag_is_not_rerun(tmp_path):
+    rid, answers, head = _tag_answers([{"ref": "refs/tags/v6.0.0-rc1", "object": {"type": "commit", "sha": "b" * 40}}])
+    p, calls = _run(tmp_path, answers, str(rid))
+    assert p.returncode == 0, p.stderr
+    assert p.stdout == f"run {rid}: no rerun, push to v6.0.0, not to main\n"
+    moved = tmp_path / "moved"
+    moved.mkdir()
+    rid, answers, head = _tag_answers([{"ref": "refs/tags/v6.0.0", "object": {"type": "commit", "sha": "c" * 40}}])
+    p, calls = _run(moved, answers, str(rid))
+    assert p.stdout == f"run {rid}: no rerun, head {head[:7]} is not the tip ccccccc\n"
+    assert not [c for c in calls if c[0] == "run"]
 
 
 @POSIX
@@ -356,12 +402,11 @@ def test_the_trigger_names_the_ci_workflow_as_ci_yml_names_it():
     assert _yaml(WORKFLOW)["name"] != ci_name
 
 
-def test_the_job_starts_only_for_a_first_attempt_that_failed_on_main_or_a_same_repo_pull_request():
+def test_the_job_starts_only_for_a_first_attempt_that_failed_on_a_push_or_a_same_repo_pull_request():
     assert " ".join(_job()["if"].split()) == (
         "github.event.workflow_run.run_attempt == 1 && "
         "(github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'cancelled') && "
-        "((github.event.workflow_run.event == 'push' && "
-        "github.event.workflow_run.head_branch == github.event.repository.default_branch) || "
+        "(github.event.workflow_run.event == 'push' || "
         "(github.event.workflow_run.event == 'pull_request' && "
         "github.event.workflow_run.head_repository.full_name == github.repository))")
 
