@@ -129,6 +129,27 @@ func TestAScratchFileGivesNoLookupWordAndAnOrdinaryFileStillDoes(t *testing.T) {
 	}
 }
 
+func TestARelativePathIsReadFromWhereTheCallRan(t *testing.T) {
+	root := project(t)
+	mkdirs(t, root, "tmp", "wt-9", ".git")
+	call := func(cmd string) map[string]any {
+		return map[string]any{"tool_name": "Bash", "cwd": root, "tool_input": map[string]any{"command": cmd}}
+	}
+	q, src := buildQueriesFrom(nil, "", call("uv run pytest tmp/wt-9/tests/test_ledger.py"))
+	if i := at(q, "test_ledger"); i < 0 || src[i] != "call" {
+		t.Errorf("a file of a worktree under tmp, named from the checkout above it, gives no query: %v", q)
+	}
+	q, _ = buildQueriesFrom(nil, "", call("cat tmp/probe-353/gatecheck.py"))
+	if at(q, "gatecheck") >= 0 {
+		t.Errorf("a relative scratch path is a query: %v", q)
+	}
+	q, _ = buildQueriesFrom(nil, "", map[string]any{"tool_name": "Write", "cwd": root,
+		"tool_input": map[string]any{"file_path": "tmp/wt-9/src/ledger_sync.py", "content": "x"}})
+	if at(q, "ledger_sync") < 0 {
+		t.Errorf("a Write to a worktree under tmp by a relative path gives no query: %v", q)
+	}
+}
+
 const junkCommand = `gh pr view 12 --jq '.headRefOid | select(.tool_input)' && curl -s -d '{"hook_event_name": "PreToolUse", "permission_mode": "x"}' http://localhost:1 ; python3 -c "import json; print(json.load(open('b7kq41x9m.output'))['session_id'])"
 cat > notes.txt <<'EOF'
 {"transcript_path": "x", "stop_hook_active": true}

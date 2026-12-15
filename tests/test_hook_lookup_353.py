@@ -115,7 +115,9 @@ def test_the_cli_takes_rounds_and_the_cap_to_replay(tmp_path, rounds_hook):
 def test_the_replay_and_the_go_hook_agree_on_the_scopes_of_a_loose_query():
     go = (REPO / "hook" / "prepare.go").read_text(encoding="utf-8")
     scopes = re.search(r"looseMinWords \{\s*scopes = \[\]string\{([^}]*)\}", go).group(1)
-    assert len(re.findall(r'"(\w+)"', scopes)) == prep.LOOSE_SCOPES == 1
+    assert re.findall(r'"(\w+)"', scopes) == ["rules", "negative"] and prep.LOOSE_SCOPES == 2
+    lessons = (REPO / "hook" / "lessons.go").read_text(encoding="utf-8")
+    assert 'range []string{"rules", "negative"}' in lessons
 
 
 @needs_go
