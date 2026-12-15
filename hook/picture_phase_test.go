@@ -209,3 +209,26 @@ func TestAPictureStoredUnderTheOldPhaseRulesIsNotUsed(t *testing.T) {
 		t.Fatalf("the cache was not rewritten: %+v", again)
 	}
 }
+
+func TestACallStoredBeforeItsResultIsJudgedTheSame(t *testing.T) {
+	for name, c := range map[string][2]string{
+		"a test written and run red": {bash("a", "cat > tests/test_map.py <<'EOF'\ndef test_a():\n    assert False\nEOF\nuv run pytest -q tests/test_map.py 2>&1 | tail -3"),
+			tRes("a", "FAILED tests/test_map.py::test_a\n1 failed in 0.09s", false)},
+		"a listing that found nothing": {bash("a", "which uv; ls ~/NOTES.md 2>&1"), tRes("a", "Exit code 1\n/opt/homebrew/bin/uv\nls: /Users/u/NOTES.md: No such file or directory", true)},
+		"a ticket link":                {bash("a", "gh issue comment 13 --body done"), tRes("a", "https://github.com/o/r/issues/13#issuecomment-1", false)},
+	} {
+		whole := feed(tAsk("x"), c[0], c[1])
+		raw, err := json.Marshal(feed(tAsk("x"), c[0]))
+		if err != nil {
+			t.Fatal(err)
+		}
+		stored := newPicture()
+		if err := json.Unmarshal(raw, stored); err != nil {
+			t.Fatal(err)
+		}
+		stored.feed([]byte(c[1]))
+		if stored.Phase != whole.Phase || len(stored.Open) != len(whole.Open) || len(whole.Open) == 1 && stored.Open[0].Fresh != whole.Open[0].Fresh {
+			t.Errorf("%s: stored between call and result gives %s %+v, one read gives %s %+v", name, stored.Phase, stored.Open, whole.Phase, whole.Open)
+		}
+	}
+}
