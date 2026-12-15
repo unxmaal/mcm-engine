@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -398,8 +399,8 @@ func TestNoiseIsNotAQuery(t *testing.T) {
 	if !has(prepTerms("see csv2json.py", 5), "csv2json") {
 		t.Error("a file stem with one digit was dropped")
 	}
-	if w := callWords("Bash", "Bash", map[string]any{"command": "GIT_AUTHOR_NAME=x gh pr view --json headSha"}); len(w) != 0 {
-		t.Errorf("shell noise kept as words: %v", w)
+	if w := callWords("Bash", "Bash", map[string]any{"command": "GIT_AUTHOR_NAME=x uv run pytest -k follow_type"}); len(w) != 1 || w[0] != "follow_type" {
+		t.Errorf("words of a command: %v", w)
 	}
 	for _, not := range []string{"Checking", "b2vl201dv", "patch59", "Starting", "proceed", "through", "table1440", "actually", "b9gf1hxl4", "iE"} {
 		if has(got, not) {
@@ -426,5 +427,60 @@ func TestOnePassGivesTheQueriesAtEachCut(t *testing.T) {
 	}
 	if has(got.Results[0].Queries, "ledger") || !has(got.Results[1].Queries, "ledger") || !has(got.Results[0].Queries, "uploader") {
 		t.Errorf("queries per cut: %+v", got.Results)
+	}
+}
+
+func TestManyWordsAlsoGoAsOneLooseQueryPerKind(t *testing.T) {
+	q := buildQueries(nil, "Write csv2json.py: it reads the uploader ledger and prints refunds as json", nil)
+	var loose string
+	for _, s := range q {
+		if len(strings.Fields(s)) >= looseMinWords {
+			loose = s
+		}
+	}
+	if loose == "" || !strings.Contains(loose, "uploader") || !strings.Contains(loose, "refunds") {
+		t.Fatalf("no loose query in %v", q)
+	}
+	root := project(t)
+	var mu sync.Mutex
+	scopes := map[string][]string{}
+	f := &fakeStore{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var msg map[string]any
+		json.NewDecoder(r.Body).Decode(&msg)
+		w.Header().Set("Content-Type", "application/json")
+		switch msg["method"] {
+		case "initialize":
+			json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": msg["id"], "result": map[string]any{}})
+		case "tools/call":
+			args, _ := msg["params"].(map[string]any)["arguments"].(map[string]any)
+			mu.Lock()
+			scopes[args["query"].(string)] = append(scopes[args["query"].(string)], args["scope"].(string))
+			mu.Unlock()
+			text := miss
+			if args["scope"] == "rules" {
+				text = dockerRule
+			}
+			json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": msg["id"],
+				"result": map[string]any{"content": []any{map[string]any{"type": "text", "text": text}}}})
+		default:
+			w.WriteHeader(http.StatusAccepted)
+		}
+	}))
+	defer srv.Close()
+	f.url = srv.URL
+	t.Setenv("MCM_MCP_URL", srv.URL)
+	prepareOnce(root, "Write csv2json.py: it reads the uploader ledger and prints refunds as json")
+	got := scopes[loose]
+	sort.Strings(got)
+	if strings.Join(got, ",") != "knowledge,negative,rules" {
+		t.Errorf("the loose query went to %v", got)
+	}
+	if s := scopes["uploader"]; len(s) != 1 || s[0] != "all" {
+		t.Errorf("a one-word query went to %v", s)
+	}
+	c := loadCandidates(candPath(root, "s1"))
+	if c == nil || len(c.Entries) != 1 || len(c.Texts) != len(c.Queries) {
+		t.Errorf("candidates %+v", c)
 	}
 }
