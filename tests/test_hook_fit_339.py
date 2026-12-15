@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -180,7 +181,7 @@ def test_cli_prints_the_same_report_each_time_and_writes_rows(tmp_path, monkeypa
 
 def test_no_installed_hook_runs_a_debug_command():
     for prepared in (False, True):
-        snippet = json.dumps(hookbin.settings_snippet("/opt/mcm-hook", prepared=prepared))
+        snippet = json.dumps(hookbin.settings_snippet(Path("/opt/mcm-hook"), prepared=prepared))
         assert " x-" not in snippet and "x-fit" not in snippet
 
 
