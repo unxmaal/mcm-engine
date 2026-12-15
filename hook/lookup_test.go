@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -119,5 +120,84 @@ func TestAScratchFileGivesNoLookupWordAndAnOrdinaryFileStillDoes(t *testing.T) {
 		"tool_input": map[string]any{"command": "uv run pytest " + filepath.Join(root, "tests", "test_ledger.py")}})
 	if i := at(q, "test_ledger"); i < 0 || src[i] != "call" {
 		t.Errorf("an ordinary path argument is no longer a query: %v", q)
+	}
+}
+
+const junkCommand = `gh pr view 12 --jq '.headRefOid | select(.tool_input)' && curl -s -d '{"hook_event_name": "PreToolUse", "permission_mode": "x"}' http://localhost:1 ; python3 -c "import json; print(json.load(open('b0pn02n7a.output'))['session_id'])"
+cat > notes.txt <<'EOF'
+{"transcript_path": "x", "stop_hook_active": true}
+jq '.additionalContext' | to_entries ; hookSpecificOutput
+EOF
+uv run pytest -k follow_type`
+
+var junkWords = []string{"headRefOid", "tool_input", "hook_event_name", "permission_mode", "session_id",
+	"transcript_path", "stop_hook_active", "additionalContext", "to_entries", "hookSpecificOutput", "b0pn02n7a", "json", "select", "PreToolUse"}
+
+func holdsWord(queries []string, word string) bool {
+	for _, q := range queries {
+		for _, w := range wordRE.FindAllString(q, -1) {
+			if strings.EqualFold(w, word) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func TestWhatACommandQuotesOrFeedsAProgramIsNotALookupWord(t *testing.T) {
+	call := map[string]any{"tool_name": "Bash", "tool_input": map[string]any{"command": junkCommand}}
+	words := callWords("Bash", "Bash", map[string]any{"command": junkCommand})
+	p := feed(tAsk("yes please"), bash("b1", junkCommand), tRes("b1", "ok", false))
+	fromCall, _ := buildQueriesFrom(nil, "", call)
+	fromBoth, _ := buildQueriesFrom(p, "", call)
+	for name, got := range map[string][]string{"words of the call": words, "the picture": p.Words,
+		"queries of the call": fromCall, "queries": fromBoth} {
+		for _, junk := range junkWords {
+			if holdsWord(got, junk) {
+				t.Errorf("%s hold %q: %v", name, junk, got)
+			}
+		}
+	}
+	if !has(words, "follow_type") || !has(p.Words, "follow_type") || !has(fromBoth, "follow_type") {
+		t.Errorf("a bare word of the command is lost: %v, %v, %v", words, p.Words, fromBoth)
+	}
+	if !holdsWord(fromCall, "pytest") || !holdsWord(fromCall, "gh") {
+		t.Errorf("the programs run are lost: %v", fromCall)
+	}
+}
+
+func TestAJunkWordIsStillALookupWordWhenItIsWhatIsRun(t *testing.T) {
+	for _, cmd := range []string{"to_entries --all", "hook_event_name", "./bin/headRefOid --fast", "tool_input list && b0pn02n7a"} {
+		q, src := buildQueriesFrom(nil, "", map[string]any{"tool_name": "Bash", "tool_input": map[string]any{"command": cmd}})
+		prog := fileTopic(strings.Fields(cmd)[0])
+		if i := at(q, prog); i < 0 || src[i] != "call" {
+			t.Errorf("%q is run by %q and is not a query: %v", prog, cmd, q)
+		}
+	}
+	words := callWords("Bash", "Bash", map[string]any{"command": "deploy --field tool_input --ref headRefOid"})
+	if !has(words, "tool_input") || !has(words, "headRefOid") {
+		t.Errorf("bare arguments are lost: %v", words)
+	}
+}
+
+func TestLookupKeepsWhatAdmissionDropsOnPurpose(t *testing.T) {
+	root := project(t)
+	cmd := "uv run pytest tests/test_ledger.py -k refunds"
+	lookup := lookupTerms("Bash", map[string]any{"command": cmd})
+	admission := admitTerms("Bash", map[string]any{"command": cmd}, root).terms
+	if !contains(lookup, "test_ledger") || contains(admission, "test_ledger") {
+		t.Errorf("path argument: lookup %v, admission %v", lookup, admission)
+	}
+	name := strings.ToLower(filepath.Base(root))
+	cmd = "make -C ../" + name + "/" + name + ".mk"
+	if lookup = lookupTerms("Bash", map[string]any{"command": cmd}); !contains(lookup, name) {
+		t.Errorf("a word that names the project is dropped from the lookup: %v", lookup)
+	}
+	if admission = admitTerms("Bash", map[string]any{"command": cmd}, root).terms; contains(admission, name) {
+		t.Errorf("admission keeps the project's name: %v", admission)
+	}
+	quoted := `psql -c "select 1" && sh -c 'terraform apply'`
+	if got := admitTerms("Bash", map[string]any{"command": quoted}, root).terms; strings.Join(got, " ") != strings.Join(lookupTerms("Bash", map[string]any{"command": quoted}), " ") {
+		t.Errorf("the two readings of a quoted command differ: %v", got)
 	}
 }
