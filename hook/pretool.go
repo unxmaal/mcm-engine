@@ -265,12 +265,11 @@ func coverageGate(tool string, event map[string]any, s map[string]any, cwd strin
 	if covered || !ok {
 		return ""
 	}
-	var result string
 	if prepared() {
-		result = preparedHits(freshCandidates(event, cwd), topic)
-	} else {
-		result = searchHits(gateSearch(topic, cwd))
+		recordTopic(s, topic, now)
+		return ""
 	}
+	result := searchHits(gateSearch(topic, cwd))
 	recordTopic(s, topic, now)
 	if result == "" {
 		return ""

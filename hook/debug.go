@@ -157,3 +157,78 @@ func debugPrepare(raw []byte) int {
 	json.NewEncoder(os.Stdout).Encode(answer(buildQueries(p, prompt, call)))
 	return 0
 }
+
+// debugAdmit prepares from the prompt alone, then scores the candidates against the call in the event.
+func debugAdmit(raw []byte) int {
+	event, ok := readEvent(raw)
+	if !ok {
+		return 0
+	}
+	cwd, _ := eventCwd(event)
+	prompt, _ := event["prompt"].(string)
+	c := &candFile{Version: candVersion, Ask: prompt, Queries: buildQueries(nil, prompt, nil)}
+	if url, headers := mcpEndpoint(cwd); url != "" && len(c.Queries) > 0 {
+		if texts, err := prepSearch(url, headers, c.Queries); err == nil {
+			c.Texts = texts
+			c.index()
+		}
+	}
+	if len(c.Texts) != len(c.Queries) {
+		c.Texts = make([]string, len(c.Queries))
+	}
+	tool, ti := truthyStr(event["tool_name"]), dict(event["tool_input"])
+	if ti == nil {
+		ti = map[string]any{}
+	}
+	scored := []map[string]any{}
+	for _, a := range scoreCandidates(c, tool, ti) {
+		scored = append(scored, map[string]any{"kind": strings.ToLower(a.kind), "id": a.id, "title": a.title, "score": a.score, "why": a.why, "stands": a.stands, "by_kind": a.byKind})
+	}
+	shown := []string{}
+	for _, a := range admit(c, tool, ti, nil) {
+		shown = append(shown, a.key())
+	}
+	entries := []map[string]any{}
+	for _, e := range c.Entries {
+		entries = append(entries, map[string]any{"kind": e.Kind, "id": e.ID, "title": e.Title})
+	}
+	out := map[string]any{"queries": c.Queries, "candidates": len(c.Entries),
+		"entries": entries, "scored": scored, "admitted": shown}
+	if without := strList(event["without"]); len(without) > 0 {
+		bare := &candFile{Version: candVersion, Ask: c.Ask, Queries: c.Queries}
+		for _, text := range c.Texts {
+			var keep []string
+			for _, block := range entryBlocks(text) {
+				_, _, title := entryKey(block)
+				drop := false
+				for _, w := range without {
+					drop = drop || strings.Contains(title, w)
+				}
+				if !drop {
+					keep = append(keep, block)
+				}
+			}
+			bare.Texts = append(bare.Texts, strings.Join(keep, "\n\n"))
+		}
+		bare.index()
+		left := []string{}
+		for _, a := range admit(bare, tool, ti, nil) {
+			left = append(left, a.key())
+		}
+		out["admitted_without"] = left
+	}
+	json.NewEncoder(os.Stdout).Encode(out)
+	return 0
+}
+
+func strList(v any) []string {
+	var out []string
+	if list, ok := v.([]any); ok {
+		for _, x := range list {
+			if s, ok := x.(string); ok && s != "" {
+				out = append(out, s)
+			}
+		}
+	}
+	return out
+}

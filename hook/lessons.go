@@ -534,20 +534,15 @@ func lessonsFor(tool string, event, s map[string]any, cwd string) (out *lessonOu
 }
 
 func lessonsLookup(tool string, event, s map[string]any, cwd string) *lessonOutcome {
+	if lessonsEnabled() && prepared() {
+		return preparedLessons(tool, event, s, cwd)
+	}
 	if !lessonsEnabled() || !lessonTools[strings.ToLower(tool)] {
 		return nil
 	}
 	at := actionTermsFor(tool, toolInput(event))
 	if len(at.terms) == 0 {
 		return nil
-	}
-	if prepared() {
-		c := freshCandidates(event, cwd)
-		if c == nil {
-			return nil
-		}
-		s["lesson_calls"] = getInt(s, "lesson_calls") + 1
-		return finishLessons(at, c.Texts, s, &lessonOutcome{query: at.query(), ids: []string{}})
 	}
 	url, headers := mcpEndpoint(cwd)
 	if url == "" {

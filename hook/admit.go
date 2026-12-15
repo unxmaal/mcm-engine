@@ -1,0 +1,321 @@
+package main
+
+import (
+	"math"
+	"path/filepath"
+	"sort"
+	"strings"
+)
+
+// Admission (#298): which prepared candidates are worth showing before this call.
+const (
+	admitPerCall      = 2
+	admitSessionMax   = 8
+	admitMinScore     = 2.0
+	admitSmallMin     = 1.5
+	admitStandOut     = 3.5
+	admitSpreadMin    = 0.25
+	admitSetMin       = 6
+	admitExtraMax     = 3.0
+	admitAskMax       = 2.0
+	admitFoundMax     = 1.5
+	admitContentBytes = 2000
+	admitContentTerms = 8
+	admitAskTerms     = 12
+)
+
+type admitted struct {
+	kind, id, title, body string
+	score                 float64
+	order                 int
+	why                   map[string]float64
+	stands, byKind        bool
+}
+
+type extraTerm struct {
+	term   string
+	weight float64
+	from   string
+}
+
+// kindWords are the words an entry would use for the kind of file at path.
+func kindWords(path string) []string {
+	p := strings.ToLower(filepath.ToSlash(path))
+	base := p[strings.LastIndex(p, "/")+1:]
+	switch {
+	case base == "dockerfile" || strings.HasPrefix(base, "dockerfile."):
+		return []string{"dockerfile", "docker"}
+	case base == ".gitignore":
+		return []string{"gitignore"}
+	case base == "makefile" || strings.HasSuffix(base, ".mk"):
+		return []string{"makefile"}
+	case base == "pyproject.toml":
+		return []string{"pyproject"}
+	case strings.Contains(p, ".github/workflows/"):
+		return []string{"actions", "ci"}
+	case strings.Contains(base, "compose") && (strings.HasSuffix(base, ".yml") || strings.HasSuffix(base, ".yaml")):
+		return []string{"compose"}
+	case strings.HasPrefix(base, "test_") && strings.HasSuffix(base, ".py"), strings.HasSuffix(base, "_test.py"):
+		return []string{"pytest", "test"}
+	case strings.HasSuffix(base, "_test.go"):
+		return []string{"test"}
+	case strings.HasSuffix(base, ".sql"):
+		return []string{"migration", "sql"}
+	case strings.HasSuffix(base, ".sh") || strings.HasSuffix(base, ".bash"):
+		return []string{"shell"}
+	case strings.Contains(base, "crontab") || strings.HasSuffix(base, ".cron"):
+		return []string{"cron", "crontab"}
+	}
+	return nil
+}
+
+func extraTerms(tool string, ti map[string]any, at *actionTerms) []extraTerm {
+	var out []extraTerm
+	seen := map[string]bool{}
+	for _, t := range at.terms {
+		seen[t] = true
+	}
+	add := func(term string, weight float64, from string) {
+		t := strings.ToLower(pyStrip(term))
+		if runeLen(t) < 3 || stopWords[t] || askStop[t] {
+			return
+		}
+		for k := range seen {
+			if strings.HasPrefix(k, t) || strings.HasPrefix(t, k) {
+				return
+			}
+		}
+		seen[t] = true
+		out = append(out, extraTerm{t, weight, from})
+	}
+	path := truthyStr(firstTruthy(ti, "file_path", "path", "notebook_path"))
+	for _, w := range kindWords(path) {
+		weight := 1.5
+		if seen[w] {
+			weight = 0
+		}
+		seen[w] = true
+		out = append(out, extraTerm{w, weight, "kind"})
+	}
+	for _, part := range namePartRE.FindAllString(fileTopic(path), -1) {
+		add(part, 1.0, "part")
+	}
+	content := truthyStr(firstTruthy(ti, "content", "new_string", "new_source"))
+	for _, w := range prepTerms(cutBytes(content, admitContentBytes), admitContentTerms) {
+		add(w, 1.0, "content")
+	}
+	return out
+}
+
+func admissible(tool string, ti map[string]any) bool {
+	switch strings.ToLower(tool) {
+	case "write", "edit", "multiedit", "notebookedit":
+		return true
+	case "bash":
+		return consequentialBashRE.MatchString(truthyStr(ti["command"]))
+	}
+	return false
+}
+
+// callFit scores one entry against the call alone: the lesson score plus the file's kind, name parts and content.
+func callFit(at *actionTerms, extras []extraTerm, title, body string) map[string]float64 {
+	why := map[string]float64{"action": scoreHit(at, title, body)}
+	lowTitle, lowBody := strings.ToLower(title), strings.ToLower(body)
+	extra := 0.0
+	for _, e := range extras {
+		if hitLower(e.term, lowTitle) {
+			extra += e.weight
+			why[e.from+"_title"]++
+			if !genericTerm(e.term) {
+				why["anchor"] = 1
+			}
+		} else if hitLower(e.term, lowBody) {
+			extra += e.weight / 2
+			why[e.from+"_body"]++
+		}
+	}
+	why["extra"] = math.Min(extra, admitExtraMax)
+	return why
+}
+
+// total is the fitted admission score (#298): call fit, ask fit, how many queries found it, rare body words.
+func total(why map[string]float64) float64 {
+	ask := math.Min(0.5*why["ask_title"]+0.25*why["ask_body"], admitAskMax)
+	found := math.Min(0.25*(why["found"]-1), admitFoundMax)
+	return why["action"] + why["extra"] + ask + math.Max(found, 0) + 0.5*(why["ask_rare_body"]+why["act_rare_body"])
+}
+
+func scoreCandidates(c *candFile, tool string, ti map[string]any) []admitted {
+	if c == nil || !admissible(tool, ti) {
+		return nil
+	}
+	at := actionTermsFor(tool, ti)
+	extras := extraTerms(tool, ti, at)
+	found := map[string]int{}
+	for _, e := range c.Entries {
+		found[e.Kind+":"+e.ID] = len(e.Queries)
+	}
+	var out []admitted
+	var titles, bodies []string
+	done := map[string]bool{}
+	ask := prepTerms(c.Ask, admitAskTerms)
+	for i := range ask {
+		ask[i] = strings.ToLower(ask[i])
+	}
+	for _, text := range c.Texts {
+		for order, h := range parseHits(text) {
+			a := admitted{kind: h.kind, id: h.id, title: h.title, order: order}
+			if done[a.key()] {
+				continue
+			}
+			done[a.key()] = true
+			why := callFit(at, extras, h.title, h.body)
+			why["found"] = float64(found[a.key()])
+			lowTitle, lowBody := strings.ToLower(h.title), strings.ToLower(h.body)
+			for _, t := range ask {
+				if hitLower(t, lowTitle) {
+					why["ask_title"]++
+				} else if hitLower(t, lowBody) {
+					why["ask_body"]++
+				}
+			}
+			a.body, a.why = h.body, why
+			out = append(out, a)
+			titles, bodies = append(titles, lowTitle), append(bodies, lowBody)
+		}
+	}
+	rarity(out, titles, bodies, ask, "ask")
+	var ex []string
+	for _, e := range extras {
+		ex = append(ex, e.term)
+	}
+	rarity(out, titles, bodies, append(ex, at.terms...), "act")
+	sum, sq := 0.0, 0.0
+	for i := range out {
+		out[i].score = total(out[i].why)
+		sum += out[i].score
+		sq += out[i].score * out[i].score
+	}
+	rest := float64(len(out) - 1)
+	for i := range out {
+		w := out[i].why
+		out[i].byKind = w["kind_title"] > 0
+		out[i].stands = (w["action"] > 0 || w["anchor"] > 0) && out[i].score >= admitSmallMin
+		if len(out) >= admitSetMin {
+			mean := (sum - out[i].score) / rest
+			sd := math.Sqrt(math.Max((sq-out[i].score*out[i].score)/rest-mean*mean, 0))
+			w["z"] = (out[i].score - mean) / math.Max(sd, admitSpreadMin)
+			out[i].stands = w["z"] >= admitStandOut && out[i].score >= admitMinScore
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].score > out[j].score })
+	return out
+}
+
+// rarity adds, per entry, the sum over its matching terms of 1/(candidates the term matches).
+func rarity(out []admitted, titles, bodies []string, terms []string, name string) {
+	for _, t := range terms {
+		t = strings.ToLower(t)
+		var inTitle, inBody []int
+		for i := range out {
+			if hitLower(t, titles[i]) {
+				inTitle = append(inTitle, i)
+			} else if hitLower(t, bodies[i]) {
+				inBody = append(inBody, i)
+			}
+		}
+		df := float64(len(inTitle) + len(inBody))
+		for _, i := range inTitle {
+			out[i].why[name+"_rare_title"] += 1 / df
+		}
+		for _, i := range inBody {
+			out[i].why[name+"_rare_body"] += 1 / df
+		}
+	}
+}
+
+func (a admitted) key() string { return strings.ToLower(a.kind) + ":" + a.id }
+
+// admit picks the one candidate that stands out from the set, then entries that name the kind of file, unseen only.
+func admit(c *candFile, tool string, ti map[string]any, seen map[string]bool) []admitted {
+	scored := scoreCandidates(c, tool, ti)
+	var out []admitted
+	for _, a := range scored {
+		if a.stands && !seen[a.key()] {
+			out = append(out, a)
+			break
+		}
+	}
+	for _, a := range scored {
+		if a.byKind && !seen[a.key()] && len(out) < admitPerCall && (len(out) == 0 || out[0].key() != a.key()) {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+func admittedLessons(got []admitted) []lesson {
+	var out []lesson
+	for _, a := range got {
+		out = append(out, lesson{kind: a.kind, id: a.id, title: a.title, fix: oneLineFix(a.kind, a.body), score: a.score})
+	}
+	return out
+}
+
+// preparedLessons is the prepared PreToolUse's one voice: admission within the session's budget.
+func preparedLessons(tool string, event, s map[string]any, cwd string) *lessonOutcome {
+	ti := toolInput(event)
+	c := freshCandidates(event, cwd)
+	if c == nil || !admissible(tool, ti) {
+		return nil
+	}
+	out := &lessonOutcome{query: actionTermsFor(tool, ti).query(), ids: []string{}, status: "none"}
+	shown, ok := s["admit_shown"].(map[string]any)
+	if !ok {
+		shown = map[string]any{}
+		s["admit_shown"] = shown
+	}
+	left := admitSessionMax - len(shown)
+	if left <= 0 {
+		out.status = "budget"
+		return out
+	}
+	seen := map[string]bool{}
+	for k := range shown {
+		seen[k] = true
+	}
+	got := admit(c, tool, ti, seen)
+	if len(got) > left {
+		got = got[:left]
+	}
+	if len(got) == 0 {
+		return out
+	}
+	lessons := admittedLessons(got)
+	for _, l := range lessons {
+		shown[l.key()] = true
+	}
+	out.status, out.ids, out.text = "injected", lessonKeys(lessons), renderLessons(lessons)
+	return out
+}
+
+// hitLower is termHit for a lower-case term and text, without a regexp.
+func hitLower(term, low string) bool {
+	if term == "" {
+		return false
+	}
+	short := runeLen(term) < 4
+	for from := 0; from <= len(low)-len(term); {
+		i := strings.Index(low[from:], term)
+		if i < 0 {
+			return false
+		}
+		i += from
+		end := i + len(term)
+		if (i == 0 || !isASCIIAlnum(rune(low[i-1]))) && (!short || end == len(low) || !isASCIIAlnum(rune(low[end]))) {
+			return true
+		}
+		from = i + 1
+	}
+	return false
+}

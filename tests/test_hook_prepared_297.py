@@ -350,3 +350,41 @@ def test_the_bench_times_the_prepared_hook_with_a_full_candidates_file(binary):
     rep = hookbin.bench([str(binary)], runs=6, warmup=1)
     assert "prepared hook" in rep and "prepare" in rep
     assert set(rep) == set(hookbin.BENCH_EVENTS)
+
+
+FAKE_ADMIT = r'''
+import json, sys
+ev = json.loads(sys.stdin.read())
+assert sys.argv[-1] == "x-admit" and ev["tool_name"] == "Write" and ev["tool_input"]["file_path"].endswith(ev["prompt"] + ".py")
+rows = {"one": ([["rule", "1", "Seed one"], ["rule", "9", "Other"]], ["rule:1"]),
+        "two": ([["rule", "2", "Seed two"], ["rule", "9", "Other"]], ["rule:9"]),
+        "three": ([], [])}[ev["prompt"]]
+assert ev["without"] == ["Seed " + ev["prompt"]]
+print(json.dumps({"queries": ["q"], "candidates": len(rows[0]), "admitted": rows[1],
+                  "admitted_without": ["rule:9"] if ev["prompt"] == "one" else [],
+                  "scored": [{"kind": k, "id": i, "title": t, "score": 2.0} for k, i, t in rows[0]]}))
+'''
+
+
+def test_battery_admission_counts_seeds_shown_and_other_entries_shown(tmp_path):
+    script = tmp_path / "fake_admit.py"
+    script.write_text(FAKE_ADMIT, encoding="utf-8")
+    tasks = [paired.Task(id=n, prompt=n, check=Path("c"), seed=({"tool": "add_rule", "args": {"title": f"Seed {n}"}},))
+             for n in ("one", "two", "three")] + [paired.Task(id="none", prompt="none", check=Path("c"))]
+    answers = {n: {f"{n}.py": "x = 1\n"} for n in ("one", "two", "three")}
+    rep = prep.battery_admission(tasks, answers, [sys.executable, str(script)], kb_url="http://unused/mcp")
+    assert rep["tasks"] == 3 and rep["seed_shown"] == 1 and rep["seed_in_candidates"] == 2
+    assert rep["others_shown"] == 1 and rep["shown_without_seed"] == 1
+    assert [r["task"] for r in rep["rows"] if not r["seed_shown"]] == ["two", "three"]
+
+
+def test_the_shipped_natural_answers_are_the_ones_the_trap_checks_fail():
+    sys.path.insert(0, str(Path(__file__).parent))
+    import trap_answers as ta
+
+    root = Path(__file__).resolve().parent.parent
+    shipped = json.loads((root / "examples/paired-eval/traps/natural-answers.json").read_text(encoding="utf-8"))
+    planted = {**ta.PLANTED, **ta.NEW, **ta.NEW2}
+    assert shipped == {task: answers["bad"] for task, answers in planted.items()}
+    ids = {t.id for t in paired.load_battery(root / "examples/paired-eval/traps/battery.json")}
+    assert set(shipped) == ids

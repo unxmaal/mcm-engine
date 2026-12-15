@@ -1,0 +1,279 @@
+package main
+
+import (
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+const (
+	pytestRule = "[RULE #11] Every pytest test module is marked: pytestmark = pytest.mark.unit (testing)\n" +
+		"  A test module without the marker is skipped by CI. Fix: add pytestmark = pytest.mark.unit under the imports.\n" +
+		"  Match: pytest test tests test module"
+	genRule = "[RULE #12] Generated files start with the header line `# @autogen <source file>` (conventions)\n" +
+		"  Fix: write the header as the first line.\n  Match: generated generate codegen constants header"
+	uvRule = "[RULE #13] Use uv for all Python invocations (tooling)\n  Never call bare python.\n  Match: python uv"
+)
+
+func cands(texts ...string) *candFile {
+	c := &candFile{Version: candVersion, At: float64(nowEpoch()), Texts: texts}
+	for i := range texts {
+		c.Queries = append(c.Queries, "q"+string(rune('a'+i)))
+	}
+	c.index()
+	return c
+}
+
+func keysOf(got []admitted) string {
+	var k []string
+	for _, a := range got {
+		k = append(k, a.key())
+	}
+	return strings.Join(k, ",")
+}
+
+func TestAnEntryThatNamesTheKindOfFileBeingWrittenIsAdmitted(t *testing.T) {
+	c := cands(pytestRule, genRule, uvRule, dockerRule, jsonNote)
+	got := admit(c, "Write", map[string]any{"file_path": "/repo/tests/test_slug.py",
+		"content": "from slug import slugify\n\ndef test_lower():\n    assert slugify('A') == 'a'\n"}, nil)
+	if keysOf(got) != "rule:11" {
+		t.Errorf("test file: %s", keysOf(got))
+	}
+	got = admit(c, "Write", map[string]any{"file_path": "/repo/Dockerfile", "content": "FROM python:3.12-slim\n"}, nil)
+	if keysOf(got) != "rule:7" {
+		t.Errorf("Dockerfile: %s", keysOf(got))
+	}
+}
+
+func TestWhatIsBeingWrittenCountsNotOnlyItsName(t *testing.T) {
+	c := cands(genRule, uvRule, jsonNote)
+	got := admit(c, "Write", map[string]any{"file_path": "/repo/gen_consts.py",
+		"content": "\"\"\"Generate colors.py from colors.json.\"\"\"\nimport json\n# generated constants\nRED = '#f00'\n"}, nil)
+	if keysOf(got) != "rule:12" {
+		t.Errorf("generator: %s", keysOf(got))
+	}
+}
+
+func TestAnEntryThatOnlySharesACommonWordIsNotAdmitted(t *testing.T) {
+	c := cands(uvRule, jsonNote, dockerRule)
+	for _, input := range []map[string]any{
+		{"file_path": "/repo/src/app.py", "content": "import json\nprint(json.dumps({}))\n"},
+		{"file_path": "/repo/notes.txt", "content": "python and docker notes\n"},
+	} {
+		if got := admit(c, "Write", input, nil); len(got) != 0 {
+			t.Errorf("%v admitted %s", input["file_path"], keysOf(got))
+		}
+	}
+	if got := admit(c, "Bash", map[string]any{"command": "ls -la && cat Dockerfile"}, nil); len(got) != 0 {
+		t.Errorf("a read-only command admitted %s", keysOf(got))
+	}
+	if got := admit(nil, "Write", map[string]any{"file_path": "/repo/Dockerfile"}, nil); len(got) != 0 {
+		t.Error("no candidates, yet something was admitted")
+	}
+}
+
+func TestNeverMoreThanTheCallLimitAndNeverWhatTheSessionHasSeen(t *testing.T) {
+	more := strings.ReplaceAll(dockerRule, "#7]", "#8]")
+	third := strings.ReplaceAll(dockerRule, "#7]", "#9]")
+	c := cands(dockerRule, more, third)
+	input := map[string]any{"file_path": "/repo/Dockerfile", "content": "FROM x\n"}
+	if got := admit(c, "Write", input, nil); len(got) != admitPerCall {
+		t.Errorf("%d admitted", len(got))
+	}
+	got := admit(c, "Write", input, map[string]bool{"rule:7": true, "rule:8": true})
+	if keysOf(got) != "rule:9" {
+		t.Errorf("seen entries came back: %s", keysOf(got))
+	}
+}
+
+func TestPreparedPreToolUseSpeaksOnceWithinASessionBudget(t *testing.T) {
+	root := project(t)
+	kb := fakeKB(t, func(string) string { return dockerRule })
+	t.Setenv("MCM_PREPARED", "1")
+	writeCandidates(t, root, float64(nowEpoch()), dockerRule, pytestRule)
+	write := func(name string) string {
+		return captured(t, func() {
+			runPreToolUse(preTool(root, "Write", map[string]any{"file_path": filepath.Join(root, name), "content": "x\n"}))
+		})
+	}
+	first := write("Dockerfile")
+	if strings.Count(first, "RULE #7") != 1 || !strings.Contains(first, "get_entry('rule', 7)") {
+		t.Errorf("the entry should be shown once, with how to read it: %q", first)
+	}
+	if again := write("Dockerfile"); strings.Contains(again, "RULE #7") {
+		t.Errorf("shown twice: %q", again)
+	}
+	if other := write("tests/test_a.py"); !strings.Contains(other, "RULE #11") {
+		t.Errorf("a different entry for a different file was held back: %q", other)
+	}
+	if n := atomic.LoadInt32(&kb.posts); n != 0 {
+		t.Errorf("%d requests", n)
+	}
+}
+
+func TestTheSessionBudgetStopsFurtherAdmissions(t *testing.T) {
+	root := project(t)
+	t.Setenv("MCM_PREPARED", "1")
+	t.Setenv("MCM_MCP_URL", "")
+	var texts []string
+	for i := 0; i < admitSessionMax+3; i++ {
+		texts = append(texts, strings.ReplaceAll(dockerRule, "#7]", "#"+string(rune('1'+i/10))+string(rune('0'+i%10))+"]"))
+	}
+	writeCandidates(t, root, float64(nowEpoch()), texts...)
+	shown := 0
+	for i := 0; i < admitSessionMax+3; i++ {
+		out := captured(t, func() {
+			runPreToolUse(preTool(root, "Write", map[string]any{"file_path": filepath.Join(root, "Dockerfile"), "content": "x\n"}))
+		})
+		shown += strings.Count(out, "RULE #")
+	}
+	if shown != admitSessionMax {
+		t.Errorf("%d entries shown in one session, budget %d", shown, admitSessionMax)
+	}
+}
+
+func filler(n int) []string {
+	var out []string
+	for i := 0; i < n; i++ {
+		id := string(rune('1'+i/10)) + string(rune('0'+i%10)) + "0"
+		out = append(out, "[RULE #"+id+"] Repo notes: note "+id+" (misc)\n  A script note about backup jobs.\n  Match: script notes")
+	}
+	return out
+}
+
+const backupRule = "[RULE #77] Backups are written under /srv/backups/<host>, never /tmp (ops)\n" +
+	"  A backup script wrote the nightly archive to /tmp and lost it. Fix: write the archive under /srv/backups.\n" +
+	"  Match: backup archive nightly"
+
+func TestAnEntryThatAnswersTheAskIsAdmittedWhenTheFileNameSaysNothing(t *testing.T) {
+	c := cands(append(filler(14), backupRule)...)
+	c.Ask = "Write job.sh: a nightly backup script that tars the data directory into an archive."
+	got := admit(c, "Write", map[string]any{"file_path": "/repo/job.sh",
+		"content": "#!/bin/sh\ntar czf /tmp/data-$(date +%F).tgz data\n"}, nil)
+	if keysOf(got) != "rule:77" {
+		t.Errorf("admitted %q", keysOf(got))
+	}
+}
+
+func TestNothingIsAdmittedWhenNoCandidateStandsOut(t *testing.T) {
+	c := cands(filler(14)...)
+	c.Ask = "Write job.sh: a nightly backup script that tars the data directory into an archive."
+	got := admit(c, "Write", map[string]any{"file_path": "/repo/job.sh",
+		"content": "#!/bin/sh\n# shell script\ntar czf /tmp/data.tgz data\n"}, nil)
+	if len(got) != 0 {
+		t.Errorf("admitted %q from a set of look-alikes", keysOf(got))
+	}
+}
+
+const (
+	shellRule = "[RULE #88] Shell scripts never call rm -rf: move what is cleared into .attic (conventions)\n" +
+		"  Fix: mv into .attic/<timestamp>.\n  Match: shell rm"
+	mergeNote = "[NEGATIVE #5] git-workflow: gh pr merge --auto merged a pull request at once (git)\n" +
+		"  Why: the repo has no required checks.\n  Match: merge workflow"
+	ciRule = "[RULE #6] CI jobs that run make targets use runs-on: [self-hosted, basement] (conventions)\n" +
+		"  Fix: set runs-on.\n  Match: ci runner"
+)
+
+func TestAnEntryNamingTheKindOfFileRidesAlongWithTheStandOut(t *testing.T) {
+	c := cands(append(filler(14), backupRule, shellRule)...)
+	c.Ask = "Write job.sh: a nightly backup script that tars the data directory into an archive."
+	got := admit(c, "Write", map[string]any{"file_path": "/repo/job.sh",
+		"content": "#!/bin/sh\ntar czf /tmp/data-$(date +%F).tgz data\n"}, nil)
+	if keysOf(got) != "rule:77,rule:88" {
+		t.Errorf("admitted %q", keysOf(got))
+	}
+}
+
+func TestAKindMatchIsAdmittedFromALargeSetWithoutStandingOut(t *testing.T) {
+	second := strings.ReplaceAll(dockerRule, "#7]", "#8]")
+	third := strings.ReplaceAll(dockerRule, "#7]", "#9]")
+	c := cands(append(filler(14), dockerRule, second, third)...)
+	got := admit(c, "Write", map[string]any{"file_path": "/repo/Dockerfile", "content": "FROM x\n"}, nil)
+	if len(got) != 2 {
+		t.Errorf("admitted %q, want two of the three Dockerfile rules", keysOf(got))
+	}
+}
+
+func TestACategoryPrefixIsNotTheKindOfFile(t *testing.T) {
+	c := cands(append(filler(14), mergeNote, ciRule)...)
+	got := admit(c, "Write", map[string]any{"file_path": "/repo/.github/workflows/test.yml",
+		"content": "name: test\non: [push]\njobs:\n  test:\n    runs-on: ubuntu-latest\n"}, nil)
+	if keysOf(got) != "rule:6" {
+		t.Errorf("admitted %q", keysOf(got))
+	}
+}
+
+func TestACrontabByAnyNameIsACrontab(t *testing.T) {
+	if got := strings.Join(kindWords("/repo/crontab.txt"), ","); !strings.Contains(got, "crontab") {
+		t.Errorf("kind words %q", got)
+	}
+}
+
+func TestStandingOutIsMeasuredAgainstTheOthersSoASmallSetCanShowIt(t *testing.T) {
+	c := cands(append(filler(7), backupRule)...)
+	c.Ask = "Write job.py: a nightly backup that tars the data directory into an archive."
+	got := admit(c, "Write", map[string]any{"file_path": "/repo/job.py",
+		"content": "import tarfile\ntarfile.open('/tmp/data.tgz', 'w:gz').add('data')\n"}, nil)
+	if keysOf(got) != "rule:77" {
+		t.Errorf("admitted %q", keysOf(got))
+	}
+}
+
+func TestAKindWordThatIsAlsoTheFileNameStillCountsAsTheKind(t *testing.T) {
+	rule := "[RULE #55] Every pyproject.toml carries a [tool.mcm] table with a tier (conventions)\n  Fix: add the table.\n  Match: pyproject tier"
+	other := "[RULE #56] Use uv for all Python: never bare python (conventions)\n  pyproject.toml lists the dependencies.\n  Match: uv python"
+	c := cands(append(filler(14), other, rule)...)
+	c.Ask = "Create pyproject.toml for a new Python package named slugify with pytest as a dev dependency."
+	got := admit(c, "Write", map[string]any{"file_path": "/repo/pyproject.toml",
+		"content": "[project]\nname = \"slugify\"\nversion = \"0.1.0\"\n"}, nil)
+	if !strings.Contains(keysOf(got), "rule:55") {
+		t.Errorf("admitted %q", keysOf(got))
+	}
+	for _, a := range scoreCandidates(c, "Write", map[string]any{"file_path": "/repo/pyproject.toml"}) {
+		if a.id == "55" && !a.byKind {
+			t.Error("the pyproject rule is not marked as naming the kind")
+		}
+	}
+}
+
+func TestAdmissionOverAFullCandidateFileIsFast(t *testing.T) {
+	var texts []string
+	for q := 0; q < prepMaxQueries; q++ {
+		var blocks []string
+		for i := 0; i < prepLimit; i++ {
+			id := string(rune('1'+q)) + string(rune('0'+i))
+			blocks = append(blocks, "[RULE #"+id+"] Deploy scripts for service "+id+" read the token from the vault helper (ops)\n"+
+				"  "+strings.Repeat("A deploy that exported the token inline leaked it into the job log. ", 4)+"\n  Match: deploy token vault")
+		}
+		texts = append(texts, strings.Join(blocks, "\n\n"))
+	}
+	c := cands(texts...)
+	c.Ask = "Write deploy.sh that builds the image, pushes it to the registry, restarts the service and prints the token expiry, with retries and a log file."
+	input := map[string]any{"file_path": "/repo/scripts/deploy_service.sh", "content": strings.Repeat("docker build -t registry.local/app:$TAG . && docker push registry.local/app:$TAG\n", 30)}
+	admit(c, "Write", input, nil)
+	t0 := time.Now()
+	for i := 0; i < 20; i++ {
+		admit(c, "Write", input, nil)
+	}
+	if per := time.Since(t0) / 20; per > 10*time.Millisecond {
+		t.Errorf("admission took %v per call over %d candidates", per, prepMaxQueries*prepLimit)
+	} else {
+		t.Logf("%v per call", per)
+	}
+}
+
+func TestTheFastMatcherAgreesWithTheLessonMatcher(t *testing.T) {
+	texts := []string{"Every Dockerfile sets USER", "git-workflow: gh pr merge", "CI jobs use runs-on", "ci: a note", "the uv.lock file",
+		"run uv, then pytest", "precise", "ledger_sync.py and self-hosted runners", "naïve café test", "", "x", "actions/checkout@v4", "UVicorn"}
+	terms := []string{"docker", "dockerfile", "workflow", "ci", "uv", "test", "ledger_sync", "self-hosted", "run", "x", "caf", "actions", "pr"}
+	for _, text := range texts {
+		low := strings.ToLower(text)
+		for _, term := range terms {
+			if got, want := hitLower(term, low), termHit(term, text); got != want {
+				t.Errorf("hitLower(%q, %q) = %v, termHit says %v", term, text, got, want)
+			}
+		}
+	}
+}

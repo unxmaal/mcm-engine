@@ -24,7 +24,6 @@ const (
 	prepBudget     = 8 * time.Second
 	candMaxAge     = 30 * 60.0
 	candTextMax    = 8000
-	candGateMax    = 3
 )
 
 var (
@@ -430,23 +429,4 @@ func freshCandidates(event map[string]any, cwd string) *candFile {
 		return nil
 	}
 	return c
-}
-
-// preparedHits is the gate's answer from the candidates: the entries that name the topic.
-func preparedHits(c *candFile, topic string) string {
-	if c == nil || topic == "" {
-		return ""
-	}
-	var out []string
-	seen := map[string]bool{}
-	for _, text := range c.Texts {
-		for _, block := range entryBlocks(text) {
-			kind, id, _ := entryKey(block)
-			if key := kind + ":" + id; !seen[key] && len(out) < candGateMax && termHit(topic, block) {
-				seen[key] = true
-				out = append(out, block)
-			}
-		}
-	}
-	return strings.Join(out, "\n\n")
 }
