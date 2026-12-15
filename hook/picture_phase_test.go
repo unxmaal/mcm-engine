@@ -1,6 +1,11 @@
 package main
 
-import "testing"
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+)
 
 func TestAStoreToTheKnowledgeBaseIsWrapUp(t *testing.T) {
 	edit := tUse("c", "Edit", map[string]any{"file_path": "/p/a.py"}) + tRes("c", "ok", false)
@@ -180,5 +185,27 @@ func TestALookupThatFindsNothingIsNotAFailure(t *testing.T) {
 		if q := feed(tAsk("x"), bash("a", c[0]), tRes("a", c[1], true)); len(q.Open) != 1 {
 			t.Errorf("%s: %+v", name, q.Open)
 		}
+	}
+}
+
+func TestAPictureStoredUnderTheOldPhaseRulesIsNotUsed(t *testing.T) {
+	dir := t.TempDir()
+	tr := filepath.Join(dir, "s.jsonl")
+	cache := filepath.Join(dir, ".claude", "mcm-picture", "s.json")
+	body := tAsk("x") + bash("a", "ls src") + tRes("a", "a.py", false)
+	writeFile(t, tr, body)
+	old := newPicture()
+	old.Version, old.Offset, old.Calls, old.Phase = 7, int64(len(body)), 9, "wrap-up"
+	raw, _ := json.Marshal(old)
+	if err := os.MkdirAll(filepath.Dir(cache), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, cache, string(raw))
+	p := updatePicture(tr, cache)
+	if p == nil || p.Version == 7 || p.Calls != 1 || p.Phase != "explore" {
+		t.Fatalf("a version 7 picture was trusted: %+v", p)
+	}
+	if again := loadPicture(cache); again.Version != picVersion || again.Calls != 1 {
+		t.Fatalf("the cache was not rewritten: %+v", again)
 	}
 }
