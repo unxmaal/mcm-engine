@@ -164,11 +164,12 @@ def test_off_is_what_the_hook_on_main_does_byte_for_byte(binary, main_binary, tm
 
 
 @needs_go
-def test_the_off_comparison_would_see_cognition_if_it_were_on(binary, main_binary, tmp_path):
+def test_the_off_comparison_would_see_cognition_if_it_were_on(binary, tmp_path):
     root = (tmp_path / "proj").resolve()
-    was = _play(main_binary, root, {"MCM_COGNITION": "live"})
+    was = _play(binary, root, {})
     now = _play(binary, root, {"MCM_COGNITION": "live"})
     assert now["events"] != was["events"] and LEDGER in now["files"] and LEDGER not in was["files"]
+    assert '"action":"cognition_' in now["events"] and '"action":"cognition_' not in was["events"]
     assert not [o for _, _, o, _ in now["out"] if "MCM observation" in o]
 
 
