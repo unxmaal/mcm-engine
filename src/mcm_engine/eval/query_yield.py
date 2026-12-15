@@ -107,20 +107,15 @@ def _lookup(rec: dict) -> Optional[dict]:
 
 
 def transcript_facts(paths: Iterable, *, window: int = 5) -> list[tuple]:
-    """(session, time, entry, what) for each lesson the agent was shown or then opened, and each entry it fetched."""
-    paths = [Path(p) for p in paths]
-    facts = []
-    for row in ho.label_paths(paths, window=window):
-        if row["kind"] != "lessons" or row.get("at") is None:
-            continue
-        facts += [(row["session"], row["at"], i, "shown") for i in row["ids"]]
-        facts += [(row["session"], row["at"], i, "opened") for i in row.get("fetched_ids") or []]
+    """(session, time, entry, what) for each lesson the agent was shown or then opened, and each entry it fetched.
+    A subagent's file counts for the session its records name."""
     files = []
-    for p in paths:
+    for p in map(Path, paths):
         files += sorted(p.glob("*.jsonl")) + sorted(p.glob("*/subagents/*.jsonl")) if p.is_dir() else [p]
-    seen = set()
+    facts, owner, seen = [], {}, set()
     for f in files:
         for rec in ho.load_records(f):
+            owner.setdefault(f.stem, str(rec.get("sessionId") or f.stem))
             at = ho._stamp(rec)
             for b in ho._blocks(rec):
                 if b.get("type") != "tool_use" or not b.get("id") or b["id"] in seen or at is None:
@@ -129,7 +124,13 @@ def transcript_facts(paths: Iterable, *, window: int = 5) -> list[tuple]:
                 entry = ho._fetched_id({"name": str(b.get("name") or ""),
                                         "input": b.get("input") if isinstance(b.get("input"), dict) else {}})
                 if entry:
-                    facts.append((str(rec.get("sessionId") or f.stem), at, entry, "fetched"))
+                    facts.append((owner[f.stem], at, entry, "fetched"))
+    for row in ho.label_paths(files, window=window):
+        if row["kind"] != "lessons" or row.get("at") is None:
+            continue
+        session = owner.get(row["session"], row["session"])
+        facts += [(session, row["at"], i, "shown") for i in row["ids"]]
+        facts += [(session, row["at"], i, "opened") for i in row.get("fetched_ids") or []]
     return facts
 
 
