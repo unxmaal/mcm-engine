@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -245,3 +246,67 @@ def test_the_manifest_asks_for_exactly_the_listed_options(plugins):
                 want["sensitive"] = True
             assert config[o["name"].lower()] == want
         assert [k for k, v in config.items() if v.get("sensitive")] == ["mcp_token"]
+
+
+def _job():
+    import yaml
+    return yaml.safe_load((REPO / ".github/workflows/ci.yml").read_text(encoding="utf-8"))["jobs"]["hook-binaries"]
+
+
+def _run_job_steps(tmp_path, ref_type):
+    """The job's build steps as written, run here with the tag's environment."""
+    steps = _job()["steps"]
+    build = next(s for s in steps if "hook-build" in s.get("run", ""))
+    package = next(s for s in steps if "hook-plugin" in s.get("run", ""))
+    assert steps.index(build) < steps.index(package) and "if" not in build and "if" not in package
+    (tmp_path / "hook").symlink_to(REPO / "hook", target_is_directory=True)
+    shutil.copy(REPO / "pyproject.toml", tmp_path / "pyproject.toml")
+    script = "set -eo pipefail\n" + build["run"] + '\nset -a; . "$GITHUB_ENV"; set +a\n' + package["run"]
+    script = script.replace("uv run mcm-engine", f'"{sys.executable}" -m mcm_engine.cli')
+    env = {**os.environ, "GITHUB_REF_TYPE": ref_type, "GITHUB_REF_NAME": "v9.9.9", "GITHUB_SHA": "0123456789abcdef",
+           "GITHUB_REPOSITORY": "unxmaal/mcm-engine", "GITHUB_ENV": str(tmp_path / "github.env"),
+           "PYTHONPATH": str(REPO / "src")}
+    (tmp_path / "github.env").write_text("", encoding="utf-8")
+    p = subprocess.run(["bash", "-c", script], cwd=str(tmp_path), env=env, capture_output=True, text=True)
+    assert p.returncode == 0, p.stdout[-2000:] + p.stderr[-2000:]
+    return steps
+
+
+@pytest.mark.skipif(sys.platform == "win32" or shutil.which("bash") is None, reason="the job runs on ubuntu under bash")
+def test_the_tag_build_attaches_six_zips_and_a_marketplace_that_points_at_the_release(tmp_path):
+    steps = _run_job_steps(tmp_path, "tag")
+    base = "https://github.com/unxmaal/mcm-engine/releases/download/v9.9.9"
+    market = json.loads((tmp_path / "plugins" / "marketplace.json").read_text(encoding="utf-8"))
+    version = (REPO / "pyproject.toml").read_text(encoding="utf-8").split('version = "', 1)[1].split('"', 1)[0]
+    assert [e["version"] for e in market["plugins"]] == [version] * 6
+    for entry, target in zip(market["plugins"], hookbin.TARGETS):
+        zipname = _name(*target) + ".zip"
+        digest = hashlib.sha256((tmp_path / "plugins" / zipname).read_bytes()).hexdigest()
+        assert entry["source"] == {"source": "archive", "url": f"{base}/{zipname}", "sha256": digest}
+        with zipfile.ZipFile(tmp_path / "plugins" / zipname) as z:
+            assert z.read(f"bin/{_exe(target[0])}") == (tmp_path / "dist" / hookbin.asset_name(*target)).read_bytes()
+    upload = next(s for s in steps if "gh release upload" in s.get("run", ""))
+    assert upload["if"] == "github.ref_type == 'tag'"
+    (line,) = [l for l in upload["run"].splitlines() if "gh release upload" in l]
+    globs = line.split('"$GITHUB_REF_NAME"', 1)[1].replace("--clobber", "")
+    p = subprocess.run(["bash", "-c", f"printf '%s\\n' {globs}"], cwd=str(tmp_path), capture_output=True, text=True)
+    sent = sorted(p.stdout.split())
+    assert sent == sorted(
+        [f"dist/{hookbin.asset_name(*t)}" for t in hookbin.TARGETS] + ["dist/SHA256SUMS"]
+        + [f"plugins/{_name(*t)}.zip" for t in hookbin.TARGETS]
+        + [f"plugins/{hookbin.PLUGIN_SUMS}", "plugins/marketplace.json"])
+    assert len({Path(s).name for s in sent}) == len(sent)
+    assert all((tmp_path / s).is_file() for s in sent)
+
+
+@pytest.mark.skipif(sys.platform == "win32" or shutil.which("bash") is None, reason="the job runs on ubuntu under bash")
+def test_a_pull_request_build_packages_twice_and_compares(tmp_path):
+    steps = _run_job_steps(tmp_path, "branch")
+    package = next(s for s in steps if "hook-plugin" in s.get("run", ""))
+    assert package["run"].count("hook-plugin") == 2 and "cmp " in package["run"]
+    assert (tmp_path / "plugins" / ".claude-plugin" / "marketplace.json").is_file()
+    assert not (tmp_path / "plugins" / "marketplace.json").exists()
+    manifest = json.loads((tmp_path / "plugins" / "mcm-hook-linux-amd64" / ".claude-plugin" / "plugin.json").read_text())
+    assert manifest["version"].endswith("+0123456")
+    artifact = next(s for s in steps if "upload-artifact" in str(s.get("uses", "")))
+    assert "dist/" in artifact["with"]["path"] and "plugins/" in artifact["with"]["path"]
