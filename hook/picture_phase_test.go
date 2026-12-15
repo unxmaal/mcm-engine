@@ -154,3 +154,31 @@ func TestANewAskPutsOpenFailuresAside(t *testing.T) {
 		t.Fatalf("failing again after the ask: %s %+v", r.Phase, r.Open)
 	}
 }
+
+func TestALookupThatFindsNothingIsNotAFailure(t *testing.T) {
+	gone := "Exit code 1\nUsage: tool [options] [command] [prompt]\n\nOptions:\n  --add-dir <directories...>\n2.1.337 (Tool)\n/opt/homebrew/bin/uv\n" +
+		"ls: /Users/u/.tool/NOTES.md: No such file or directory\nls: /Users/u/NOTES.md: No such file or directory"
+	p := feed(tAsk("make a runbook first"), bash("a", "tool --help 2>&1 | head -80; tool --version; which uv; ls ~/NOTES.md ~/.tool/NOTES.md 2>&1"), tRes("a", gone, true))
+	if len(p.Open) != 0 || p.Phase != "explore" {
+		t.Fatalf("a listing of files that are not there: %s %+v", p.Phase, p.Open)
+	}
+	for name, c := range map[string][2]string{
+		"one listing":         {"ls build/out", "Exit code 1\nls: build/out: No such file or directory"},
+		"a program looked up": {"cd /p; which pandoc", "Exit code 1\npandoc not found"},
+		"a status asked":      {"stat -f %z tmp/a.bin", "Exit code 1\nstat: tmp/a.bin: stat: No such file or directory"},
+	} {
+		if q := feed(tAsk("x"), bash("a", c[0]), tRes("a", c[1], true)); len(q.Open) != 0 {
+			t.Errorf("%s: %+v", name, q.Open)
+		}
+	}
+	for name, c := range map[string][2]string{
+		"a file read that is missing":          {"cat missing.txt", "Exit code 1\ncat: missing.txt: No such file or directory"},
+		"a fetch that failed before a listing": {"curl -sf http://127.0.0.1:8768/health && ls out/", "Exit code 7\ncurl: (7) Failed to connect to 127.0.0.1 port 8768: Connection refused"},
+		"a port that refused":                  {"ping -c 2 10.0.0.6; nc -z -v 10.0.0.6 1883", "Exit code 1\nnc: connectx to 10.0.0.6 port 1883 (tcp) failed: Connection refused"},
+		"a build before a listing":             {"make build; ls dist/", "Exit code 2\nmake: *** [build] Error 1\nls: dist/: No such file or directory"},
+	} {
+		if q := feed(tAsk("x"), bash("a", c[0]), tRes("a", c[1], true)); len(q.Open) != 1 {
+			t.Errorf("%s: %+v", name, q.Open)
+		}
+	}
+}
