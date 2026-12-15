@@ -1,0 +1,4 @@
+[upload]
+bucket = "eu-west-artifacts"
+max_part_mb = 64
+retries = 3

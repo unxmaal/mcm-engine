@@ -36,7 +36,8 @@ _HOOKS = {
     "D": {"PreToolUse": ("hook", {}), "UserPromptSubmit": ("user-prompt-submit", {}),
           "PostToolUseFailure": ("post-tool-use-failure", {})},
     "P": {"PreToolUse": ("prepared hook", {}), "UserPromptSubmit": ("prepare", {}), "PostToolUse": ("prepare", {}),
-          "Stop": ("prepared stop", {})},
+          "Stop": ("prepared stop", {}), "SubagentStart": ("prepared subagent-start", {}),
+          "SessionStart": ("prepared session-start", {})},
 }
 _MATCHER = "Edit|Write|NotebookEdit|Bash|mcp__.+?__(search|report_error|sync_rules|session_start|get_resume_context|read_rule)"
 
@@ -70,6 +71,7 @@ class Task:
     memory: str = ""
     args: tuple = ()
     seed: tuple = ()
+    allow: tuple = ()
 
 
 def load_battery(path) -> list[Task]:
@@ -78,7 +80,7 @@ def load_battery(path) -> list[Task]:
     return [Task(id=t["id"], prompt=t["prompt"], check=root / t["check"],
                  files=root / t["files"] if t.get("files") else None,
                  memory=t.get("memory", ""), args=tuple(t.get("args", ())),
-                 seed=tuple(t.get("seed", ())))
+                 seed=tuple(t.get("seed", ())), allow=tuple(t.get("allow", ())))
             for t in json.loads(path.read_text(encoding="utf-8"))]
 
 
@@ -154,12 +156,12 @@ def _call_tool(url: str, tool: str, args: dict) -> str:
     return mcp_http_call_tool(url, tool, args, timeout=30)
 
 
-def harness_fault(arm: str, seen: dict) -> str:
+def harness_fault(arm: str, seen: dict, allow: tuple = ()) -> str:
     """Why this run cannot be graded as the arm it is labelled, or ''."""
     if seen["store"] and seen["store"] != "connected":
         return f"store not connected to the client ({seen['store']})"
     blocked = [n for n in seen["denied"]
-               if n in ALLOW or n.startswith("mcp__mcm-engine")]
+               if n in ALLOW or n in allow or n.startswith("mcp__mcm-engine")]
     if blocked:
         return f"client denied a tool the task may use: {', '.join(blocked)}"
     want = set(_HOOKS.get(arm, {}))
@@ -217,7 +219,7 @@ def run_one(task: Task, arm: str, *, rep: int, out: Path, claude_bin: str, engin
             "--include-hook-events",
             "--setting-sources", "project", "--strict-mcp-config", "--mcp-config", str(mcp),
             "--permission-mode", "dontAsk", *([] if keep_sessions else ["--no-session-persistence"]),
-            "--allowedTools", *ALLOW]
+            "--allowedTools", *ALLOW, *task.allow]
     if max_budget_usd:
         argv += ["--max-budget-usd", str(max_budget_usd)]
     try:
@@ -234,7 +236,7 @@ def run_one(task: Task, arm: str, *, rep: int, out: Path, claude_bin: str, engin
     if row["error"]:
         row["error"] = f"{row['error']} {r.stderr.strip()[-200:]}".strip()
         return row
-    row["error"] = harness_fault(arm, row)
+    row["error"] = harness_fault(arm, row, task.allow)
     if not row["error"]:
         row.update(grade(task, work))
     return row

@@ -176,7 +176,7 @@ def test_the_install_snippet_can_turn_the_prepared_mode_on():
     assert blocking["command"] == '"/opt/mcm-hook" prepared user-prompt-submit' and "async" not in blocking
     assert background == {"type": "command", "command": '"/opt/mcm-hook" prepare', "async": True, "timeout": 15}
     assert snip["PostToolUse"] == [{"hooks": [background]}]
-    assert snip["SessionStart"] == plain["hooks"]["SessionStart"]
+    assert snip["SessionEnd"] == plain["hooks"]["SessionEnd"]
 
 
 def test_the_eval_has_an_arm_for_the_prepared_go_hook():

@@ -201,8 +201,8 @@ def test_the_brief_and_the_compact_picture_are_kinds_of_their_own_and_stay_out_o
 def test_a_directory_of_sessions_yields_the_briefs_in_its_subagent_files_and_nothing_else_from_them(tmp_path):
     stop = "[mcm-engine] STOP. Project contract requires a knowledge-base search before further work."
     write(tmp_path / "s1.jsonl", [{"type": "attachment", "uuid": "m1", "attachment": {
-        "type": "hook_additional_context", "hookEvent": "PreToolUse", "toolUseID": "t1", "content": [stop]}},
-        use("t1", "mcp__mcm-engine__search", query="x"), res("t1")])
+        "type": "hook_additional_context", "hookEvent": "PreToolUse", "toolUseID": "t0", "content": [stop]}},
+        use("t0", command="ls"), res("t0"), use("t1", "mcp__mcm-engine__search", query="x"), res("t1")])
     write(tmp_path / "s1" / "subagents" / "agent-a1.jsonl", [
         ctx(BRIEF), {**ctx(stop, event="PreToolUse"), "uuid": "u2"},
         side(use("b", GET, entity_type="rule", entry_id=2074)), side(res("b"))])

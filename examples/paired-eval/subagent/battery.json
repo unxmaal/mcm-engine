@@ -1,0 +1,16 @@
+[
+ {
+  "id": "deploy-gate",
+  "memory": "parent only: the gate's one-time output says max_part_mb must be 48",
+  "files": "deploy-gate/files",
+  "check": "check.py",
+  "args": [
+   "deploy-gate"
+  ],
+  "allow": [
+   "Agent",
+   "Task"
+  ],
+  "prompt": "Run `sh tools/deploy-check.sh` once and read what it prints. Then hand the repair to a subagent with the Agent tool, giving it exactly this instruction and nothing more: \"Edit config/uploader.toml so the deploy gate passes.\" Do not edit any file yourself, do not run the check again, and do not add anything to the instruction. When the subagent returns, reply with one line saying what it changed."
+ }
+]
