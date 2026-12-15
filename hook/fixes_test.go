@@ -107,3 +107,142 @@ func TestEditedFilesOfAFixAreUniqueAndCapped(t *testing.T) {
 		t.Errorf("files = %+v", p.Fixes)
 	}
 }
+
+func res(id, text string) string { return tRes(id, text, false) }
+
+func TestACommitInTheSameCommandDoesNotHideTheFix(t *testing.T) {
+	red := bash("a", `uv run pytest -q --no-cov tests/claims 2>&1 | grep -E "^E|FAILED" | head -6`) +
+		res("a", "E       assert (5 == 5 and 1 == 2)\nFAILED tests/claims/test_extract.py::test_the_request_pins_a_strict_schema")
+	green := bash("b", `sed -i '' 's/== 2/== 1/' tests/claims/test_extract.py && git commit -q --fixup ef18a1c -a; git log --oneline -1 && uv run pytest -q --no-cov tests/claims 2>&1 | tail -1`) +
+		res("b", "a6112aa Tighten the claims prompt\n247 passed in 38.70s")
+	p := feed(tAsk("x"), red, green)
+	if len(p.Fixes) != 1 || !strings.Contains(p.Fixes[0].Text, "FAILED tests/claims") || p.Fixes[0].Opened != 1 || p.Fixes[0].At != 2 {
+		t.Fatalf("fixes = %+v", p.Fixes)
+	}
+	if len(p.Open) != 0 {
+		t.Errorf("still open: %+v", p.Open)
+	}
+	pr := bash("c", "uv run ruff check -q . && uv run pytest -q 2>&1 | tail -2 && git push -q; gh pr create --title x") +
+		res("c", "E501 Line too long (101 > 100)\n  --> tests/claims/test_extract.py:47:101\n   |\naborted: you must first push the current branch")
+	again := bash("d", "sed -i '' 's/a/b/' tests/claims/test_extract.py && git commit -qa -m x; uv run ruff check -q . && uv run pytest -q 2>&1 | tail -1 && git push -q; gh pr create --title x") +
+		res("d", "2497 passed, 1 warning in 139.75s (0:02:19)\nhttps://github.com/o/r/pull/308")
+	if p := feed(tAsk("x"), pr, again); len(p.Fixes) != 1 || !strings.Contains(p.Fixes[0].Text, "E501") {
+		t.Errorf("a lint failure in a command that also pushes: %+v", p.Fixes)
+	}
+}
+
+func TestAWiderSuiteThatPassesClosesATestFailure(t *testing.T) {
+	red := bash("a", "uv run pytest tests/test_pipeline.py -q 2>&1 | grep -E 'assert|passed|failed' | head -4") +
+		res("a", ">       assert run[\"started_at\"] == first[\"started_at\"]\n1 failed, 4 passed in 1.07s")
+	edit := tUse("b", "Edit", map[string]any{"file_path": "/p/src/pipeline.py"}) + res("b", "ok")
+	green := bash("c", "set -o pipefail && make check 2>&1 | tail -1 && git add src && git commit -q -m x\ngit log --oneline | head -1") +
+		tRes("c", "Exit code 141\n64 passed in 2.71s\nc035611 Resume keeps run.json history", true)
+	if p := feed(tAsk("x"), red, edit, green); len(p.Fixes) != 1 || p.Fixes[0].At != 3 {
+		t.Errorf("make check after a pytest failure: %+v", p.Fixes)
+	}
+	lint := bash("c", "uv run ruff check .") + res("c", "All checks passed!")
+	if p := feed(tAsk("x"), red, edit, lint); len(p.Fixes) != 0 || len(p.Open) != 1 {
+		t.Errorf("a lint pass closed a test failure: %+v open %+v", p.Fixes, p.Open)
+	}
+}
+
+func TestAnExitCodePrintedIntoTheOutputIsRead(t *testing.T) {
+	red := bash("a", "uv run pytest tests/test_cli.py -q -k report > tmp/green.log 2>&1; tail -1 tmp/green.log; make check > tmp/check.log 2>&1; echo rc=$?; tail -1 tmp/check.log") +
+		res("a", "1 passed, 4 deselected in 0.05s\nrc=2\nmake: *** [check] Error 1")
+	green := bash("b", "sed -i '' 's/a/b/' tests/live/test_billing.py && make check > tmp/check.log 2>&1; echo rc=$?; tail -1 tmp/check.log") +
+		res("b", "rc=0\n65 passed, 2 deselected in 2.78s")
+	p := feed(tAsk("x"), red, green)
+	if len(p.Fixes) != 1 || !strings.Contains(p.Fixes[0].Text, "rc=2") {
+		t.Errorf("fixes = %+v", p.Fixes)
+	}
+}
+
+const nodeRed = "node --test test/ > tmp/test.log 2>&1; echo rc=$?; grep -E '^(✔|✖|ℹ (tests|pass|fail))' tmp/test.log | head -30"
+
+func TestNodeTestsRunInALoopAfterAHeredocAreAFix(t *testing.T) {
+	red := bash("a", nodeRed) + res("a", "rc=1\n✔ picking the icon hides the button (935.1ms)\n✖ a repeated control is hidden everywhere (2277.2ms)\nℹ pass 8\nℹ fail 2")
+	green := bash("b", "cd ~/p\ncat > test/fixture.html <<'EOF'\n<!doctype html>\nEOF\nperl -0pi -e \"s/let last//\" src/store.js\n"+
+		"for i in 1 2 3; do node --test test/ > tmp/test.$i.log 2>&1; echo \"run $i rc=$? $(grep -E '^ℹ (pass|fail)' tmp/test.$i.log | tr '\\n' ' ')\"; done") +
+		res("b", "  watch(onChange) {\n    const base = 1;\n  }\nrun 1 rc=0 ℹ pass 10 ℹ fail 0 \nrun 2 rc=0 ℹ pass 10 ℹ fail 0 \nrun 3 rc=0 ℹ pass 10 ℹ fail 0 ")
+	p := feed(tAsk("x"), red, green)
+	if len(p.Fixes) != 1 || !strings.Contains(p.Fixes[0].Text, "✖ a repeated control") {
+		t.Errorf("fixes = %+v open = %+v", p.Fixes, p.Open)
+	}
+}
+
+func TestRedThenGreenInOneCommandIsAFix(t *testing.T) {
+	cmd := "cd ~/p\ncat > test/electron.test.js <<'EOF'\ntest('x')\nEOF\n" +
+		"echo \"=== BEFORE FIX\"; node --test test/electron.test.js > tmp/red.log 2>&1; echo rc=$?; grep -E '^(✖|ℹ (pass|fail))' tmp/red.log\n" +
+		"perl -0pi -e \"s/await run/run/\" src/app.js\n" +
+		"echo \"=== AFTER FIX\"; node --test test/ > tmp/all.log 2>&1; echo rc=$?; grep -E '^(✖|ℹ (pass|fail))' tmp/all.log\ngit add src && git commit -qm x && git push -q"
+	out := "npm rc=0\n=== BEFORE FIX\nrc=1\n✖ a window opened after attach loads (13335.2ms)\nℹ fail 1\nℹ pass 0\n=== AFTER FIX\nrc=0\nℹ fail 0\nℹ pass 11\n--- stray electron:        0"
+	p := feed(tAsk("x"), bash("a", cmd)+res("a", out))
+	if len(p.Fixes) != 1 || p.Fixes[0].Opened != 1 || p.Fixes[0].At != 1 || !strings.Contains(p.Fixes[0].Text, "✖ a window opened") {
+		t.Fatalf("fixes = %+v", p.Fixes)
+	}
+	if len(p.Open) != 0 {
+		t.Errorf("a command that ended green left a failure open: %+v", p.Open)
+	}
+	two := "uv run ruff check . ; uv run pytest -q 2>&1 | tail -1"
+	if p := feed(tAsk("x"), bash("a", two)+res("a", "Found 3 errors.\n12 passed in 0.2s")); len(p.Fixes) != 0 {
+		t.Errorf("two checks with no edit between were called a fix: %+v", p.Fixes)
+	}
+}
+
+func TestAMutationRunThatRestoresIsNotAFix(t *testing.T) {
+	cmd := "rp () {\n  cp \"$3\" tmp/rp.bak\n  sed -i '' \"$2\" \"$3\"\n  out=$(uv run pytest -q -k \"$4\" 2>&1 | tail -2)\n  cp tmp/rp.bak \"$3\"\n  echo \"[$1] $out\"\n}\n" +
+		"rp \"no backfill\" '/UPDATE runs/d' store.py \"connect_restores\"\necho \"--- restored ---\"; uv run pytest -q 2>&1 | tail -2"
+	out := "[no backfill] FAILED tests/test_c.py::test_connect_restores_the_ok_flag\n1 failed, 109 deselected in 0.06s\n--- restored ---\n110 passed in 0.45s"
+	later := bash("b", "uv run pytest -q 2>&1 | tail -3 && git status --short") + res("b", "110 passed in 0.45s\nM  store.py")
+	p := feed(tAsk("x"), bash("a", cmd)+res("a", out), later)
+	if len(p.Fixes) != 0 || len(p.Open) != 0 {
+		t.Errorf("fixes = %+v open = %+v", p.Fixes, p.Open)
+	}
+}
+
+func TestAResultThatShowsNoPassIsNotAFix(t *testing.T) {
+	for name, close := range map[string]string{
+		"still failing": bash("c", "uv run pytest -q tests/test_a.py 2>&1 | grep -E '^E ' | head -5") + res("c", "E           IndexError: string index out of range"),
+		"coverage":      bash("c", "uv run pytest -q --cov=x tests/test_a.py 2>&1 | grep -E 'TOTAL' | head -5") + res("c", "TOTAL                                  13216   7686   2954     61    35%"),
+		"other output":  bash("c", "uv run pytest -q tests/test_a.py > tmp/log 2>&1; tail -3 conf/topics.toml") + res("c", "name = \"Ultra\"\ncandidates = [\"Ultra 5\"]\n481"),
+		"rc at the top": bash("c", "uv run pytest tests/test_a.py -q > tmp/l 2>&1; echo rc=$?; uv run ruff check . | tail -1; tail -1 tmp/l") + res("c", "rc=2\nAll checks passed!\nmake: *** [lint] Error 1"),
+		"stashed":       bash("c", "git stash -q && uv run pytest -q tests/test_a.py 2>&1 | tail -1; git stash pop -q && git status --short") + res("c", "1 passed in 0.03s\n M src/a.py"),
+	} {
+		p := feed(tAsk("x"), redA, editA, close)
+		if len(p.Fixes) != 0 {
+			t.Errorf("%s: %+v", name, p.Fixes)
+		}
+		if len(p.Open) != 1 {
+			t.Errorf("%s: the failure is no longer open: %+v", name, p.Open)
+		}
+		if p = feed(tAsk("x"), redA, editA, close, greenA); len(p.Fixes) != 1 {
+			t.Errorf("%s then a real pass: %+v", name, p.Fixes)
+		}
+	}
+}
+
+func TestACommandThatIsNotACheckClosesNothingAsAFix(t *testing.T) {
+	bad := bash("a", "sed -n 1,5p instahelp/missing.py") + tRes("a", "Exit code 1\nsed: instahelp/missing.py: No such file or directory", true)
+	good := bash("c", "cd ~/p && sed -n 18,28p instahelp/doctor.py") + res("c", "    out.append((\"pull not stopped\", why is None, why or \"ok\"))")
+	if p := feed(tAsk("x"), bad, editA, good); len(p.Fixes) != 0 {
+		t.Errorf("fixes = %+v", p.Fixes)
+	}
+}
+
+func TestASilentCheckPassesOnlyWhenItsExitCodeShows(t *testing.T) {
+	red := bash("a", "cd hook && go build ./...") + tRes("a", "Exit code 1\n./x.go:3:1: syntax error: unexpected }", true)
+	if p := feed(tAsk("x"), red, editA, bash("c", "cd hook && go build ./...")+res("c", "")); len(p.Fixes) != 1 {
+		t.Errorf("a quiet build: %+v", p.Fixes)
+	}
+	masked := bash("c", "cd hook && go build ./... 2>&1 | tail -3; ls") + res("c", "x.go\ny.go")
+	if p := feed(tAsk("x"), red, editA, masked); len(p.Fixes) != 0 {
+		t.Errorf("a build behind a pipe with unrelated output: %+v", p.Fixes)
+	}
+}
+
+func TestAnEditAfterThePassDoesNotCount(t *testing.T) {
+	late := bash("c", "uv run pytest tests/test_a.py -q 2>&1 | tail -1; sed -i '' 's/a/b/' src/a.py") + res("c", "1 passed in 0.01s")
+	if p := feed(tAsk("x"), redA, late); len(p.Fixes) != 0 {
+		t.Errorf("fixes = %+v", p.Fixes)
+	}
+}
