@@ -92,13 +92,18 @@ def test_the_project_name_is_the_setting_or_the_folder_cut_as_the_hook_cuts_it(p
 def test_an_unwired_project_says_so(proj):
     wiring = status(proj)["wiring"]
     assert wiring == {"settings_file": str(proj / ".claude" / "settings.json"), "found": False, "prompt_hook": False,
-                      "prepare": False, "wake": False, "binary": "", "binary_exists": None, "checked": []}
+                      "prepare": False, "wake": False, "binary": "", "binary_exists": None, "checked": [],
+                      "unreadable": []}
     assert "not wired" in run(proj).stdout
     wire(proj, fake_binary(proj))
     plain = status(proj)["wiring"]
     assert (plain["found"], plain["prompt_hook"], plain["prepare"], plain["wake"]) == (True, False, False, False)
     (proj / ".claude" / "settings.json").write_text("{broken", encoding="utf-8")
-    assert status(proj)["wiring"]["prompt_hook"] is False
+    broken = status(proj)["wiring"]
+    assert broken["prompt_hook"] is False and broken["found"] is True and broken["checked"] == []
+    assert broken["unreadable"] == [str(proj / ".claude" / "settings.json")]
+    text = run(proj).stdout
+    assert "is not JSON this can read" in text and "not wired" in text
 
 
 def test_prepared_wiring_is_recognised_with_and_without_the_wake_hook(proj):
@@ -107,7 +112,7 @@ def test_prepared_wiring_is_recognised_with_and_without_the_wake_hook(proj):
     wiring = status(proj)["wiring"]
     assert wiring == {"settings_file": str(proj / ".claude" / "settings.json"), "found": True, "prompt_hook": True,
                       "prepare": True, "wake": False, "binary": binary.as_posix(), "binary_exists": True,
-                      "checked": [str(proj / ".claude" / "settings.json")]}
+                      "checked": [str(proj / ".claude" / "settings.json")], "unreadable": []}
     wire(proj, binary, prepared=True, wake=True)
     wiring = status(proj)["wiring"]
     assert (wiring["prompt_hook"], wiring["prepare"], wiring["wake"]) == (True, True, True)
