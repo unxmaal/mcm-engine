@@ -174,11 +174,17 @@ def cmd_cognition_scan(args):
     def split(value: str) -> list[str]:
         return [v.strip() for v in value.split(",") if v.strip()]
 
-    doc = cognition.scan_store(
-        storage, workspace=args.workspace, project=project, principal=args.principal or None,
-        watched=split(args.watched), producers=split(args.producers) or None,
-        cursor=args.cursor, seed=args.seed, limit=args.limit)
-    print(_json.dumps(doc, indent=2) if args.json else cognition.format_scan(doc))
+    def one(cursor: str, seed: int) -> dict:
+        return cognition.scan_store(
+            storage, workspace=args.workspace, project=project, principal=args.principal or None,
+            watched=split(args.watched), producers=split(args.producers) or None,
+            cursor=cursor, seed=seed, limit=args.limit)
+
+    if args.all:
+        doc, show = cognition.scan_all(one, seed=args.seed, max_scans=args.max_scans), cognition.format_scan_all
+    else:
+        doc, show = one(args.cursor, args.seed), cognition.format_scan
+    print(_json.dumps(doc, indent=2) if args.json else show(doc))
     if doc.get("error"):
         sys.exit(2)
 
@@ -1982,6 +1988,9 @@ def main():
     scan_parser.add_argument("--cursor", default="", help="Continue from a previous scan's cursor.")
     scan_parser.add_argument("--seed", type=int, default=0, help="Sampling seed.")
     scan_parser.add_argument("--limit", type=int, default=8, help="Most candidates to print (at most 8).")
+    scan_parser.add_argument("--all", action="store_true",
+                             help="Follow the cursor from the start until it wraps and print totals.")
+    scan_parser.add_argument("--max-scans", type=int, default=500, help="With --all: most scans to make (at most 500).")
     scan_parser.add_argument("--json", action="store_true")
     scan_parser.add_argument("--config", help="Path to mcm-engine.yaml")
     scan_parser.add_argument("--project-root", help="Project root directory")

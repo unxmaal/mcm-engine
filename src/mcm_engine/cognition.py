@@ -825,3 +825,59 @@ def format_scan(doc: dict) -> str:
                  f"truncated={'yes' if doc['truncated'] else 'no'} "
                  f"deadline={'yes' if doc['deadline'] else 'no'}")
     return "\n".join(lines)
+
+
+def scan_all(one: Callable[[str, int], dict], *, seed: int = 0, max_scans: int = 500) -> dict:
+    """Follow the cursor from the start until a scan wraps, repeats a cursor or the cap is hit; totals only."""
+    max_scans = max(1, min(int(max_scans), 500))
+    cursor, seen = "", {f"{PROTOCOL_VERSION}:{_KINDS[0]}:0:0"}
+    distinct: dict = {}
+    states = {p: {"status": Counter(), "rejected": Counter()} for p in PRODUCERS}
+    doc, scans, wrapped, stalled = {}, 0, False, False
+    while scans < max_scans and not wrapped and not stalled:
+        doc = one(cursor, seed + scans)
+        if doc.get("error"):
+            return doc
+        scans += 1
+        for c in doc["candidates"]:
+            distinct.setdefault(c["fingerprint"], c)
+        for name, st in doc["producers"].items():
+            states[name]["status"][st["status"]] += 1
+            states[name]["rejected"].update(st["rejected"])
+        cursor, wrapped = doc["cursor"], bool(doc["wrapped"])
+        stalled = cursor in seen
+        seen.add(cursor)
+    found = sorted(distinct.values(), key=lambda c: (
+        URGENCY.index(c["urgency"]), PRODUCERS.index(c["producer"]), c["fingerprint"]))
+    return {
+        "version": PROTOCOL_VERSION, "policy": doc["policy"], "scope": doc["scope"], "seed": seed,
+        "scans": scans, "wrapped": wrapped, "truncated": not wrapped and not stalled,
+        "distinct": len(found),
+        "by_fact": dict(sorted(Counter(f"{c['producer']}/{c['fact_type']}" for c in found).items())),
+        "producers": {name: {key: dict(sorted(n.items())) for key, n in st.items()}
+                      for name, st in states.items()},
+        "examples": [{key: c[key] for key in ("producer", "fact_type", "references", "urgency", "fingerprint")}
+                     for c in found[:10]],
+    }
+
+
+def format_scan_all(doc: dict) -> str:
+    """Totals of a whole-store scan, for a person."""
+    refused = doc.get("error")
+    if refused:
+        return f"cognition scan refused: {refused}"
+
+    def counts(n: dict) -> str:
+        return " ".join(f"{k}={v}" for k, v in n.items()) or "-"
+
+    lines = [f"cognition scan --all  policy {doc['policy']}  project={doc['scope']['project'] or '-'}  "
+             f"workspace={doc['scope']['workspace'] or '-'}  seed={doc['seed']}",
+             f"scans={doc['scans']} distinct={doc['distinct']} "
+             f"wrapped={'yes' if doc['wrapped'] else 'no'} truncated={'yes' if doc['truncated'] else 'no'}"]
+    lines += [f"  {name:40s} {n}" for name, n in doc["by_fact"].items()]
+    for name, st in doc["producers"].items():
+        lines.append(f"  {name:21s} status: {counts(st['status'])}  rejected: {counts(st['rejected'])}")
+    lines.append(f"examples: {len(doc['examples'])}")
+    lines += [f"  {c['fact_type']:30s} {' '.join(c['references'])}  [{c['urgency']}] {c['fingerprint']}"
+              for c in doc["examples"]]
+    return "\n".join(lines)
