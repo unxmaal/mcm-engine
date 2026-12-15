@@ -23,7 +23,10 @@ const (
 	prepBudget     = 8 * time.Second
 	candMaxAge     = 30 * 60.0
 	candTextMax    = 8000
+	prepFoundMax   = 24
 )
+
+var prepSources = []string{"failure", "call", "words", "file", "said", "ask", "loose"}
 
 var (
 	entryHeadRE = regexp.MustCompile(`^\[([A-Z]+)(?:/[A-Za-z_]+)? #([0-9]+)\][` + pyWS + `]*(.*)$`)
@@ -206,7 +209,14 @@ func prepTerms(text string, max int) []string {
 
 // buildQueries are the searches to run for a session: its open failure, the call at hand, the files in play, the ask.
 func buildQueries(p *picture, prompt string, call map[string]any) []string {
-	out := []string{}
+	out, _ := buildQueriesFrom(p, prompt, call)
+	return out
+}
+
+// buildQueriesFrom also names, per query, which of prepSources gave it.
+func buildQueriesFrom(p *picture, prompt string, call map[string]any) ([]string, []string) {
+	out, src := []string{}, []string{}
+	from := "failure"
 	seen := map[string]bool{}
 	add := func(t string) bool {
 		k := strings.ToLower(pyStrip(t))
@@ -214,7 +224,7 @@ func buildQueries(p *picture, prompt string, call map[string]any) []string {
 			return false
 		}
 		seen[k] = true
-		out = append(out, pyStrip(t))
+		out, src = append(out, pyStrip(t)), append(src, from)
 		return true
 	}
 	if p != nil {
@@ -224,6 +234,7 @@ func buildQueries(p *picture, prompt string, call map[string]any) []string {
 			}
 		}
 	}
+	from = "call"
 	if call != nil {
 		n := 0
 		for _, t := range actionTermsFor(truthyStr(call["tool_name"]), dict(call["tool_input"])).terms {
@@ -232,6 +243,7 @@ func buildQueries(p *picture, prompt string, call map[string]any) []string {
 			}
 		}
 	}
+	from = "words"
 	if p != nil {
 		n := 0
 		for _, w := range p.Words {
@@ -240,6 +252,7 @@ func buildQueries(p *picture, prompt string, call map[string]any) []string {
 			}
 		}
 	}
+	from = "file"
 	if p != nil {
 		n := 0
 		for _, f := range p.Files {
@@ -252,6 +265,7 @@ func buildQueries(p *picture, prompt string, call map[string]any) []string {
 	if ask == "" && p != nil {
 		ask = p.Ask
 	}
+	from = "said"
 	if p != nil {
 		for _, t := range prepTerms(p.Said, prepSaidTerms) {
 			add(t)
@@ -259,16 +273,38 @@ func buildQueries(p *picture, prompt string, call map[string]any) []string {
 	}
 	context := loose(out)
 	askTerms := prepTerms(ask, prepMaxQueries)
+	from = "ask"
 	for _, t := range askTerms {
 		add(t)
 	}
 	for _, q := range []string{context, loose(askTerms)} {
 		if q != "" && !seen[strings.ToLower(q)] {
 			seen[strings.ToLower(q)] = true
-			out = append(out, q)
+			out, src = append(out, q), append(src, "loose")
 		}
 	}
-	return out
+	return out, src
+}
+
+// foundIDs are the entries of one search answer as kind letter plus id, first max of them, and how many there were.
+func foundIDs(text string, max int) ([]string, int) {
+	ids, seen := []string{}, map[string]bool{}
+	for _, block := range entryBlocks(text) {
+		kind, id, _ := entryKey(block)
+		key := kind + ":" + id
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		if len(ids) < max {
+			switch kind {
+			case "rule", "knowledge", "negative", "error":
+				key = kind[:1] + id
+			}
+			ids = append(ids, key)
+		}
+	}
+	return ids, len(seen)
 }
 
 // loose joins one-word terms into a query the store ranks by how many of them an entry holds.
@@ -359,7 +395,7 @@ func prepare(event map[string]any) {
 	if truthy(event["tool_name"]) {
 		call = event
 	}
-	queries := buildQueries(p, ask, call)
+	queries, src := buildQueriesFrom(p, ask, call)
 	if len(queries) == 0 || (prev != nil && sameStrings(prev.Queries, queries)) {
 		return
 	}
@@ -374,16 +410,17 @@ func prepare(event map[string]any) {
 		}
 	}
 	var fresh []string
-	for _, q := range queries {
+	freshAt := []int{}
+	for i, q := range queries {
 		if _, was := known[q]; !was {
-			fresh = append(fresh, q)
+			fresh, freshAt = append(fresh, q), append(freshAt, i)
 		}
 	}
 	t0 := time.Now()
 	got, err := prepSearch(url, headers, fresh)
 	ms := time.Since(t0).Milliseconds()
 	record := map[string]any{"ts": nowEpoch(), "session_id": session, "action": "prepare",
-		"queries": queries, "asked": len(fresh), "ms": ms}
+		"queries": queries, "asked": len(fresh), "ms": ms, "src": src, "fresh": freshAt}
 	if err != nil {
 		record["status"] = "error"
 		if isTimeout(err) {
@@ -392,9 +429,13 @@ func prepare(event map[string]any) {
 		appendEvent(eventsPath(cwd), record)
 		return
 	}
+	counts, found := []int{}, [][]string{}
 	for i, q := range fresh {
 		known[q] = got[i]
+		ids, n := foundIDs(got[i], prepFoundMax)
+		counts, found = append(counts, n), append(found, ids)
 	}
+	record["counts"], record["found"] = counts, found
 	c := &candFile{Version: candVersion, At: now, Ask: cutBytes(ask, askMaxBytes), Queries: queries, Ms: ms}
 	for _, q := range queries {
 		c.Texts = append(c.Texts, known[q])

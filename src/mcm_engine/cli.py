@@ -545,6 +545,22 @@ def cmd_hook_outcomes(args):
     sys.exit(1 if short else 0)
 
 
+def cmd_hook_query_yield(args):
+    """Per lookup query of the Go hook: how often it was sent, what it returned and what of that paid off (#353)."""
+    from .eval import query_yield as qy
+    from .hooks.mcp_enforcement import _events_path
+
+    paths = [Path(p) for p in args.events] or [_events_path(Path.cwd())]
+    try:
+        rows, stats = qy.load(paths)
+        facts = qy.transcript_facts(args.transcripts, window=args.window) if args.transcripts else None
+    except OSError as e:
+        print(f"hook-query-yield: cannot read {e.filename}: {e.strerror}", file=sys.stderr)
+        sys.exit(2)
+    rep = qy.measure(rows, stats, facts)
+    print(json.dumps(rep, sort_keys=True) if args.json else qy.format_report(rep, top=args.top))
+
+
 def cmd_hook_feedback(args):
     """The gate for the learned usefulness weight: train on the early sessions, replay the late ones (#303)."""
     from .eval import feedback
@@ -2009,6 +2025,21 @@ def main():
                            help="exit 1 when the labelled share is below this (0 to 1)")
     hq_parser.add_argument("--json", action="store_true")
     hq_parser.set_defaults(func=cmd_hook_outcomes)
+
+    qy_parser = subparsers.add_parser(
+        "hook-query-yield",
+        help="Per query the Go hook's background lookup sent: lookups that sent it, entries it returned, and how "
+             "many of those the hook then admitted (#353). With --transcripts also shown, opened and fetched.",
+    )
+    qy_parser.add_argument("events", nargs="*",
+                           help="event logs (default: this project's .claude/mcp-enforcement-events.jsonl)")
+    qy_parser.add_argument("--transcripts", nargs="+", default=[],
+                           help="transcript .jsonl files or directories of them, for shown, opened and fetched")
+    qy_parser.add_argument("--window", type=int, default=5,
+                           help="tool calls after a lesson in which a get_entry counts as opened")
+    qy_parser.add_argument("--top", type=int, default=20, help="queries to print, most sent first (-1 for all)")
+    qy_parser.add_argument("--json", action="store_true")
+    qy_parser.set_defaults(func=cmd_hook_query_yield)
 
     hf_parser = subparsers.add_parser(
         "hook-feedback",
