@@ -184,7 +184,7 @@ def test_the_eval_has_an_arm_for_the_prepared_go_hook():
     with pytest.raises(ValueError, match="hook-bin"):
         paired.arm_settings("P", "/x/mcm-engine", "http://kb/mcp")
     hooks = paired.arm_settings("P", "/x/mcm-engine", "http://kb/mcp", hook_bin="/x/mcm-hook")["hooks"]
-    assert set(hooks) == {"PreToolUse", "UserPromptSubmit", "PostToolUse", "Stop"}
+    assert set(hooks) == {"PreToolUse", "UserPromptSubmit", "PostToolUse", "Stop", "SubagentStart", "SessionStart"}
     pre = hooks["PreToolUse"][0]
     assert pre["hooks"][0]["command"].endswith("/x/mcm-hook prepared hook") and pre["matcher"]
     assert "MCM_MCP_URL=http://kb/mcp" in pre["hooks"][0]["command"]
