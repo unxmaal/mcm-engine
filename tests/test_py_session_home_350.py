@@ -50,6 +50,7 @@ def state(root: Path) -> dict:
     return json.loads((root / ".claude" / "mcp-enforcement-state.json").read_text(encoding="utf-8"))
 
 
+@pytest.mark.gauntlet("each-half-verified-against-its-own-spec-the-seam-against-nothing", site="env:CLAUDE_PROJECT_DIR")
 def test_the_python_hook_keeps_one_state_for_a_session_that_moves(dirs, tmp_path):
     home, visited = dirs
     before = listing(visited)
