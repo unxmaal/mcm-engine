@@ -78,6 +78,7 @@ func cogHook(t *testing.T) (string, *float64) {
 	t.Setenv("MCM_KB_RULES", "0")
 	t.Setenv("MCM_MCP_URL", "")
 	t.Setenv("MCM_COGNITION", "live")
+	t.Setenv("MCM_COGNITION_PROJECT", "")
 	t.Setenv("MCM_INJECT_MAX_BYTES", "")
 	now := cogT0
 	old := cogClock
@@ -237,7 +238,7 @@ func TestAPromptScansOnceAndKeepsCandidatesAndCursor(t *testing.T) {
 		t.Fatalf("%d scans", len(calls))
 	}
 	for k := range calls[0] {
-		if k != "watched" && k != "cursor" && k != "seed" && k != "limit" {
+		if k != "project" && k != "watched" && k != "cursor" && k != "seed" && k != "limit" {
 			t.Errorf("the request carries %q", k)
 		}
 	}
@@ -303,7 +304,7 @@ func TestNothingOfThePromptOrTheSessionIsSent(t *testing.T) {
 	}
 	sent := strings.ToLower(kb.sent())
 	for _, word := range []string{"refactor", "flamingo", "uploader", "pytest", "giraffe", "ocelot", "zebra", "quokka",
-		strings.ToLower(filepath.Base(root))} {
+		strings.ToLower(filepath.Base(filepath.Dir(root)))} {
 		if strings.Contains(sent, word) {
 			t.Errorf("the request holds %q", word)
 		}
@@ -675,5 +676,72 @@ func TestWatchedIsCappedAtThirtyTwoNewestFirst(t *testing.T) {
 	got := watchedSent(t, kb)
 	if len(got) != 32 || got[0] != "rule#140" || got[31] != "rule#109" {
 		t.Fatalf("watched %d: %v", len(got), got)
+	}
+}
+
+func TestTheProjectSentIsTheRootsNameOrTheOverride(t *testing.T) {
+	root, now := cogHook(t)
+	kb := cogKB(t, func(map[string]any) (string, bool) { return cogDoc("1:knowledge:9:0"), false })
+	deep := filepath.Join(root, "src", "pkg")
+	if err := os.MkdirAll(deep, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	prepare(promptEvent(deep, "tidy the changelog"))
+	t.Setenv("MCM_COGNITION_PROJECT", "  mcm-engine ")
+	*now += 15 * 60
+	prepare(promptEvent(deep, "tidy the changelog"))
+	t.Setenv("MCM_COGNITION_PROJECT", strings.Repeat("é", 100))
+	*now += 15 * 60
+	prepare(promptEvent(deep, "tidy the changelog"))
+	calls := kb.calls()
+	if len(calls) != 3 {
+		t.Fatalf("%d scans", len(calls))
+	}
+	want := []string{filepath.Base(root), "mcm-engine", strings.Repeat("é", 64)}
+	got := cogEvents(t, root, "cognition_scan")
+	for i, w := range want {
+		if calls[i]["project"] != w || got[i]["project"] != w {
+			t.Errorf("scan %d: sent %v, logged %v, want %q", i, calls[i]["project"], got[i]["project"], w)
+		}
+	}
+	if !strings.Contains(kb.sent(), `"project":"`+filepath.Base(root)+`"`) {
+		t.Error("the request body does not hold the root's name")
+	}
+}
+
+func TestEveryProducerSuppressedForNoProjectIsItsOwnStatus(t *testing.T) {
+	root, now := cogHook(t)
+	suppressed := func(keep string) string {
+		var doc map[string]any
+		json.Unmarshal([]byte(cogDoc("1:negative:4:0")), &doc)
+		for name, st := range doc["producers"].(map[string]any) {
+			if name != keep {
+				st.(map[string]any)["status"], st.(map[string]any)["reason"] = "suppressed", "no_project"
+			}
+		}
+		raw, _ := json.Marshal(doc)
+		return string(raw)
+	}
+	doc, one := suppressed(""), suppressed("exploration")
+	reply := doc
+	kb := cogKB(t, func(map[string]any) (string, bool) { return reply, false })
+	prepare(promptEvent(root, "tidy the changelog"))
+	f := scanFile(t, root)
+	if f.Status != "no_project" || f.Fails != 0 || f.Cursor != "1:negative:4:0" {
+		t.Fatalf("file: %+v", f)
+	}
+	if got := lastEvent(t, root, "cognition_scan"); got["status"] != "no_project" || got["fails"] != 0.0 {
+		t.Fatalf("event: %v", got)
+	}
+	*now += 14 * 60
+	prepare(promptEvent(root, "tidy the changelog"))
+	*now += 60
+	reply = one
+	prepare(promptEvent(root, "tidy the changelog"))
+	if n := len(kb.calls()); n != 2 {
+		t.Fatalf("%d scans", n)
+	}
+	if got := lastEvent(t, root, "cognition_scan"); got["status"] != "empty" {
+		t.Fatalf("one producer running: %v", got)
 	}
 }
