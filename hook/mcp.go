@@ -76,7 +76,7 @@ func mcpEndpoint(cwd string) (string, map[string]string) {
 	headers := map[string]string{}
 	seen := map[string]bool{}
 files:
-	for _, base := range []string{cwd, findProjectRoot(cwd)} {
+	for _, base := range []string{sessionDir(cwd), sessionHome(cwd)} {
 		p := filepath.Join(base, ".mcp.json")
 		if seen[p] {
 			continue

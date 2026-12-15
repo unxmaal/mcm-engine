@@ -120,11 +120,11 @@ type cogLedger struct {
 }
 
 func cogScanPath(cwd string) string {
-	return filepath.Join(findProjectRoot(cwd), ".claude", "mcm-picture", "cognition.json")
+	return homeFile(cwd, "mcm-picture", "cognition.json")
 }
 
 func cogLedgerPath(cwd string) string {
-	return filepath.Join(findProjectRoot(cwd), ".claude", "mcm-cognition.json")
+	return homeFile(cwd, "mcm-cognition.json")
 }
 
 func cogLock(cwd string, wait time.Duration) (func(), bool) {
@@ -300,7 +300,7 @@ type cogStat struct {
 func cogProject(cwd string) string {
 	name := pyStrip(settingValue("COGNITION_PROJECT"))
 	if name == "" {
-		name = filepath.Base(findProjectRoot(cwd))
+		name = filepath.Base(sessionHome(cwd))
 	}
 	return cutBytes(name, cogProjectMax)
 }

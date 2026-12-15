@@ -45,9 +45,7 @@ func kbRulesOn() bool {
 	return true
 }
 
-func triggerCachePath(cwd string) string {
-	return filepath.Join(findProjectRoot(cwd), ".claude", triggerCache)
-}
+func triggerCachePath(cwd string) string { return homeFile(cwd, triggerCache) }
 
 // triggerTriedPath marks the last fetch, so one that failed is not repeated on every call.
 func triggerTriedPath(cwd string) string { return triggerCachePath(cwd) + ".tried" }
@@ -55,11 +53,11 @@ func triggerTriedPath(cwd string) string { return triggerCachePath(cwd) + ".trie
 var cacheDocs = map[string][]byte{}
 
 // cachedTriggers reads the cache once per process.
-func cachedTriggers(root string) []byte {
+func cachedTriggers(cwd string) []byte {
 	if !kbRulesOn() {
 		return nil
 	}
-	path := filepath.Join(root, ".claude", triggerCache)
+	path := triggerCachePath(cwd)
 	raw, seen := cacheDocs[path]
 	if !seen {
 		raw = readRules(path)

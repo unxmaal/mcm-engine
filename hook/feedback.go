@@ -85,7 +85,7 @@ func feedbackMode() string {
 }
 
 func fbPath(cwd string) string {
-	return filepath.Join(findProjectRoot(cwd), ".claude", "mcm-usefulness.json")
+	return homeFile(cwd, "mcm-usefulness.json")
 }
 
 func fbWeight(shown, effects int) float64 {

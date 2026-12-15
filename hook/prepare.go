@@ -3,7 +3,6 @@ package main
 import (
 	"encoding/json"
 	"os"
-	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -73,8 +72,7 @@ func prepared() bool {
 }
 
 func candPath(cwd, session string) string {
-	return filepath.Join(findProjectRoot(cwd), ".claude", "mcm-picture",
-		picSidRE.ReplaceAllString(session, "_")+".cand.json")
+	return homeFile(cwd, "mcm-picture", picSidRE.ReplaceAllString(session, "_")+".cand.json")
 }
 
 func loadCandidates(path string) *candFile {
