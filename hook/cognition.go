@@ -567,7 +567,7 @@ func cognitionScan(event map[string]any, cwd, cid string) *cogScanned {
 			answer, status = cogParse(text)
 		}
 	}
-	record := map[string]any{"ts": nowEpoch(), "session_id": sessionIDOf(event), "action": "cognition_scan", "cid": cid,
+	record := map[string]any{"ts": nowEpoch(), "session_id": sessionIDOf(event), "action": "cognition_scan", "v": cogVersion, "cid": cid,
 		"ms": time.Since(t0).Milliseconds(), "seed": f.Scans, "watched": len(watched), "candidates": 0}
 	path := cogScanPath(cwd)
 	unlock, locked := cogLock(cwd, cogScanLock)
@@ -641,7 +641,7 @@ func cogBadMode(event map[string]any, cwd string) {
 		s.BadMode, s.PromptAt = true, now
 		if cogSaveLedger(path, l, now) {
 			appendEvent(eventsPath(cwd), map[string]any{"ts": nowEpoch(), "session_id": sessionIDOf(event),
-				"action": "cognition_opportunity", "cid": newCid(), "decision": "skipped", "reason": "invalid_mode"})
+				"action": "cognition_opportunity", "v": cogVersion, "cid": newCid(), "decision": "skipped", "reason": "invalid_mode"})
 		}
 	}
 }
@@ -768,7 +768,7 @@ func cogRender(c *cogCandidate, limit int) (string, bool) {
 	return "", false
 }
 
-func cogLimit320() int {
+func cogLineCap() int {
 	if n := injectMaxBytes(); n > 0 && n < cogLineMax {
 		return n
 	}
@@ -789,7 +789,7 @@ func cogEligible(c *cogCandidate, now float64) (string, string) {
 	if why := cogParams(c); why != "" {
 		return "", why
 	}
-	line, ok := cogRender(c, cogLimit320())
+	line, ok := cogRender(c, cogLineCap())
 	if !ok {
 		return "", "too_long"
 	}
@@ -949,6 +949,9 @@ func (r *cogRun) busy(prev float64) string {
 		if at, ok := asFloat(entry["last_compaction_at"]); ok && at > prev {
 			return "compaction"
 		}
+		if limit := fixationLimit(); limit > 0 && getInt(entry, "fixation_run") >= limit {
+			return "fixation"
+		}
 	}
 	raw, err := os.ReadFile(picturePath(r.cwd, r.session))
 	if err != nil {
@@ -987,7 +990,7 @@ func cogLines(records ...map[string]any) []byte {
 func cogDeliver(r *cogRun, load func() ([]cogCandidate, string, string), write func(string) bool) bool {
 	ep := eventsPath(r.cwd)
 	record := func(action string) map[string]any {
-		return map[string]any{"ts": nowEpoch(), "session_id": sessionIDOf(r.event), "action": action, "cid": r.cid}
+		return map[string]any{"ts": nowEpoch(), "session_id": sessionIDOf(r.event), "action": action, "v": cogVersion, "cid": r.cid}
 	}
 	opportunity := func(decision, reason string) map[string]any {
 		rec := record("cognition_opportunity")
@@ -1178,8 +1181,7 @@ func cognitionPrompt(event map[string]any, cwd, prompt string) {
 	}
 }
 
-// runCognitionWake is for an asyncRewake hook: it scans when due and exits 2 with the line on stderr
-// only when that scan found a decision whose basis was replaced or expired. Anything else is exit 0 and silence.
+// runCognitionWake is for an asyncRewake hook: exit 2 with the line on stderr only when its own scan found a decision whose basis changed.
 func runCognitionWake(raw []byte) (code int) {
 	defer func() {
 		if recover() != nil {

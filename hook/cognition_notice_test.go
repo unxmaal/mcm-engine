@@ -453,7 +453,8 @@ func TestNothingIsAddedToAnAskOrADenyOrAnyToolCall(t *testing.T) {
 		t.Fatal("a tool call touched the ledger")
 	}
 	preparedArg = false
-	if say(t, root) == "" {
+	wantSilent(t, root, say(t, root), "fixation")
+	if sayAs(t, root, "s2", "tidy the changelog", nil) == "" {
 		t.Fatal("the prompt after got nothing")
 	}
 }
