@@ -17,6 +17,7 @@ const (
 	admitStandOut     = 3.5
 	admitSpreadMin    = 0.25
 	admitSetMin       = 6
+	admitFewTied      = 2
 	admitExtraMax     = 3.0
 	admitAskMax       = 2.0
 	admitFoundMax     = 1.5
@@ -77,9 +78,16 @@ func extraTerms(tool string, ti map[string]any, at *actionTerms) []extraTerm {
 	for _, t := range at.terms {
 		seen[t] = true
 	}
+	scoped := map[string]bool{}
+	for t := range at.scope {
+		scoped[t] = true
+		for _, part := range namePartRE.FindAllString(t, -1) {
+			scoped[part] = true
+		}
+	}
 	add := func(term string, weight float64, from string) {
 		t := strings.ToLower(pyStrip(term))
-		if runeLen(t) < 3 || stopWords[t] || askStop[t] {
+		if runeLen(t) < 3 || stopWords[t] || askStop[t] || scoped[t] {
 			return
 		}
 		for k := range seen {
@@ -177,21 +185,184 @@ func commandLine(cmd string) string {
 	return strings.Join(out, "\n")
 }
 
-// admitTerms are the call's terms for admission.
-func admitTerms(tool string, ti map[string]any) *actionTerms {
-	if cmd, ok := ti["command"].(string); ok && strings.EqualFold(tool, "bash") {
-		if line := commandLine(cmd); line != cmd {
-			return actionTermsFor(tool, map[string]any{"command": line})
+// quoteEnd is the index just past the quoted run that opens at cmd[i]; escapes says a backslash hides the next byte.
+func quoteEnd(cmd string, i int, escapes bool) int {
+	q := cmd[i]
+	for j := i + 1; j < len(cmd); j++ {
+		switch c := cmd[j]; {
+		case c == q:
+			return j + 1
+		case c == '\\' && escapes:
+			j++
+		case q == '"' && c == '$' && j+1 < len(cmd) && cmd[j+1] == '(':
+			j = substEnd(cmd, j+2) - 1
 		}
 	}
-	return actionTermsFor(tool, ti)
+	return len(cmd)
 }
 
-func scoreCandidates(c *candFile, tool string, ti map[string]any, fb *fbFile, now float64) []admitted {
+// substEnd is the index just past the ")" that closes a "$(" whose body starts at i.
+func substEnd(cmd string, i int) int {
+	for depth := 1; i < len(cmd); i++ {
+		switch cmd[i] {
+		case '\\':
+			i++
+		case '\'', '"':
+			i = quoteEnd(cmd, i, cmd[i] == '"') - 1
+		case '(':
+			depth++
+		case ')':
+			if depth--; depth == 0 {
+				return i + 1
+			}
+		}
+	}
+	return len(cmd)
+}
+
+// bareWords is a command with every quoted run emptied: what a quoted argument holds is given to a program, not run (#342).
+func bareWords(cmd string) string {
+	if !strings.ContainsAny(cmd, `'"`) {
+		return cmd
+	}
+	var b strings.Builder
+	wordStart := true
+	for i := 0; i < len(cmd); i++ {
+		switch c := cmd[i]; {
+		case c == '\\' && i+1 < len(cmd):
+			b.WriteString(cmd[i : i+2])
+			i++
+		case c == '#' && wordStart:
+			end := strings.IndexByte(cmd[i:], '\n')
+			if end < 0 {
+				end = len(cmd) - i
+			}
+			b.WriteString(cmd[i : i+end])
+			i += end - 1
+		case c == '\'' || c == '"':
+			end := quoteEnd(cmd, i, c == '"' || (i > 0 && cmd[i-1] == '$'))
+			b.WriteString("''")
+			i = end - 1
+		default:
+			b.WriteByte(c)
+		}
+		wordStart = strings.IndexByte(" \t\n;&|(", cmd[i]) >= 0
+	}
+	return b.String()
+}
+
+var (
+	argRE       = regexp.MustCompile(`\S+`)
+	ownerRepoRE = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
+	scopeSkip   = set("", ".", "..", "~")
+)
+
+func addParts(scope map[string]bool, path string) {
+	for _, part := range strings.Split(slashed(path), "/") {
+		if part = strings.ToLower(part); !scopeSkip[part] {
+			scope[part] = true
+		}
+	}
+}
+
+// scopeWords name where a call runs: the project root's path, a cd target, the value of a repo flag (#341).
+func scopeWords(cmd, cwd string) map[string]bool {
+	scope := map[string]bool{}
+	if cwd != "" {
+		addParts(scope, findProjectRoot(cwd))
+	}
+	for _, seg := range segments(denyTokens(cmd)) {
+		toks := seg.toks
+		for len(toks) > 0 && (shellPrefix[toks[0]] || assignRE.MatchString(toks[0])) {
+			toks = toks[1:]
+		}
+		for i, t := range toks {
+			switch {
+			case i == 0 && (t == "cd" || t == "pushd"):
+				for _, target := range toks[1:] {
+					if !strings.HasPrefix(target, "-") {
+						addParts(scope, target)
+						break
+					}
+				}
+			case (t == "-R" || t == "--repo") && i+1 < len(toks) && ownerRepoRE.MatchString(toks[i+1]):
+				addParts(scope, toks[i+1])
+			case strings.HasPrefix(t, "--repo=") && ownerRepoRE.MatchString(t[len("--repo="):]):
+				addParts(scope, t[len("--repo="):])
+			}
+		}
+	}
+	return scope
+}
+
+func interpreter(word string) bool {
+	base := strings.ToLower(pyPathName(word))
+	return shells[base] || strings.HasPrefix(base, "python")
+}
+
+// withoutPaths empties path arguments in a line from bareWords; scripts keeps an interpreter's script and a -m module.
+func withoutPaths(line string, scripts bool) string {
+	var b strings.Builder
+	at := 0
+	for _, m := range append(segmentSplitRE.FindAllStringIndex(line, -1), []int{len(line), len(line)}) {
+		seg := line[at:m[0]]
+		words := argRE.FindAllStringIndex(seg, -1)
+		word := func(i int) string { return seg[words[i][0]:words[i][1]] }
+		i, from := 0, 0
+		for i < len(words) && (shellPrefix[word(i)] || assignRE.MatchString(word(i))) {
+			i++
+		}
+		empty := func(i int) {
+			b.WriteString(seg[from:words[i][0]] + "''")
+			from = words[i][1]
+		}
+		script := scripts
+		runs := i < len(words) && interpreter(word(i))
+		for i++; i < len(words); i++ {
+			switch a := word(i); {
+			case a == "-m" || a == "-c":
+				script = false
+				if i++; a == "-m" && !scripts && i < len(words) {
+					empty(i)
+				}
+			case strings.HasPrefix(a, "-"):
+			case !pathishRE.MatchString(a):
+				runs = runs || interpreter(a)
+			case runs && script:
+				script = false
+			default:
+				empty(i)
+			}
+		}
+		b.WriteString(seg[from:] + line[m[0]:m[1]])
+		at = m[1]
+	}
+	return b.String()
+}
+
+// admitTerms are the call's terms for admission; a scope word stays only as a command word.
+func admitTerms(tool string, ti map[string]any, cwd string) *actionTerms {
+	cmd, bash := ti["command"].(string)
+	if bash = bash && strings.EqualFold(tool, "bash"); !bash {
+		at := actionTermsFor(tool, ti)
+		at.scope = scopeWords("", cwd)
+		at.terms = filter(at.terms, func(t string) bool { return !at.scope[t] })
+		return at
+	}
+	line := bareWords(commandLine(cmd))
+	at := actionTermsFor(tool, map[string]any{"command": withoutPaths(line, true)})
+	if at.scope = scopeWords(commandLine(cmd), cwd); len(at.scope) > 0 {
+		words := actionTermsFor(tool, map[string]any{"command": withoutPaths(line, false)}).terms
+		at.terms = filter(at.terms, func(t string) bool { return !at.scope[t] || contains(words, t) })
+	}
+	return at
+}
+
+func scoreCandidates(c *candFile, tool string, ti map[string]any, cwd string, fb *fbFile, now float64) []admitted {
 	if c == nil || !admissible(tool, ti) {
 		return nil
 	}
-	at := admitTerms(tool, ti)
+	at := admitTerms(tool, ti, cwd)
 	return scoreWith(c, at, extraTerms(tool, ti, at), c.Ask, fb, now)
 }
 
@@ -250,7 +421,10 @@ func scoreWith(c *candFile, at *actionTerms, extras []extraTerm, askText string,
 	for i := range out {
 		w := out[i].why
 		out[i].byKind = w["kind_title"] > 0
-		out[i].stands = (w["action"] > 0 || w["anchor"] > 0) && out[i].score >= admitSmallMin
+		if len(out) < admitSetMin {
+			w["tied"] = tied(at, extras, out[i].title, out[i].body) + w["ask_title"]
+		}
+		out[i].stands = (w["action"] > 0 || w["anchor"] > 0) && out[i].score >= admitSmallMin && w["tied"] >= admitFewTied
 		if len(out) >= admitSetMin {
 			mean := (sum - out[i].score) / rest
 			sd := math.Sqrt(math.Max((sq-out[i].score*out[i].score)/rest-mean*mean, 0))
@@ -260,6 +434,27 @@ func scoreWith(c *candFile, at *actionTerms, extras []extraTerm, askText string,
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].score > out[j].score })
 	return out
+}
+
+// tied counts the call's own non-generic words that the entry holds, a strong one twice.
+func tied(at *actionTerms, extras []extraTerm, title, body string) float64 {
+	n := 0.0
+	text := title + "\n" + scoringText(body)
+	for _, t := range at.terms {
+		switch {
+		case at.strong[t] && termHit(t, title+"\n"+body):
+			n += 2
+		case !genericTerm(t) && termHit(t, text):
+			n++
+		}
+	}
+	low := strings.ToLower(title + "\n" + body)
+	for _, e := range extras {
+		if !genericTerm(e.term) && hitLower(e.term, low) {
+			n++
+		}
+	}
+	return n
 }
 
 // rarity adds, per entry, the sum over its matching terms of 1/(candidates the term matches).
@@ -287,8 +482,8 @@ func rarity(out []admitted, titles, bodies []string, terms []string, name string
 func (a admitted) key() string { return strings.ToLower(a.kind) + ":" + a.id }
 
 // admit picks the one candidate that stands out from the set, then entries that name the kind of file, unseen only.
-func admit(c *candFile, tool string, ti map[string]any, seen map[string]bool) []admitted {
-	return pick(scoreCandidates(c, tool, ti, nil, 0), seen)
+func admit(c *candFile, tool string, ti map[string]any, cwd string, seen map[string]bool) []admitted {
+	return pick(scoreCandidates(c, tool, ti, cwd, nil, 0), seen)
 }
 
 func pick(scored []admitted, seen map[string]bool) []admitted {
@@ -345,10 +540,10 @@ func preparedLessons(tool string, event, s map[string]any, cwd string) *lessonOu
 	for k := range shown {
 		seen[k] = true
 	}
-	got := admit(c, tool, ti, seen)
+	got := admit(c, tool, ti, cwd, seen)
 	if mode := feedbackMode(); mode != "off" {
 		if fb := fbLoad(fbPath(cwd)); fb != nil {
-			scored := scoreCandidates(c, tool, ti, fb, float64(nowEpoch()))
+			scored := scoreCandidates(c, tool, ti, cwd, fb, float64(nowEpoch()))
 			learned := pick(scored, seen)
 			items := map[string]fbItem{}
 			for _, a := range scored {

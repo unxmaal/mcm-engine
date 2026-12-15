@@ -183,11 +183,11 @@ func debugAdmit(raw []byte) int {
 		ti = map[string]any{}
 	}
 	scored := []map[string]any{}
-	for _, a := range scoreCandidates(c, tool, ti, nil, 0) {
+	for _, a := range scoreCandidates(c, tool, ti, cwd, nil, 0) {
 		scored = append(scored, map[string]any{"kind": strings.ToLower(a.kind), "id": a.id, "title": a.title, "score": a.score, "why": a.why, "stands": a.stands, "by_kind": a.byKind})
 	}
 	shown := []string{}
-	for _, a := range admit(c, tool, ti, nil) {
+	for _, a := range admit(c, tool, ti, cwd, nil) {
 		shown = append(shown, a.key())
 	}
 	entries := []map[string]any{}
@@ -214,7 +214,7 @@ func debugAdmit(raw []byte) int {
 		}
 		bare.index()
 		left := []string{}
-		for _, a := range admit(bare, tool, ti, nil) {
+		for _, a := range admit(bare, tool, ti, cwd, nil) {
 			left = append(left, a.key())
 		}
 		out["admitted_without"] = left

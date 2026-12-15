@@ -60,6 +60,7 @@ type actionTerms struct {
 	terms  []string
 	strong map[string]bool
 	flags  map[string]bool
+	scope  map[string]bool
 }
 
 func (at *actionTerms) add(term string) {

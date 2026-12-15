@@ -17,8 +17,8 @@ TOP_TERMS = 12
 
 
 def calls(path) -> dict[str, dict]:
-    """Each tool call of a transcript's main thread, with the byte offset where the hook last ran before it
-    and the call whose result came last before it."""
+    """Each tool call of a transcript's main thread, with the byte offset where the hook last ran before it,
+    the call whose result came last before it and the working directory it ran in."""
     out: dict[str, dict] = {}
     by_id: dict[str, dict] = {}
     pos = fire = 0
@@ -48,7 +48,8 @@ def calls(path) -> dict[str, dict]:
                 call = {"tool_name": str(b.get("name") or ""),
                         "tool_input": b.get("input") if isinstance(b.get("input"), dict) else {}}
                 by_id[b["id"]] = call
-                out[b["id"]] = {**call, "upto": fire, "last": last}
+                cwd = rec.get("cwd")
+                out[b["id"]] = {**call, "upto": fire, "last": last, "cwd": cwd if isinstance(cwd, str) else ""}
     return out
 
 
@@ -92,7 +93,7 @@ def replay(pts: list[dict], hook_cmd: Sequence[str], *, kb_url: str = "") -> lis
             kind_id = [pts[i]["entry"].split(":", 1) for i in idx]
             event = {"cwd": str(cwd), "transcript_path": transcript, "search": bool(kb_url), "points": [
                 {"upto": pts[i]["upto"], "tool_name": pts[i]["tool_name"], "tool_input": pts[i]["tool_input"],
-                 "last": pts[i]["last"],
+                 "last": pts[i]["last"], "cwd": pts[i].get("cwd", ""),
                  "entry": {"kind": k, "id": n, "title": pts[i]["title"], "fix": pts[i]["fix"]}}
                 for i, (k, n) in zip(idx, kind_id)]}
             p = subprocess.run([*hook_cmd, "x-fit"], input=json.dumps(event).encode("utf-8"),
