@@ -496,3 +496,175 @@ func TestAWorktreeIsSaidToBeOne(t *testing.T) {
 		t.Fatalf("%q %v", text, rec)
 	}
 }
+
+func countOpens(t *testing.T) *int {
+	t.Helper()
+	n, old := 0, workOpen
+	workOpen = func(path string) (*os.File, error) {
+		n++
+		return old(path)
+	}
+	t.Cleanup(func() { workOpen = old })
+	return &n
+}
+
+func startContext(t *testing.T, out string) string {
+	t.Helper()
+	var got struct {
+		H struct {
+			Name string `json:"hookEventName"`
+			Text string `json:"additionalContext"`
+		} `json:"hookSpecificOutput"`
+	}
+	if err := json.Unmarshal([]byte(out), &got); err != nil || got.H.Name != "SessionStart" {
+		t.Fatalf("not a SessionStart answer: %q", out)
+	}
+	return got.H.Text
+}
+
+func TestWithTheSwitchOffNothingIsAddedAndTheFileIsNotOpened(t *testing.T) {
+	root, _ := beadsProject(t, string(beadsFixture(t, "br", "issues.jsonl")))
+	t.Setenv("MCM_MCP_URL", "")
+	t.Setenv("MCM_PREPARED", "")
+	os.Unsetenv("CLAUDE_PLUGIN_OPTION_WORK_STATE")
+	opens := countOpens(t)
+	for _, value := range []string{"", "0", "off", "no", "false", "live", "2"} {
+		t.Setenv("MCM_WORK_STATE", value)
+		if got := sha(captured(t, func() { runSessionStart(sessionStart(root, "startup", "")) })); got != startupSHA {
+			t.Errorf("MCM_WORK_STATE=%q changed a session start", value)
+		}
+		if got := sha(captured(t, func() { runSessionStart(sessionStart(root, "compact", "")) })); got != compactSHA {
+			t.Errorf("MCM_WORK_STATE=%q changed a compaction", value)
+		}
+	}
+	os.Unsetenv("MCM_WORK_STATE")
+	if got := sha(captured(t, func() { runSessionStart(sessionStart(root, "startup", "")) })); got != startupSHA {
+		t.Error("unset changed a session start")
+	}
+	if *opens != 0 || hookEvent(t, root, "work") != nil {
+		t.Fatalf("the file was opened %d times; row %v", *opens, hookEvent(t, root, "work"))
+	}
+}
+
+func TestWithTheSwitchOnEverySessionStartShowsTheBlock(t *testing.T) {
+	root, _ := beadsProject(t, string(beadsFixture(t, "bd", "issues.jsonl")))
+	t.Setenv("MCM_MCP_URL", "")
+	opens := countOpens(t)
+	n := 0
+	for _, value := range []string{"1", "true", "ON", " yes "} {
+		for _, mode := range []string{"", "1"} {
+			for _, source := range []string{"startup", "resume", "clear", "compact", ""} {
+				t.Setenv("MCM_WORK_STATE", value)
+				t.Setenv("MCM_PREPARED", mode)
+				before := directiveFor(source) + "\n\n" + voiceExemplar + "\n\n"
+				text := startContext(t, captured(t, func() { runSessionStart(sessionStart(root, source, "")) }))
+				block := strings.TrimPrefix(text, before)
+				if block == text || !strings.HasPrefix(block, "[mcm-engine] Work state from ") || len(block) > workMaxBytes ||
+					!strings.HasSuffix(block, "\nReady (1):\n- demo-xjv Paint the hull blue (P3)") {
+					t.Fatalf("switch %q prepared %q source %q:\n%s", value, mode, source, text)
+				}
+				if n++; *opens != n {
+					t.Fatalf("%d opens after %d session starts", *opens, n)
+				}
+			}
+		}
+	}
+}
+
+func directiveFor(source string) string {
+	if source == "compact" {
+		return compactDirective
+	}
+	return resumeDirective
+}
+
+func TestTheBlockComesAfterThePictureOfACompactedSession(t *testing.T) {
+	root, _ := beadsProject(t, open("a-1"))
+	t.Setenv("MCM_MCP_URL", "")
+	t.Setenv("MCM_PREPARED", "1")
+	t.Setenv("MCM_WORK_STATE", "1")
+	parentPicture(t, root, "s1", full)
+	_, added := compactContext(t, captured(t, func() { runSessionStart(sessionStart(root, "compact", "")) }))
+	picture, work := strings.Index(added, "Still failing"), strings.Index(added, "\n\n[mcm-engine] Work state from ")
+	if picture < 0 || work < picture || !strings.HasSuffix(added, "\n- a-1 T a-1 (P2)") {
+		t.Fatalf("%q", added)
+	}
+}
+
+func TestOneRowOfCountsPerBlockAndNoTitles(t *testing.T) {
+	root, _ := beadsProject(t, string(beadsFixture(t, "br-edge", "issues.jsonl"))+"{bad\n")
+	t.Setenv("MCM_MCP_URL", "")
+	t.Setenv("MCM_PREPARED", "")
+	t.Setenv("MCM_WORK_STATE", "1")
+	captured(t, func() { runSessionStart(sessionStart(root, "startup", "")) })
+	raw, _ := os.ReadFile(eventsPath(root))
+	var rows []string
+	for _, line := range strings.Split(string(raw), "\n") {
+		if strings.Contains(line, `"action":"work"`) {
+			rows = append(rows, line)
+		}
+	}
+	if len(rows) != 1 {
+		t.Fatalf("%d rows: %s", len(rows), raw)
+	}
+	var rec map[string]any
+	if err := json.Unmarshal([]byte(rows[0]), &rec); err != nil {
+		t.Fatal(err)
+	}
+	ms, isNumber := rec["ms"].(float64)
+	delete(rec, "ms")
+	ts, hasTime := rec["ts"].(float64)
+	delete(rec, "ts")
+	bytes, _ := rec["bytes"].(float64)
+	delete(rec, "bytes")
+	want := map[string]any{"action": "work", "session_id": "s1", "status": "shown", "claimed": 1.0, "ready": 6.0,
+		"left_out": 3.0, "bad_lines": 1.0, "unknown": 1.0}
+	if len(rec) != len(want) {
+		t.Fatalf("row %v", rec)
+	}
+	for k, v := range want {
+		if rec[k] != v {
+			t.Errorf("%s: %v, want %v", k, rec[k], v)
+		}
+	}
+	if !isNumber || ms < 0 || ms > 5000 || !hasTime || ts <= 0 || bytes < 100 || bytes > workMaxBytes {
+		t.Errorf("ms %v ts %v bytes %v", rec["ms"], ts, bytes)
+	}
+	for _, private := range []string{"Trim the sails", "demo-", "agent-nine", ".beads", filepath.Base(root)} {
+		if strings.Contains(rows[0], private) {
+			t.Errorf("the row carries %q: %s", private, rows[0])
+		}
+	}
+}
+
+func TestWithTheSwitchOnAndNoFileNothingIsAddedAndNoRowIsWritten(t *testing.T) {
+	root := project(t)
+	t.Setenv("MCM_MCP_URL", "")
+	t.Setenv("MCM_PREPARED", "")
+	t.Setenv("MCM_WORK_STATE", "1")
+	if got := sha(captured(t, func() { runSessionStart(sessionStart(root, "startup", "")) })); got != startupSHA {
+		t.Error("a project with no tracker got another session start")
+	}
+	if got := sha(captured(t, func() { runSessionStart(sessionStart(root, "compact", "")) })); got != compactSHA {
+		t.Error("a project with no tracker got another compaction")
+	}
+	if got := sha(captured(t, func() { runSessionStart(nil) })); got != startupSHA {
+		t.Error("a session start with no event changed")
+	}
+	if hookEvent(t, root, "work") != nil {
+		t.Fatalf("row %v", hookEvent(t, root, "work"))
+	}
+}
+
+func TestARefusedFileIsLoggedWithItsReason(t *testing.T) {
+	root := project(t)
+	if err := os.MkdirAll(filepath.Join(root, ".beads", "issues.jsonl"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MCM_MCP_URL", "")
+	t.Setenv("MCM_WORK_STATE", "1")
+	text := startContext(t, captured(t, func() { runSessionStart(sessionStart(root, "startup", "")) }))
+	if !strings.HasSuffix(text, " could not be read. Ask the tracker what is claimed and ready.") || hookEvent(t, root, "work")["status"] != "unreadable" {
+		t.Fatalf("%q %v", text, hookEvent(t, root, "work"))
+	}
+}

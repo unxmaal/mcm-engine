@@ -70,17 +70,18 @@ func TestAPluginOptionIsReadOnlyWhenTheSettingIsUnset(t *testing.T) {
 }
 
 func TestEveryPluginOptionReachesItsReader(t *testing.T) {
-	for _, name := range []string{"PREPARED", "COUNT_NAG", "KB_RULES", "COGNITION", "FEEDBACK", "MCP_URL", "MCP_TOKEN"} {
+	for _, name := range []string{"PREPARED", "COUNT_NAG", "KB_RULES", "COGNITION", "FEEDBACK", "WORK_STATE", "MCP_URL", "MCP_TOKEN"} {
 		os.Unsetenv("MCM_" + name)
 	}
+	t.Setenv("CLAUDE_PLUGIN_OPTION_WORK_STATE", "1")
 	t.Setenv("CLAUDE_PLUGIN_OPTION_PREPARED", "1")
 	t.Setenv("CLAUDE_PLUGIN_OPTION_KB_RULES", "0")
 	t.Setenv("CLAUDE_PLUGIN_OPTION_COGNITION", "live")
 	t.Setenv("CLAUDE_PLUGIN_OPTION_MCP_URL", "http://127.0.0.1:9/mcp")
 	t.Setenv("CLAUDE_PLUGIN_OPTION_MCP_TOKEN", "s3cret")
 	preparedArg = false
-	if !prepared() || kbRulesOn() || cognitionMode() != "live" {
-		t.Fatalf("prepared %v kb rules %v cognition %s", prepared(), kbRulesOn(), cognitionMode())
+	if !prepared() || kbRulesOn() || cognitionMode() != "live" || !workStateOn() {
+		t.Fatalf("prepared %v kb rules %v cognition %s work state %v", prepared(), kbRulesOn(), cognitionMode(), workStateOn())
 	}
 	url, headers := mcpEndpoint(t.TempDir())
 	if url != "http://127.0.0.1:9/mcp" || headers["Authorization"] != "Bearer s3cret" {
@@ -171,7 +172,7 @@ func TestAStageWhoseAcceptanceIsNotMetIsOffByDefault(t *testing.T) {
 	doc := loadSwitchDoc(t)
 	seen := map[string]bool{}
 	for _, s := range doc.Stages {
-		if seen[s.Stage] || s.Issue < 293 || s.Issue > 303 || s.Switch == "" || s.Values == "" || s.Default == "" {
+		if seen[s.Stage] || s.Issue < 293 || (s.Issue > 303 && s.Issue != 356) || s.Switch == "" || s.Values == "" || s.Default == "" {
 			t.Errorf("stage %q is repeated or incomplete", s.Stage)
 		}
 		seen[s.Stage] = true
@@ -191,7 +192,7 @@ func TestAStageWhoseAcceptanceIsNotMetIsOffByDefault(t *testing.T) {
 			t.Errorf("stage %s is on before its acceptance and says nothing about it", s.Stage)
 		}
 	}
-	for _, stage := range []string{"1", "2", "3", "4", "5", "6", "7", "8", "9"} {
+	for _, stage := range []string{"1", "2", "3", "4", "5", "6", "7", "8", "9", "work"} {
 		if !seen[stage] {
 			t.Errorf("no row for stage %s", stage)
 		}
@@ -210,13 +211,13 @@ func TestAStageWhoseAcceptanceIsNotMetIsOffByDefault(t *testing.T) {
 }
 
 func TestTheDefaultsInTheTableAreTheDefaultsInTheCode(t *testing.T) {
-	for _, name := range []string{"PREPARED", "COUNT_NAG", "KB_RULES", "COGNITION", "FEEDBACK"} {
+	for _, name := range []string{"PREPARED", "COUNT_NAG", "KB_RULES", "COGNITION", "FEEDBACK", "WORK_STATE"} {
 		os.Unsetenv("MCM_" + name)
 		os.Unsetenv("CLAUDE_PLUGIN_OPTION_" + name)
 	}
 	preparedArg = false
 	on := map[string]bool{"PREPARED": prepared(), "COUNT_NAG": !countNagOn(), "KB_RULES": kbRulesOn(),
-		"COGNITION": cognitionMode() == "live", "FEEDBACK": feedbackMode() != "off"}
+		"COGNITION": cognitionMode() == "live", "FEEDBACK": feedbackMode() != "off", "WORK_STATE": workStateOn()}
 	for _, s := range loadSwitchDoc(t).Stages {
 		got, known := on[s.Switch]
 		if !known || got != s.OnByDefault {

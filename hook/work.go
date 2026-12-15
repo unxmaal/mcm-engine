@@ -326,3 +326,8 @@ func workBlock(cwd string, now time.Time) (string, map[string]any) {
 	rec["left_out"], rec["bytes"] = len(state.Claimed)-len(claimed)+len(state.Ready)-len(ready), len(text)
 	return text, rec
 }
+
+func workStateOn() bool { return false }
+
+// workContext is the block for this session start, logged as one row of counts, when the switch is on.
+func workContext(event map[string]any) string { return "" }

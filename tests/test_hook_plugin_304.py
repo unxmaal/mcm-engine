@@ -229,7 +229,7 @@ def test_the_switch_table_has_a_line_per_stage_with_its_acceptance():
     lines = p.stdout.splitlines()
     assert lines[0].split() == ["stage", "issue", "switch", "default", "acceptance", "values"]
     stages = _switches()["stages"]
-    assert [s["stage"] for s in stages] == [str(n) for n in range(1, 10)]
+    assert [s["stage"] for s in stages] == [*(str(n) for n in range(1, 10)), "work"]
     for row in stages:
         (line,) = [l for l in lines if l.split()[:2] == [row["stage"], f"#{row['issue']}"]]
         assert f"MCM_{row['switch']}" in line and row["acceptance"] in line and row["default"] in line
