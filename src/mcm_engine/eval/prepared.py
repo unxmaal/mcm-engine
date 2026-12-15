@@ -95,8 +95,8 @@ def sample(points: list[dict], n: int, *, seed: int = 0) -> list[dict]:
     return [points[i] for i in keep]
 
 
-def _run(hook_cmd: Sequence[str], event: dict, env: dict) -> dict:
-    p = subprocess.run([*hook_cmd, "x-prepare"], input=json.dumps(event).encode("utf-8"),
+def _run(hook_cmd: Sequence[str], event: dict, env: dict, command: str = "x-prepare") -> dict:
+    p = subprocess.run([*hook_cmd, command], input=json.dumps(event).encode("utf-8"),
                        capture_output=True, env=env, timeout=1800)
     try:
         got = json.loads(p.stdout)
@@ -177,8 +177,7 @@ def battery_recall(tasks, hook_cmd: Sequence[str], *, kb_url: str) -> dict:
         cwd = Path(tmp).resolve()
         (cwd / ".git").mkdir()
         for t in tasks:
-            wanted = [w for s in t.seed for w in [s["args"].get("title") or s["args"].get("topic")
-                                                  or (s["args"].get("what_failed") or "")[:40]] if w]
+            wanted = _seed_words(t)
             if not wanted:
                 continue
             got = _ask(hook_cmd, {"cwd": str(cwd), "prompt": t.prompt, "search": True}, env)
@@ -186,6 +185,41 @@ def battery_recall(tasks, hook_cmd: Sequence[str], *, kb_url: str) -> dict:
             (held if any(w in titles for w in wanted) else missed).append(
                 {"task": t.id, "queries": got["queries"], "candidates": len(got["entries"])})
     return {"tasks": len(held) + len(missed), "held": len(held), "missed": missed, "rows": held + missed}
+
+
+def _seed_words(task) -> list[str]:
+    return [w for s in task.seed for w in [s["args"].get("title") or s["args"].get("topic")
+                                           or (s["args"].get("what_failed") or "")[:40]] if w]
+
+
+def battery_admission(tasks, answers: dict, hook_cmd: Sequence[str], *, kb_url: str) -> dict:
+    """For each task: prepare from the prompt, then offer the hook a Write of the task's planted answer.
+    Counts the tasks where the seed is shown, and the entries shown that are not the seed."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("MCM_", "CLAUDE"))}
+    env["MCM_MCP_URL"] = kb_url
+    rows = []
+    with tempfile.TemporaryDirectory() as tmp:
+        cwd = Path(tmp).resolve()
+        (cwd / ".git").mkdir()
+        for t in tasks:
+            wanted, files = _seed_words(t), answers.get(t.id) or {}
+            if not wanted or not files:
+                continue
+            name, content = next(iter(files.items()))
+            got = _run(hook_cmd, {"cwd": str(cwd), "prompt": t.prompt, "tool_name": "Write",
+                                  "tool_input": {"file_path": str(cwd / name), "content": content}}, env, "x-admit")
+            scored = got.get("scored") or []
+            shown = set(got.get("admitted") or [])
+            seeds = [e for e in scored if any(w in e["title"] for w in wanted)]
+            seed_keys = {f"{e['kind']}:{e['id']}" for e in seeds}
+            rows.append({"task": t.id, "file": name, "candidates": got.get("candidates", 0),
+                         "seed_in_candidates": bool(seeds), "seed_score": max((e["score"] for e in seeds), default=None),
+                         "seed_shown": bool(seed_keys & shown), "others_shown": len(shown - seed_keys),
+                         "best_other": max((e["score"] for e in scored if f"{e['kind']}:{e['id']}" not in seed_keys),
+                                           default=None)})
+    return {"tasks": len(rows), "seed_shown": sum(r["seed_shown"] for r in rows),
+            "seed_in_candidates": sum(r["seed_in_candidates"] for r in rows),
+            "others_shown": sum(r["others_shown"] for r in rows), "rows": rows}
 
 
 def format_report(rep: dict) -> str:

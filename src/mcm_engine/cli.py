@@ -542,9 +542,21 @@ def cmd_hook_prepared(args):
             for t in tasks:
                 for s in t.seed:
                     call_tools(url, [(s["tool"], s["args"])], timeout=60)
-            rep = prep.battery_recall(tasks, hook, kb_url=url)
+            if args.answers:
+                rep = prep.battery_admission(tasks, json.loads(Path(args.answers).read_text(encoding="utf-8")),
+                                             hook, kb_url=url)
+            else:
+                rep = prep.battery_recall(tasks, hook, kb_url=url)
         if args.json:
             print(json.dumps(rep))
+        elif args.answers:
+            print(f"offered a write of each task's answer, the hook showed the task's seed: "
+                  f"{rep['seed_shown']} of {rep['tasks']} (seed among candidates: {rep['seed_in_candidates']})")
+            print(f"other entries shown across those writes: {rep['others_shown']}")
+            for r in rep["rows"]:
+                if not r["seed_shown"]:
+                    print(f"  not shown {r['task']} ({r['file']}): seed score {r['seed_score']}, best other {r['best_other']}")
+            sys.exit(1 if args.min_recall is not None and rep["seed_shown"] < args.min_recall * max(rep["tasks"], 1) else 0)
         else:
             print(f"candidates prepared from the prompt held the task's seed: {rep['held']} of {rep['tasks']}")
             for m in rep["missed"]:
@@ -1773,6 +1785,9 @@ def main():
     hr_parser.add_argument("--battery", default="",
                            help="a paired-eval battery: plant its seeds and count the tasks whose prompt alone "
                                 "brings the seed into the candidates")
+    hr_parser.add_argument("--answers", default="",
+                           help="with --battery: JSON of {task: {file: content}}; offer the hook a write of each "
+                                "and count the seeds it shows")
     hr_parser.add_argument("--points", default="", help="score saved points instead of reading transcripts")
     hr_parser.add_argument("--save-points", default="", help="write the points that are scored to this file")
     hr_parser.add_argument("--hook-cmd", default="", help="the Go hook binary")
