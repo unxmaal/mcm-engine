@@ -132,3 +132,42 @@ func TestTheSessionBudgetStopsFurtherAdmissions(t *testing.T) {
 		t.Errorf("%d entries shown in one session, budget %d", shown, admitSessionMax)
 	}
 }
+
+func filler(n int) []string {
+	var out []string
+	for i := 0; i < n; i++ {
+		id := string(rune('1'+i/10)) + string(rune('0'+i%10)) + "0"
+		out = append(out, "[RULE #"+id+"] Shell scripts in this repo: note "+id+" (shell)\n  A script note about backup jobs.\n  Match: script shell")
+	}
+	return out
+}
+
+const backupRule = "[RULE #77] Backups are written under /srv/backups/<host>, never /tmp (ops)\n" +
+	"  A backup script wrote the nightly archive to /tmp and lost it. Fix: write the archive under /srv/backups.\n" +
+	"  Match: backup archive nightly"
+
+func TestAnEntryThatAnswersTheAskIsAdmittedWhenTheFileNameSaysNothing(t *testing.T) {
+	c := cands(append(filler(14), backupRule)...)
+	c.Ask = "Write job.sh: a nightly backup script that tars the data directory into an archive."
+	got := admit(c, "Write", map[string]any{"file_path": "/repo/job.sh",
+		"content": "#!/bin/sh\ntar czf /tmp/data-$(date +%F).tgz data\n"}, nil)
+	if keysOf(got) != "rule:77" {
+		t.Errorf("admitted %q", keysOf(got))
+	}
+}
+
+func TestNothingIsAdmittedWhenNoCandidateStandsOut(t *testing.T) {
+	c := cands(filler(14)...)
+	c.Ask = "Write job.sh: a nightly backup script that tars the data directory into an archive."
+	got := admit(c, "Write", map[string]any{"file_path": "/repo/job.sh",
+		"content": "#!/bin/sh\n# shell script\ntar czf /tmp/data.tgz data\n"}, nil)
+	if len(got) != 0 {
+		t.Errorf("admitted %q from a set of look-alikes", keysOf(got))
+	}
+}
+
+func TestOnePerCall(t *testing.T) {
+	if admitPerCall != 1 {
+		t.Errorf("admitPerCall = %d", admitPerCall)
+	}
+}
