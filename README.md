@@ -583,6 +583,7 @@ re-indexes on every query (O(N)), so it is not suitable for production query loa
 | `MCM_COVERAGE_GATE` | `0` turns off the hook's look-first gate on consequential operations |
 | `MCM_PREPARED` | Go hook only. `1` (or the word `prepared` before the command, as in `mcm-hook prepared hook`) makes `PreToolUse` and `UserPromptSubmit` read the candidates file that `mcm-hook prepare` wrote and make no network call. Off by default |
 | `MCM_COUNT_NAG` | `1` restores the hook's count nag: "STOP" after 8 built-in calls with no KB read, a reminder every 8 more. Off by default since #295 |
+| `MCM_RULES_FILE` | Go hook only. A JSON file of hook rows read after the embedded table and `<project>/.claude/mcm-rules.json`; a row with a known `id` replaces it, `{"id": ..., "off": true}` removes it. See `examples/hook-rules/house-rules.json`. A missing or unparsable file is ignored |
 | `MCM_FIXATION_THRESHOLD` | same-file edits before the hook's fixation advisory |
 | `MCM_INJECT_MAX_BYTES` | cap on what the prompt hook injects (default 2048, `0` = no cap) |
 | `MCM_SNIPPET_MAX` / `MCM_INLINE_FIELD_MAX` / `MCM_HEADLINE_MAX` | search output caps in characters: match snippet (160), inline Why/Fix field (320), summary headline (300); `0` = no cap |

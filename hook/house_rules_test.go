@@ -38,6 +38,28 @@ func houseRules(t *testing.T, root string, without ...string) *ruleTable {
 	return rulesFor(root)
 }
 
+// houseProject is a project outside /tmp, where a Linux t.TempDir would put it.
+func houseProject(t *testing.T) string {
+	t.Helper()
+	base, err := filepath.Abs(filepath.Join("..", "tmp"))
+	if err != nil || os.MkdirAll(base, 0o755) != nil {
+		t.Fatal("no tmp directory in the repository")
+	}
+	root, err := os.MkdirTemp(base, "house.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(root) })
+	root, _ = resolve(root)
+	if at := slashed(root); pathUnder(at, "/tmp") || pathUnder(at, "/private/tmp") {
+		t.Skip("the repository itself is under /tmp")
+	}
+	for _, d := range []string{".git", ".claude"} {
+		os.MkdirAll(filepath.Join(root, d), 0o755)
+	}
+	return root
+}
+
 type houseCase struct {
 	tool  string
 	input map[string]any
@@ -71,7 +93,7 @@ func editIn(path string) map[string]any {
 
 func TestTheHouseRulesAreNotInTheBinary(t *testing.T) {
 	quietHook(t)
-	root := project(t)
+	root := houseProject(t)
 	house := houseRules(t, root)
 	if len(house.rules) != len(rowCommands)+8 {
 		t.Errorf("%d rows with the example file, want %d", len(house.rules), len(rowCommands)+8)
@@ -89,7 +111,7 @@ func TestTheHouseRulesAreNotInTheBinary(t *testing.T) {
 
 func TestHouseRuleTmpWorkingFile(t *testing.T) {
 	quietHook(t)
-	root := project(t)
+	root := houseProject(t)
 	checkHouse(t, root, "tmp-working-file", []houseCase{
 		{"Write", fileIn("/tmp/notes.txt"), "deny:tmp-working-file"},
 		{"Edit", editIn("/private/tmp/claude/s/scratchpad/a.py"), "deny:tmp-working-file"},
@@ -102,7 +124,7 @@ func TestHouseRuleTmpWorkingFile(t *testing.T) {
 
 func TestHouseRuleTmpWorkingFileBash(t *testing.T) {
 	quietHook(t)
-	root := project(t)
+	root := houseProject(t)
 	var cases []houseCase
 	for _, cmd := range []string{
 		"mktemp", "mktemp -d", "d=$(mktemp -d)", "mktemp -d -t task", "mktemp /tmp/task.XXXXXX", "mktemp -d --tmpdir=/tmp x.XXXXXX",
@@ -123,8 +145,10 @@ func TestHouseRuleTmpWorkingFileBash(t *testing.T) {
 
 func TestHouseRuleRulesDirFile(t *testing.T) {
 	quietHook(t)
-	root := project(t)
-	home, _ := os.UserHomeDir()
+	root := houseProject(t)
+	home := filepath.Join(root, "home")
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	checkHouse(t, root, "rules-dir-file", []houseCase{
 		{"Write", fileIn(filepath.Join(root, "rules", "new-rule.txt")), "deny:rules-dir-file"},
 		{"Edit", editIn("rules/sub/old-rule.md"), "deny:rules-dir-file"},
@@ -137,7 +161,7 @@ func TestHouseRuleRulesDirFile(t *testing.T) {
 
 func TestHouseRuleNewMdFile(t *testing.T) {
 	quietHook(t)
-	root := project(t)
+	root := houseProject(t)
 	readme := filepath.Join(root, "README.md")
 	os.WriteFile(readme, []byte("x"), 0o644)
 	checkHouse(t, root, "new-md-file", []houseCase{
@@ -152,7 +176,7 @@ func TestHouseRuleNewMdFile(t *testing.T) {
 
 func TestHouseRuleFetchBeforeBranch(t *testing.T) {
 	quietHook(t)
-	root := project(t)
+	root := houseProject(t)
 	var cases []houseCase
 	for _, cmd := range []string{"git switch -c fix-1", "git checkout -b fix-1 origin/main", "git -C . worktree add -b fix-1 tmp/wt", "git switch --create x",
 		"echo start && git checkout -B x"} {
@@ -176,7 +200,7 @@ func TestHouseRuleFetchBeforeBranch(t *testing.T) {
 
 func TestHouseRuleIssueBeforeCode(t *testing.T) {
 	quietHook(t)
-	root := project(t)
+	root := houseProject(t)
 	src := filepath.Join(root, "src", "a.py")
 	checkHouse(t, root, "issue-before-code", []houseCase{
 		{"Edit", editIn(src), "inject:issue-before-code"},

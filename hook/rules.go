@@ -49,7 +49,12 @@ type cond struct {
 	Later        *cond      `json:"later"`
 	Earlier      *cond      `json:"earlier"`
 	UnownedDirty *pathSel   `json:"unowned_dirty"`
+	Path         *pathCond  `json:"path"`
+	Content      string     `json:"content"`
+	Flag         *flagCond  `json:"flag"`
 
+	kinds                    int
+	content                  *regexp.Regexp
 	ref                      *cond
 	program, op, pipelineEnd map[string]bool
 	sub                      []map[string]bool
@@ -63,18 +68,40 @@ type program struct {
 }
 
 type rule struct {
-	ID      string `json:"id"`
-	KB      string `json:"kb"`
-	Tool    string `json:"tool"`
-	Action  string `json:"action"`
-	Reason  string `json:"reason"`
-	Instead string `json:"instead"`
-	When    *cond  `json:"when"`
+	ID      string   `json:"id"`
+	KB      string   `json:"kb"`
+	Tool    toolSpec `json:"tool"`
+	Action  string   `json:"action"`
+	Reason  string   `json:"reason"`
+	Instead string   `json:"instead"`
+	Once    bool     `json:"once"`
+	Set     []string `json:"set"`
+	Clear   []string `json:"clear"`
+	Off     bool     `json:"off"`
+	When    *cond    `json:"when"`
+
+	tools map[string]bool
 }
 
-func (r *rule) message() string {
-	return "[mcm-engine] DENIED (" + r.ID + ", " + r.KB + "): " + r.Reason + ". Instead: " + r.Instead + "."
+func (r *rule) label() string {
+	if r.KB == "" {
+		return r.ID
+	}
+	return r.ID + ", " + r.KB
 }
+
+func (r *rule) advice() string {
+	if r.Instead == "" {
+		return r.Reason + "."
+	}
+	return r.Reason + ". Instead: " + r.Instead + "."
+}
+
+func (r *rule) message() string { return "[mcm-engine] DENIED (" + r.label() + "): " + r.advice() }
+
+func (r *rule) askMessage() string { return "[mcm-engine] ASK (" + r.label() + "): " + r.advice() }
+
+func (r *rule) injectMessage() string { return "[mcm-engine] " + r.advice() }
 
 type ruleTable struct {
 	rules, deny []*rule
@@ -83,7 +110,7 @@ type ruleTable struct {
 }
 
 var (
-	ruleActions = set("deny", "ask", "inject")
+	ruleActions = set("deny", "ask", "inject", "mark")
 	errRule     = errors.New("malformed rule")
 )
 
@@ -143,9 +170,17 @@ func (rc *ruleCompiler) compile(c *cond) error {
 	if !hasProgram && (len(c.Sub) > 0 || len(c.Args) > 0 || c.UnownedDirty != nil) {
 		return errRule
 	}
-	if !hasProgram && len(c.All) == 0 && len(c.Any) == 0 && c.Not == nil && c.Ref == "" && len(c.Words) == 0 &&
-		len(c.Tokens) == 0 && len(c.Op) == 0 && len(c.PipelineEnd) == 0 && c.Later == nil && c.Earlier == nil {
+	command := hasProgram || len(c.Words) > 0 || len(c.Tokens) > 0 || len(c.Op) > 0 || len(c.PipelineEnd) > 0 ||
+		c.Later != nil || c.Earlier != nil
+	if !command && len(c.All) == 0 && len(c.Any) == 0 && c.Not == nil && c.Ref == "" &&
+		c.Path == nil && c.Content == "" && c.Flag == nil {
 		return errRule
+	}
+	if command {
+		c.kinds |= kindCommand
+	}
+	if err := c.compileCall(); err != nil {
+		return err
 	}
 	if c.Ref != "" {
 		ref, err := rc.define(c.Ref)
@@ -153,6 +188,7 @@ func (rc *ruleCompiler) compile(c *cond) error {
 			return err
 		}
 		c.ref = ref
+		c.kinds |= ref.kinds
 	}
 	if hasProgram {
 		c.program = set(c.Program...)
@@ -185,6 +221,7 @@ func (rc *ruleCompiler) compile(c *cond) error {
 			if err := rc.compile(kid); err != nil {
 				return err
 			}
+			c.kinds |= kid.kinds
 		}
 	}
 	for _, kid := range []*cond{c.Not, c.Later, c.Earlier} {
@@ -192,6 +229,7 @@ func (rc *ruleCompiler) compile(c *cond) error {
 			if err := rc.compile(kid); err != nil {
 				return err
 			}
+			c.kinds |= kid.kinds
 		}
 	}
 	return nil
@@ -222,7 +260,10 @@ func (c *cond) commandNames(into map[string]bool, seen map[*cond]bool) {
 	}
 }
 
-func loadRules(data []byte) (table *ruleTable) {
+func loadRules(data []byte) *ruleTable { return loadRuleDocs(data) }
+
+// loadRuleDocs reads the tables in order: a later row replaces the row with its id, "off" removes it.
+func loadRuleDocs(docs ...[]byte) (table *ruleTable) {
 	empty := func() *ruleTable {
 		return &ruleTable{programs: map[string]*program{}, checked: map[string]bool{}}
 	}
@@ -232,15 +273,43 @@ func loadRules(data []byte) (table *ruleTable) {
 			table = empty()
 		}
 	}()
-	var doc struct {
-		Programs map[string]json.RawMessage `json:"programs"`
-		Define   map[string]json.RawMessage `json:"define"`
-		Rules    []json.RawMessage          `json:"rules"`
+	programs, defines := map[string]json.RawMessage{}, map[string]json.RawMessage{}
+	var order []string
+	rows := map[string][]json.RawMessage{}
+	for _, data := range docs {
+		var doc struct {
+			Programs map[string]json.RawMessage `json:"programs"`
+			Define   map[string]json.RawMessage `json:"define"`
+			Rules    []json.RawMessage          `json:"rules"`
+		}
+		if json.Unmarshal(data, &doc) != nil {
+			continue
+		}
+		for name, raw := range doc.Programs {
+			programs[name] = raw
+		}
+		for name, raw := range doc.Define {
+			defines[name] = raw
+		}
+		for _, raw := range doc.Rules {
+			var head struct {
+				ID  string `json:"id"`
+				Off bool   `json:"off"`
+			}
+			if json.Unmarshal(raw, &head) != nil || head.ID == "" {
+				continue
+			}
+			if _, known := rows[head.ID]; !known {
+				order = append(order, head.ID)
+			}
+			if head.Off {
+				rows[head.ID] = nil
+			} else {
+				rows[head.ID] = append(rows[head.ID], raw)
+			}
+		}
 	}
-	if json.Unmarshal(data, &doc) != nil {
-		return table
-	}
-	for name, raw := range doc.Programs {
+	for name, raw := range programs {
 		p := &program{}
 		if strictDecode(raw, p) != nil {
 			continue
@@ -251,11 +320,15 @@ func loadRules(data []byte) (table *ruleTable) {
 		}
 		table.programs[name] = p
 	}
-	rc := &ruleCompiler{raw: doc.Define, done: map[string]*cond{}, state: map[string]int{}}
+	rc := &ruleCompiler{raw: defines, done: map[string]*cond{}, state: map[string]int{}}
 	seen := map[*cond]bool{}
-	for _, raw := range doc.Rules {
-		r := &rule{}
-		if strictDecode(raw, r) != nil || r.ID == "" || r.Tool == "" || !ruleActions[r.Action] || rc.compile(r.When) != nil {
+	for _, id := range order {
+		var r *rule
+		// The newest version that is a valid row wins.
+		for k := len(rows[id]) - 1; k >= 0 && r == nil; k-- {
+			r = rc.row(rows[id][k])
+		}
+		if r == nil {
 			continue
 		}
 		table.rules = append(table.rules, r)
@@ -263,7 +336,7 @@ func loadRules(data []byte) (table *ruleTable) {
 		for name := range shellBuiltins {
 			delete(table.checked, name)
 		}
-		if r.Action == "deny" && normalizeBuiltin(r.Tool) == "bash" {
+		if r.Action == "deny" && r.tools["bash"] {
 			table.deny = append(table.deny, r)
 		}
 	}
@@ -289,16 +362,16 @@ type parsedSeg struct {
 }
 
 type parsedCmd struct {
-	ctx   denyContext
+	call  *ruleCall
 	segs  []segment
 	info  []parsedSeg
 	cwds  []string
 	owned map[string]bool
 }
 
-func (t *ruleTable) parse(command string, ctx denyContext) *parsedCmd {
+func (t *ruleTable) parse(command string, call *ruleCall) *parsedCmd {
 	segs := segments(denyTokens(command))
-	p := &parsedCmd{ctx: ctx, segs: segs, info: make([]parsedSeg, len(segs))}
+	p := &parsedCmd{call: call, segs: segs, info: make([]parsedSeg, len(segs))}
 	depth := 0
 	for i, s := range segs {
 		ps := &p.info[i]
@@ -400,7 +473,7 @@ func (p *parsedCmd) pipelineEnd(i int) int {
 func (p *parsedCmd) cwdAt(i int) string {
 	if p.cwds == nil {
 		p.cwds = make([]string, len(p.segs))
-		cwd := p.ctx.cwd
+		cwd := p.call.cwd
 		for k := range p.segs {
 			p.cwds[k] = cwd
 			if h := p.info[k].head; len(h) >= 2 && h[0] == "cd" {
@@ -423,7 +496,7 @@ func (p *parsedCmd) unownedDirty(i int, paths []string) bool {
 	dirty := dirtyFiles(where, paths)
 	if len(dirty) > 0 && p.owned == nil {
 		p.owned = map[string]bool{}
-		for _, f := range p.ctx.edited {
+		for _, f := range p.call.edited {
 			real, _ := resolve(f)
 			p.owned[real] = true
 		}
@@ -464,6 +537,15 @@ func (c *cond) eval(p *parsedCmd, i int) bool {
 		return false
 	}
 	if c.pipelineEnd != nil && !c.pipelineEnd[p.segs[p.pipelineEnd(i)].op] {
+		return false
+	}
+	if c.Flag != nil && hasFlag(p.call.flags, c.Flag.Set+c.Flag.Unset) != (c.Flag.Set != "") {
+		return false
+	}
+	if c.Path != nil && !p.call.pathOK(c.Path) {
+		return false
+	}
+	if c.content != nil && !p.call.contentOK(c.content) {
 		return false
 	}
 	if c.ref != nil && !c.ref.eval(p, i) {
@@ -524,22 +606,45 @@ func nestedScripts(p *parsedCmd) []string {
 	return out
 }
 
-func (t *ruleTable) denial(command string, ctx denyContext, depth int) *rule {
-	if t == nil || len(t.deny) == 0 {
-		return nil
+func hasRule(rows []*rule, r *rule) bool {
+	for _, have := range rows {
+		if have == r {
+			return true
+		}
 	}
-	p := t.parse(command, ctx)
-	for _, r := range t.deny {
-		if r.When.anySeg(p, 0, len(p.segs)) {
-			return r
+	return false
+}
+
+// fireBash appends the rows the command fires, then those its nested scripts fire.
+// A deny ends the search: nothing after it can change the answer.
+func (t *ruleTable) fireBash(command string, call *ruleCall, depth int, rows []*rule, out *[]*rule) (denied bool) {
+	p := t.parse(command, call)
+	for _, r := range rows {
+		if !hasRule(*out, r) && r.When.anySeg(p, 0, len(p.segs)) {
+			*out = append(*out, r)
+			if r.Action == "deny" && !call.spoke(r) {
+				return true
+			}
 		}
 	}
 	if depth < nestingLimit {
 		for _, script := range nestedScripts(p) {
-			if hit := t.denial(script, ctx, depth+1); hit != nil {
-				return hit
+			if t.fireBash(script, call, depth+1, rows, out) {
+				return true
 			}
 		}
 	}
-	return nil
+	return false
+}
+
+func (t *ruleTable) denial(command string, ctx denyContext, depth int) *rule {
+	if t == nil || len(t.deny) == 0 {
+		return nil
+	}
+	var out []*rule
+	t.fireBash(command, &ruleCall{denyContext: ctx, tool: "bash"}, depth, t.deny, &out)
+	if len(out) == 0 {
+		return nil
+	}
+	return out[0]
 }

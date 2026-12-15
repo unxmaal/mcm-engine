@@ -226,24 +226,6 @@ func joinPath(base, p string) string {
 	return filepath.Join(base, p)
 }
 
-func bashDenial(tool string, event, s map[string]any, cwd string) (hit *rule) {
-	defer func() {
-		if recover() != nil {
-			hit = nil
-		}
-	}()
-	if normalizeBuiltin(tool) != "bash" {
-		return nil
-	}
-	cmd := truthyStr(toolInput(event)["command"])
-	if cmd == "" {
-		return nil
-	}
-	var edited []string
-	if ef, ok := s["edited_files"].(map[string]any); ok {
-		for p := range ef {
-			edited = append(edited, p)
-		}
-	}
-	return defaultRules().denial(cmd, denyContext{cwd: cwd, edited: edited}, 0)
+func bashDenial(tool string, event, s map[string]any, cwd string) *rule {
+	return rulesOutcome(tool, event, s, cwd, nowEpoch()).deny
 }
