@@ -102,8 +102,15 @@ func TestPhaseFollowsTheRecentActions(t *testing.T) {
 		t.Errorf("reads: %q", got)
 	}
 	edit := tUse("c", "Edit", map[string]any{"file_path": "/p/a.py"}) + tRes("c", "ok", false)
-	if got := phaseOf(ask, edit, bash("d", "git diff --stat"), tRes("d", "x", false)); got != "edit" {
+	if got := phaseOf(ask, edit); got != "edit" {
+		t.Errorf("edit: %q", got)
+	}
+	if got := phaseOf(ask, edit, bash("d", "git diff --stat"), tRes("d", "x", false)); got != "explore" {
 		t.Errorf("edit then a look: %q", got)
+	}
+	if got := phaseOf(ask, edit, tUse("s", "mcp__mcm-engine__search", map[string]any{}), tRes("s", "x", false),
+		tUse("ts", "ToolSearch", map[string]any{}), tRes("ts", "x", false)); got != "edit" {
+		t.Errorf("a KB search or a tool lookup does not end the edit: %q", got)
 	}
 	if got := phaseOf(ask, edit, bash("d", "uv run pytest -q"), tRes("d", "3 passed", false)); got != "verify" {
 		t.Errorf("edit then tests: %q", got)
@@ -138,6 +145,10 @@ func TestAFailureStaysOpenUntilTheSameThingSucceeds(t *testing.T) {
 		bash("c", "uv run pytest tests/test_b.py -q") + tRes("c", "2 passed", false)))
 	if len(p.Open) != 1 || p.Phase != "debug" {
 		t.Fatalf("another file passing closed it: %+v %s", p.Open, p.Phase)
+	}
+	p.feed([]byte(tUse("b2", "Read", map[string]any{"file_path": "/p/a.py"}) + tRes("b2", "x", false)))
+	if p.Phase != "debug" {
+		t.Fatalf("reading while a test is failing is debugging: %s", p.Phase)
 	}
 	p.feed([]byte(bash("d", "cd /p && uv run pytest tests/test_a.py -q -x") + tRes("d", "1 passed", false)))
 	if len(p.Open) != 0 || p.Phase != "verify" {
@@ -425,18 +436,18 @@ func TestCommandsThatOnlyLookLikeEdits(t *testing.T) {
 			t.Errorf("bashKind(%q) = %q, want %q", cmd, got, kind)
 		}
 	}
-	if _, sig, _ := picBash("timeout 540 uv run pytest -q tests/test_a.py"); sig != "test:pytest tests/test_a.py" {
-		t.Errorf("sig behind timeout = %q", sig)
+	if _, call := picBash("timeout 540 uv run pytest -q tests/test_a.py"); call.Sig != "test:pytest tests/test_a.py" {
+		t.Errorf("sig behind timeout = %q", call.Sig)
 	}
-	if _, sig, _ := picBash("cd /p; python3 - <<'PY'\nPath('a').write_text(s)\nPY"); sig != "bash:python3" {
-		t.Errorf("sig of a scripted write = %q", sig)
+	if _, call := picBash("cd /p; python3 - <<'PY'\nPath('a').write_text(s)\nPY"); call.Sig != "bash:python3" {
+		t.Errorf("sig of a scripted write = %q", call.Sig)
 	}
 }
 
 func TestStoringWhatWasLearnedIsWrapUpAndACommitOutranksAnOldFailure(t *testing.T) {
 	edit := tUse("c", "Edit", map[string]any{"file_path": "/p/a.py"}) + tRes("c", "ok", false)
-	for _, tool := range []string{"add_rule", "add_knowledge", "add_negative", "session_handoff", "save_snapshot"} {
-		if got := phaseOf(tAsk("x"), edit, tUse("k", "mcp__mcm-engine__"+tool, map[string]any{}), tRes("k", "ok", false)); got != "wrap-up" {
+	for tool, want := range map[string]string{"add_rule": "edit", "add_knowledge": "edit", "add_negative": "edit", "session_handoff": "wrap-up"} {
+		if got := phaseOf(tAsk("x"), edit, tUse("k", "mcp__mcm-engine__"+tool, map[string]any{}), tRes("k", "ok", false)); got != want {
 			t.Errorf("%s: %q", tool, got)
 		}
 	}
@@ -445,8 +456,17 @@ func TestStoringWhatWasLearnedIsWrapUpAndACommitOutranksAnOldFailure(t *testing.
 	}
 	fail := bash("a", "uv run pytest tests/test_a.py -q") + tRes("a", "Exit code 1\n1 failed", true)
 	p := feed(tAsk("x"), fail, edit, bash("d", "git add a.py && git commit -m wip"), tRes("d", "ok", false))
-	if p.Phase != "wrap-up" || len(p.Open) != 1 {
-		t.Fatalf("commit after a failure: %s %+v", p.Phase, p.Open)
+	if p.Phase != "wrap-up" || len(p.Open) != 0 {
+		t.Fatalf("a commit that went through leaves no failure open: %s %+v", p.Phase, p.Open)
+	}
+	q := feed(tAsk("x"), fail, edit, bash("d", "git commit -m wip"), tRes("d", "Exit code 1\nnothing to commit", true))
+	if len(q.Open) != 2 {
+		t.Fatalf("a commit that failed closes nothing: %+v", q.Open)
+	}
+	r := feed(tAsk("x"), tUse("e", "Edit", map[string]any{"file_path": "/p/a.py"}), tRes("e", "File has been modified since read", true),
+		tUse("f", "Read", map[string]any{"file_path": "/p/a.py"}), tRes("f", "x", false))
+	if len(r.Open) != 1 || r.Phase != "explore" {
+		t.Fatalf("an edit that did not apply is open but is not debugging: %s %+v", r.Phase, r.Open)
 	}
 }
 
