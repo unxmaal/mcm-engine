@@ -294,6 +294,20 @@ def test_with_a_transcript_shown_opened_and_fetched_are_counted(tmp_path):
     assert "transcripts not given" in qy.format_report(measure(events))
 
 
+def test_a_lesson_shown_to_a_subagent_counts_for_the_session_that_owns_it(tmp_path):
+    events = log(tmp_path / "e.jsonl", SESSION)
+    d = tmp_path / "t"
+    (d / "s1" / "subagents").mkdir(parents=True)
+    (d / "s1.jsonl").write_text(json.dumps(use("m1", 80)) + "\n", encoding="utf-8", newline="\n")
+    records = [use("w1", 91, "Write", file_path="/x"), said("w1", 91, ["rule:7"]), res("w1", 92),
+               use("g1", 93, GET, entity_type="rule", entry_id=7), res("g1", 94)]
+    sub = d / "s1" / "subagents" / "agent-a1.jsonl"
+    sub.write_text("".join(json.dumps(r) + "\n" for r in records), encoding="utf-8", newline="\n")
+    for given in ([d], [d / "s1.jsonl", sub]):
+        dk = by(measure(events, transcripts=given), "queries", "dockerfile")
+        assert (dk["shown"], dk["opened"], dk["fetched"]) == (1, 1, 1), given
+
+
 def test_the_reader_and_the_go_hook_agree_on_sources_kind_letters_and_candidate_age():
     go = (REPO / "hook" / "prepare.go").read_text(encoding="utf-8")
     sources = re.search(r"prepSources = \[\]string\{([^}]*)\}", go).group(1)
