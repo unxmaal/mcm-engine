@@ -1,0 +1,209 @@
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"strings"
+)
+
+// x-fit (#339): what admission would do, at a call a lesson was shown on, with the entry that was shown.
+const (
+	fitLookupLimit = 50
+	fitLookupTerms = 6
+	fitTitleMin    = 20
+)
+
+var fitScopes = map[string]string{"rule": "rules", "negative": "negative", "knowledge": "knowledge", "error": "errors"}
+
+func fitTitle(s string) string {
+	return pyStrip(strings.TrimRight(strings.ToLower(pyStrip(s)), ".…"))
+}
+
+// sameEntry matches by kind and title: a store copy does not keep the ids of the store a session ran against.
+func sameEntry(kind, title, otherKind, otherTitle string) bool {
+	a, b := fitTitle(title), fitTitle(otherTitle)
+	if !strings.EqualFold(kind, otherKind) || a == "" || b == "" {
+		return false
+	}
+	if len(a) > len(b) {
+		a, b = b, a
+	}
+	return a == b || (runeLen(a) >= fitTitleMin && strings.HasPrefix(b, a))
+}
+
+type fitStore struct {
+	url     string
+	headers map[string]string
+	texts   map[string]string
+	blocks  map[string]string
+}
+
+func (s *fitStore) search(queries []string) []string {
+	out := make([]string, len(queries))
+	if s.url == "" {
+		return out
+	}
+	var fresh []string
+	for _, q := range queries {
+		if _, was := s.texts[q]; !was {
+			fresh = append(fresh, q)
+		}
+	}
+	if got, err := prepSearch(s.url, s.headers, fresh); err == nil {
+		for i, q := range fresh {
+			s.texts[q] = got[i]
+		}
+	}
+	for i, q := range queries {
+		out[i] = s.texts[q]
+	}
+	return out
+}
+
+// block is the entry's own search block, "" when the store does not hold it.
+func (s *fitStore) block(kind, title string) string {
+	key := strings.ToLower(kind) + "\n" + title
+	if got, was := s.blocks[key]; was {
+		return got
+	}
+	found := ""
+	query := strings.Join(prepTerms(title, fitLookupTerms), " ")
+	if scope := fitScopes[strings.ToLower(kind)]; s.url != "" && scope != "" && query != "" {
+		got, err := callTools(s.url, s.headers, []toolCall{{"search", map[string]any{
+			"query": query, "scope": scope, "limit": fitLookupLimit, "detail": "summary"}}}, prepBudget)
+		if err == nil {
+			for _, b := range entryBlocks(searchHits(got[0])) {
+				if k, _, t := entryKey(b); found == "" && sameEntry(kind, title, k, t) {
+					found = b
+				}
+			}
+		}
+	}
+	s.blocks[key] = found
+	return found
+}
+
+func fitTerms(tool string, ti map[string]any, ask, title, body string) []map[string]any {
+	out := []map[string]any{}
+	add := func(term, from, where string) {
+		if where != "" {
+			out = append(out, map[string]any{"term": term, "from": from, "where": where, "generic": genericTerm(term)})
+		}
+	}
+	at := actionTermsFor(tool, ti)
+	snippet := scoringText(body)
+	for _, t := range at.terms {
+		switch {
+		case termHit(t, title):
+			add(t, "action", "title")
+		case termHit(t, snippet), at.strong[t] && termHit(t, body):
+			add(t, "action", "body")
+		}
+	}
+	lowTitle, lowBody := strings.ToLower(title), strings.ToLower(body)
+	lower := func(term, from string) {
+		switch {
+		case hitLower(term, lowTitle):
+			add(term, from, "title")
+		case hitLower(term, lowBody):
+			add(term, from, "body")
+		}
+	}
+	for _, e := range extraTerms(tool, ti, at) {
+		lower(e.term, e.from)
+	}
+	for _, t := range prepTerms(ask, admitAskTerms) {
+		lower(strings.ToLower(t), "ask")
+	}
+	return out
+}
+
+func fitPoint(p *picture, store *fitStore, point map[string]any) map[string]any {
+	tool, ti := truthyStr(point["tool_name"]), dict(point["tool_input"])
+	if ti == nil {
+		ti = map[string]any{}
+	}
+	var last map[string]any
+	if l := dict(point["last"]); truthy(l["tool_name"]) {
+		last = l
+	}
+	entry := dict(point["entry"])
+	kind, title := truthyStr(entry["kind"]), truthyStr(entry["title"])
+	queries := buildQueries(p, "", last)
+	c := &candFile{Version: candVersion, Ask: cutBytes(p.Ask, askMaxBytes), Queries: queries, Texts: store.search(queries)}
+	c.index()
+	shown := []map[string]string{}
+	for _, a := range admit(c, tool, ti, nil) {
+		shown = append(shown, map[string]string{"key": a.key(), "title": a.title})
+	}
+	source, offered := "candidates", c
+	held := false
+	for _, e := range c.Entries {
+		held = held || sameEntry(kind, title, e.Kind, e.Title)
+	}
+	if !held {
+		block := store.block(kind, title)
+		source = "store"
+		if block == "" {
+			source = "line"
+			block = "[" + strings.ToUpper(kind) + " #0] " + title
+			if fix := truthyStr(entry["fix"]); fix != "" {
+				block += "\n  Fix: " + fix
+			}
+		}
+		offered = &candFile{Version: candVersion, Ask: c.Ask, Queries: queries, Texts: append(append([]string{}, c.Texts...), block)}
+		offered.index()
+	}
+	out := map[string]any{"admissible": admissible(tool, ti), "queries": queries, "candidates": len(c.Entries),
+		"source": source, "set": len(offered.Entries), "shown": shown, "admitted": false, "path": "",
+		"score": 0.0, "rank": 0, "why": map[string]float64{}, "stands": false, "by_kind": false, "terms": []any{}}
+	scored := scoreCandidates(offered, tool, ti, nil, 0)
+	picked := pick(scored, nil)
+	for i, a := range scored {
+		if !sameEntry(kind, title, a.kind, a.title) {
+			continue
+		}
+		out["score"], out["rank"], out["why"], out["stands"], out["by_kind"] = a.score, i+1, a.why, a.stands, a.byKind
+		out["terms"] = fitTerms(tool, ti, c.Ask, a.title, a.body)
+		for j, got := range picked {
+			if got.key() == a.key() {
+				out["admitted"], out["path"] = true, "kind"
+				if j == 0 && a.stands {
+					out["path"] = "stand-out"
+				}
+			}
+		}
+		break
+	}
+	return out
+}
+
+// debugFit answers for each point of one transcript, in order of their cuts.
+func debugFit(raw []byte) int {
+	event, ok := readEvent(raw)
+	if !ok {
+		return 0
+	}
+	cwd, _ := eventCwd(event)
+	var data []byte
+	if transcript, _ := event["transcript_path"].(string); transcript != "" {
+		data, _ = os.ReadFile(transcript)
+	}
+	store := &fitStore{texts: map[string]string{}, blocks: map[string]string{}}
+	if truthy(event["search"]) {
+		store.url, store.headers = mcpEndpoint(cwd)
+	}
+	results := []map[string]any{}
+	p, at := newPicture(), 0
+	points, _ := event["points"].([]any)
+	for _, raw := range points {
+		point := dict(raw)
+		if f, ok := asFloat(point["upto"]); ok && int(f) > at && int(f) <= len(data) {
+			p.feed(data[at:int(f)])
+			at = int(f)
+		}
+		results = append(results, fitPoint(p, store, point))
+	}
+	json.NewEncoder(os.Stdout).Encode(map[string]any{"results": results})
+	return 0
+}

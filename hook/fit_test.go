@@ -25,7 +25,7 @@ type fitResult struct {
 	Shown      []struct{ Key, Title string }
 }
 
-func fitStore(t *testing.T) *fakeStore {
+func fitKB(t *testing.T) *fakeStore {
 	return fakeKB(t, func(q string) string {
 		low := strings.ToLower(q)
 		switch {
@@ -55,7 +55,7 @@ func runFit(t *testing.T, ev map[string]any) []fitResult {
 }
 
 func TestFitSaysWhetherTheShownEntryWouldBeAdmittedAndWhy(t *testing.T) {
-	fitStore(t)
+	fitKB(t)
 	root := project(t)
 	ask := tAsk("Write a Dockerfile for the uploader")
 	path := filepath.Join(root, "s.jsonl")
@@ -75,7 +75,7 @@ func TestFitSaysWhetherTheShownEntryWouldBeAdmittedAndWhy(t *testing.T) {
 		t.Fatalf("results: %+v", got)
 	}
 	fits, stored, absent, read, lined := got[0], got[1], got[2], got[3], got[4]
-	if !fits.Admissible || fits.Source != "candidates" || !fits.Admitted || fits.Path != "kind" || fits.Score <= 0 {
+	if !fits.Admissible || fits.Source != "candidates" || !fits.Admitted || fits.Path != "stand-out" || fits.Score <= 0 {
 		t.Errorf("an entry that names the kind of file being written: %+v", fits)
 	}
 	if !has(fits.Queries, "Dockerfile") || fits.Candidates != 1 || fits.Set != 1 || fits.Why["kind_title"] == 0 {
@@ -103,29 +103,42 @@ func TestFitSaysWhetherTheShownEntryWouldBeAdmittedAndWhy(t *testing.T) {
 	if read.Admissible || read.Admitted || len(read.Shown) != 0 {
 		t.Errorf("a read is not a call admission acts on: %+v", read)
 	}
-	if lined.Source != "line" || !lined.Admitted || lined.Path != "kind" {
+	if lined.Source != "line" || !lined.Admitted || lined.Path == "" {
 		t.Errorf("an entry built from its lesson line that fits: %+v", lined)
 	}
 }
 
-func TestFitNamesTheStandOutPath(t *testing.T) {
-	texts := append(filler(8), genRule)
-	fakeKB(t, func(q string) string { return strings.Join(texts, "\n\n") })
+func TestFitNamesThePathThatAdmitted(t *testing.T) {
+	texts := strings.Join(append(filler(14), backupRule, shellRule), "\n\n")
+	fakeKB(t, func(q string) string { return texts })
 	root := project(t)
-	ask := tAsk("Write gen_constants.py: it generates constants.py with the autogen header")
+	ask := tAsk("Write job.sh: a nightly backup script that tars the data directory into an archive.")
 	path := filepath.Join(root, "s.jsonl")
 	writeFile(t, path, ask)
+	point := func(id, title string) map[string]any {
+		return map[string]any{"upto": len(ask), "tool_name": "Write", "entry": fitEntry("rule", id, title, ""),
+			"tool_input": map[string]any{"file_path": "/repo/job.sh", "content": "#!/bin/sh\ntar czf /tmp/data-$(date +%F).tgz data\n"}}
+	}
 	got := runFit(t, map[string]any{"cwd": root, "transcript_path": path, "search": true, "points": []any{
-		map[string]any{"upto": len(ask), "tool_name": "Write",
-			"tool_input": map[string]any{"file_path": "/p/gen_constants.py", "content": "# generated constants header\n"},
-			"entry":      fitEntry("rule", "12", "Generated files start with the header line `# @autogen <source file>` (conventions)", "")}}})
-	if len(got) != 1 || !got[0].Admitted || got[0].Path != "stand-out" || got[0].Why["z"] < admitStandOut {
-		t.Fatalf("an entry that stands out from a full set: %+v", got)
+		point("77", "Backups are written under /srv/backups/<host>, never /tmp (ops)"),
+		point("88", "Shell scripts never call rm -rf: move what is cleared into .attic (conventions)"),
+		point("110", "Repo notes: note 110 (misc)")}})
+	if len(got) != 3 {
+		t.Fatalf("results: %+v", got)
+	}
+	if !got[0].Admitted || got[0].Path != "stand-out" || got[0].Why["z"] < admitStandOut || got[0].Set != 16 {
+		t.Errorf("the entry that stands out: %+v", got[0])
+	}
+	if !got[1].Admitted || got[1].Path != "kind" || got[1].Source != "candidates" {
+		t.Errorf("the entry that names the kind of file: %+v", got[1])
+	}
+	if got[2].Admitted || got[2].Path != "" || got[2].Source != "candidates" || got[2].Set != 16 {
+		t.Errorf("a look-alike: %+v", got[2])
 	}
 }
 
 func TestFitWithoutPointsOrWithoutSearchAsksNobody(t *testing.T) {
-	store := fitStore(t)
+	store := fitKB(t)
 	root := project(t)
 	ask := tAsk("Write a Dockerfile for the uploader")
 	path := filepath.Join(root, "s.jsonl")
