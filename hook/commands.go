@@ -160,6 +160,9 @@ func runSessionStart(raw []byte) int {
 			context += "\n\n" + added
 		}
 	}
+	if added := workContext(event); added != "" {
+		context += "\n\n" + added
+	}
 	emit(map[string]any{"hookEventName": "SessionStart", "additionalContext": context})
 	if named, _ := event["cwd"].(string); !prepared() {
 		fetchTriggers(event, named, triggerStart)

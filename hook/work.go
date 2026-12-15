@@ -1,0 +1,361 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+// Work state read from a beads tracker's .beads/issues.jsonl (#356).
+
+const (
+	workMaxFileBytes = 8 << 20
+	workMaxBytes     = 1200
+	workReadyShown   = 3
+	workDir          = ".beads"
+	workName         = "issues.jsonl"
+	workIDBytes      = 40
+	workTitleBytes   = 60
+	workWhoBytes     = 24
+	workPathBytes    = 100
+	workAsk          = " Ask the tracker what is claimed and ready."
+)
+
+type workItem struct {
+	ID, Title, Assignee string
+	Priority            int
+	LeaseExpired        bool
+}
+
+type workState struct {
+	Claimed, Ready []workItem
+	BadLines       int
+	Unknown        int
+}
+
+type workDep struct {
+	On   string `json:"depends_on_id"`
+	Type string `json:"type"`
+}
+
+type workIssue struct {
+	RecType  *string   `json:"_type"`
+	ID       string    `json:"id"`
+	Title    string    `json:"title"`
+	Status   string    `json:"status"`
+	Assignee string    `json:"assignee"`
+	Priority int       `json:"priority"`
+	Defer    string    `json:"defer_until"`
+	Lease    string    `json:"lease_expires_at"`
+	Deps     []workDep `json:"dependencies"`
+}
+
+var workBlocking = map[string]bool{"blocks": true, "conditional-blocks": true, "waits-for": true}
+
+func workDone(status string) bool { return status == "closed" || status == "tombstone" }
+
+func workIssues(data []byte) ([]workIssue, int) {
+	var issues []workIssue
+	at := map[string]int{}
+	bad := 0
+	for _, line := range bytes.Split(data, []byte("\n")) {
+		if line = bytes.TrimSpace(line); len(line) == 0 {
+			continue
+		}
+		var is workIssue
+		if json.Unmarshal(line, &is) != nil {
+			bad++
+			continue
+		}
+		if is.RecType != nil && *is.RecType != "issue" {
+			continue
+		}
+		if is.ID == "" {
+			bad++
+			continue
+		}
+		if i, seen := at[is.ID]; seen {
+			issues[i] = is
+			continue
+		}
+		at[is.ID] = len(issues)
+		issues = append(issues, is)
+	}
+	return issues, bad
+}
+
+// readWork is who holds what and what can be started, by the rule the trackers' own ready commands follow.
+func readWork(data []byte, now time.Time) workState {
+	issues, bad := workIssues(data)
+	out := workState{BadLines: bad}
+	status := make(map[string]string, len(issues))
+	for _, is := range issues {
+		status[is.ID] = is.Status
+	}
+	blocked, waiting := map[string]bool{}, map[string]bool{}
+	for _, is := range issues {
+		for _, d := range is.Deps {
+			st, known := status[d.On]
+			switch {
+			case d.Type == "parent-child":
+				if !workDone(is.Status) {
+					waiting[d.On] = true
+				}
+			case !workBlocking[d.Type]:
+			case strings.HasPrefix(d.On, "external:"):
+				blocked[is.ID] = true
+				out.Unknown++
+			case !known:
+				out.Unknown++
+			case !workDone(st):
+				blocked[is.ID] = true
+			}
+		}
+	}
+	for changed := true; changed; {
+		changed = false
+		for _, is := range issues {
+			for _, d := range is.Deps {
+				if d.Type == "parent-child" && blocked[d.On] && !blocked[is.ID] {
+					blocked[is.ID], changed = true, true
+				}
+			}
+		}
+	}
+	for _, is := range issues {
+		it := workItem{ID: is.ID, Title: is.Title, Assignee: is.Assignee, Priority: is.Priority}
+		switch is.Status {
+		case "in_progress":
+			if is.Assignee == "" {
+				continue
+			}
+			if lease, err := time.Parse(time.RFC3339, is.Lease); err == nil && lease.Before(now) {
+				it.LeaseExpired = true
+			}
+			out.Claimed = append(out.Claimed, it)
+		case "open":
+			if is.Defer != "" {
+				until, err := time.Parse(time.RFC3339, is.Defer)
+				if err != nil {
+					out.BadLines++
+					continue
+				}
+				if until.After(now) {
+					continue
+				}
+			}
+			if !blocked[is.ID] && !waiting[is.ID] {
+				out.Ready = append(out.Ready, it)
+			}
+		}
+	}
+	for _, list := range [][]workItem{out.Claimed, out.Ready} {
+		sort.SliceStable(list, func(a, b int) bool {
+			if list[a].Priority != list[b].Priority {
+				return list[a].Priority < list[b].Priority
+			}
+			return list[a].ID < list[b].ID
+		})
+	}
+	return out
+}
+
+var workOpen = os.Open
+
+// workShownPath is the path with forward slashes, its end kept when it is long.
+func workShownPath(path string) string {
+	p := slashed(path)
+	if len(p) <= workPathBytes {
+		return p
+	}
+	cut := len(p) - (workPathBytes - 3)
+	for cut < len(p) && !utf8.RuneStart(p[cut]) {
+		cut++
+	}
+	return "..." + p[cut:]
+}
+
+func workAge(d time.Duration) string {
+	switch s := int64(d / time.Second); {
+	case s <= 0:
+		return "just now"
+	case s < 60:
+		return strconv.FormatInt(s, 10) + " s ago"
+	case s < 3600:
+		return strconv.FormatInt(s/60, 10) + " min ago"
+	case s < 48*3600:
+		return strconv.FormatInt(s/3600, 10) + " h ago"
+	default:
+		return strconv.FormatInt(s/86400, 10) + " days ago"
+	}
+}
+
+// workWord is one line of text from the tracker, cut to max bytes with a mark where it was cut.
+func workWord(s string, max int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if len(s) <= max {
+		return s
+	}
+	return cutRunes(s, max-3) + "..."
+}
+
+func workCount(n int, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return strconv.Itoa(n) + " " + many
+}
+
+func workHead(name string, shown, total int, how string) string {
+	switch {
+	case total == 0:
+		return name + ": none."
+	case shown == total:
+		return name + " (" + strconv.Itoa(total) + "):"
+	}
+	return name + " (" + strconv.Itoa(shown) + " of " + strconv.Itoa(total) + " shown" + how + "):"
+}
+
+// workFile is the issues file of the nearest tracker at or above the session's directory.
+func workFile(cwd string) (path, root string, ok bool) {
+	root, ok = markedRoot(sessionDir(cwd), []string{workDir})
+	if !ok {
+		return "", "", false
+	}
+	return filepath.Join(root, workDir, workName), root, true
+}
+
+// workBlock is the work-state text for a session in cwd and its event-log row; both empty when there is no file.
+func workBlock(cwd string, now time.Time) (string, map[string]any) {
+	path, root, ok := workFile(cwd)
+	if !ok {
+		return "", nil
+	}
+	f, err := workOpen(path)
+	if os.IsNotExist(err) {
+		return "", nil
+	}
+	shown := workShownPath(path)
+	refuse := func(status, why string) (string, map[string]any) {
+		text := "[mcm-engine] Work state: " + shown + why + workAsk
+		return text, map[string]any{"status": status, "bytes": len(text)}
+	}
+	if err != nil {
+		return refuse("unreadable", " could not be read.")
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil || st.IsDir() {
+		return refuse("unreadable", " could not be read.")
+	}
+	tooBig := " is over " + strconv.Itoa(workMaxFileBytes>>20) + " MB and was not read."
+	if st.Size() > workMaxFileBytes {
+		return refuse("too_big", tooBig)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, workMaxFileBytes+1))
+	if err != nil {
+		return refuse("unreadable", " could not be read.")
+	}
+	if len(data) > workMaxFileBytes {
+		return refuse("too_big", tooBig)
+	}
+	state := readWork(data, now)
+	rec := map[string]any{"status": "shown", "claimed": len(state.Claimed), "ready": len(state.Ready),
+		"bad_lines": state.BadLines, "unknown": state.Unknown}
+	var notes []string
+	if state.BadLines > 0 {
+		notes = append(notes, "Not read: "+workCount(state.BadLines, "line", "lines")+".")
+	}
+	if state.Unknown > 0 {
+		notes = append(notes, "Not checked: "+workCount(state.Unknown, "dependency on an issue", "dependencies on issues")+" outside this file.")
+	}
+	var tail []string
+	if len(notes) > 0 {
+		tail = append(tail, strings.Join(notes, " "))
+	}
+	if gst, err := os.Lstat(filepath.Join(root, ".git")); err == nil && gst.Mode().IsRegular() {
+		rec["worktree"] = true
+		tail = append(tail, "This is a git worktree: the tracker may keep its current file in the main checkout.")
+	}
+	head := "[mcm-engine] Work state from " + shown + ", as of " + workAge(now.Sub(st.ModTime())) +
+		" (the tracker's file; the tracker was not asked)"
+	if len(state.Claimed)+len(state.Ready) == 0 {
+		text := strings.Join(append([]string{head + ": nothing is claimed and nothing is ready."}, tail...), " ")
+		rec["left_out"], rec["bytes"] = 0, len(text)
+		return text, rec
+	}
+	var ready []string
+	for i := 0; i < len(state.Ready) && i < workReadyShown; i++ {
+		it := state.Ready[i]
+		ready = append(ready, "- "+workWord(it.ID, workIDBytes)+" "+workWord(it.Title, workTitleBytes)+" (P"+strconv.Itoa(it.Priority)+")")
+	}
+	size := func(lines []string) (n int) {
+		for _, l := range lines {
+			n += len(l) + 1
+		}
+		return n
+	}
+	fixed := len(head) + 1 + size(tail) + 1 + len(workHead("Claimed", len(state.Claimed), len(state.Claimed)+1, ""))
+	for len(ready) > 0 && fixed+1+len(workHead("Ready", len(ready), len(state.Ready), ", by priority"))+size(ready) > workMaxBytes {
+		ready = ready[:len(ready)-1]
+	}
+	used := fixed + 1 + len(workHead("Ready", len(ready), len(state.Ready), ", by priority")) + size(ready)
+	var claimed []string
+	for _, it := range state.Claimed {
+		line := "- " + workWord(it.ID, workIDBytes) + " " + workWord(it.Title, workTitleBytes) + " (" + workWord(it.Assignee, workWhoBytes)
+		if it.LeaseExpired {
+			line += ", lease expired"
+		}
+		line += ")"
+		if used+len(line)+1 > workMaxBytes {
+			break
+		}
+		claimed = append(claimed, line)
+		used += len(line) + 1
+	}
+	lines := append([]string{head + ":", workHead("Claimed", len(claimed), len(state.Claimed), "")}, claimed...)
+	lines = append(append(append(lines, workHead("Ready", len(ready), len(state.Ready), ", by priority")), ready...), tail...)
+	text := strings.Join(lines, "\n")
+	rec["left_out"], rec["bytes"] = len(state.Claimed)-len(claimed)+len(state.Ready)-len(ready), len(text)
+	return text, rec
+}
+
+func workStateOn() bool {
+	switch strings.ToLower(pyStrip(settingValue("WORK_STATE"))) {
+	case "1", "true", "on", "yes":
+		return true
+	}
+	return false
+}
+
+// workContext is the block for this session start, logged as one row of counts, when the switch is on.
+func workContext(event map[string]any) (out string) {
+	defer func() {
+		if recover() != nil {
+			out = ""
+		}
+	}()
+	if !workStateOn() {
+		return ""
+	}
+	cwd, ok := eventCwd(event)
+	if !ok {
+		return ""
+	}
+	start := time.Now()
+	text, rec := workBlock(cwd, start)
+	if rec == nil {
+		return ""
+	}
+	rec["ts"], rec["session_id"], rec["action"] = nowEpoch(), sessionIDOf(event), "work"
+	rec["ms"] = float64(time.Since(start).Microseconds()) / 1000
+	appendEvent(eventsPath(cwd), rec)
+	return text
+}

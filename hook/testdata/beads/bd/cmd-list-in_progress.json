@@ -1,0 +1,82 @@
+[
+  {
+    "id": "demo-vbg",
+    "title": "Fit the rudder",
+    "status": "in_progress",
+    "priority": 1,
+    "issue_type": "bug",
+    "assignee": "agent-two",
+    "created_at": "2026-12-15T21:05:45Z",
+    "created_by": "tester",
+    "updated_at": "2026-12-15T21:05:48Z",
+    "started_at": "2026-12-15T21:05:48Z",
+    "lease_expires_at": "2026-12-15T21:10:48Z",
+    "heartbeat_at": "2026-12-15T21:05:48Z",
+    "dependency_count": 0,
+    "dependent_count": 0,
+    "comment_count": 0
+  },
+  {
+    "id": "demo-kxp",
+    "title": "Coil the ropes",
+    "status": "in_progress",
+    "priority": 2,
+    "issue_type": "task",
+    "assignee": "racer-2",
+    "created_at": "2026-12-15T21:06:49Z",
+    "created_by": "tester",
+    "updated_at": "2026-12-15T21:06:49Z",
+    "started_at": "2026-12-15T21:06:49Z",
+    "lease_expires_at": "2026-12-15T21:11:49Z",
+    "heartbeat_at": "2026-12-15T21:06:49Z",
+    "dependency_count": 0,
+    "dependent_count": 0,
+    "comment_count": 0
+  },
+  {
+    "id": "demo-z3k",
+    "title": "Varnish the oars",
+    "notes": "second write\nfive\nsix",
+    "status": "in_progress",
+    "priority": 2,
+    "issue_type": "task",
+    "assignee": "agent-three",
+    "created_at": "2026-12-15T21:05:59Z",
+    "created_by": "tester",
+    "updated_at": "2026-12-15T21:06:49Z",
+    "started_at": "2026-12-15T21:06:36Z",
+    "lease_expires_at": "2026-12-15T21:11:36Z",
+    "heartbeat_at": "2026-12-15T21:06:36Z",
+    "dependency_count": 0,
+    "dependent_count": 0,
+    "comment_count": 0
+  },
+  {
+    "id": "demo-njo",
+    "title": "Raise the mast",
+    "status": "in_progress",
+    "priority": 2,
+    "issue_type": "task",
+    "assignee": "agent-one",
+    "created_at": "2026-12-15T21:05:44Z",
+    "created_by": "tester",
+    "updated_at": "2026-12-15T21:05:49Z",
+    "started_at": "2026-12-15T21:05:49Z",
+    "lease_expires_at": "2026-12-15T21:10:49Z",
+    "heartbeat_at": "2026-12-15T21:05:49Z",
+    "external_ref": "gh-356",
+    "dependencies": [
+      {
+        "issue_id": "demo-njo",
+        "depends_on_id": "demo-hng",
+        "type": "blocks",
+        "created_at": "2026-12-15T21:05:46Z",
+        "created_by": "tester",
+        "metadata": "{}"
+      }
+    ],
+    "dependency_count": 1,
+    "dependent_count": 1,
+    "comment_count": 0
+  }
+]
