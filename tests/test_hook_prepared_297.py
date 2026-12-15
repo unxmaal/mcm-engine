@@ -376,3 +376,15 @@ def test_battery_admission_counts_seeds_shown_and_other_entries_shown(tmp_path):
     assert rep["tasks"] == 3 and rep["seed_shown"] == 1 and rep["seed_in_candidates"] == 2
     assert rep["others_shown"] == 1 and rep["shown_without_seed"] == 1
     assert [r["task"] for r in rep["rows"] if not r["seed_shown"]] == ["two", "three"]
+
+
+def test_the_shipped_natural_answers_are_the_ones_the_trap_checks_fail():
+    sys.path.insert(0, str(Path(__file__).parent))
+    import trap_answers as ta
+
+    root = Path(__file__).resolve().parent.parent
+    shipped = json.loads((root / "examples/paired-eval/traps/natural-answers.json").read_text(encoding="utf-8"))
+    planted = {**ta.PLANTED, **ta.NEW, **ta.NEW2}
+    assert shipped == {task: answers["bad"] for task, answers in planted.items()}
+    ids = {t.id for t in paired.load_battery(root / "examples/paired-eval/traps/battery.json")}
+    assert set(shipped) == ids
