@@ -90,6 +90,7 @@ type picCall struct {
 	Reads   []string `json:"reads,omitempty"`
 	Cmd     string   `json:"cmd,omitempty"`
 	Fresh   bool     `json:"fresh,omitempty"`
+	Lookup  bool     `json:"lookup,omitempty"`
 	At      int64    `json:"at"`
 	tidy    bool
 }
@@ -365,8 +366,12 @@ func picBash(cmd string) (kinds []string, call picCall) {
 	var early, made []string
 	kept := false
 	back, firstLead, nLead, betweenL := false, -1, 0, false
-	for i, seg := range segments(denyTokens(cmd)) {
+	segs := segments(denyTokens(cmd))
+	for i, seg := range segs {
 		k, sig, prog, target, wide := picSegment(seg.toks)
+		if w := picWords(seg.toks); len(w) > 0 {
+			call.Lookup = picLookups[cmdBase(w[0])] && (i == 0 || segs[i-1].op != "&&")
+		}
 		if wrote && k == "read" && picInline(seg.toks) {
 			k, placed = "edit", true
 		}
@@ -513,6 +518,7 @@ var (
 	picInPlace = set("sed", "perl", "cp", "mv")
 	picReaders = set("grep", "egrep", "rg", "tail", "head", "cat", "sed", "awk", "less")
 	picNoOut   = "(Bash completed with no output)"
+	picLookups = set("ls", "which", "stat", "find", "test", "[", "type", "command")
 )
 
 // picLead names a command the picture does not know, for matching if its result turns out to be a check's.
@@ -816,7 +822,7 @@ func (p *picture) toolResult(b map[string]any) {
 		}
 	}
 	if !check {
-		failed = isErr && (call.Kind != "read" || picErrRE.MatchString(picExitRE.ReplaceAllString(scan, "")))
+		failed = isErr && (call.Kind != "read" || !call.Lookup && picErrRE.MatchString(picExitRE.ReplaceAllString(scan, "")))
 	} else if len(marks) == 0 {
 		failed = isErr
 		empty := shown == "" || shown == picNoOut
