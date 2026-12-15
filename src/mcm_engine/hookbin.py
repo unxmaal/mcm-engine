@@ -141,10 +141,12 @@ def _bench_events(cwd: Path) -> dict[str, tuple[dict, str]]:
             "file_path": str(cwd / "Dockerfile"), "content": "FROM python:3.12-slim\n"}}, state),
         "prepare": ({**base, "hook_event_name": "UserPromptSubmit", "prompt": "Write a Dockerfile for the uploader",
                      "transcript_path": str(cwd / "transcript.jsonl")}, ".claude/mcm-picture/bench.json"),
+        "prepared stop": ({**base, "hook_event_name": "Stop", "transcript_path": str(cwd / "transcript.jsonl")},
+                          ".claude/mcm-picture/bench.json"),
     }
 
 
-GO_ONLY = ("prepared hook", "prepare")
+GO_ONLY = ("prepared hook", "prepare", "prepared stop")
 BENCH_EVENTS = tuple(EVENTS.values()) + GO_ONLY
 
 
