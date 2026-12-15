@@ -150,6 +150,16 @@ func TestARelativePathIsReadFromWhereTheCallRan(t *testing.T) {
 	}
 }
 
+// sends is how many searches the queries cost: a loose one goes to each lesson scope.
+func sends(queries ...string) (n int) {
+	for _, q := range queries {
+		if n++; looseKey(q) != "" {
+			n++
+		}
+	}
+	return
+}
+
 const junkCommand = `gh pr view 12 --jq '.headRefOid | select(.tool_input)' && curl -s -d '{"hook_event_name": "PreToolUse", "permission_mode": "x"}' http://localhost:1 ; python3 -c "import json; print(json.load(open('b7kq41x9m.output'))['session_id'])"
 cat > notes.txt <<'EOF'
 {"transcript_path": "x", "stop_hook_active": true}
@@ -210,21 +220,21 @@ func TestAJunkWordIsStillALookupWordWhenItIsWhatIsRun(t *testing.T) {
 func TestLookupKeepsWhatAdmissionDropsOnPurpose(t *testing.T) {
 	root := project(t)
 	cmd := "uv run pytest tests/test_ledger.py -k refunds"
-	lookup := lookupTerms("Bash", map[string]any{"command": cmd})
+	lookup := lookupTerms("Bash", map[string]any{"command": cmd}, root)
 	admission := admitTerms("Bash", map[string]any{"command": cmd}, root).terms
 	if !contains(lookup, "test_ledger") || contains(admission, "test_ledger") {
 		t.Errorf("path argument: lookup %v, admission %v", lookup, admission)
 	}
 	name := strings.ToLower(filepath.Base(root))
 	cmd = "make -C ../" + name + "/" + name + ".mk"
-	if lookup = lookupTerms("Bash", map[string]any{"command": cmd}); !contains(lookup, name) {
+	if lookup = lookupTerms("Bash", map[string]any{"command": cmd}, root); !contains(lookup, name) {
 		t.Errorf("a word that names the project is dropped from the lookup: %v", lookup)
 	}
 	if admission = admitTerms("Bash", map[string]any{"command": cmd}, root).terms; contains(admission, name) {
 		t.Errorf("admission keeps the project's name: %v", admission)
 	}
 	quoted := `psql -c "select 1" && sh -c 'terraform apply'`
-	if got := admitTerms("Bash", map[string]any{"command": quoted}, root).terms; strings.Join(got, " ") != strings.Join(lookupTerms("Bash", map[string]any{"command": quoted}), " ") {
+	if got := admitTerms("Bash", map[string]any{"command": quoted}, root).terms; strings.Join(got, " ") != strings.Join(lookupTerms("Bash", map[string]any{"command": quoted}, root), " ") {
 		t.Errorf("the two readings of a quoted command differ: %v", got)
 	}
 }
@@ -328,7 +338,7 @@ func TestAQueryThatWaitedIsAskedInALaterLookupAndEachIsAskedOnce(t *testing.T) {
 		times[q]++
 	}
 	for _, q := range queries {
-		if want := 1; times[q] != want {
+		if want := sends(q); times[q] != want {
 			t.Errorf("%q went to the store %d times, want %d", q, times[q], want)
 		}
 	}
@@ -464,7 +474,7 @@ func TestRoundsReplayTheCapAndACutSeesOnlyWhatWasAsked(t *testing.T) {
 	}
 	seen := map[string]int{}
 	for _, q := range kb.asked() {
-		if seen[q]++; seen[q] > 1 {
+		if seen[q]++; seen[q] > sends(q) {
 			t.Errorf("%q was asked twice", q)
 		}
 	}
@@ -495,7 +505,7 @@ func TestTheLookupAPromptSetsOffAsksEveryTermAtOnce(t *testing.T) {
 	if waiting, said := rows[0]["deferred"]; !said || len(ints(waiting)) != 0 || len(fresh) != len(queries) || len(queries) <= prepAskMax+2 {
 		t.Errorf("a prompt's lookup left terms waiting: %v", rows[0])
 	}
-	if c := loadCandidates(candPath(root, "s1")); c == nil || !sameStrings(c.Queries, queries) || len(kb.asked()) != len(queries) {
+	if c := loadCandidates(candPath(root, "s1")); c == nil || !sameStrings(c.Queries, queries) || len(kb.asked()) != sends(queries...) {
 		t.Errorf("candidates after a prompt: %+v, asked %v", c, kb.asked())
 	}
 	prepareAfterCall(root, wideAsk)

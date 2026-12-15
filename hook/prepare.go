@@ -70,15 +70,21 @@ func generatedPath(path string) bool {
 }
 
 // lookupTerms are the call's terms for a lookup: what is run, path arguments too, but no file the tools made (#353).
-func lookupTerms(tool string, ti map[string]any) []string {
+func lookupTerms(tool string, ti map[string]any, cwd string) []string {
+	made := func(path string) bool {
+		if path != "" && cwd != "" && !filepath.IsAbs(path) {
+			path = filepath.Join(cwd, path)
+		}
+		return generatedPath(path)
+	}
 	if cmd, ok := ti["command"].(string); ok && strings.EqualFold(tool, "bash") {
 		ti = map[string]any{"command": argRE.ReplaceAllStringFunc(runLine(cmd), func(a string) string {
-			if pathishRE.MatchString(a) && generatedPath(strings.Trim(a, `'"`)) {
+			if pathishRE.MatchString(a) && made(strings.Trim(a, `'"`)) {
 				return "''"
 			}
 			return a
 		})}
-	} else if generatedPath(truthyStr(firstTruthy(ti, "file_path", "path"))) {
+	} else if made(truthyStr(firstTruthy(ti, "file_path", "path"))) {
 		return nil
 	}
 	return actionTermsFor(tool, ti).terms
@@ -295,7 +301,7 @@ func buildQueriesFrom(p *picture, prompt string, call map[string]any) ([]string,
 	from = "call"
 	if call != nil {
 		n := 0
-		for _, t := range lookupTerms(truthyStr(call["tool_name"]), dict(call["tool_input"])) {
+		for _, t := range lookupTerms(truthyStr(call["tool_name"]), dict(call["tool_input"]), truthyStr(call["cwd"])) {
 			if n < prepCallTerms && !genericTerm(t) && add(t) {
 				n++
 			}
@@ -470,7 +476,7 @@ func prepSearch(url string, headers map[string]string, queries []string) ([]stri
 	for i, q := range queries {
 		scopes := []string{"all"}
 		if len(strings.Fields(q)) >= looseMinWords {
-			scopes = []string{"rules"}
+			scopes = []string{"rules", "negative"}
 		}
 		for _, scope := range scopes {
 			calls = append(calls, toolCall{"search", map[string]any{"query": q, "scope": scope, "limit": prepLimit, "detail": "summary"}})
