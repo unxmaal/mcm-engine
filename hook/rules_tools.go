@@ -396,15 +396,14 @@ func readRules(path string) []byte {
 	return raw
 }
 
-// ruleDocs are the embedded table, the knowledge base's rows (at kbAt), the project's rows, then the rows MCM_RULES_FILE names.
+// ruleDocs are the embedded table, the knowledge base's rows (at kbAt), the rows of the project the call is in, then the rows MCM_RULES_FILE names.
 func ruleDocs(cwd string) (docs [][]byte, kbAt int) {
 	docs, kbAt = [][]byte{embeddedRules}, -1
-	root := findProjectRoot(cwd)
-	if raw := cachedTriggers(root); raw != nil {
+	if raw := cachedTriggers(cwd); raw != nil {
 		kbAt = len(docs)
 		docs = append(docs, raw)
 	}
-	if raw := readRules(filepath.Join(root, ".claude", "mcm-rules.json")); raw != nil {
+	if raw := readRules(filepath.Join(findProjectRoot(cwd), ".claude", "mcm-rules.json")); raw != nil {
 		docs = append(docs, raw)
 	}
 	if name := settingValue("RULES_FILE"); name != "" {

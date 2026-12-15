@@ -1184,7 +1184,7 @@ func updatePicture(transcript, cache string) *picture {
 }
 
 func picturePath(cwd, session string) string {
-	return filepath.Join(findProjectRoot(cwd), ".claude", "mcm-picture", picSidRE.ReplaceAllString(session, "_")+".json")
+	return homeFile(cwd, "mcm-picture", picSidRE.ReplaceAllString(session, "_")+".json")
 }
 
 func runPicture(raw []byte) int {

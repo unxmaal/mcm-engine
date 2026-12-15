@@ -7,6 +7,14 @@ versioning.
 ## [Unreleased]
 
 ### Fixed
+- **One session, one set of hook files** (#349). The Go hook kept state under the
+  project found from each event's `cwd`, so a session that changed into a worktree
+  or another repository got a second picture and state there: the "fix was not
+  stored" note repeated, budgets and counters reset, background lookups found no
+  `.mcp.json`, and a stray `.claude/` appeared in the visited repository. Files now
+  live under the project the session started in (`CLAUDE_PROJECT_DIR`). Local rule
+  rows and git checks still follow the call. Files already left in visited
+  repositories are not read, moved or deleted.
 - **`hook-outcomes` misread three things in real transcripts** (#315, #316).
   A `tool_use` record that Claude Code writes a second time was taken as the
   agent's next action, so a nag followed by a `search` could be labelled

@@ -93,13 +93,36 @@ func findProjectRoot(cwd string) string {
 	}
 }
 
-func statePath(cwd string) string {
-	return filepath.Join(findProjectRoot(cwd), ".claude", "mcp-enforcement-state.json")
+// launchDir is where the host says the session started, when that is a directory that exists.
+func launchDir() (string, bool) {
+	dir := os.Getenv("CLAUDE_PROJECT_DIR")
+	if !filepath.IsAbs(dir) {
+		return "", false
+	}
+	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
+		return "", false
+	}
+	return filepath.FromSlash(dir), true
 }
 
-func eventsPath(cwd string) string {
-	return filepath.Join(findProjectRoot(cwd), ".claude", "mcp-enforcement-events.jsonl")
+// sessionDir is where the session started, else where this event is.
+func sessionDir(cwd string) string {
+	if dir, ok := launchDir(); ok {
+		return dir
+	}
+	return cwd
 }
+
+// sessionHome is the one project root a session's files live under, wherever its shell has gone (#349).
+func sessionHome(cwd string) string { return findProjectRoot(sessionDir(cwd)) }
+
+func homeFile(cwd string, parts ...string) string {
+	return filepath.Join(append([]string{sessionHome(cwd), ".claude"}, parts...)...)
+}
+
+func statePath(cwd string) string { return homeFile(cwd, "mcp-enforcement-state.json") }
+
+func eventsPath(cwd string) string { return homeFile(cwd, "mcp-enforcement-events.jsonl") }
 
 func appendEvent(path string, record map[string]any) {
 	raw, err := json.Marshal(record)
