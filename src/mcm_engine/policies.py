@@ -7,7 +7,7 @@ uniformly and consults a policy only where behavior genuinely diverges.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Callable, Optional
 
 from .backends import Entry, EntityType
@@ -50,6 +50,11 @@ def hidden(e: Entry, *, include_archived: bool) -> bool:
         if e.facets.get("archived") and not include_archived:
             return True
     return e.status == "superseded" and not include_archived
+
+
+def archived(e: Entry) -> bool:
+    """Whether the entry is soft-deleted, whatever its supersession state."""
+    return hidden(replace(e, status="active"), include_archived=False)
 
 
 def rank_inputs(e: Entry) -> dict[str, Any]:

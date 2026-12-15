@@ -8,7 +8,7 @@ from pathlib import Path
 from ..jsonl import lines as jsonl_lines
 
 _SERVER_TOOLS = """
-add_knowledge add_negative add_rule consolidation_report export_rules
+add_knowledge add_negative add_rule cognition_candidates consolidation_report export_rules
 find_conflicting_entries find_conflicting_rules find_duplicate_entries
 find_duplicate_rules get_entry get_related get_resume_context import_rules
 kb_recall link_knowledge list_quarantine list_rules list_triggers mark_quarantine_filed

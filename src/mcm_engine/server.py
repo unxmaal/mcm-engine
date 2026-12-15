@@ -17,6 +17,7 @@ from .schema import migrate_core, migrate_plugin
 from .response_sizes import ResponseSizes
 from .tracker import ScopedTracker
 from .tools.corpus import register_corpus_tools
+from .tools.cognition import register_cognition_tools
 from .tools.decisions import register_decisions_tools
 from .tools.knowledge import register_knowledge_tools
 from .tools.metrics import register_metrics_tools
@@ -218,6 +219,8 @@ class MCMServer:
         register_metrics_tools(
             self.mcp, self.ctx, self.tracker, project_name=config.project_name
         )
+
+        register_cognition_tools(self.mcp, self.ctx, config.project_name)
 
         sizes = self.response_sizes
 
