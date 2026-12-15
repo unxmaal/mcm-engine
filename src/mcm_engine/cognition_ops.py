@@ -23,6 +23,13 @@ SCAN = ".claude/mcm-picture/cognition.json"
 LEDGER_VERSION = 1
 LABELS = ("helpful", "irrelevant", "disruptive", "wrong", "stale", "dismissed")
 LOCK_WAIT = 2.0
+STATUS_VERSION = 1
+PER_SESSION, PER_DAY, GAP_SECONDS, GAP_PROMPTS, DAY_SECONDS, PROJECT_MAX = 2, 4, 1800.0, 3, 86400.0, 128
+_REASON_RE = re.compile(r"^[a-z_]{1,32}$")
+_PROMPT_HOOK_RE = re.compile(r"(?:^|\s)prepared\s+user-prompt-submit\s*$")
+_PREPARE_RE = re.compile(r"(?:^|\s)prepare\s*$")
+_WAKE_RE = re.compile(r"(?:^|\s)prepared\s+cognition-wake\s*$")
+_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 _FP_RE = re.compile(r"^[0-9a-f]{16}$")
 PRODUCERS = ("changed_basis", "conflicting_evidence", "pending_intention", "exploration")
 ACTIONS = ("opportunity", "scan", "candidate", "notice", "feedback")
@@ -415,3 +422,162 @@ def feedback(root: Path, notice_id: str, label: str, *, now: float, wait: float 
         with open(events_path, "ab") as f:
             f.write((line + "\n").encode("utf-8"))
     return out
+
+
+def _read_json(path: Path):
+    """(document, state): state is none, ok or unreadable."""
+    try:
+        raw = path.read_bytes()
+    except FileNotFoundError:
+        return None, "none"
+    except OSError:
+        return None, "unreadable"
+    try:
+        doc = json.loads(raw.decode("utf-8"))
+    except ValueError:
+        return None, "unreadable"
+    return (doc, "ok") if isinstance(doc, dict) and doc.get("version") == LEDGER_VERSION else (None, "unreadable")
+
+
+def _can_write(path: Path) -> bool:
+    if path.exists():
+        return os.access(path, os.W_OK)
+    parent = path.parent
+    while not parent.exists() and parent != parent.parent:
+        parent = parent.parent
+    return parent.is_dir() and os.access(parent, os.W_OK | os.X_OK)
+
+
+def _wiring(root: Path) -> dict:
+    """What the project's settings.json runs on a prompt; commands are read, never shown."""
+    import shlex
+
+    path = root / ".claude" / "settings.json"
+    out = {"settings_file": str(path), "found": path.is_file(), "prompt_hook": False, "prepare": False, "wake": False,
+           "binary": "", "binary_exists": None}
+    try:
+        hooks = json.loads(path.read_bytes().decode("utf-8")).get("hooks")
+    except (OSError, ValueError, AttributeError):
+        return out
+    groups = hooks.get("UserPromptSubmit") if isinstance(hooks, dict) else None
+    commands = [h.get("command") for g in (groups if isinstance(groups, list) else []) if isinstance(g, dict)
+                for h in (g.get("hooks") if isinstance(g.get("hooks"), list) else []) if isinstance(h, dict)]
+    for command in (c for c in commands if isinstance(c, str)):
+        hit = {"prompt_hook": _PROMPT_HOOK_RE.search(command), "prepare": _PREPARE_RE.search(command),
+               "wake": _WAKE_RE.search(command)}
+        for name, found in hit.items():
+            out[name] = out[name] or bool(found)
+        if hit["prompt_hook"]:
+            try:
+                words = [w for w in shlex.split(command) if not _ASSIGN_RE.match(w)]
+            except ValueError:
+                words = []
+            if words:
+                out["binary"], out["binary_exists"] = words[0], Path(words[0]).is_file()
+    return out
+
+
+def _endpoint(cwd: Path) -> dict:
+    """Where the hook would ask: scheme and host only, and whether an Authorization header would go with it."""
+    from urllib.parse import urlsplit
+
+    from .hooks.mcp_enforcement import _mcp_http_endpoint
+
+    url, headers = _mcp_http_endpoint(cwd)
+    if not url:
+        return {"host": None, "scheme": None, "source": None, "authorization": False}
+    try:
+        parts = urlsplit(url)
+        host = (parts.hostname or "") + (f":{parts.port}" if parts.port else "")
+        scheme = parts.scheme
+    except ValueError:
+        host, scheme = "", ""
+    return {"host": host or "unreadable", "scheme": scheme or "unreadable",
+            "source": "MCM_MCP_URL" if os.environ.get("MCM_MCP_URL", "").strip() else ".mcp.json",
+            "authorization": any(str(k).lower() == "authorization" for k in headers)}
+
+
+def status(cwd: Path, *, now: float) -> dict:
+    """How this project is set up for unprompted observations; reads only, writes nothing."""
+    cwd = Path(cwd)
+    root = root_of(cwd)
+    raw_mode = os.environ.get("MCM_COGNITION", "")
+    mode = raw_mode.strip().lower()
+    named = os.environ.get("MCM_COGNITION_PROJECT", "").strip()
+    project = (named or root.name).encode("utf-8")[:PROJECT_MAX].decode("utf-8", "ignore")
+
+    scan_doc, scan_state = _read_json(root / SCAN)
+    scan_doc = scan_doc or {}
+    cands = scan_doc.get("candidates")
+    scan = {"file": str(root / SCAN), "state": scan_state, "last_ok_at": _num(scan_doc.get("at")) or None,
+            "last_tried_at": _num(scan_doc.get("tried")) or None,
+            "status": scan_doc.get("status") if _REASON_RE.match(str(scan_doc.get("status"))) else None,
+            "candidates": len(cands) if isinstance(cands, list) else (0 if scan_state == "ok" else None),
+            "fails": int(_num(scan_doc.get("fails")) or 0) if scan_state == "ok" else None}
+
+    events = [e for e in read_events(root / EVENTS) if e.get("v") == EVENT_VERSION and _num(e.get("ts")) is not None]
+    prompts = sorted((e for e in events if e.get("action") == PREFIX + "opportunity"
+                      and e.get("reason") not in NOT_A_MAIN_PROMPT), key=lambda e: e["ts"])
+    silent = [e for e in prompts if e.get("decision") == "skipped"]
+    said = [e["ts"] for e in events if e.get("action") == PREFIX + "notice"]
+    reason = str(silent[-1].get("reason")) if silent else None
+    silence = {"reason": reason if reason is None or _REASON_RE.match(reason) else "unrecognised",
+               "at": silent[-1]["ts"] if silent else None,
+               "last_decision": {"eligible": "eligible", "skipped": "skipped"}.get(prompts[-1].get("decision")) if prompts else None}
+
+    doc, ledger_state = _read_json(root / LEDGER)
+    doc = doc or {}
+    last_at = _num(doc.get("last_notice_at")) or 0
+    since_notice = (_num(doc.get("prompts")) or 0) - (_num(doc.get("last_notice_prompt")) or 0)
+    held = doc.get("sessions") if isinstance(doc.get("sessions"), dict) else {}
+    latest = max((v for v in held.values() if isinstance(v, dict)), key=lambda v: _num(v.get("prompt_at")) or 0, default=None)
+    spent = doc.get("day") if isinstance(doc.get("day"), list) else []
+    day = [d for d in spent if _num(d) is not None and now - d < DAY_SECONDS]
+    readable = ledger_state != "unreadable"
+    ledger = {"file": str(root / LEDGER), "state": ledger_state,
+              "last_notice_at": (last_at or (max(said) if said else None)) if readable else None,
+              "day_left": max(0, PER_DAY - len(day)) if readable else None,
+              "session_left": max(0, PER_SESSION - int(_num(latest.get("n")) or 0)) if latest else None,
+              "session": "the most recent session",
+              "cooldown_seconds": (int(max(0.0, GAP_SECONDS - (now - last_at))) if last_at else 0) if readable else None,
+              "cooldown_prompts": (int(max(0, GAP_PROMPTS + 1 - since_notice)) if last_at else 0) if readable else None}
+    return {
+        "version": STATUS_VERSION, "root": str(root), "checked_at": now,
+        "mode": {"effective": "live" if mode == "live" else "off", "valid": mode in ("", "off", "live"), "set": bool(raw_mode)},
+        "project": {"name": project, "source": "MCM_COGNITION_PROJECT" if named else "folder"},
+        "wiring": _wiring(root), "endpoint": _endpoint(cwd), "scan": scan, "ledger": ledger, "silence": silence,
+        "writable": {"state": _can_write(root / LEDGER) and _can_write(root / SCAN), "events": _can_write(root / EVENTS)},
+    }
+
+
+def format_status(doc: dict) -> str:
+    mode, wiring, end, scan, ledger, quiet = (doc[k] for k in ("mode", "wiring", "endpoint", "scan", "ledger", "silence"))
+    yes = {True: "yes", False: "no", None: "unknown"}
+
+    def left(n, cap) -> str:
+        return "unknown" if n is None else f"{n} of {cap}"
+
+    lines = [
+        f"project root: {doc['root']}",
+        f"mode: {mode['effective']}" + ("" if mode["valid"] else " (MCM_COGNITION is set to a value that is not valid; only `live` turns it on)")
+        + ("" if mode["set"] else " (MCM_COGNITION is not set)"),
+        f"project name sent with a scan: {doc['project']['name']} (from {doc['project']['source']})",
+        f"settings: {wiring['settings_file']}" + ("" if wiring["found"] else " (no such file)"),
+        "  prepared prompt hook: " + (yes[wiring["prompt_hook"]] if wiring["prompt_hook"] else "no: this project is not wired for observations")
+        + f"; background prepare: {yes[wiring['prepare']]}; wake hook: {yes[wiring['wake']]}",
+        "  hook binary: " + (f"{wiring['binary']} ({'found' if wiring['binary_exists'] else 'missing'})" if wiring["binary"] else "none named"),
+        "KB endpoint: " + (f"{end['scheme']}://{end['host']} (from {end['source']}; authorization header: {yes[end['authorization']]})"
+                           if end["host"] else "no HTTP endpoint: the hook cannot scan"),
+        f"last scan: {_when(scan['last_ok_at'])}; last attempt {_when(scan['last_tried_at'])}, status {scan['status'] or 'unknown'}, "
+        + ("no scan file" if scan["state"] == "none" else "scan file unreadable" if scan["state"] != "ok"
+           else f"{scan['candidates']} candidates held, {scan['fails']} failures in a row"),
+        f"last notice: {_when(ledger['last_notice_at'])}" + (" (ledger unreadable)" if ledger["state"] == "unreadable" else ""),
+        f"budget left: today {left(ledger['day_left'], PER_DAY)}; {ledger['session']} {left(ledger['session_left'], PER_SESSION)}; "
+        f"cooldown {_or_unavailable(ledger['cooldown_seconds'], ' s')} and {_or_unavailable(ledger['cooldown_prompts'], ' prompts')}",
+        "latest silence: " + (f"{quiet['reason']} at {_when(quiet['at'])}" if quiet["reason"] else "none logged")
+        + (f" (the latest prompt was {quiet['last_decision']})" if quiet["last_decision"] else ""),
+        "writable: state " + ("yes" if doc["writable"]["state"] else "no, the ledger or scan file cannot be written")
+        + "; events " + ("yes" if doc["writable"]["events"] else "no, the events file cannot be written"),
+        f"checked {_when(doc['checked_at'])}; nothing was written",
+    ]
+    return "\n".join(lines)

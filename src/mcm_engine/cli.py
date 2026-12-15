@@ -215,6 +215,14 @@ def cmd_cognition_feedback(args):
           + (f"; the hook will not repeat {got['fingerprint']}" if got["fingerprint"] else ""))
 
 
+def cmd_cognition_status(args):
+    """How this project is set up for unprompted observations; writes nothing (#301)."""
+    from . import cognition_ops as ops
+
+    doc = ops.status(Path(args.cwd) if args.cwd else Path.cwd(), now=time.time())
+    print(json.dumps(doc) if args.json else ops.format_status(doc))
+
+
 def _exit_fail_open(hook_main) -> None:
     """Run a hook entry point; an unexpected fault allows the call and says nothing (#305)."""
     try:
@@ -2054,6 +2062,13 @@ def main():
     cfb_parser.add_argument("label", metavar="LABEL", choices=_cog.LABELS, help=", ".join(_cog.LABELS))
     cfb_parser.add_argument("--cwd", default="", help="A directory inside the project (default: here).")
     cfb_parser.set_defaults(func=cmd_cognition_feedback)
+
+    cst_parser = cog_sub.add_parser(
+        "status", help="Mode, wiring, endpoint host, last scan and notice, budgets left and the latest reason "
+                       "for silence. Reads only; prints no secret.")
+    cst_parser.add_argument("--cwd", default="", help="A directory inside the project (default: here).")
+    cst_parser.add_argument("--json", action="store_true")
+    cst_parser.set_defaults(func=cmd_cognition_status)
 
     # ingest (polymorphic bulk import)
     ingest_parser = subparsers.add_parser(
