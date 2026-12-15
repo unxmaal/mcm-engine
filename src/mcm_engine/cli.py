@@ -760,6 +760,9 @@ def cmd_hook_prepared(args):
         print("hook-prepared: give --hook-cmd BIN and a store: --kb-url URL, or --kb-dsn DSN --kb-template NAME",
               file=sys.stderr)
         sys.exit(2)
+    if args.rounds < 0 or (args.ask_max is not None and (args.ask_max < 0 or not args.rounds)):
+        print("hook-prepared: --ask-max N (0 or more) is read only with --rounds N (1 or more)", file=sys.stderr)
+        sys.exit(2)
     hook = shlex.split(args.hook_cmd, posix=os.name != "nt")
     if args.battery:
         from .eval import paired
@@ -777,7 +780,7 @@ def cmd_hook_prepared(args):
                 rep = prep.battery_admission(tasks, json.loads(Path(args.answers).read_text(encoding="utf-8")),
                                              hook, kb_url=url)
             else:
-                rep = prep.battery_recall(tasks, hook, kb_url=url)
+                rep = prep.battery_recall(tasks, hook, kb_url=url, first_lookup=bool(args.rounds), ask_max=args.ask_max)
         if args.json:
             print(json.dumps(rep))
         elif args.answers:
@@ -816,7 +819,7 @@ def cmd_hook_prepared(args):
         sys.exit(2)
 
     with _replay_store(args) as url:
-        rep = prep.score(points, hook, kb_url=url, top=args.top)
+        rep = prep.score(points, hook, kb_url=url, top=args.top, rounds=args.rounds, ask_max=args.ask_max)
     if args.json:
         print(json.dumps(rep))
     else:
@@ -2139,6 +2142,11 @@ def main():
     hr_parser.add_argument("--sample", type=int, default=0, help="score at most this many points per transcript, picked by --seed")
     hr_parser.add_argument("--seed", type=int, default=0)
     hr_parser.add_argument("--top", type=int, default=3, help="how many of the search's first entries count")
+    hr_parser.add_argument("--rounds", type=int, default=0,
+                           help="run this many hook firings before each cut as one lookup each, so a cap on what a "
+                                "lookup asks is seen; with --battery, score the first lookup alone")
+    hr_parser.add_argument("--ask-max", type=int, default=None,
+                           help="with --rounds: replace the hook's cap on one-term queries per lookup after a call (0 lifts it)")
     hr_parser.add_argument("--min-recall", type=float, default=None, help="exit 1 under this share (0 to 1)")
     hr_parser.add_argument("--json", action="store_true")
     hr_parser.set_defaults(func=cmd_hook_prepared)

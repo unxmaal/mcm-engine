@@ -118,7 +118,7 @@ func TestPrepareCapsTheIdsItLogsAndSaysHowManyThereWere(t *testing.T) {
 	prepareOnce(root, "Write csv2json.py: it reads the uploader ledger and prints refunds as json with a Dockerfile beside it")
 	row := prepareRows(t, root)[0]
 	counts, found := strs(row["counts"]), row["found"].([]any)
-	if len(found) < 8 {
+	if len(found) < prepAskMax {
 		t.Fatalf("only %d queries asked", len(found))
 	}
 	for i, f := range found {

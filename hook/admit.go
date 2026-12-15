@@ -251,6 +251,9 @@ func bareWords(cmd string) string {
 	return b.String()
 }
 
+// runLine is what a command runs: no here-document bodies, no quoted arguments or inline scripts.
+func runLine(cmd string) string { return bareWords(commandLine(cmd)) }
+
 var (
 	argRE       = regexp.MustCompile(`\S+`)
 	ownerRepoRE = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
@@ -349,7 +352,7 @@ func admitTerms(tool string, ti map[string]any, cwd string) *actionTerms {
 		at.terms = filter(at.terms, func(t string) bool { return !at.scope[t] })
 		return at
 	}
-	line := bareWords(commandLine(cmd))
+	line := runLine(cmd)
 	at := actionTermsFor(tool, map[string]any{"command": withoutPaths(line, true)})
 	if at.scope = scopeWords(commandLine(cmd), cwd); len(at.scope) > 0 {
 		words := actionTermsFor(tool, map[string]any{"command": withoutPaths(line, false)}).terms

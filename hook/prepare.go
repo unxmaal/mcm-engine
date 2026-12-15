@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -25,6 +26,69 @@ const (
 	candTextMax    = 8000
 	prepFoundMax   = 24
 )
+
+// A lookup after a call asks at most prepAskMax one-term queries, taken in this order of source; the rest wait (#353).
+const prepAskMax = 4
+
+var prepAskOrder = []string{"failure", "call", "ask", "said", "words", "file"}
+
+// Files the tools made (#353): under one of these directories below the project, under tasks outside one, or named by an id.
+var (
+	generatedDirs = set("tmp", "temp", "scratch", "scratchpad", "tool-results")
+	sourceMarkers = []string{".git", "pyproject.toml"}
+	uuidStemRE    = regexp.MustCompile(`^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
+	hexStemRE     = regexp.MustCompile(`^[0-9a-f]{8,}$`)
+	mixedStemRE   = regexp.MustCompile(`^[a-z][a-z0-9]*[0-9][a-z]+[0-9][a-z0-9]*$`)
+)
+
+func generatedPath(path string) bool {
+	if path == "" {
+		return false
+	}
+	p, abs, inProject := slashed(path), filepath.IsAbs(path), false
+	if real, ok := resolve(path); abs && ok {
+		if root, found := markedRoot(filepath.Dir(real), sourceMarkers); found {
+			if rel, err := filepath.Rel(root, real); err == nil && !strings.HasPrefix(rel, "..") {
+				p, inProject = slashed(rel), true
+			}
+		}
+	}
+	dirs := strings.Split(strings.ToLower(p), "/")
+	for _, d := range dirs[:len(dirs)-1] {
+		if generatedDirs[d] || (d == "tasks" && abs && !inProject) {
+			return true
+		}
+	}
+	stem, digits := fileTopic(path), 0
+	for _, r := range stem {
+		if r >= '0' && r <= '9' {
+			digits++
+		}
+	}
+	return uuidStemRE.MatchString(stem) || (digits >= 3 && hexStemRE.MatchString(stem)) ||
+		(len(stem) >= 9 && mixedStemRE.MatchString(stem))
+}
+
+// lookupTerms are the call's terms for a lookup: what is run, path arguments too, but no file the tools made (#353).
+func lookupTerms(tool string, ti map[string]any, cwd string) []string {
+	made := func(path string) bool {
+		if path != "" && cwd != "" && !filepath.IsAbs(path) {
+			path = filepath.Join(cwd, path)
+		}
+		return generatedPath(path)
+	}
+	if cmd, ok := ti["command"].(string); ok && strings.EqualFold(tool, "bash") {
+		ti = map[string]any{"command": argRE.ReplaceAllStringFunc(runLine(cmd), func(a string) string {
+			if pathishRE.MatchString(a) && made(strings.Trim(a, `'"`)) {
+				return "''"
+			}
+			return a
+		})}
+	} else if made(truthyStr(firstTruthy(ti, "file_path", "path"))) {
+		return nil
+	}
+	return actionTermsFor(tool, ti).terms
+}
 
 var prepSources = []string{"failure", "call", "words", "file", "said", "ask", "loose"}
 
@@ -237,7 +301,7 @@ func buildQueriesFrom(p *picture, prompt string, call map[string]any) ([]string,
 	from = "call"
 	if call != nil {
 		n := 0
-		for _, t := range actionTermsFor(truthyStr(call["tool_name"]), dict(call["tool_input"])).terms {
+		for _, t := range lookupTerms(truthyStr(call["tool_name"]), dict(call["tool_input"]), truthyStr(call["cwd"])) {
 			if n < prepCallTerms && !genericTerm(t) && add(t) {
 				n++
 			}
@@ -256,7 +320,7 @@ func buildQueriesFrom(p *picture, prompt string, call map[string]any) ([]string,
 	if p != nil {
 		n := 0
 		for _, f := range p.Files {
-			if n < prepFileTerms && add(fileTopic(f.Path)) {
+			if n < prepFileTerms && !generatedPath(f.Path) && add(fileTopic(f.Path)) {
 				n++
 			}
 		}
@@ -321,6 +385,78 @@ func loose(terms []string) string {
 	return strings.Join(words, " ")
 }
 
+// roundCap is max for a lookup a call set off and none for a prompt's, which the first call is judged on.
+func roundCap(call map[string]any, max int) int {
+	if call == nil {
+		return 0
+	}
+	return max
+}
+
+// looseKey names a loose query by its words, whatever their order; "" for a one-term query.
+func looseKey(q string) string {
+	words := strings.Fields(strings.ToLower(q))
+	if len(words) < looseMinWords {
+		return ""
+	}
+	sort.Strings(words)
+	return strings.Join(words, " ")
+}
+
+// planRound is what a lookup asks now and what waits; known holds the answers it can reuse. max 0 is no cap.
+func planRound(queries, src []string, prev *candFile, max int) (known map[string]string, ask, deferred []int) {
+	known = map[string]string{}
+	byWords := map[string]string{}
+	if prev != nil {
+		for i, q := range prev.Queries {
+			known[q] = prev.Texts[i]
+			if k := looseKey(q); k != "" {
+				byWords[k] = prev.Texts[i]
+			}
+		}
+	}
+	rank := func(i int) int {
+		for r, s := range prepAskOrder {
+			if s == src[i] {
+				return r
+			}
+		}
+		return len(prepAskOrder)
+	}
+	var single []int
+	for i, q := range queries {
+		if _, was := known[q]; was {
+			continue
+		}
+		if k := looseKey(q); k == "" {
+			single = append(single, i)
+		} else if text, was := byWords[k]; was {
+			known[q] = text
+		} else {
+			ask = append(ask, i)
+		}
+	}
+	sort.SliceStable(single, func(a, b int) bool { return rank(single[a]) < rank(single[b]) })
+	if max > 0 && len(single) > max {
+		single, deferred = single[:max], append(deferred, single[max:]...)
+	}
+	ask = append(ask, single...)
+	sort.Ints(ask)
+	sort.Ints(deferred)
+	return known, ask, deferred
+}
+
+// answered are the queries that have an answer, in list order, and their texts.
+func answered(queries []string, known map[string]string) (qs, texts []string) {
+	qs, texts = []string{}, []string{}
+	for _, q := range queries {
+		if text, ok := known[q]; ok {
+			qs, texts = append(qs, q), append(texts, text)
+		}
+	}
+	return qs, texts
+}
+
 func sameStrings(a, b []string) bool {
 	if len(a) != len(b) {
 		return false
@@ -340,7 +476,7 @@ func prepSearch(url string, headers map[string]string, queries []string) ([]stri
 	for i, q := range queries {
 		scopes := []string{"all"}
 		if len(strings.Fields(q)) >= looseMinWords {
-			scopes = []string{"rules", "negative", "knowledge"}
+			scopes = []string{"rules", "negative"}
 		}
 		for _, scope := range scopes {
 			calls = append(calls, toolCall{"search", map[string]any{"query": q, "scope": scope, "limit": prepLimit, "detail": "summary"}})
@@ -396,31 +532,32 @@ func prepare(event map[string]any) {
 		call = event
 	}
 	queries, src := buildQueriesFrom(p, ask, call)
-	if len(queries) == 0 || (prev != nil && sameStrings(prev.Queries, queries)) {
+	if len(queries) == 0 {
+		return
+	}
+	known, freshAt, deferred := planRound(queries, src, prev, roundCap(call, prepAskMax))
+	if had, _ := answered(queries, known); prev != nil && len(freshAt) == 0 && sameStrings(prev.Queries, had) {
 		return
 	}
 	url, headers := mcpEndpoint(cwd)
 	if url == "" {
 		return
 	}
-	known := map[string]string{}
-	if prev != nil {
-		for i, q := range prev.Queries {
-			known[q] = prev.Texts[i]
-		}
+	fresh := []string{}
+	for _, i := range freshAt {
+		fresh = append(fresh, queries[i])
 	}
-	var fresh []string
-	freshAt := []int{}
-	for i, q := range queries {
-		if _, was := known[q]; !was {
-			fresh, freshAt = append(fresh, q), append(freshAt, i)
-		}
+	if freshAt == nil {
+		freshAt = []int{}
+	}
+	if deferred == nil {
+		deferred = []int{}
 	}
 	t0 := time.Now()
 	got, err := prepSearch(url, headers, fresh)
 	ms := time.Since(t0).Milliseconds()
 	record := map[string]any{"ts": nowEpoch(), "session_id": session, "action": "prepare",
-		"queries": queries, "asked": len(fresh), "ms": ms, "src": src, "fresh": freshAt}
+		"queries": queries, "asked": len(fresh), "ms": ms, "src": src, "fresh": freshAt, "deferred": deferred}
 	if err != nil {
 		record["status"] = "error"
 		if isTimeout(err) {
@@ -436,10 +573,8 @@ func prepare(event map[string]any) {
 		counts, found = append(counts, n), append(found, ids)
 	}
 	record["counts"], record["found"] = counts, found
-	c := &candFile{Version: candVersion, At: now, Ask: cutBytes(ask, askMaxBytes), Queries: queries, Ms: ms}
-	for _, q := range queries {
-		c.Texts = append(c.Texts, known[q])
-	}
+	c := &candFile{Version: candVersion, At: now, Ask: cutBytes(ask, askMaxBytes), Ms: ms}
+	c.Queries, c.Texts = answered(queries, known)
 	c.index()
 	saveCandidates(path, c)
 	record["status"], record["entries"] = "ok", len(c.Entries)

@@ -6,6 +6,20 @@ versioning.
 
 ## [Unreleased]
 
+### Changed
+- **The Go hook's lookups ask for less and waste less** (#353). No query word
+  comes from a scratch or task-output file (`tmp`, `temp`, `scratch`,
+  `scratchpad`, `tool-results` below the project, task output outside one, or
+  a file named by an id), nor from a here-document body, a quoted argument or
+  a `-c` script; a pattern given to grep still counts. A lookup after a tool
+  call asks at most four one-term queries, by source in the order failure,
+  call, ask, said, words, file; the rest wait for a later lookup and the
+  `prepare` row lists them as `deferred`. A prompt's lookup asks every term.
+  The broad many-word query goes to the rules and negative scopes only, and is
+  not sent again when its words only change order.
+  `hook-query-yield` reports deferred queries; `hook-prepared --rounds N
+  [--ask-max N]` replays lookups under the cap.
+
 ### Fixed
 - The Python hook keeps a session's state, events log and `.mcp.json` lookup
   under the project the session started in, as the Go hook does since #349

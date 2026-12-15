@@ -84,18 +84,24 @@ def _lookup(rec: dict) -> Optional[dict]:
     out = {"ts": float(rec["ts"]), "session": session, "queries": queries, "status": str(rec.get("status") or ""),
            "ms": rec.get("ms") if _number(rec.get("ms")) else None,
            "asked": rec.get("asked") if isinstance(rec.get("asked"), int) and not isinstance(rec.get("asked"), bool) else None,
-           "fresh": None, "src": None, "found": None, "counts": None}
+           "fresh": None, "src": None, "found": None, "counts": None, "deferred": None}
     if "src" in rec:
         if not (_strings(rec["src"]) and len(rec["src"]) == len(queries)):
             return None
         out["src"] = rec["src"]
     if "fresh" not in rec:
-        return out if "found" not in rec and "counts" not in rec else None
+        return out if not {"found", "counts", "deferred"} & set(rec) else None
     fresh = rec["fresh"]
     if not (isinstance(fresh, list) and all(isinstance(i, int) and not isinstance(i, bool) and 0 <= i < len(queries)
                                             for i in fresh) and len(set(fresh)) == len(fresh)):
         return None
     out["fresh"] = fresh
+    if "deferred" in rec:
+        waits = rec["deferred"]
+        if not (isinstance(waits, list) and all(isinstance(i, int) and not isinstance(i, bool) and 0 <= i < len(queries)
+                                                and i not in fresh for i in waits) and len(set(waits)) == len(waits)):
+            return None
+        out["deferred"] = waits
     if out["status"] == "ok":
         found, counts = rec.get("found"), rec.get("counts")
         if not (isinstance(found, list) and isinstance(counts, list) and len(found) == len(counts) == len(fresh)
@@ -148,6 +154,7 @@ class _Tally:
         self.names, self.listed, self.sent, self.measured, self.returned = set(), 0, 0, 0, 0
         self.empty, self.capped, self.entries, self.sources, self.new = 0, 0, set(), {}, None
         self.paid = {k: set() for k in PAYOFFS}
+        self.deferred = None
 
     def row(self, name: str, total_sent: int, payoffs: tuple, group: bool) -> dict:
         known = self.measured > 0
@@ -157,7 +164,8 @@ class _Tally:
         out.update({"listed": self.listed, "sent": self.sent,
                     "share": round(self.sent / total_sent, 4) if total_sent else None, "measured": self.measured,
                     "returned": self.returned if known else None, "distinct": len(self.entries) if known else None,
-                    "empty": self.empty if known else None, "capped": self.capped if known else None})
+                    "empty": self.empty if known else None, "capped": self.capped if known else None,
+                    "deferred": self.deferred})
         if self.new is not None:
             out["new"] = self.new if known else None
         for k in payoffs:
@@ -223,6 +231,7 @@ def measure(rows: list[dict], stats: Optional[dict] = None, facts: Optional[list
             unknown += fresh is None
         with_results += lk["fresh"] is not None
         have = {}
+        waits = lk["deferred"]
         for i, q in enumerate(lk["queries"]):
             src = NOT_LOGGED if lk["src"] is None else lk["src"][i] if lk["src"][i] in SOURCES else "other"
             tallies = (by_query.setdefault(q, _Tally()), by_class[classify(q)], by_source.setdefault(src, _Tally()),
@@ -232,8 +241,12 @@ def measure(rows: list[dict], stats: Optional[dict] = None, facts: Optional[list
                 t.names.add(q)
                 t.listed += 1
                 t.sent += fresh is not None and i in fresh
+                if waits is not None:
+                    t.deferred = (t.deferred or 0) + (i in waits)
             by_query[q].sources[src] = by_query[q].sources.get(src, 0) + 1
-            if lk["found"] is not None and i in fresh:
+            if waits is not None and i in waits:
+                have[q] = {"ids": set(), "capped": False, "src": src, "at": i, "now": False, "waiting": True}
+            elif lk["found"] is not None and i in fresh:
                 k = fresh.index(i)
                 ids, count = lk["found"][k], lk["counts"][k]
                 for t in tallies:
@@ -243,7 +256,8 @@ def measure(rows: list[dict], stats: Optional[dict] = None, facts: Optional[list
                     t.capped += count > len(ids)
                     t.entries.update(ids)
                 have[q] = {"ids": set(ids), "capped": count > len(ids), "src": src, "at": i, "now": True}
-            elif lk["fresh"] is not None and state and q in state["have"] and state["have"][q] is not None:
+            elif (lk["fresh"] is not None and state and state["have"].get(q) is not None
+                  and not state["have"][q].get("waiting")):
                 have[q] = {**state["have"][q], "src": src, "at": i, "now": False}
             else:
                 have[q] = None
@@ -278,9 +292,11 @@ def measure(rows: list[dict], stats: Optional[dict] = None, facts: Optional[list
         "cost": {"ms": _spread([lk["ms"] for lk in lookups if lk["ms"] is not None]),
                  "queries": _spread([len(lk["queries"]) for lk in lookups]),
                  "asked": _spread([lk["asked"] for lk in lookups if lk["asked"] is not None]),
+                 "deferred": _spread([len(lk["deferred"]) for lk in lookups if lk["deferred"] is not None]),
                  "by_asked": [{"asked": k, "lookups": len(v), "ms": _spread(v)} for k, v in sorted(timed.items())],
                  "status": dict(sorted(status.items())), "not_ok": not_ok,
                  "not_ok_share": round(not_ok / len(lookups), 4) if lookups else None},
+        "deferred_logged": sum(lk["deferred"] is not None for lk in lookups),
         "transcripts": facts is not None,
         "paid": {k: {**v, "lookups": len(v["lookups"]), "unlinked": dict(sorted(v["unlinked"].items()))}
                  for k, v in paid.items()},
@@ -313,7 +329,8 @@ def format_report(rep: dict, *, top: int = 20) -> str:
                  f"results (sent columns only; the queries asked worked out for {rep['asked_worked_out']}, "
                  f"unknown for {rep['asked_unknown']})")
     cost = rep["cost"]
-    for key, label in (("ms", "ms per lookup"), ("queries", "queries per lookup"), ("asked", "asked per lookup")):
+    for key, label in (("ms", "ms per lookup"), ("queries", "queries per lookup"), ("asked", "asked per lookup"),
+                       ("deferred", "deferred per lookup")):
         if cost[key]:
             lines.append(f"{label}: median {cost[key]['median']}, p95 {cost[key]['p95']}, max {cost[key]['max']}")
     if cost["by_asked"]:
@@ -330,7 +347,8 @@ def format_report(rep: dict, *, top: int = 20) -> str:
     if not rep["transcripts"]:
         lines.append("transcripts not given: shown, opened and fetched are not counted; admitted is from the log alone")
     for title, key in (("class", "classes"), ("source", "sources"), ("place", "positions")):
-        tail = ["measured", "returned", *(["new"] if key == "positions" else []), "distinct", "empty", "capped", *payoffs]
+        tail = ["measured", "returned", *(["new"] if key == "positions" else []), "distinct", "empty", "capped", *payoffs,
+                "deferred"]
         rows = [[r["name"], r["queries"], r["listed"], r["sent"],
                  "-" if r["share"] is None else f"{r['share']:.0%}", *[r[c] for c in tail]] for r in rep[key]]
         if rows:

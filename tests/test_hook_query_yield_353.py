@@ -21,12 +21,15 @@ T0 = 1_800_000_000.0
 GET = "mcp__mcm-engine__get_entry"
 
 
-def prep(session, ts, queries, fresh=None, found=None, src=None, counts=None, status="ok", ms=100, asked=None):
+def prep(session, ts, queries, fresh=None, found=None, src=None, counts=None, status="ok", ms=100, asked=None,
+         deferred=None):
     """A prepare row of the new shape; ``found`` maps a fresh query to the ids it returned."""
     fresh = list(queries) if fresh is None else fresh
     row = {"ts": T0 + ts, "session_id": session, "action": "prepare", "queries": queries,
            "asked": len(fresh) if asked is None else asked, "ms": ms, "status": status,
            "src": src or ["ask"] * len(queries), "fresh": [queries.index(q) for q in fresh]}
+    if deferred is not None:
+        row["deferred"] = [queries.index(q) for q in deferred]
     if status == "ok":
         got = [list((found or {}).get(q, [])) for q in fresh]
         row["found"] = got
@@ -400,3 +403,80 @@ def test_the_real_hook_writes_rows_the_command_can_trace_to_an_admission(binary,
     assert rep["paid"]["admitted"] == {"events": 1, "credited": 1, "lookups": 1, "unlinked": {}}
     assert rep["cost"]["status"] == {"error": 1, "ok": 1}
     assert by(rep, "queries", "healthcheck")["sent"] == 1 and by(rep, "queries", "healthcheck")["returned"] is None
+
+
+CAPPED = [
+    prep("s1", 0, ["dockerfile", "json", "uploader", "ledger"], fresh=["dockerfile", "json"], deferred=["uploader", "ledger"],
+         found={"dockerfile": ["r7"]}, src=["call", "ask", "words", "file"]),
+    prep("s1", 60, ["dockerfile", "uploader", "ledger"], fresh=["uploader"], deferred=["ledger"],
+         found={"uploader": ["n4"]}, src=["call", "words", "file"]),
+    lesson("s1", 90, ["negative:4"]),
+    prep("s1", 120, ["dockerfile", "uploader", "ledger"], fresh=["ledger"], deferred=[], found={"ledger": ["r9"]},
+         src=["call", "words", "file"]),
+]
+
+
+def test_a_query_left_for_a_later_lookup_is_counted_as_deferred_and_not_as_sent(tmp_path):
+    rep = measure(log(tmp_path / "e.jsonl", CAPPED))
+    assert rep["bad_shape"] == 0 and rep["lookups"] == 3
+    led = by(rep, "queries", "ledger")
+    assert (led["listed"], led["sent"], led["deferred"], led["measured"], led["returned"]) == (3, 1, 2, 1, 1)
+    up = by(rep, "queries", "uploader")
+    assert (up["listed"], up["sent"], up["deferred"], up["admitted"]) == (3, 1, 1, 1)
+    assert by(rep, "queries", "dockerfile")["deferred"] == 0
+    assert by(rep, "sources", "file")["deferred"] == 2 and by(rep, "sources", "words")["deferred"] == 1
+    assert by(rep, "sources", "call")["deferred"] == 0
+    assert by(rep, "classes", "word")["deferred"] == 3
+    assert [r["deferred"] for r in rep["positions"]] == [0, 0, 2, 1]
+    assert rep["cost"]["deferred"] == {"median": 1, "p95": 2, "max": 2}
+    assert rep["deferred_logged"] == 3
+    text = qy.format_report(rep)
+    assert "deferred per lookup: median 1, p95 2, max 2" in text
+    assert re.search(r"^source\s.*\bdeferred$", text, re.M) and re.search(r"^file\s.*\s2$", text, re.M), text
+
+
+def test_an_entry_only_a_deferred_query_would_have_found_is_not_blamed_on_the_log(tmp_path):
+    rows = [prep("s1", 0, ["dockerfile", "ledger"], fresh=["dockerfile"], deferred=["ledger"], found={"dockerfile": ["r7"]}),
+            lesson("s1", 5, ["rule:9"])]
+    rep = measure(log(tmp_path / "e.jsonl", rows))
+    assert rep["paid"]["admitted"]["unlinked"] == {"not among the candidates": 1}
+
+
+def test_rows_from_before_the_cap_do_not_claim_to_know_what_was_deferred(tmp_path):
+    rep = measure(log(tmp_path / "e.jsonl", SESSION))
+    assert by(rep, "queries", "dockerfile")["deferred"] is None and by(rep, "sources", "ask")["deferred"] is None
+    assert rep["cost"]["deferred"] is None and rep["deferred_logged"] == 0
+    text = qy.format_report(rep)
+    assert "deferred per lookup" not in text and re.search(r"^ask\s.*\s-$", text, re.M), text
+    mixed = measure(log(tmp_path / "m.jsonl", SESSION + [dict(r, session_id="s2") for r in CAPPED]))
+    assert by(mixed, "queries", "dockerfile")["deferred"] == 0 and mixed["deferred_logged"] == 3
+
+
+@pytest.mark.parametrize("bad", [[5], [0], [1, 1], ["1"], "1", [True]])
+def test_a_deferred_list_that_does_not_fit_the_row_is_a_bad_shape(tmp_path, bad):
+    row = prep("s1", 0, ["dockerfile", "json", "uploader"], fresh=["dockerfile"], deferred=["json"])
+    row["deferred"] = bad
+    rep = measure(log(tmp_path / "e.jsonl", [row]))
+    assert rep["bad_shape"] == 1 and rep["lookups"] == 0
+
+
+@needs_go
+def test_the_real_hook_logs_what_waited_and_the_command_counts_it(binary, store, tmp_path):  # noqa: F811
+    root = _project(tmp_path, "capped")
+    event = {"session_id": "s", "cwd": str(root), "hook_event_name": "PostToolUse", "tool_name": "Read",
+             "tool_input": {"file_path": str(root / "notes.md")},
+             "prompt": "Write csv2json.py: it reads the uploader ledger and prints refunds as json with a Dockerfile "
+                       "beside the compose manifest"}
+    for _ in range(4):
+        _run(binary, ["prepare"], event, {"MCM_MCP_URL": store})
+    events = root / ".claude" / "mcp-enforcement-events.jsonl"
+    made = [json.loads(x) for x in events.read_text(encoding="utf-8").split("\n") if '"prepare"' in x]
+    assert 2 <= len(made) <= 3 and made[0]["deferred"] and made[-1]["deferred"] == []
+    rep = measure(events)
+    assert rep["bad_shape"] == 0 and rep["deferred_logged"] == len(made)
+    assert rep["cost"]["asked"]["max"] <= 6 and rep["cost"]["deferred"]["max"] == len(made[0]["deferred"])
+    assert all(q["sent"] == 1 for q in rep["queries"]), "each query was asked once, in its turn"
+    assert sum(q["deferred"] for q in rep["queries"]) == sum(len(r["deferred"]) for r in made)
+    go = (REPO / "hook" / "prepare.go").read_text(encoding="utf-8")
+    assert int(re.search(r"prepAskMax = (\d+)", go).group(1)) == max(
+        sum(len(r["queries"][i].split()) == 1 for i in r["fresh"]) for r in made)
