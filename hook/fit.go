@@ -118,7 +118,7 @@ func fitTerms(tool string, ti map[string]any, ask, title, body string) []map[str
 			out = append(out, map[string]any{"term": term, "from": from, "where": where, "generic": genericTerm(term)})
 		}
 	}
-	at := actionTermsFor(tool, ti)
+	at := admitTerms(tool, ti)
 	snippet := scoringText(body)
 	for _, t := range at.terms {
 		switch {
@@ -184,7 +184,7 @@ func fitPoint(p *picture, store *fitStore, point map[string]any) map[string]any 
 	}
 	out := map[string]any{"admissible": admissible(tool, ti), "queries": queries, "candidates": len(c.Entries),
 		"source": source, "set": len(offered.Entries), "lookup_failed": store.failed, "lookup_full": full}
-	at := actionTermsFor(tool, ti)
+	at := admitTerms(tool, ti)
 	extras := extraTerms(tool, ti, at)
 	open := fitAnswer(scoreWith(offered, at, extras, c.Ask, nil, 0), scoreWith(c, at, extras, c.Ask, nil, 0), kind, title, tool, ti, c.Ask)
 	gated := open
