@@ -677,7 +677,7 @@ def cmd_hook_bench(args):
             cmd = [str(Path(args.dist) / hookbin.asset_name(*hookbin.host_target()))]
         else:
             cmd = shlex.split(args.hook_cmd) if args.hook_cmd else [sys.executable, "-m", "mcm_engine.cli"]
-        rep = hookbin.bench(cmd, runs=args.runs)
+        rep = hookbin.bench(cmd, runs=args.runs, cognition=args.cognition)
     except hookbin.HookBinaryError as e:
         print(f"hook-bench: {e}", file=sys.stderr)
         sys.exit(2)
@@ -690,6 +690,9 @@ def cmd_install_hook(args):
     """Install the Go hook binary for this machine and print the settings that use it (#294)."""
     from . import hookbin
 
+    if args.wake and not args.prepared:
+        print("install-hook: --wake needs --prepared", file=sys.stderr)
+        sys.exit(2)
     dest = Path(args.dir).expanduser() if args.dir else Path.home() / ".local" / "bin"
     try:
         path = hookbin.install(dest, version=args.version or _package_version(),
@@ -698,7 +701,7 @@ def cmd_install_hook(args):
         print(f"install-hook: {e}", file=sys.stderr)
         sys.exit(1)
     print(f"installed {path}\nhooks block for settings.json:")
-    print(json.dumps(hookbin.settings_snippet(path, prepared=args.prepared), indent=2))
+    print(json.dumps(hookbin.settings_snippet(path, prepared=args.prepared, wake=args.wake), indent=2))
 
 
 def cmd_paired_eval(args):
@@ -1914,6 +1917,8 @@ def main():
     hn_parser.add_argument("--runs", type=int, default=40)
     hn_parser.add_argument("--budget-ms", type=float, default=None, help="p95 limit per command")
     hn_parser.add_argument("--json", action="store_true")
+    hn_parser.add_argument("--cognition", action="store_true",
+                           help="also time the prepared prompt hook with MCM_COGNITION off and live (Go hook, #301)")
     hn_parser.set_defaults(func=cmd_hook_bench)
 
     ih_parser = subparsers.add_parser(
@@ -1924,6 +1929,9 @@ def main():
     ih_parser.add_argument("--from-dir", default="", help="install from a hook-build directory, not a release")
     ih_parser.add_argument("--prepared", action="store_true",
                            help="print settings where the blocking hooks read a file a background prepare fills (#297)")
+    ih_parser.add_argument("--wake", action="store_true",
+                           help="with --prepared: add the cognition-wake hook (asyncRewake), which can give the model "
+                                "a turn nobody asked for when a decision's basis changed (#301)")
     ih_parser.set_defaults(func=cmd_install_hook)
 
     ks_parser = subparsers.add_parser(
