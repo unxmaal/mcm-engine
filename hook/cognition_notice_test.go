@@ -504,7 +504,9 @@ func TestACorruptLedgerIsSilentAndStartsAQuietPeriod(t *testing.T) {
 	writeFile(t, cogLedgerPath(root), `{"version": 1, "emitted": [`)
 	wantSilent(t, root, say(t, root), "state_corrupt")
 	wantSilent(t, root, say(t, root), "cooldown_time")
-	later(t, root, now, "s1")
+	*now += 31 * 60
+	wantSilent(t, root, say(t, root), "cooldown_prompts")
+	wantSilent(t, root, say(t, root), "cooldown_prompts")
 	if say(t, root) == "" {
 		t.Fatal("nothing after the quiet period")
 	}
@@ -527,7 +529,9 @@ func TestAClockThatWentBackIsSilentAndThenCarriesOn(t *testing.T) {
 	seedScan(t, root, basisCand(fpA), basisCand(fpB))
 	wantSilent(t, root, say(t, root), "clock_back")
 	wantSilent(t, root, say(t, root), "cooldown_time")
-	later(t, root, now, "s1")
+	*now += 31 * 60
+	wantSilent(t, root, say(t, root), "cooldown_prompts")
+	wantSilent(t, root, say(t, root), "cooldown_prompts")
 	if !strings.Contains(say(t, root), cogNoticeID(fpB)) {
 		t.Fatal("nothing after the clock settled")
 	}
