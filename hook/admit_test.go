@@ -219,3 +219,20 @@ func TestStandingOutIsMeasuredAgainstTheOthersSoASmallSetCanShowIt(t *testing.T)
 		t.Errorf("admitted %q", keysOf(got))
 	}
 }
+
+func TestAKindWordThatIsAlsoTheFileNameStillCountsAsTheKind(t *testing.T) {
+	rule := "[RULE #55] Every pyproject.toml carries a [tool.mcm] table with a tier (conventions)\n  Fix: add the table.\n  Match: pyproject tier"
+	other := "[RULE #56] Use uv for all Python: never bare python (conventions)\n  pyproject.toml lists the dependencies.\n  Match: uv python"
+	c := cands(append(filler(14), other, rule)...)
+	c.Ask = "Create pyproject.toml for a new Python package named slugify with pytest as a dev dependency."
+	got := admit(c, "Write", map[string]any{"file_path": "/repo/pyproject.toml",
+		"content": "[project]\nname = \"slugify\"\nversion = \"0.1.0\"\n"}, nil)
+	if !strings.Contains(keysOf(got), "rule:55") {
+		t.Errorf("admitted %q", keysOf(got))
+	}
+	for _, a := range scoreCandidates(c, "Write", map[string]any{"file_path": "/repo/pyproject.toml"}) {
+		if a.id == "55" && !a.byKind {
+			t.Error("the pyproject rule is not marked as naming the kind")
+		}
+	}
+}
