@@ -72,6 +72,13 @@ versioning.
   counts with the same cleaner.
 
 ### Changed
+- Admission takes a call's terms from what is run, not from where or on what
+  (#341, #342): lines inside quoted arguments and `-c` scripts, the project's
+  own name in the working directory, a `cd` target or a repo flag, and path
+  arguments no longer count; with fewer than six candidates one shared word
+  does not make an entry stand out. On 74 development showings two readers
+  called not applicable, the score alone now stays silent on 73 (was 62).
+  Tuned-on numbers; there is no held-out number for this change.
 - Admission no longer scores the body of a here-document as if its lines were
   commands (#339).
 - **The Go hook's deny table is data** (#300, part 1). The seven denied Bash
