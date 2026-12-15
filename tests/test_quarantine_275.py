@@ -15,6 +15,7 @@ from mcm_engine.backends import (
 )
 from mcm_engine.entries import entry_hash
 from mcm_engine.replay_queries import open_context
+from mcm_engine.tools.cognition import register_cognition_tools
 from mcm_engine.tools.corpus import register_corpus_tools
 from mcm_engine.tools.decisions import register_decisions_tools
 from mcm_engine.tools.knowledge import register_knowledge_tools
@@ -55,6 +56,7 @@ def _tools(ctx) -> dict:
     register_decisions_tools(mcp, ctx, tracker, project_name="proj")
     register_corpus_tools(mcp, ctx, tracker)
     register_metrics_tools(mcp, ctx, tracker, project_name="proj")
+    register_cognition_tools(mcp, ctx, "proj")
     return mcp.tools
 
 
@@ -125,6 +127,7 @@ def _reads(kind: str, eid: int, other: int) -> dict:
         "consolidation_report": {},
         "recall_events": {},
         "session_metrics_report": {},
+        "cognition_candidates": dict(watched=[f"{kind}#{eid}", f"{kind}#{other}"]),
     }
 
 
