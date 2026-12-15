@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	picVersion      = 1
+	picVersion      = 2
 	askMaxBytes     = 300
 	filesMax        = 16
 	commandsMax     = 8
@@ -33,6 +33,7 @@ type picFailure struct {
 	Targets []string `json:"targets,omitempty"`
 	Wide    bool     `json:"wide,omitempty"`
 	Text    string   `json:"text"`
+	Term    string   `json:"term,omitempty"`
 	At      int64    `json:"at"`
 }
 
@@ -56,6 +57,7 @@ type picture struct {
 	Version  int                `json:"version"`
 	Offset   int64              `json:"offset"`
 	Ask      string             `json:"ask"`
+	Said     string             `json:"said"`
 	Broken   bool               `json:"ask_broken"`
 	Phase    string             `json:"phase"`
 	Calls    int64              `json:"calls"`
@@ -492,7 +494,9 @@ func (p *picture) toolResult(b map[string]any) {
 	}
 	p.Open = kept
 	if failed {
-		p.Open = append(p.Open, picFailure{Sig: call.Sig, Progs: call.Progs, Targets: call.Targets, Wide: call.Wide, Text: cutRunes(shown, picTextBytes), At: call.At})
+		term, _ := failureTerm(scan, "Bash")
+		p.Open = append(p.Open, picFailure{Sig: call.Sig, Progs: call.Progs, Targets: call.Targets, Wide: call.Wide,
+			Text: cutRunes(shown, picTextBytes), Term: term, At: call.At})
 	}
 }
 
@@ -560,6 +564,10 @@ func (p *picture) record(line []byte) {
 	for _, item := range list {
 		b := dict(item)
 		switch b["type"] {
+		case "text":
+			if text, _ := b["text"].(string); rec["type"] == "assistant" && pyStrip(text) != "" {
+				p.Said = cutRunes(pyStrip(text), askMaxBytes)
+			}
 		case "tool_use":
 			if rec["type"] == "assistant" {
 				p.toolUse(b)

@@ -82,7 +82,7 @@ func ambientRecall(tool string, event, s map[string]any, cwd string) (line strin
 		return ""
 	}
 	query := ambientQuery(tool, event)
-	if query == "" {
+	if query == "" || prepared() {
 		return ""
 	}
 	suggested, ok := s["ambient_suggested"].([]any)

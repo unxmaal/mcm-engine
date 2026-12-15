@@ -541,6 +541,14 @@ func lessonsLookup(tool string, event, s map[string]any, cwd string) *lessonOutc
 	if len(at.terms) == 0 {
 		return nil
 	}
+	if prepared() {
+		c := freshCandidates(event, cwd)
+		if c == nil {
+			return nil
+		}
+		s["lesson_calls"] = getInt(s, "lesson_calls") + 1
+		return finishLessons(at, c.Texts, s, &lessonOutcome{query: at.query(), ids: []string{}})
+	}
 	url, headers := mcpEndpoint(cwd)
 	if url == "" {
 		return nil
@@ -578,7 +586,13 @@ func lessonsLookup(tool string, event, s map[string]any, cwd string) *lessonOutc
 		}
 		return out
 	}
-	ranked := rankLessons(at, got.texts)
+	return finishLessons(at, got.texts, s, out)
+}
+
+// finishLessons ranks the texts against the action and picks what this session has not been shown.
+func finishLessons(at *actionTerms, texts []string, s map[string]any, out *lessonOutcome) *lessonOutcome {
+	calls := getInt(s, "lesson_calls")
+	ranked := rankLessons(at, texts)
 	if len(ranked) == 0 {
 		out.status = "none"
 		return out

@@ -1,0 +1,394 @@
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+)
+
+// Prepared candidates (#297): a background command asks the store, the blocking hooks read its file.
+const (
+	candVersion    = 1
+	prepMaxQueries = 8
+	prepLimit      = 8
+	prepCallTerms  = 2
+	prepFileTerms  = 2
+	prepSaidTerms  = 2
+	prepBudget     = 8 * time.Second
+	candMaxAge     = 30 * 60.0
+	candTextMax    = 8000
+	candGateMax    = 3
+)
+
+var (
+	entryHeadRE = regexp.MustCompile(`^\[([A-Z]+)(?:/[A-Za-z_]+)? #([0-9]+)\][` + pyWS + `]*(.*)$`)
+	namePartRE  = regexp.MustCompile(`[A-Za-z]{3,}`)
+	askStop     = set(strings.Fields(`write writes written read reads add adds fix fixes see create creates
+run runs running update updates change changes new also each every it should only just
+please thanks okay yes sure next first second them their does that these those
+into onto here there holds hold takes take gives give named name names called
+prints print keeps keep starts start calls being`)...)
+)
+
+type candEntry struct {
+	Kind    string `json:"kind"`
+	ID      string `json:"id"`
+	Title   string `json:"title"`
+	Queries []int  `json:"queries"`
+}
+
+type candFile struct {
+	Version int         `json:"version"`
+	At      float64     `json:"at"`
+	Ask     string      `json:"ask"`
+	Queries []string    `json:"queries"`
+	Texts   []string    `json:"texts"`
+	Entries []candEntry `json:"entries"`
+	Ms      int64       `json:"ms"`
+}
+
+func prepared() bool {
+	switch strings.ToLower(pyStrip(os.Getenv("MCM_PREPARED"))) {
+	case "1", "true", "on", "yes":
+		return true
+	}
+	return false
+}
+
+func candPath(cwd, session string) string {
+	return filepath.Join(findProjectRoot(cwd), ".claude", "mcm-picture",
+		picSidRE.ReplaceAllString(session, "_")+".cand.json")
+}
+
+func loadCandidates(path string) *candFile {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	c := &candFile{}
+	if json.Unmarshal(raw, c) != nil || c.Version != candVersion || len(c.Texts) != len(c.Queries) {
+		return nil
+	}
+	return c
+}
+
+func saveCandidates(path string, c *candFile) {
+	raw, err := json.Marshal(c)
+	if err != nil || os.MkdirAll(filepath.Dir(path), 0o755) != nil {
+		return
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*.tmp")
+	if err != nil {
+		return
+	}
+	_, werr := tmp.Write(raw)
+	if cerr := tmp.Close(); werr != nil || cerr != nil || os.Rename(tmp.Name(), path) != nil {
+		os.Remove(tmp.Name())
+	}
+}
+
+// blocks splits a search answer into one text per entry, header line first.
+func entryBlocks(text string) []string {
+	var out []string
+	var cur []string
+	flush := func() {
+		if len(cur) > 0 {
+			out = append(out, strings.Join(cur, "\n"))
+		}
+		cur = nil
+	}
+	for _, line := range pySplitLines(text) {
+		st := pyStrip(line)
+		if entryHeadRE.MatchString(st) {
+			flush()
+			cur = []string{st}
+		} else if cur != nil && st != "" && !strings.HasPrefix(st, "(summary view") {
+			cur = append(cur, "  "+st)
+		}
+	}
+	flush()
+	return out
+}
+
+func entryKey(block string) (kind, id, title string) {
+	head := block
+	if i := strings.Index(block, "\n"); i >= 0 {
+		head = block[:i]
+	}
+	m := entryHeadRE.FindStringSubmatch(head)
+	if m == nil {
+		return "", "", ""
+	}
+	id = strings.TrimLeft(m[2], "0")
+	if id == "" {
+		id = "0"
+	}
+	return strings.ToLower(m[1]), id, pyStrip(m[3])
+}
+
+func (c *candFile) index() {
+	c.Entries = []candEntry{}
+	at := map[string]int{}
+	for qi, text := range c.Texts {
+		for _, block := range entryBlocks(text) {
+			kind, id, title := entryKey(block)
+			key := kind + ":" + id
+			i, was := at[key]
+			if !was {
+				i = len(c.Entries)
+				at[key] = i
+				c.Entries = append(c.Entries, candEntry{Kind: kind, ID: id, Title: title, Queries: []int{}})
+			}
+			if n := len(c.Entries[i].Queries); n == 0 || c.Entries[i].Queries[n-1] != qi {
+				c.Entries[i].Queries = append(c.Entries[i].Queries, qi)
+			}
+		}
+	}
+}
+
+// prepTerms are the words of a text worth one search each, best first.
+func prepTerms(text string, max int) []string {
+	if hasAnyPrefix(pyLstrip(text), machinePrefixes) {
+		return nil
+	}
+	noPaths := absPathScan.blank(tagRE.ReplaceAllString(urlScan.blank(text), " "))
+	var out []string
+	seen := map[string]bool{}
+	add := func(w string) {
+		k := strings.ToLower(w)
+		if runeLen(w) < 3 || seen[k] || stopWords[k] || askStop[k] {
+			return
+		}
+		seen[k] = true
+		out = append(out, w)
+	}
+	parts := func(w string) {
+		for _, part := range namePartRE.FindAllString(w, -1) {
+			if !strings.EqualFold(part, w) {
+				add(strings.ToLower(part))
+			}
+		}
+	}
+	for _, f := range fileScan.groups(noPaths, 2) {
+		if usable(f) {
+			add(f)
+			parts(f)
+		}
+	}
+	for _, n := range issueScan.groups(noPaths, 2) {
+		add(n)
+	}
+	words := filter(wordRE.FindAllString(noPaths, -1), usable)
+	var plain []string
+	for _, w := range words {
+		if isIdentifier(w) || camelRE.MatchString(w) {
+			add(w)
+			parts(w)
+		} else if runeLen(w) >= 4 {
+			plain = append(plain, w)
+		}
+	}
+	sort.SliceStable(plain, func(i, j int) bool { return runeLen(plain[i]) > runeLen(plain[j]) })
+	for _, w := range plain {
+		add(w)
+	}
+	if len(out) > max {
+		out = out[:max]
+	}
+	return out
+}
+
+// buildQueries are the searches to run for a session: its open failure, the call at hand, the files in play, the ask.
+func buildQueries(p *picture, prompt string, call map[string]any) []string {
+	out := []string{}
+	seen := map[string]bool{}
+	add := func(t string) bool {
+		k := strings.ToLower(pyStrip(t))
+		if k == "" || seen[k] || len(out) >= prepMaxQueries {
+			return false
+		}
+		seen[k] = true
+		out = append(out, pyStrip(t))
+		return true
+	}
+	if p != nil {
+		for i := len(p.Open) - 1; i >= 0; i-- {
+			if p.Open[i].Term != "" && add(p.Open[i].Term) {
+				break
+			}
+		}
+	}
+	if call != nil {
+		n := 0
+		for _, t := range actionTermsFor(truthyStr(call["tool_name"]), dict(call["tool_input"])).terms {
+			if n < prepCallTerms && !genericTerm(t) && add(t) {
+				n++
+			}
+		}
+	}
+	if p != nil {
+		n := 0
+		for _, f := range p.Files {
+			if n < prepFileTerms && add(fileTopic(f.Path)) {
+				n++
+			}
+		}
+	}
+	ask := prompt
+	if ask == "" && p != nil {
+		ask = p.Ask
+	}
+	if p != nil {
+		for _, t := range prepTerms(p.Said, prepSaidTerms) {
+			add(t)
+		}
+	}
+	for _, t := range prepTerms(ask, prepMaxQueries) {
+		add(t)
+	}
+	return out
+}
+
+func sameStrings(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// search runs one query per call and returns each answer, "" for a miss.
+func prepSearch(url string, headers map[string]string, queries []string) ([]string, error) {
+	calls := make([]toolCall, len(queries))
+	for i, q := range queries {
+		calls[i] = toolCall{"search", map[string]any{"query": q, "scope": "all", "limit": prepLimit, "detail": "summary"}}
+	}
+	texts, err := callTools(url, headers, calls, prepBudget)
+	if err != nil {
+		return nil, err
+	}
+	for i, t := range texts {
+		texts[i] = cutBytes(searchHits(t), candTextMax)
+	}
+	return texts, nil
+}
+
+func prepare(event map[string]any) {
+	cwd, ok := eventCwd(event)
+	session, _ := event["session_id"].(string)
+	if !ok || session == "" {
+		return
+	}
+	var p *picture
+	if transcript, _ := event["transcript_path"].(string); transcript != "" {
+		p = updatePicture(transcript, picturePath(cwd, session))
+	}
+	path := candPath(cwd, session)
+	prev := loadCandidates(path)
+	now := float64(nowEpoch())
+	if prev != nil && now-prev.At > candMaxAge {
+		prev = nil
+	}
+	ask, _ := event["prompt"].(string)
+	if ask == "" && p != nil {
+		ask = p.Ask
+	}
+	if ask == "" && prev != nil {
+		ask = prev.Ask
+	}
+	var call map[string]any
+	if truthy(event["tool_name"]) {
+		call = event
+	}
+	queries := buildQueries(p, ask, call)
+	if len(queries) == 0 || (prev != nil && sameStrings(prev.Queries, queries)) {
+		return
+	}
+	url, headers := mcpEndpoint(cwd)
+	if url == "" {
+		return
+	}
+	known := map[string]string{}
+	if prev != nil {
+		for i, q := range prev.Queries {
+			known[q] = prev.Texts[i]
+		}
+	}
+	var fresh []string
+	for _, q := range queries {
+		if _, was := known[q]; !was {
+			fresh = append(fresh, q)
+		}
+	}
+	t0 := time.Now()
+	got, err := prepSearch(url, headers, fresh)
+	ms := time.Since(t0).Milliseconds()
+	record := map[string]any{"ts": nowEpoch(), "session_id": session, "action": "prepare",
+		"queries": queries, "asked": len(fresh), "ms": ms}
+	if err != nil {
+		record["status"] = "error"
+		if isTimeout(err) {
+			record["status"] = "timeout"
+		}
+		appendEvent(eventsPath(cwd), record)
+		return
+	}
+	for i, q := range fresh {
+		known[q] = got[i]
+	}
+	c := &candFile{Version: candVersion, At: now, Ask: cutBytes(ask, askMaxBytes), Queries: queries, Ms: ms}
+	for _, q := range queries {
+		c.Texts = append(c.Texts, known[q])
+	}
+	c.index()
+	saveCandidates(path, c)
+	record["status"], record["entries"] = "ok", len(c.Entries)
+	appendEvent(eventsPath(cwd), record)
+}
+
+func runPrepare(raw []byte) int {
+	if event, ok := readEvent(raw); ok {
+		prepare(event)
+	}
+	return 0
+}
+
+// freshCandidates is the session's candidates when the file is there, whole and recent.
+func freshCandidates(event map[string]any, cwd string) *candFile {
+	session, _ := event["session_id"].(string)
+	if session == "" {
+		return nil
+	}
+	c := loadCandidates(candPath(cwd, session))
+	if c == nil || float64(nowEpoch())-c.At > candMaxAge {
+		return nil
+	}
+	return c
+}
+
+// preparedHits is the gate's answer from the candidates: the entries that name the topic.
+func preparedHits(c *candFile, topic string) string {
+	if c == nil || topic == "" {
+		return ""
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, text := range c.Texts {
+		for _, block := range entryBlocks(text) {
+			kind, id, _ := entryKey(block)
+			if key := kind + ":" + id; !seen[key] && len(out) < candGateMax && termHit(topic, block) {
+				seen[key] = true
+				out = append(out, block)
+			}
+		}
+	}
+	return strings.Join(out, "\n\n")
+}

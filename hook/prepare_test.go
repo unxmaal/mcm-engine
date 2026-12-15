@@ -62,7 +62,7 @@ const (
 		"  A Dockerfile that ends as root fails the image scan. Fix: add USER 65532 before CMD.\n" +
 		"  Match: Dockerfile docker image"
 	jsonNote = "[KNOWLEDGE/FINDING #31] json-output-order: scripts write JSON with sort_keys\n  Tags: json"
-	miss     = "No results found for 'x'."
+	miss     = "No results for 'x'."
 )
 
 func project(t *testing.T) string {
@@ -206,7 +206,7 @@ func TestPrepareWritesTheCandidatesItFound(t *testing.T) {
 		t.Errorf("entries %v", keys)
 	}
 	for _, text := range c.Texts {
-		if strings.Contains(text, "No results found") {
+		if strings.Contains(text, "No results") {
 			t.Error("a miss was kept as a candidate text")
 		}
 	}
@@ -261,7 +261,10 @@ func TestPrepareWithNothingToAskOrNoServerDoesNothing(t *testing.T) {
 
 func writeCandidates(t *testing.T, root string, at float64, texts ...string) {
 	t.Helper()
-	c := &candFile{Version: candVersion, At: at, Queries: []string{"Dockerfile"}, Texts: texts}
+	c := &candFile{Version: candVersion, At: at, Texts: texts}
+	for i := range texts {
+		c.Queries = append(c.Queries, "q"+string(rune('a'+i)))
+	}
 	c.index()
 	saveCandidates(candPath(root, "s1"), c)
 }
@@ -306,6 +309,7 @@ func TestPreparedPreToolUseSaysNothingWithoutUsableCandidates(t *testing.T) {
 		t.Errorf("no file: %q", out)
 	}
 	root = project(t)
+	os.MkdirAll(filepath.Dir(candPath(root, "s1")), 0o755)
 	writeFile(t, candPath(root, "s1"), "{not json")
 	if out := write(root); out != "" {
 		t.Errorf("broken file: %q", out)

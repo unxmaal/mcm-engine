@@ -88,3 +88,41 @@ func debugTerm(raw []byte) int {
 	json.NewEncoder(os.Stdout).Encode(results)
 	return 0
 }
+
+// debugPrepare prints the queries for the first upto bytes of a transcript, and with "search" the candidates.
+func debugPrepare(raw []byte) int {
+	event, ok := readEvent(raw)
+	if !ok {
+		return 0
+	}
+	var p *picture
+	if transcript, _ := event["transcript_path"].(string); transcript != "" {
+		data, err := os.ReadFile(transcript)
+		if err != nil {
+			return 0
+		}
+		if upto, ok := asFloat(event["upto"]); ok && int(upto) < len(data) {
+			data = data[:int(upto)]
+		}
+		p = newPicture()
+		p.feed(data)
+	}
+	prompt, _ := event["prompt"].(string)
+	var call map[string]any
+	if truthy(event["tool_name"]) {
+		call = event
+	}
+	out := &candFile{Version: candVersion, Queries: buildQueries(p, prompt, call), Texts: []string{}, Entries: []candEntry{}}
+	if truthy(event["search"]) && len(out.Queries) > 0 {
+		cwd, _ := eventCwd(event)
+		if url, headers := mcpEndpoint(cwd); url != "" {
+			if texts, err := prepSearch(url, headers, out.Queries); err == nil {
+				out.Texts = texts
+				out.index()
+			}
+		}
+	}
+	out.Texts = nil
+	json.NewEncoder(os.Stdout).Encode(out)
+	return 0
+}
