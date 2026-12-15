@@ -463,7 +463,8 @@ def test_a_deferred_list_that_does_not_fit_the_row_is_a_bad_shape(tmp_path, bad)
 @needs_go
 def test_the_real_hook_logs_what_waited_and_the_command_counts_it(binary, store, tmp_path):  # noqa: F811
     root = _project(tmp_path, "capped")
-    event = {"session_id": "s", "cwd": str(root), "hook_event_name": "UserPromptSubmit",
+    event = {"session_id": "s", "cwd": str(root), "hook_event_name": "PostToolUse", "tool_name": "Read",
+             "tool_input": {"file_path": str(root / "notes.md")},
              "prompt": "Write csv2json.py: it reads the uploader ledger and prints refunds as json with a Dockerfile "
                        "beside the compose manifest"}
     for _ in range(4):

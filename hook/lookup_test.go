@@ -222,10 +222,15 @@ func ints(v any) []int {
 
 func oneTerm(q string) bool { return len(strings.Fields(q)) < looseMinWords }
 
+func prepareAfterCall(root, prompt string) {
+	runPrepare(event(map[string]any{"hook_event_name": "PostToolUse", "session_id": "s1", "cwd": root, "prompt": prompt,
+		"tool_name": "Read", "tool_input": map[string]any{"file_path": filepath.Join(root, "notes.md")}}))
+}
+
 func TestALookupAsksAtMostFourOneTermQueriesAndSaysWhichWait(t *testing.T) {
 	root := project(t)
 	kb := fakeKB(t, func(string) string { return dockerRule })
-	prepareOnce(root, wideAsk)
+	prepareAfterCall(root, wideAsk)
 	rows := prepareRows(t, root)
 	if len(rows) != 1 {
 		t.Fatalf("%d prepare rows", len(rows))
@@ -279,7 +284,7 @@ func TestAQueryThatWaitedIsAskedInALaterLookupAndEachIsAskedOnce(t *testing.T) {
 	root := project(t)
 	kb := fakeKB(t, func(string) string { return dockerRule })
 	for i := 0; i < 8; i++ {
-		prepareOnce(root, wideAsk)
+		prepareAfterCall(root, wideAsk)
 	}
 	rows := prepareRows(t, root)
 	if len(rows) < 2 || len(rows) > 4 {
@@ -379,7 +384,7 @@ func TestAFailedLookupSaysWhatWaitedAndRecordsNothingAsAsked(t *testing.T) {
 	root := project(t)
 	t.Setenv("MCM_MCP_URL", "http://127.0.0.1:1/mcp")
 	t.Setenv("MCM_KB_RULES", "0")
-	prepareOnce(root, wideAsk)
+	prepareAfterCall(root, wideAsk)
 	row := prepareRows(t, root)[0]
 	if row["status"] == "ok" || len(ints(row["deferred"])) == 0 || len(ints(row["fresh"]))+len(ints(row["deferred"])) != len(strs(row["queries"])) {
 		t.Errorf("a failed round: %v", row)
@@ -392,22 +397,24 @@ func TestAFailedLookupSaysWhatWaitedAndRecordsNothingAsAsked(t *testing.T) {
 func TestRoundsReplayTheCapAndACutSeesOnlyWhatWasAsked(t *testing.T) {
 	kb := fakeKB(t, func(string) string { return dockerRule })
 	lines := []string{tAsk(wideAsk),
-		tUse("e1", "Edit", map[string]any{"file_path": "/repo/src/ledger.py", "old_string": "a", "new_string": "b"}),
+		tUse("e1", "Edit", map[string]any{"file_path": "/repo/src/ledger_sync.py",
+			"old_string": "retry_backoff = follow_type", "new_string": "minItems = max_delay"}),
 		tRes("e1", "ok", false)}
 	path := filepath.Join(t.TempDir(), "s.jsonl")
 	writeFile(t, path, strings.Join(lines, "\n")+"\n")
 	first := len(lines[0]) + 1
 	second := first + len(lines[1]) + len(lines[2]) + 2
-	edit := map[string]any{"upto": second, "tool_name": "Edit", "tool_input": map[string]any{"file_path": "/repo/src/ledger.py"}}
-	run := func(extra map[string]any) (results []struct{ Queries []string }, rounds [][]int) {
+	edit := map[string]any{"upto": second, "tool_name": "Edit", "tool_input": map[string]any{"file_path": "/repo/src/ledger_sync.py"}}
+	type answer struct{ Queries []string }
+	run := func(extra map[string]any) (results []answer, rounds [][]int) {
 		in := map[string]any{"transcript_path": path, "search": true, "uptos": []any{first, second},
 			"rounds": []any{map[string]any{"upto": first}, edit}}
 		for k, v := range extra {
 			in[k] = v
 		}
 		var got struct {
-			Results []struct{ Queries []string } `json:"results"`
-			Rounds  [][]int                      `json:"rounds"`
+			Results []answer `json:"results"`
+			Rounds  [][]int  `json:"rounds"`
 		}
 		out := captured(t, func() { debugPrepare(event(in)) })
 		if json.Unmarshal([]byte(out), &got) != nil || len(got.Results) != 2 || len(got.Rounds) != 2 {
@@ -424,33 +431,55 @@ func TestRoundsReplayTheCapAndACutSeesOnlyWhatWasAsked(t *testing.T) {
 		return
 	}
 	capped, rounds := run(nil)
-	if count(capped[0].Queries) != prepAskMax || count(capped[1].Queries) != 2*prepAskMax {
-		t.Errorf("answered at the cuts: %v then %v", capped[0].Queries, capped[1].Queries)
+	asked := count(capped[0].Queries)
+	if asked <= prepAskMax || rounds[0][0] != asked || rounds[0][2] != 0 {
+		t.Errorf("the lookup a prompt sets off is capped in the replay: %v, rounds %v", capped[0].Queries, rounds)
 	}
-	if !has(capped[1].Queries, "ledger") {
-		t.Errorf("the call of the round is not in play: %v", capped[1].Queries)
+	if rounds[1][0] != prepAskMax || rounds[1][2] == 0 || rounds[1][3] <= prepAskMax {
+		t.Errorf("the lookup after a call, as one-term asked, loose asked, waiting, listed: %v", rounds[1])
 	}
-	if rounds[0][0] != prepAskMax || rounds[0][1] != 1 || rounds[0][2] == 0 || rounds[1][0] != prepAskMax || rounds[0][3] <= prepAskMax {
-		t.Errorf("rounds as one-term asked, loose asked, waiting, listed: %v", rounds)
+	if !has(capped[1].Queries, "ledger_sync") {
+		t.Errorf("the call of the round is not asked first: %v", capped[1].Queries)
 	}
 	seen := map[string]int{}
 	for _, q := range kb.asked() {
-		if seen[q]++; oneTerm(q) && seen[q] > 1 {
+		if seen[q]++; seen[q] > 1 {
 			t.Errorf("%q was asked twice", q)
 		}
 	}
 	lifted, rounds := run(map[string]any{"ask_max": 0})
-	if count(lifted[0].Queries) <= prepAskMax || rounds[0][2] != 0 {
-		t.Errorf("with the cap lifted: %v, rounds %v", lifted[0].Queries, rounds)
+	if count(lifted[1].Queries) <= count(capped[1].Queries) || rounds[1][2] != 0 {
+		t.Errorf("with the cap lifted: %v, rounds %v", lifted[1].Queries, rounds)
 	}
 	plain := captured(t, func() {
 		debugPrepare(event(map[string]any{"transcript_path": path, "uptos": []any{first, second}}))
 	})
 	var old struct {
-		Results []struct{ Queries []string } `json:"results"`
+		Results []answer `json:"results"`
 	}
-	if json.Unmarshal([]byte(plain), &old) != nil || len(old.Results) != 2 || count(old.Results[0].Queries) <= prepAskMax {
+	if json.Unmarshal([]byte(plain), &old) != nil || len(old.Results) != 2 || count(old.Results[1].Queries) <= count(capped[1].Queries) {
 		t.Errorf("without rounds every listed query is still answered at a cut: %q", plain)
+	}
+}
+
+func TestTheLookupAPromptSetsOffAsksEveryTermAtOnce(t *testing.T) {
+	root := project(t)
+	kb := fakeKB(t, func(string) string { return dockerRule })
+	prepareOnce(root, wideAsk)
+	rows := prepareRows(t, root)
+	if len(rows) != 1 {
+		t.Fatalf("%d prepare rows", len(rows))
+	}
+	queries, fresh := strs(rows[0]["queries"]), ints(rows[0]["fresh"])
+	if waiting, said := rows[0]["deferred"]; !said || len(ints(waiting)) != 0 || len(fresh) != len(queries) || len(queries) <= prepAskMax+2 {
+		t.Errorf("a prompt's lookup left terms waiting: %v", rows[0])
+	}
+	if c := loadCandidates(candPath(root, "s1")); c == nil || !sameStrings(c.Queries, queries) || len(kb.asked()) != len(queries) {
+		t.Errorf("candidates after a prompt: %+v, asked %v", c, kb.asked())
+	}
+	prepareAfterCall(root, wideAsk)
+	if rows = prepareRows(t, root); len(rows) != 1 {
+		t.Errorf("a call with nothing new to ask made a lookup: %v", rows[1:])
 	}
 }
 

@@ -127,18 +127,23 @@ def test_the_real_hook_replayed_by_rounds_holds_less_under_the_cap_and_says_what
                                      "content": "A compose manifest with a floating tag drifts. Fix: pin the digest."})],
                timeout=30)
     t = tmp_path / "s.jsonl"
-    sizes = write(t, [ask(WIDE), use("c", SEARCH, query="manifest"),
+    sizes = write(t, [ask(WIDE),
+                      use("a", "Edit", file_path="/p/src/ledger_sync.py", old_string="retry_backoff = follow_type",
+                          new_string="minItems = max_delay"), res("a"),
+                      use("c", SEARCH, query="manifest"),
                       res("c", "[RULE #1] The compose manifest pins every image by digest (misc)")])
     points = prep.targets(t)
-    assert [p["offset"] for p in points] == [sizes[0]]
+    assert [p["offset"] for p in points] == [sum(sizes[:3])]
     plain = prep.score(points, [str(binary)], kb_url=store)
-    assert plain["hits"] == 1, "as recorded, every listed query is answered at the cut"
     capped = prep.score(points, [str(binary)], kb_url=store, rounds=5)
     lifted = prep.score(points, [str(binary)], kb_url=store, rounds=5, ask_max=0)
-    assert lifted["hits"] == 1 and lifted["rounds"]["waiting"]["max"] == 0
-    assert capped["rounds"]["asked"]["max"] == 4 and capped["rounds"]["waiting"]["max"] > 0
+    assert lifted["rounds"]["waiting"]["max"] == 0 and lifted["rounds"]["lookups"] == capped["rounds"]["lookups"] == 2
+    assert capped["rounds"]["asked"]["max"] > 4, "the lookup the prompt sets off is not capped"
+    assert capped["rounds"]["asked"]["median"] == 4 and capped["rounds"]["waiting"]["max"] > 0, "the one after a call is"
+    assert capped["hits"] == 1, "the prompt's own lookup asked for the manifest"
     assert capped["rows"][0]["candidates"] <= lifted["rows"][0]["candidates"]
     assert len(capped["rows"][0]["queries"]) < len(lifted["rows"][0]["queries"]), "a waiting query is not among the answered"
+    assert len(plain["rows"][0]["queries"]) >= len(capped["rows"][0]["queries"])
 
 
 @needs_go
@@ -155,5 +160,6 @@ def test_the_first_lookup_of_a_prompt_can_be_scored_alone(binary, store, tmp_pat
     whole = prep.battery_recall(tasks, [str(binary)], kb_url=store)
     first = prep.battery_recall(tasks, [str(binary)], kb_url=store, first_lookup=True)
     lifted = prep.battery_recall(tasks, [str(binary)], kb_url=store, first_lookup=True, ask_max=0)
-    assert whole["held"] == 1 and lifted["held"] == 1
-    assert len(first["rows"][0]["queries"]) < len(lifted["rows"][0]["queries"]) == len(whole["rows"][0]["queries"])
+    assert whole["held"] == first["held"] == lifted["held"] == 1
+    assert len(first["rows"][0]["queries"]) == len(lifted["rows"][0]["queries"]) == len(whole["rows"][0]["queries"]), \
+        "the lookup a prompt sets off asks every term"
