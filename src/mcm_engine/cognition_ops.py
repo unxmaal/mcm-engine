@@ -31,7 +31,6 @@ _PREPARE_RE = re.compile(r"(?:^|\s)prepare\s*$")
 _WAKE_RE = re.compile(r"(?:^|\s)prepared\s+cognition-wake\s*$")
 _ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 _FP_RE = re.compile(r"^[0-9a-f]{16}$")
-PRODUCERS = ("changed_basis", "conflicting_evidence", "pending_intention", "exploration")
 ACTIONS = ("opportunity", "scan", "candidate", "notice", "feedback")
 NOT_A_MAIN_PROMPT = ("subagent", "invalid_mode")
 SCAN_OK = ("ok", "empty", "no_project")
@@ -322,7 +321,7 @@ class OpsError(Exception):
 
 
 @contextmanager
-def ledger_lock(ledger: Path, wait: float = LOCK_WAIT):
+def ledger_lock(ledger: Path, wait: float):
     """The lock the Go hook takes around the ledger: flock on <ledger>.lock, or a .held file on Windows."""
     path = Path(str(ledger) + ".lock")
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -394,7 +393,7 @@ def _fingerprint(notice: dict, ledger: Optional[dict]) -> str:
     return ""
 
 
-def feedback(root: Path, notice_id: str, label: str, *, now: float, wait: float = LOCK_WAIT) -> dict:
+def feedback(root: Path, notice_id: str, label: str, *, now: float, wait: float) -> dict:
     """Append one label for a notice; ``dismissed`` also tells the hook not to say it again."""
     root, notice_id = Path(root), notice_id.strip().upper()
     if label not in LABELS:
@@ -515,7 +514,11 @@ def status(cwd: Path, *, now: float) -> dict:
             "candidates": len(cands) if isinstance(cands, list) else (0 if scan_state == "ok" else None),
             "fails": int(_num(scan_doc.get("fails")) or 0) if scan_state == "ok" else None}
 
-    events = [e for e in read_events(root / EVENTS) if e.get("v") == EVENT_VERSION and _num(e.get("ts")) is not None]
+    try:
+        logged, events_state = read_events(root / EVENTS), "ok" if (root / EVENTS).exists() else "none"
+    except OSError:
+        logged, events_state = [], "unreadable"
+    events = [e for e in logged if e.get("v") == EVENT_VERSION and _num(e.get("ts")) is not None]
     prompts = sorted((e for e in events if e.get("action") == PREFIX + "opportunity"
                       and e.get("reason") not in NOT_A_MAIN_PROMPT), key=lambda e: e["ts"])
     silent = [e for e in prompts if e.get("decision") == "skipped"]
@@ -546,6 +549,7 @@ def status(cwd: Path, *, now: float) -> dict:
         "mode": {"effective": "live" if mode == "live" else "off", "valid": mode in ("", "off", "live"), "set": bool(raw_mode)},
         "project": {"name": project, "source": "MCM_COGNITION_PROJECT" if named else "folder"},
         "wiring": _wiring(root), "endpoint": _endpoint(cwd), "scan": scan, "ledger": ledger, "silence": silence,
+        "events": {"file": str(root / EVENTS), "state": events_state},
         "writable": {"state": _can_write(root / LEDGER) and _can_write(root / SCAN), "events": _can_write(root / EVENTS)},
     }
 
@@ -574,7 +578,8 @@ def format_status(doc: dict) -> str:
         f"last notice: {_when(ledger['last_notice_at'])}" + (" (ledger unreadable)" if ledger["state"] == "unreadable" else ""),
         f"budget left: today {left(ledger['day_left'], PER_DAY)}; {ledger['session']} {left(ledger['session_left'], PER_SESSION)}; "
         f"cooldown {_or_unavailable(ledger['cooldown_seconds'], ' s')} and {_or_unavailable(ledger['cooldown_prompts'], ' prompts')}",
-        "latest silence: " + (f"{quiet['reason']} at {_when(quiet['at'])}" if quiet["reason"] else "none logged")
+        "latest silence: " + ("the events file cannot be read" if doc["events"]["state"] == "unreadable"
+                              else f"{quiet['reason']} at {_when(quiet['at'])}" if quiet["reason"] else "none logged")
         + (f" (the latest prompt was {quiet['last_decision']})" if quiet["last_decision"] else ""),
         "writable: state " + ("yes" if doc["writable"]["state"] else "no, the ledger or scan file cannot be written")
         + "; events " + ("yes" if doc["writable"]["events"] else "no, the events file cannot be written"),
@@ -605,8 +610,8 @@ def clean(root: Path, *, yes: bool = False) -> dict:
     if yes:
         if dropped:
             _write_atomic(events_path, b"\n".join(stay))
-        for path in files:
-            path.unlink(missing_ok=True)
+        for doomed in files:
+            doomed.unlink(missing_ok=True)
     return {"root": str(root), "files": [str(p) for p in files], "events_file": str(events_path),
             "cognition_events": dropped, "removed": bool(yes and (files or dropped))}
 

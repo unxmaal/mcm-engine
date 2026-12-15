@@ -112,6 +112,7 @@ def test_an_older_notice_event_without_a_fingerprint_is_found_through_the_ledger
     assert list(json.loads((proj / LEDGER).read_text(encoding="utf-8"))["dismissed"]) == ["9" * 16]
 
 
+@pytest.mark.gauntlet("nothing-and-failed-return-the-same-value", site="src/mcm_engine/cognition_ops.py:_load_ledger:except")
 @pytest.mark.parametrize("content", ["{not json", json.dumps({"version": 2, "dismissed": {}}), json.dumps([1])])
 def test_a_ledger_that_cannot_be_trusted_is_left_alone_and_nothing_is_recorded(proj, content):
     (proj / LEDGER).write_text(content, encoding="utf-8")

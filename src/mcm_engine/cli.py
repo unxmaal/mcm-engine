@@ -192,7 +192,11 @@ def cmd_cognition_scan(args):
 def cmd_cognition_report(args):
     """What the hook logged about unprompted observations in this project (#301)."""
     from . import cognition_ops as ops
+    from .cognition import PRODUCERS
 
+    if args.producer and args.producer not in PRODUCERS:
+        print(f"cognition report: unknown producer {args.producer!r}; one of: {', '.join(PRODUCERS)}", file=sys.stderr)
+        sys.exit(2)
     events = ops.root_of(Path(args.cwd) if args.cwd else Path.cwd()) / ops.EVENTS
     try:
         rep = ops.report(events, since=args.since, now=time.time(), producer=args.producer)
@@ -207,7 +211,8 @@ def cmd_cognition_feedback(args):
     from . import cognition_ops as ops
 
     try:
-        got = ops.feedback(ops.root_of(Path(args.cwd) if args.cwd else Path.cwd()), args.notice, args.label, now=time.time())
+        got = ops.feedback(ops.root_of(Path(args.cwd) if args.cwd else Path.cwd()), args.notice, args.label, now=time.time(),
+                           wait=ops.LOCK_WAIT)
     except (ops.OpsError, OSError) as e:
         print(f"cognition feedback: {e}", file=sys.stderr)
         sys.exit(getattr(e, "code", 1))
@@ -2063,8 +2068,9 @@ def main():
         "report", help="Count what the hook logged in this project: reach, notices, scan reliability, cost, feedback.")
     crep_parser.add_argument("--since", type=_since, default="7d", help="How far back to count: 90m, 36h, 7d, 2w (default 7d).")
     crep_parser.add_argument("--cwd", default="", help="A directory inside the project (default: here).")
-    crep_parser.add_argument("--producer", default="", choices=_cog.PRODUCERS,
-                             help="Only this producer's notices, selections and feedback.")
+    crep_parser.add_argument("--producer", default="",
+                             help="Only this producer's notices, selections and feedback: changed_basis, "
+                                  "conflicting_evidence, pending_intention or exploration.")
     crep_parser.add_argument("--json", action="store_true")
     crep_parser.set_defaults(func=cmd_cognition_report)
 

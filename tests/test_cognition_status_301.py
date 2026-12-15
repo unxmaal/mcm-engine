@@ -16,6 +16,7 @@ from mcm_engine import cognition_ops as ops
 from mcm_engine import hookbin
 
 from .test_cognition_report_301 import EVENTS, T, opp, said, write
+from .test_hook_prepared_297 import _run, binary, needs_go  # noqa: F401
 
 REPO = Path(__file__).resolve().parents[1]
 SECRET = "SENTINEL-s3cr3t-9f2c"
@@ -242,3 +243,53 @@ def test_the_budgets_status_reads_are_the_ones_the_hook_enforces():
         const("cogPerSession"), const("cogPerDay"), const("cogGapSeconds"), const("cogGapPrompts"), const("cogDay"),
         const("cogProjectMax"))
     assert ops.LEDGER_VERSION == const("cogVersion")
+
+
+SEAM = "each-half-verified-against-its-own-spec-the-seam-against-nothing"
+
+
+def _hook_events(root: Path) -> list[dict]:
+    return [e for e in ops.read_events(root / EVENTS) if str(e.get("action", "")).startswith("cognition_")]
+
+
+@needs_go
+@pytest.mark.gauntlet(SEAM, site="env:MCM_COGNITION")
+@pytest.mark.parametrize("value", [None, "", "off", "OFF", "live", " Live ", "LIVE\n", "\tlive", "\u00a0live\u2003",
+                                   "on", "1", "true", "liv e", "live!"])
+def test_status_and_the_go_hook_read_the_mode_the_same_way(binary, proj, value):
+    env = {} if value is None else {"MCM_COGNITION": value}
+    mode = status(proj, **env)["mode"]
+    p = _run(binary, ["prepared", "user-prompt-submit"],
+             {"session_id": "s", "cwd": str(proj), "hook_event_name": "UserPromptSubmit", "prompt": "tidy the changelog"},
+             {**env, "MCM_KB_RULES": "0", "MCM_LESSONS": "0", "MCM_MCP_URL": "http://127.0.0.1:1/mcp", "HOME": str(proj.parent)})
+    assert p.returncode == 0
+    logged = _hook_events(proj)
+    hook = ("off" if not logged else "invalid" if logged[0].get("reason") == "invalid_mode" else "live")
+    assert hook == ("live" if mode["effective"] == "live" else "off" if mode["valid"] else "invalid"), (value, mode, logged)
+
+
+@needs_go
+@pytest.mark.gauntlet(SEAM, site="env:MCM_COGNITION_PROJECT")
+@pytest.mark.parametrize("value", [None, "", "   ", " kb-name ", "\u00e9" * 100, "x" * 200, "a b/c"])
+def test_status_names_the_project_the_go_hook_sends(binary, proj, value):
+    env = {} if value is None else {"MCM_COGNITION_PROJECT": value}
+    name = status(proj, **env)["project"]["name"]
+    _run(binary, ["prepare"], {"session_id": "s", "cwd": str(proj), "hook_event_name": "UserPromptSubmit", "prompt": "x"},
+         {**env, "MCM_COGNITION": "live", "MCM_KB_RULES": "0", "MCM_LESSONS": "0", "MCM_MCP_URL": "http://127.0.0.1:1/mcp",
+          "HOME": str(proj.parent)})
+    (scan,) = [e for e in _hook_events(proj) if e["action"] == "cognition_scan"]
+    assert scan["project"] == name and len(name.encode("utf-8")) <= 128, (value, name, scan)
+
+
+@pytest.mark.skipif(os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0), reason="needs file modes")
+def test_an_events_file_that_cannot_be_read_is_said_to_be_unreadable(proj):
+    assert status(proj)["events"] == {"file": str(proj / EVENTS), "state": "none"}
+    path = write(proj, [opp("c1", 0, "skipped", "no_scan")])
+    assert status(proj)["events"]["state"] == "ok"
+    path.chmod(0o000)
+    try:
+        doc = status(proj)
+        assert doc["events"]["state"] == "unreadable" and doc["silence"]["reason"] is None
+        assert "cannot be read" in run(proj).stdout
+    finally:
+        path.chmod(0o644)

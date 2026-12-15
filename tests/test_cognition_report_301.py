@@ -210,7 +210,14 @@ def test_a_partial_session_fails_its_check_instead_of_being_smoothed_over(tmp_pa
     assert "does not add up" in ops.format_report(rep)
 
 
-def test_no_events_is_said_plainly_and_is_not_an_error(tmp_path):
+@pytest.mark.gauntlet("nothing-and-failed-return-the-same-value", site="src/mcm_engine/cognition_ops.py:read_events:except")
+def test_no_events_is_said_plainly_and_an_events_file_that_cannot_be_read_is_an_error(tmp_path):
+    (tmp_path / "blocked" / ".git").mkdir(parents=True)
+    (tmp_path / "blocked" / EVENTS).mkdir(parents=True)
+    with pytest.raises(OSError):
+        report(tmp_path / "blocked" / EVENTS)
+    p = _cli("report", "--cwd", str(tmp_path / "blocked"))
+    assert p.returncode == 2 and "cannot read" in p.stderr and "Traceback" not in p.stderr and p.stdout == ""
     for path in (tmp_path / EVENTS, write(tmp_path, [{"ts": T, "action": "gate"}]), write(tmp_path, [])):
         rep = report(path)
         assert rep["empty"] is True and rep["interruption"]["notices"] == 0 and rep["reach"]["eligible_share"] is None
