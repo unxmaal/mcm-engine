@@ -23,7 +23,7 @@ DEPLOY_FILES = (
 def read_names() -> dict[str, str]:
     """Each MCM_* name the product reads, with one place that reads it: a whole
     string literal in src/ or scripts/, a $NAME expansion in the Dockerfile,
-    os.Getenv in the Go hook, or process.env.NAME in a shipped plugin."""
+    setting() in the Go hook, or process.env.NAME in a shipped plugin."""
     out: dict[str, str] = {}
     for path in sorted([*(REPO / "src").rglob("*.py"), *(REPO / "scripts").rglob("*.py")]):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
@@ -33,8 +33,8 @@ def read_names() -> dict[str, str]:
         out.setdefault(name, "Dockerfile")
     for path in sorted((REPO / "hook").glob("*.go")):
         if not path.name.endswith("_test.go"):
-            for name in re.findall(r'(?:Getenv|LookupEnv)\("(MCM_[A-Z0-9_]+)"\)', path.read_text(encoding="utf-8")):
-                out.setdefault(name, str(path.relative_to(REPO)))
+            for name in re.findall(r'\bsetting(?:Value)?\("([A-Z0-9_]+)"\)', path.read_text(encoding="utf-8")):
+                out.setdefault(f"MCM_{name}", str(path.relative_to(REPO)))
     for path in sorted((REPO / "examples").rglob("*.js")):
         for name in re.findall(r"process\.env\.(MCM_[A-Z0-9_]+)", path.read_text(encoding="utf-8")):
             out.setdefault(name, str(path.relative_to(REPO)))

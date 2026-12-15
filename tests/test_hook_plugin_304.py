@@ -203,3 +203,45 @@ def test_cli_hook_plugin_builds_the_named_targets(dist, tmp_path):
     assert "cognition-wake" in (out / "mcm-hook-linux-arm64" / "hooks" / "hooks.json").read_text(encoding="utf-8")
     p = _cli("hook-plugin", "--out", str(tmp_path / "bad"), "--dist", str(dist), "--targets", "plan9/mips")
     assert p.returncode == 1 and "Traceback" not in p.stderr and "plan9/mips" in p.stderr
+
+
+def _switches():
+    return json.loads((REPO / "hook" / "switches.json").read_text(encoding="utf-8"))
+
+
+def test_the_binary_and_the_cli_print_the_one_switch_list(dist):
+    host = dist / hookbin.asset_name(*hookbin.host_target())
+    p = subprocess.run([str(host), "x-switches"], input=b"", capture_output=True)
+    assert p.returncode == 0 and json.loads(p.stdout) == _switches()
+    p = _cli("hook-switches", "--json")
+    assert p.returncode == 0, p.stderr
+    assert json.loads(p.stdout) == _switches()["stages"]
+
+
+def test_the_switch_table_has_a_line_per_stage_with_its_acceptance():
+    p = _cli("hook-switches")
+    assert p.returncode == 0, p.stderr
+    lines = p.stdout.splitlines()
+    assert lines[0].split() == ["stage", "issue", "switch", "default", "acceptance", "values"]
+    stages = _switches()["stages"]
+    assert [s["stage"] for s in stages] == [str(n) for n in range(1, 10)]
+    for row in stages:
+        (line,) = [l for l in lines if l.split()[:2] == [row["stage"], f"#{row['issue']}"]]
+        assert f"MCM_{row['switch']}" in line and row["acceptance"] in line and row["default"] in line
+        assert any(row["evidence"] in l for l in lines)
+    p = _cli("hook-switches", "--src", "no-such-dir")
+    assert p.returncode == 1 and "Traceback" not in p.stderr and p.stderr.strip()
+
+
+def test_the_manifest_asks_for_exactly_the_listed_options(plugins):
+    options = _switches()["options"]
+    for goos, goarch in hookbin.TARGETS:
+        manifest = json.loads((plugins / _name(goos, goarch) / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
+        config = manifest["userConfig"]
+        assert list(config) == [o["name"].lower() for o in options]
+        for o in options:
+            want = {"type": "string", "title": o["title"], "description": o["description"]}
+            if o.get("sensitive"):
+                want["sensitive"] = True
+            assert config[o["name"].lower()] == want
+        assert [k for k, v in config.items() if v.get("sensitive")] == ["mcp_token"]
