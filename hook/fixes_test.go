@@ -523,3 +523,17 @@ func TestALintFailureIsNotClosedByACallThatRunsNoLint(t *testing.T) {
 		t.Errorf("quiet lint ahead of the tests: %d fixes", n)
 	}
 }
+
+const checkToLog = "make check > tmp/check.log 2>&1; echo \"check rc=$?\"; grep -E \"FAILED|FAIL |^E  \" tmp/check.log | head -8"
+
+func TestAnRcEchoClosesAFailureThatFollowedACountedOne(t *testing.T) {
+	first := bash("a", "uv run ruff format -q . ; uv run pytest -q 2>&1 | tail -3") + res("a", "FAILED tests/test_c.py::test_every_stack - AssertionError\n1 failed, 40 passed in 0.9s")
+	second := bash("r", "uv run --no-project python - <<'EOF'\nimport pathlib\nt = pathlib.Path(\"tests/test_c.py\"); s = t.read_text()\nassert 'x' in s, \"pattern\"\nt.write_text(s)\nEOF\nuv run ruff format -q . ; git status --short; "+checkToLog) +
+		res("r", "Traceback (most recent call last):\n  File \"<stdin>\", line 4, in <module>\nAssertionError: pattern\n M tests/test_c.py\ncheck rc=2\nE           AssertionError: assert ['a'] == ['a', 'b']")
+	again := bash("r", "cd /p && uv run ruff format -q . ; git status --short; "+checkToLog)
+	green := bash("g", "sed -i '' '27d' tests/test_c.py && uv run ruff format -q . ; git status --short; "+checkToLog) + res("g", " M RUNBOOK.md\n M tests/test_c.py\ncheck rc=0")
+	p := feed(tAsk("x"), first, second, again, green, bash("g", "cd /p && sed -i '' '27d' tests/test_c.py && "+checkToLog))
+	if len(p.Fixes) != 1 || len(p.Open) != 0 {
+		t.Errorf("fixes = %+v open = %+v", p.Fixes, p.Open)
+	}
+}
