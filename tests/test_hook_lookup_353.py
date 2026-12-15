@@ -87,14 +87,14 @@ def test_score_by_rounds_sends_the_firings_before_each_cut_and_reports_what_they
     assert rep["rounds"] == {
         "per_cut": 2, "ask_max": None, "lookups": 2,
         "asked": {"median": 2, "p95": 4, "max": 4}, "loose": {"median": 0, "p95": 1, "max": 1},
-        "waiting": {"median": 4, "p95": 6, "max": 6}, "trips": {"median": 2, "p95": 7, "max": 7}}
+        "waiting": {"median": 4, "p95": 6, "max": 6}, "trips": {"median": 2, "p95": 5, "max": 5}}
     text = prep.format_report(rep)
     assert "2 lookups replayed" in text and "waiting" in text and "round trips" in text
 
     wide = prep.score(points, rounds_hook, kb_url="http://unused/mcp", rounds=50, ask_max=0)
     sent = _seen(rounds_hook)[-1]
     assert len(sent["rounds"]) == 3 and sent["ask_max"] == 0, "no more rounds than there were firings"
-    assert wide["hits"] == 1 and wide["rounds"]["ask_max"] == 0 and wide["rounds"]["trips"]["max"] == 10
+    assert wide["hits"] == 1 and wide["rounds"]["ask_max"] == 0 and wide["rounds"]["trips"]["max"] == 6
 
 
 def test_the_cli_takes_rounds_and_the_cap_to_replay(tmp_path, rounds_hook):
@@ -115,7 +115,7 @@ def test_the_cli_takes_rounds_and_the_cap_to_replay(tmp_path, rounds_hook):
 def test_the_replay_and_the_go_hook_agree_on_the_scopes_of_a_loose_query():
     go = (REPO / "hook" / "prepare.go").read_text(encoding="utf-8")
     scopes = re.search(r"looseMinWords \{\s*scopes = \[\]string\{([^}]*)\}", go).group(1)
-    assert len(re.findall(r'"(\w+)"', scopes)) == prep.LOOSE_SCOPES
+    assert len(re.findall(r'"(\w+)"', scopes)) == prep.LOOSE_SCOPES == 1
 
 
 @needs_go

@@ -431,7 +431,7 @@ func TestOnePassGivesTheQueriesAtEachCut(t *testing.T) {
 	}
 }
 
-func TestManyWordsAlsoGoAsOneLooseQueryPerKind(t *testing.T) {
+func TestManyWordsAlsoGoAsOneLooseQueryToTheRules(t *testing.T) {
 	q := buildQueries(nil, "Write csv2json.py: it reads the uploader ledger and prints refunds as json", nil)
 	var loose string
 	for _, s := range q {
@@ -474,7 +474,7 @@ func TestManyWordsAlsoGoAsOneLooseQueryPerKind(t *testing.T) {
 	prepareOnce(root, "Write csv2json.py: it reads the uploader ledger and prints refunds as json")
 	got := scopes[loose]
 	sort.Strings(got)
-	if strings.Join(got, ",") != "knowledge,negative,rules" {
+	if strings.Join(got, ",") != "rules" {
 		t.Errorf("the loose query went to %v", got)
 	}
 	if s := scopes["uploader"]; len(s) != 1 || s[0] != "all" {

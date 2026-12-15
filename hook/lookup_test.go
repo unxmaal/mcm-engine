@@ -298,11 +298,7 @@ func TestAQueryThatWaitedIsAskedInALaterLookupAndEachIsAskedOnce(t *testing.T) {
 		times[q]++
 	}
 	for _, q := range queries {
-		want := 1
-		if !oneTerm(q) {
-			want = 3
-		}
-		if times[q] != want {
+		if want := 1; times[q] != want {
 			t.Errorf("%q went to the store %d times, want %d", q, times[q], want)
 		}
 	}
