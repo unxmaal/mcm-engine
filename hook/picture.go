@@ -690,6 +690,9 @@ func (p *picture) toolUse(b map[string]any) {
 	case suffix != name:
 		call.KB = picKBReads[suffix]
 		p.kbWrite(suffix)
+		if picKBStores[suffix] || suffix == "save_snapshot" {
+			kinds = []string{"wrap"}
+		}
 	}
 	p.note(callWords(name, suffix, input)...)
 	p.fbCall(id, suffix, input)
