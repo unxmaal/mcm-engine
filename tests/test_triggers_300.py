@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import time
 
 import pytest
 
@@ -178,3 +180,87 @@ def test_the_answer_is_json_alone_and_the_tool_is_a_read(env):
         json.loads(tools["list_triggers"]())
     assert "list_triggers" in SessionTracker.READ_ONLY_TOOLS
     assert "list_triggers" not in SessionTracker.RESOLVES["rules_check"]
+
+
+from .test_hook_prepared_297 import _project, _run, binary, needs_go, store  # noqa: E402,F401
+
+CACHE = ".claude/mcm-rules.cache.json"
+DEAD = {"MCM_MCP_URL": "http://127.0.0.1:1/mcp"}
+
+
+def _decision(binary, root, command: str, args=("prepared", "hook")) -> dict:
+    p = _run(binary, list(args), {"session_id": "s", "cwd": str(root), "tool_name": "Bash",
+                                  "tool_input": {"command": command}}, DEAD)
+    assert p.returncode == 0
+    return json.loads(p.stdout)["hookSpecificOutput"] if p.stdout.strip() else {}
+
+
+def _grow_old(root) -> None:
+    then = time.time() - 3600
+    for name in (CACHE, CACHE + ".tried"):
+        os.utime(root / name, (then, then))
+
+
+def _fetches(root) -> list[dict]:
+    from mcm_engine.jsonl import lines
+    text = (root / ".claude" / "mcp-enforcement-events.jsonl").read_text(encoding="utf-8")
+    return [r for r in map(json.loads, lines(text)) if r.get("action") == "triggers"]
+
+
+@needs_go
+def test_a_rule_stored_today_denies_the_call_after_the_next_fetch_and_stops_when_recalled(binary, store, tmp_path):
+    from mcm_engine.hooks.mcp_http import call_tools
+
+    call_tools(store, [("add_rule", {
+        "title": "Never frobnicate", "keywords": "frobnicate, disk",
+        "content": "Frobnicate ate the disk twice.\r\n\r\n" + block(
+            {**ROW, "reason": "frobnicate eats the disk twice", "instead": "use widget"}).replace("\n", "\r\n")})],
+               timeout=30)
+    (row,) = json.loads(call_tools(store, [("list_triggers", {})], timeout=30)[0])["rows"]
+    rule_id = int(row["kb"].removeprefix("RULE #"))
+    live = {"MCM_MCP_URL": store}
+
+    root = _project(tmp_path, "prepared")
+    assert _decision(binary, root, "frobnicate --now") == {}
+    event = {"hook_event_name": "UserPromptSubmit", "session_id": "s", "cwd": str(root), "prompt": "ok"}
+    assert _run(binary, ["prepare"], event, live).stdout == b""
+    assert [r["id"] for r in json.loads((root / CACHE).read_text(encoding="utf-8"))["rules"]] == [f"kb-{rule_id}"]
+    said = _decision(binary, root, "sudo frobnicate --now")
+    assert said["permissionDecision"] == "deny"
+    assert f"RULE #{rule_id}" in said["permissionDecisionReason"] and "use widget" in said["permissionDecisionReason"]
+    assert _decision(binary, root, "git add -A")["permissionDecision"] == "deny"
+    assert _decision(binary, root, "echo frobnicate") == {}
+    assert _decision(binary, root, "frobnicate x", args=("hook",))["permissionDecision"] == "deny", "plain mode reads the cache too"
+    off = _run(binary, ["prepared", "hook"], {"session_id": "s", "cwd": str(root), "tool_name": "Bash",
+                                              "tool_input": {"command": "frobnicate x"}}, {**DEAD, "MCM_KB_RULES": "0"})
+    assert off.stdout == b""
+
+    plain = _project(tmp_path, "plain")
+    started = _run(binary, ["session-start"], {"session_id": "s", "cwd": str(plain), "source": "startup"}, live)
+    assert json.loads(started.stdout)["hookSpecificOutput"]["hookEventName"] == "SessionStart"
+    assert _decision(binary, plain, "frobnicate x", args=("hook",))["permissionDecision"] == "deny"
+
+    assert "Recalled rule" in call_tools(store, [("recall_entry", {"entity_type": "rule", "entry_id": rule_id,
+                                                                  "reason": "wrong"})], timeout=30)[0]
+    _run(binary, ["prepare"], event, live)
+    assert _decision(binary, root, "frobnicate x")["permissionDecision"] == "deny", "the cache is not asked for again inside its age"
+    _grow_old(root)
+    _run(binary, ["prepare"], event, live)
+    assert _decision(binary, root, "frobnicate x") == {}
+    assert [(r["status"], r["count"]) for r in _fetches(root)] == [("ok", 1), ("ok", 0)]
+    assert json.loads((root / CACHE).read_text(encoding="utf-8"))["rules"] == []
+
+
+@needs_go
+def test_a_store_that_cannot_answer_leaves_the_cache_and_the_hook_alone(binary, tmp_path):
+    root = _project(tmp_path, "down")
+    (root / ".claude").mkdir()
+    kept = json.dumps({"version": 1, "at": 1, "rules": [{**ROW, "id": "kb-3", "kb": "RULE #3"}]})
+    (root / CACHE).write_text(kept, encoding="utf-8")
+    os.utime(root / CACHE, (1, 1))
+    p = _run(binary, ["prepare"], {"hook_event_name": "UserPromptSubmit", "session_id": "s", "cwd": str(root),
+                                   "prompt": "ok"}, DEAD)
+    assert (p.returncode, p.stdout) == (0, b"")
+    assert (root / CACHE).read_text(encoding="utf-8") == kept
+    assert [r["status"] for r in _fetches(root)] == ["error"]
+    assert _decision(binary, root, "frobnicate x")["permissionDecision"] == "deny"

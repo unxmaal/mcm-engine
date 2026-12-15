@@ -374,7 +374,7 @@ def test_go_and_python_agree_on_odd_inner_state_with_a_live_server(binary, tmp_p
             event["transcript_path"] = str(transcript)
         env = {k: v for k, v in os.environ.items() if not k.startswith(("MCM_", "CLAUDE"))}
         env.update(HOME=str(d), USERPROFILE=str(d), MCM_MCP_URL=url, MCM_AMBIENT_RECALL="1",
-                   MCM_LESSONS_BUDGET_S="5")
+                   MCM_LESSONS_BUDGET_S="5", MCM_KB_RULES="0")
         del calls[:]
         p = subprocess.run(cmd, input=json.dumps(event).encode("utf-8"), capture_output=True, env=env)
         ep = d / ".claude" / "mcp-enforcement-events.jsonl"

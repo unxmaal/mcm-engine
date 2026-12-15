@@ -2,7 +2,8 @@
  "name": "shape-other-entry-wrong",
  "env": {
   "MCM_LESSONS": "0",
-  "MCM_COUNT_NAG": "1"
+  "MCM_COUNT_NAG": "1",
+  "MCM_KB_RULES": "0"
  },
  "files": {
   ".claude/mcp-enforcement-state.json": "{\"other\": 7, \"keep\": {\"builtin_calls\": 2}, \"s1\": {\"builtin_calls\": 7}}"
