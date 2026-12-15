@@ -24,7 +24,9 @@ for p in ev["points"]:
     title = p["entry"]["title"]
     r = {"admissible": p["tool_name"] != "Read", "queries": ["q"], "candidates": 3, "set": 4, "shown": [],
          "admitted": False, "path": "", "score": 0.0, "rank": 0, "why": {}, "stands": False, "by_kind": False,
-         "terms": [], "source": "line"}
+         "terms": [], "source": "line", "lookup_failed": "", "lookup_full": "PAGE" in title}
+    if "DEADSTORE" in title:
+        r["lookup_failed"] = "store"
     if "INSTORE" in title:
         r["source"] = "store"
     if "HELD" in title:
@@ -163,11 +165,70 @@ def test_a_label_with_no_window_or_a_hook_that_does_not_answer_is_counted_not_sc
     path, labels, _ = session(tmp_path)
     labels.append({"session": "s", "tool_use_id": "gone", "entry": "rule:1", "labels": ["not_applicable"] * 2})
     rep = fit.report(fit.replay(fit.points([path], labels), fake_hook))
-    assert rep["labels"] == 9 and rep["replayed"] == 8 and rep["not_replayed"] == {"window": 1, "hook": 0}
+    assert rep["labels"] == 9 and rep["replayed"] == 8 and rep["not_replayed"] == {"window": 1, "hook": 0, "store": 0}
     assert rep["not_applicable"]["windows"] == 5
     dead = fit.report(fit.replay(fit.points([path], labels), [sys.executable, "-c", "print('no')"]))
-    assert dead["replayed"] == 0 and dead["not_replayed"] == {"window": 1, "hook": 8}
+    assert dead["replayed"] == 0 and dead["not_replayed"] == {"window": 1, "hook": 8, "store": 0}
     assert "8 got no answer from the hook" in fit.format_report(dead)
+
+
+def test_a_window_whose_store_lookup_failed_is_counted_not_scored_as_absent(tmp_path, fake_hook):
+    extra = [("t9", "Bash", {"command": "git push"}, "rule:9", "DEADSTORE nine", ["not_applicable"] * 2),
+             ("t10", "Bash", {"command": "git push"}, "rule:10", "PAGE ten", ["not_applicable"] * 2)]
+    path, labels, _ = session(tmp_path, WINDOWS + extra)
+    rows = fit.replay(fit.points([path], labels), fake_hook)
+    assert rows[8]["missing"] == "store" and "missing" not in rows[9]
+    rep = fit.report(rows)
+    assert rep["replayed"] == 9 and rep["not_replayed"] == {"window": 0, "hook": 0, "store": 1}
+    assert rep["not_applicable"]["windows"] == 6 and rep["sources"]["line"] == 6 and rep["line_page_full"] == 1
+    text = fit.format_report(rep)
+    assert "1 could not be looked up in the store" in text
+    assert "for 1 of them the lookup filled its page" in text
+
+
+REAL_KEYS = {"admissible", "queries", "candidates", "source", "set", "lookup_failed", "lookup_full", "open",
+             "shown", "admitted", "path", "score", "rank", "why", "stands", "by_kind", "terms"}
+
+
+def test_the_stand_in_hook_answers_with_the_keys_the_report_reads(tmp_path, fake_hook):
+    path, labels, _ = session(tmp_path)
+    pts = fit.points([path], labels)
+    for row, pt in zip(fit.replay(pts, fake_hook), pts):
+        assert set(row) - set(pt) == REAL_KEYS
+
+
+@needs_go
+def test_the_real_hook_answers_with_the_keys_and_values_the_report_reads(binary, store, tmp_path):  # noqa: F811
+    from mcm_engine.hooks.mcp_http import call_tools
+
+    docker = "Every Dockerfile sets USER 65532 before CMD"
+    call_tools(store, [("add_rule", {"title": docker, "keywords": "Dockerfile, docker, image",
+                                     "content": "A Dockerfile that ends as root fails the scan. Fix: add USER 65532."})],
+               timeout=30)
+    root = _project(tmp_path, "proj")
+    records = [ask("tidy the uploader")]
+    calls = [("w1", "Bash", {"command": "terraform apply -auto-approve"}), ("w2", "Write", {
+        "file_path": (root / "Dockerfile").as_posix(), "content": "FROM scratch\n"}), ("w3", "Read", {"file_path": "/p/a"})]
+    for tid, tool, inp in calls:
+        records += [use(tid, tool, **inp), lesson(tid, line("rule", 1, docker)), res(tid)]
+    path = tmp_path / "s.jsonl"
+    write(path, records)
+    labels = [{"session": "s", "tool_use_id": tid, "entry": "rule:1", "labels": ["not_applicable"] * 2} for tid, _, _ in calls]
+    pts = fit.points([path], labels)
+    rows = fit.replay(pts, [str(binary)], kb_url=store)
+    for row, pt in zip(rows, pts):
+        assert set(row) - set(pt) == REAL_KEYS
+        assert set(row["open"]) == {"shown", "admitted", "path", "score", "rank", "why", "stands", "by_kind", "terms"}
+        assert row["source"] in fit.SOURCES and row["path"] in ("", *fit.PATHS) and row["lookup_failed"] == ""
+        for t in row["terms"] + row["open"]["terms"]:
+            assert set(t) == {"term", "from", "where", "generic"}
+    assert "terraform" not in rows[0]["queries"] and "terraform" in rows[1]["queries"], \
+        "the call whose result came last is in play when the next one is prepared for"
+    assert rows[1]["admitted"] and not rows[2]["admissible"] and rows[2]["open"]["admitted"] is not None
+    rep = fit.report(rows)
+    assert sum(rep["sources"].values()) == rep["replayed"] == 3
+    dead = fit.replay(pts, [str(binary)], kb_url="http://127.0.0.1:1/mcp")
+    assert [r.get("missing") for r in dead] == ["store"] * 3, "a store that does not answer is not an empty store"
 
 
 def run(argv, monkeypatch, capsys):
@@ -187,6 +248,7 @@ def test_cli_prints_the_same_report_each_time_and_writes_rows(tmp_path, monkeypa
     out = tmp_path / "out"
     code, first = run([d, "--labels", lab, "--hook-cmd", cmd, "--out", out], monkeypatch, capsys)
     assert code == 0 and "3 of 5 (60%)" in first
+    assert "no store: every entry is built from its lesson line" in first
     rows = [json.loads(x) for x in (out / "rows.jsonl").read_text(encoding="utf-8").split("\n") if x.strip()]
     assert [r["tool_use_id"] for r in rows] == [w[0] for w in WINDOWS]
     assert rows[0]["admitted"] and rows[0]["path"] == "kind" and rows[0]["labels"] == ["not_applicable"] * 2
@@ -196,6 +258,9 @@ def test_cli_prints_the_same_report_each_time_and_writes_rows(tmp_path, monkeypa
     assert again == first
     code, raw = run([d, "--labels", lab, "--hook-cmd", cmd, "--json"], monkeypatch, capsys)
     assert code == 0 and json.loads(raw)["not_applicable"]["share"] == pytest.approx(0.6)
+    code, served = run([d, "--labels", lab, "--hook-cmd", cmd, "--store", "http://127.0.0.1:1/mcp", "--json"],
+                       monkeypatch, capsys)
+    assert json.loads(served)["store"] == "http://127.0.0.1:1/mcp" and json.loads(raw)["store"] == ""
     assert run([d, "--labels", tmp_path / "none.jsonl", "--hook-cmd", cmd], monkeypatch, capsys)[0] == 2
     assert run([d, "--labels", lab], monkeypatch, capsys)[0] == 2
 

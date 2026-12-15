@@ -24,6 +24,26 @@ type fitResult struct {
 	Terms      []fitTerm          `json:"terms"`
 	Shown      []struct{ Key, Title string }
 	Open       *fitResult `json:"open"`
+	Failed     string     `json:"lookup_failed"`
+	Full       bool       `json:"lookup_full"`
+}
+
+func fitOutput(t *testing.T, ev map[string]any) string {
+	t.Helper()
+	return captured(t, func() { debugFit(event(ev)) })
+}
+
+func fitWrite(t *testing.T, ask string) (string, string) {
+	t.Helper()
+	root := project(t)
+	path := filepath.Join(root, "s.jsonl")
+	writeFile(t, path, ask)
+	return root, path
+}
+
+func dockerPoint(upto int, entry map[string]any) map[string]any {
+	return map[string]any{"upto": upto, "tool_name": "Write", "entry": entry,
+		"tool_input": map[string]any{"file_path": "/p/Dockerfile", "content": "FROM x\n"}}
 }
 
 func fitKB(t *testing.T) *fakeStore {
@@ -199,5 +219,106 @@ func TestFitAlsoAnswersWithTheGateOnWhichCallsCountSetAside(t *testing.T) {
 	}
 	if !write.Admitted || !write.Open.Admitted || write.Open.Path != write.Path || write.Open.Score != write.Score {
 		t.Errorf("for a call admission acts on, both answers are the same: %+v / %+v", write, write.Open)
+	}
+}
+
+func TestFitDoesNotTakeAnotherEntryWithTheSameIdForTheOneShown(t *testing.T) {
+	fakeKB(t, func(q string) string { return strings.Replace(uvRule, "#13]", "#7]", 1) })
+	ask := tAsk("Write a Dockerfile for the uploader")
+	root, path := fitWrite(t, ask)
+	got := runFit(t, map[string]any{"cwd": root, "transcript_path": path, "search": true, "points": []any{
+		dockerPoint(len(ask), fitEntry("rule", "7", "Every Dockerfile sets USER 65532 before CMD (containers)", ""))}})
+	if got[0].Source != "line" || got[0].Set != 2 || !got[0].Admitted {
+		t.Errorf("a store copy's rule 7 is another rule: %+v", got[0])
+	}
+	if !sameEntry("rule", "Every Dockerfile sets USER 65532 before…", "RULE", "Every Dockerfile sets USER 65532 before CMD (containers)") {
+		t.Error("a title cut short is still that entry")
+	}
+	if sameEntry("rule", "Every Dockerfile sets USER 65532 before CMD", "negative", "Every Dockerfile sets USER 65532 before CMD") ||
+		sameEntry("rule", "Every Dockerfile sets USER 65532 before CMD", "rule", "Every Dockerfile sets USER 65532 before ENTRYPOINT") ||
+		sameEntry("rule", "Every", "rule", "Every Dockerfile sets USER 65532 before CMD") {
+		t.Error("another kind, another ending or a few shared letters is not that entry")
+	}
+}
+
+func TestFitSaysWhenTheStoreCouldNotBeAskedInsteadOfCallingTheEntryAbsent(t *testing.T) {
+	ask := tAsk("Write a Dockerfile for the uploader")
+	root, path := fitWrite(t, ask)
+	docker := fitEntry("rule", "7", "Every Dockerfile sets USER 65532 before CMD (containers)", "")
+	t.Setenv("MCM_MCP_URL", "http://127.0.0.1:1/mcp")
+	t.Setenv("MCM_KB_RULES", "0")
+	dead := runFit(t, map[string]any{"cwd": root, "transcript_path": path, "search": true, "points": []any{dockerPoint(len(ask), docker)}})
+	if dead[0].Failed != "store" {
+		t.Errorf("a store that does not answer: %+v", dead[0])
+	}
+	fitKB(t)
+	odd := runFit(t, map[string]any{"cwd": root, "transcript_path": path, "search": true, "points": []any{
+		dockerPoint(len(ask), fitEntry("decision", "7", "Some decision nobody listed a scope for", "")),
+		dockerPoint(len(ask), docker)}})
+	if odd[0].Failed != "kind" || odd[1].Failed != "" {
+		t.Errorf("a kind the lookup has no scope for: %+v", odd)
+	}
+	off := runFit(t, map[string]any{"cwd": root, "transcript_path": path, "points": []any{dockerPoint(len(ask), docker)}})
+	if off[0].Failed != "" {
+		t.Errorf("no store was asked for: %+v", off[0])
+	}
+}
+
+func TestFitSaysWhenALookupFilledItsPageWithoutTheEntry(t *testing.T) {
+	var page []string
+	for i := 0; i < fitLookupLimit; i++ {
+		page = append(page, filler(fitLookupLimit)[i])
+	}
+	full := strings.Join(page, "\n\n")
+	fakeKB(t, func(q string) string {
+		if strings.Contains(q, "pinned") {
+			return full
+		}
+		return miss
+	})
+	ask := tAsk("Write a Dockerfile for the uploader")
+	root, path := fitWrite(t, ask)
+	got := runFit(t, map[string]any{"cwd": root, "transcript_path": path, "search": true, "points": []any{
+		dockerPoint(len(ask), fitEntry("rule", "5", "Base images are pinned by digest", "")),
+		dockerPoint(len(ask), fitEntry("rule", "6", "Nothing in the store resembles this one", ""))}})
+	if got[0].Source != "line" || !got[0].Full {
+		t.Errorf("a full page without the entry may have cut it off: %+v", got[0])
+	}
+	if got[1].Source != "line" || got[1].Full {
+		t.Errorf("a short answer without the entry means it is absent: %+v", got[1])
+	}
+}
+
+func TestFitGivesNoAnswerForCutsItCannotHonour(t *testing.T) {
+	fitKB(t)
+	one, two := tAsk("Write a Dockerfile for the uploader"), tAsk("now the ledger")
+	root, path := fitWrite(t, one+two)
+	docker := fitEntry("rule", "7", "Every Dockerfile sets USER 65532 before CMD (containers)", "")
+	back := fitOutput(t, map[string]any{"cwd": root, "transcript_path": path, "points": []any{
+		dockerPoint(len(one)+len(two), docker), dockerPoint(len(one), docker)}})
+	past := fitOutput(t, map[string]any{"cwd": root, "transcript_path": path, "points": []any{dockerPoint(len(one)+len(two)+9, docker)}})
+	gone := fitOutput(t, map[string]any{"cwd": root, "transcript_path": filepath.Join(root, "missing.jsonl"), "points": []any{dockerPoint(1, docker)}})
+	for name, out := range map[string]string{"cuts that go backwards": back, "a cut past the end": past, "a transcript that cannot be read": gone} {
+		if strings.Contains(out, "results") {
+			t.Errorf("%s got an answer: %q", name, out)
+		}
+	}
+	ok := runFit(t, map[string]any{"cwd": root, "transcript_path": path, "points": []any{
+		dockerPoint(len(one), docker), dockerPoint(len(one), docker), dockerPoint(len(one)+len(two), docker)}})
+	if len(ok) != 3 {
+		t.Errorf("cuts in order, repeats included: %+v", ok)
+	}
+}
+
+func TestFitBuildsItsQueriesFromTheCallThatCameLast(t *testing.T) {
+	fitKB(t)
+	ask := tAsk("tidy up")
+	root, path := fitWrite(t, ask)
+	docker := fitEntry("rule", "7", "Every Dockerfile sets USER 65532 before CMD (containers)", "")
+	with := dockerPoint(len(ask), docker)
+	with["last"] = map[string]any{"tool_name": "Bash", "tool_input": map[string]any{"command": "terraform apply -auto-approve"}}
+	got := runFit(t, map[string]any{"cwd": root, "transcript_path": path, "points": []any{dockerPoint(len(ask), docker), with}})
+	if has(got[0].Queries, "terraform") || !has(got[1].Queries, "terraform") {
+		t.Errorf("queries without and with a last call: %v / %v", got[0].Queries, got[1].Queries)
 	}
 }
