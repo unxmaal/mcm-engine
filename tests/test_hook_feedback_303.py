@@ -7,6 +7,7 @@ import random
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -40,12 +41,12 @@ def lesson(tid, refs, at):
 
 
 def shown(n, refs, at, fetched=(), failed=False):
-    """One lesson message on a call, then a fetch of each entry in ``fetched``, then two plain calls."""
+    """One lesson message on a call, then a fetch of each entry in ``fetched``, then enough calls to close its window."""
     recs = [use(f"w{n}", "Write", file_path="/x"), lesson(f"w{n}", refs, at), res(f"w{n}", failed)]
     for i, ref in enumerate(fetched):
         kind, num = ref.split(":")
         recs += [use(f"g{n}-{i}", GET, entity_type=kind, entry_id=int(num)), res(f"g{n}-{i}")]
-    return recs + [use(f"r{n}"), res(f"r{n}"), use(f"q{n}"), res(f"q{n}")]
+    return recs + [r for i in range(5) for r in (use(f"r{n}-{i}"), res(f"r{n}-{i}"))]
 
 
 def write(path: Path, records) -> Path:
@@ -53,28 +54,31 @@ def write(path: Path, records) -> Path:
     return path
 
 
-def planted(tmp_path, *, misleading: bool) -> Path:
-    """Ten sessions over ten days. Thirty entries are shown once a day for five days with no effect.
-    Honest history: they stay useless in the last four, where rule:900 is the one fetched.
-    Misleading history: in the last four it is exactly those thirty that are fetched."""
-    d = tmp_path / ("misleading" if misleading else "planted")
+def history(tmp_path, name: str, late, early=None, shows: int = 5) -> Path:
+    """Ten sessions over ten days. Thirty entries are listed once a day for ``shows`` days beside rule:900, which is
+    the one fetched; day 5 lists rule:900 alone. ``late(n, entry, day)`` gives the records of the last four days."""
+    d = tmp_path / name
     d.mkdir()
     n = 0
     for day in range(10):
         recs = shown(0, ["rule:900"], day, fetched=["rule:900"]) if day == 5 else []
         for i in range(30):
-            if day == 5:
+            if day == 5 or shows <= day < 5:
                 break
             n += 1
             dull = f"rule:{100 + i}"
-            if day < 5:
-                recs += shown(n, [dull, "rule:900"], day, fetched=["rule:900"])
-            elif misleading:
-                recs += shown(n, [dull, "rule:901"], day, fetched=[dull])
-            else:
-                recs += shown(n, [dull, "rule:900"], day, fetched=["rule:900"])
+            recs += (early or (lambda n, dull, day: shown(n, [dull, "rule:900"], day, fetched=["rule:900"])))(n, dull, day) \
+                if day < 5 else late(n, dull, day)
         write(d / f"s{day:02d}.jsonl", recs)
     return d
+
+
+def planted(tmp_path, *, misleading: bool) -> Path:
+    """Honest history: the thirty stay useless in the last four days, where rule:900 is the one fetched.
+    Misleading history: in the last four days it is exactly those thirty that are fetched."""
+    if misleading:
+        return history(tmp_path, "misleading", lambda n, dull, day: shown(n, [dull, "rule:901"], day, fetched=[dull]))
+    return history(tmp_path, "planted", lambda n, dull, day: shown(n, [dull, "rule:900"], day, fetched=["rule:900"]))
 
 
 def test_the_labeller_says_which_entries_were_fetched_and_when_the_message_came():
@@ -138,10 +142,77 @@ def test_the_split_is_by_start_time_stable_and_puts_no_session_in_both_halves(tm
     assert [s["id"] for s in fb.split(fb.load_sessions(files[::-1]), 0.6)[0]] == [s["id"] for s in train]
 
 
-def test_a_session_with_no_lesson_message_is_in_neither_half(tmp_path):
+RECALL = "[mcm-engine] This request references prior work. Possibly related:\n[RULE #5] a title"
+
+
+def test_only_lesson_messages_count_and_a_session_without_one_is_in_neither_half(tmp_path):
     d = planted(tmp_path, misleading=False)
-    write(d / "s99.jsonl", [use("a"), res("a")])
-    assert "s99" not in {s["id"] for s in fb.load_sessions([d])}
+    before = fb.gate(fb.load_sessions([d]))
+    recall = lesson("a", ["rule:5"], 7)
+    recall["attachment"]["content"] = [RECALL]
+    write(d / "s99.jsonl", [use("a"), recall, res("a"), use("b"), res("b")])
+    with (d / "s07.jsonl").open("a", encoding="utf-8", newline="\n") as fh:
+        fh.write("".join(json.dumps(r) + "\n" for r in [use("zz"), dict(recall, attachment={**recall["attachment"], "toolUseID": "zz"}), res("zz")]))
+    sessions = fb.load_sessions([d])
+    assert "s99" not in {s["id"] for s in sessions}
+    after = fb.gate(sessions)
+    assert after["test"] == before["test"] and after["census"] == before["census"]
+
+
+def test_the_split_goes_by_time_even_when_the_names_run_the_other_way(tmp_path):
+    files = [write(tmp_path / f"{name}.jsonl", shown(i, ["rule:1"], day))
+             for i, (name, day) in enumerate([("e", 0), ("d", 1), ("c", 2), ("b", 3), ("a", 4)])]
+    train, test = fb.split(fb.load_sessions(files), 0.6)
+    assert [s["id"] for s in train] == ["e", "d", "c"] and [s["id"] for s in test] == ["b", "a"]
+
+
+def test_a_fetch_after_a_call_that_failed_is_no_effect(tmp_path):
+    f = write(tmp_path / "s.jsonl", shown(1, ["rule:7"], 1, fetched=["rule:7"], failed=True))
+    (s,) = fb.load_sessions([f])
+    assert s["messages"][0]["outcome"] == "call_failed" and s["messages"][0]["entries"] == [("rule:7", False)]
+    assert fb.usefulness([s]) == {"rule:7": {"s": 1, "e": 0, "t": s["messages"][0]["at"]}}
+
+
+def test_the_learned_pick_is_the_heaviest_entry_not_the_first_left(tmp_path):
+    d = history(tmp_path, "light", lambda n, dull, day: shown(n, [dull, "rule:900"], day, fetched=["rule:900"]), shows=4)
+    rep = fb.gate(fb.load_sessions([d]))
+    assert rep["suppressed"] == [] and rep["exercised_entries"] == 1
+    assert rep["fixed"] == {"effective": 0, "of": 120} and rep["learned"] == {"effective": 120, "of": 120}
+    assert rep["verdict"] == "cannot be decided"
+
+
+def test_a_message_with_no_followup_is_not_scored(tmp_path):
+    d = planted(tmp_path, misleading=False)
+    with (d / "s09.jsonl").open("a", encoding="utf-8", newline="\n") as fh:
+        fh.write("".join(json.dumps(r) + "\n" for r in [use("end", "Write", file_path="/x"), lesson("end", ["rule:100", "rule:900"], 9)]))
+    rep = fb.gate(fb.load_sessions([d]))
+    assert rep["census"]["labels"]["no_followup"] == 2
+    assert rep["scored_messages"] == 120 and rep["test"]["injections"] == 240
+
+
+def test_no_effect_in_the_test_half_cannot_be_decided(tmp_path):
+    d = history(tmp_path, "quiet", lambda n, dull, day: shown(n, [dull, "rule:900"], day))
+    rep = fb.gate(fb.load_sessions([d]))
+    assert rep["verdict"] == "cannot be decided" and rep["reasons"] == ["no injection in test had an effect"]
+    assert rep["exercised_entries"] == 31 and rep["delta"] == 0.0
+
+
+def test_a_better_share_that_costs_too_many_effective_injections_does_not_pass(tmp_path):
+    def late(n, dull, day):
+        recs = shown(n, [dull, "rule:900"], day, fetched=["rule:900"])
+        return recs + (shown(n + 5000, [dull], day, fetched=[dull]) if day == 9 else [])
+
+    rep = fb.gate(fb.load_sessions([history(tmp_path, "costly", late)]))
+    assert rep["delta"] == 1.0 and rep["interval"] == [1.0, 1.0]
+    assert rep["lost"] == {"effective": 30, "of": 150}
+    assert rep["verdict"] == "does not pass" and len(rep["reasons"]) == 1 and "5%" in rep["reasons"][0]
+
+
+def test_no_better_share_does_not_pass_even_when_nothing_is_lost(tmp_path):
+    d = history(tmp_path, "same", lambda n, dull, day: shown(n, ["rule:900", dull], day, fetched=["rule:900"]))
+    rep = fb.gate(fb.load_sessions([d]))
+    assert rep["delta"] == 0.0 and rep["lost"] == {"effective": 0, "of": 120}
+    assert rep["verdict"] == "does not pass" and len(rep["reasons"]) == 1 and "above 0" in rep["reasons"][0]
 
 
 def test_history_that_holds_passes_the_gate(tmp_path):
@@ -247,6 +318,7 @@ def _usefulness(root: Path, now: float) -> Path:
         {"ts": now - 10, "action": "lessons", "status": "injected", "ids": ["rule:7"], "ms": 3,
          "feedback": {"mode": "live", "changed": True, "entries": [
              {"ref": "rule:8", "score": 4.0, "weight": 0.5, "suppressed": True, "fixed": True, "learned": False},
+             {"ref": "rule:6", "score": 1.0, "weight": 0.5, "suppressed": True, "fixed": False, "learned": False},
              {"ref": "rule:7", "score": 3.0, "weight": 1.5, "suppressed": False, "fixed": False, "learned": True}]}},
         {"ts": now - 9, "action": "lessons", "status": "injected", "ids": ["rule:7"], "ms": 3,
          "feedback": {"mode": "shadow", "changed": False, "entries": [
@@ -259,7 +331,7 @@ def _usefulness(root: Path, now: float) -> Path:
 
 
 def test_lessons_report_shows_usefulness_from_the_hooks_file_with_denominators(tmp_path):
-    now = 1_800_000_000.0
+    now = time.time()
     events = _usefulness(tmp_path, now)
     rep = fb.usefulness_report(events.parent / "mcm-usefulness.json", events, now=now)
     assert rep["entries"] == 4 and rep["shown"] == 25 and rep["effects"] == 6
@@ -268,6 +340,9 @@ def test_lessons_report_shows_usefulness_from_the_hooks_file_with_denominators(t
     assert rep["by_shown"][0] == {"ref": "rule:7", "shown": 12, "effects": 6}
     assert rep["audited"] == {"admissions": 2, "changed": 1, "held_back": 1, "of_lookups": 3}
     assert rep["updates"] == {"n": 1, "shown": 3, "effects": 1}
+    recent = fb.usefulness_report(events.parent / "mcm-usefulness.json", events, now=now, since_ts=now - 9.5)
+    assert recent["audited"] == {"admissions": 1, "changed": 0, "held_back": 0, "of_lookups": 2}
+    assert recent["updates"]["n"] == 1 and recent["entries"] == 4
     text = fb.format_usefulness(rep)
     assert "6 of 25 showings had an effect (24.0%)" in text
     assert "suppressed: 1 of 4 entries" in text and "rule:8 0/6" in text
