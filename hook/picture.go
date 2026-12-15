@@ -13,7 +13,11 @@ import (
 )
 
 const (
-	picVersion      = 3
+	picVersion      = 4
+	fixesMax        = 5
+	fixFilesMax     = 6
+	fixStoreWindow  = 15
+	fixCmdRunes     = 200
 	wordsMax        = 24
 	askMaxBytes     = 300
 	filesMax        = 16
@@ -36,6 +40,28 @@ type picFailure struct {
 	Text    string   `json:"text"`
 	Term    string   `json:"term,omitempty"`
 	At      int64    `json:"at"`
+	picTrail
+}
+
+// picTrail is what happened to a failure while it was open.
+type picTrail struct {
+	Opened   int64    `json:"opened,omitempty"`
+	Edits    []string `json:"edits,omitempty"`
+	Edited   bool     `json:"edited,omitempty"`
+	Reported bool     `json:"reported,omitempty"`
+}
+
+// picFix is a command that failed and then passed with an edit between (#299).
+type picFix struct {
+	Sig      string   `json:"sig"`
+	Cmd      string   `json:"cmd"`
+	Text     string   `json:"text"`
+	Term     string   `json:"term,omitempty"`
+	Files    []string `json:"files"`
+	Opened   int64    `json:"opened"`
+	At       int64    `json:"at"`
+	Reported bool     `json:"reported,omitempty"`
+	Stored   bool     `json:"stored,omitempty"`
 }
 
 type picFile struct {
@@ -50,6 +76,7 @@ type picCall struct {
 	Targets []string `json:"targets,omitempty"`
 	Wide    bool     `json:"wide,omitempty"`
 	KB      bool     `json:"kb,omitempty"`
+	Cmd     string   `json:"cmd,omitempty"`
 	At      int64    `json:"at"`
 }
 
@@ -70,12 +97,13 @@ type picture struct {
 	Seen     []string           `json:"seen"`
 	Pending  map[string]picCall `json:"pending"`
 	Done     []string           `json:"done"`
+	Fixes    []picFix           `json:"fixes"`
 	partial  []byte
 }
 
 func newPicture() *picture {
 	return &picture{Version: picVersion, Phase: "explore", Recent: []string{}, Open: []picFailure{},
-		Files: []picFile{}, Commands: []string{}, Seen: []string{}, Pending: map[string]picCall{}, Done: []string{}}
+		Files: []picFile{}, Commands: []string{}, Seen: []string{}, Pending: map[string]picCall{}, Done: []string{}, Fixes: []picFix{}}
 }
 
 var (
@@ -461,6 +489,12 @@ func (p *picture) toolUse(b map[string]any) {
 	case name == "Bash":
 		cmd, _ := input["command"].(string)
 		kinds, call = picBash(cmd)
+		call.Cmd = cutRunes(pyStrip(cmd), fixCmdRunes)
+		for _, k := range kinds {
+			if k == "edit" {
+				p.edited("")
+			}
+		}
 		if head := picCommandHead(cmd); head != "" && (len(p.Commands) == 0 || p.Commands[0] != head) {
 			p.Commands = append([]string{head}, p.Commands...)
 			if len(p.Commands) > commandsMax {
@@ -473,6 +507,7 @@ func (p *picture) toolUse(b map[string]any) {
 		}
 		call.Kind, call.Sig = "edit", "edit:"+path
 		p.touch(path, true)
+		p.edited(path)
 	case picReadTools[name]:
 		call.Kind = "read"
 		p.touch(path, false)
@@ -480,6 +515,7 @@ func (p *picture) toolUse(b map[string]any) {
 		call.Kind = "wrap"
 	case suffix != name:
 		call.KB = picKBReads[suffix]
+		p.kbWrite(suffix)
 	}
 	p.note(callWords(name, suffix, input)...)
 	call.At = p.Calls
@@ -546,18 +582,34 @@ func (p *picture) toolResult(b map[string]any) {
 		}
 	}
 	kept := p.Open[:0]
+	trail := picTrail{Opened: call.At}
 	for _, f := range p.Open {
 		same := f.Sig == call.Sig || call.Kind == "test" && overlap(f.Progs, call.Progs) &&
 			(call.Wide || f.Wide || overlap(f.Targets, call.Targets))
 		if !same {
 			kept = append(kept, f)
+			continue
+		}
+		if f.Opened < trail.Opened {
+			trail.Opened = f.Opened
+		}
+		trail.Edited, trail.Reported = trail.Edited || f.Edited, trail.Reported || f.Reported
+		for _, e := range f.Edits {
+			trail.Edits = addFile(trail.Edits, e)
+		}
+		if !failed && f.Edited && call.Kind != "edit" {
+			p.Fixes = append(p.Fixes, picFix{Sig: f.Sig, Cmd: call.Cmd, Text: f.Text, Term: f.Term, Files: f.Edits,
+				Opened: f.Opened, At: call.At, Reported: f.Reported})
+			if len(p.Fixes) > fixesMax {
+				p.Fixes = p.Fixes[len(p.Fixes)-fixesMax:]
+			}
 		}
 	}
 	p.Open = kept
 	if failed {
 		term, _ := failureTerm(scan, "Bash")
 		p.Open = append(p.Open, picFailure{Sig: call.Sig, Progs: call.Progs, Targets: call.Targets, Wide: call.Wide,
-			Text: cutRunes(shown, picTextBytes), Term: term, At: call.At})
+			Text: cutRunes(shown, picTextBytes), Term: term, At: call.At, picTrail: trail})
 	}
 }
 
@@ -648,6 +700,46 @@ func overlap(a, b []string) bool {
 		}
 	}
 	return false
+}
+
+func addFile(list []string, path string) []string {
+	for _, x := range list {
+		if x == path {
+			return list
+		}
+	}
+	if path == "" || len(list) >= fixFilesMax {
+		return list
+	}
+	return append(list, path)
+}
+
+// edited marks every open command failure as having had an edit since it opened.
+func (p *picture) edited(path string) {
+	for i := range p.Open {
+		if !strings.HasPrefix(p.Open[i].Sig, "edit:") {
+			p.Open[i].Edited = true
+			p.Open[i].Edits = addFile(p.Open[i].Edits, path)
+		}
+	}
+}
+
+var picKBStores = set("add_rule", "add_knowledge", "add_negative", "promote_to_rule", "record_decision")
+
+// kbWrite credits a store call to the fixes just made, and an error report to the failures still open.
+func (p *picture) kbWrite(tool string) {
+	if tool == "report_error" {
+		for i := range p.Open {
+			p.Open[i].Reported = true
+		}
+	}
+	if picKBStores[tool] {
+		for i := range p.Fixes {
+			if p.Calls-p.Fixes[i].At <= fixStoreWindow {
+				p.Fixes[i].Stored = true
+			}
+		}
+	}
 }
 
 func (p *picture) settle() {
