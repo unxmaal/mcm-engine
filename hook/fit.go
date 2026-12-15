@@ -132,10 +132,6 @@ func fitPoint(p *picture, store *fitStore, point map[string]any) map[string]any 
 	queries := buildQueries(p, "", last)
 	c := &candFile{Version: candVersion, Ask: cutBytes(p.Ask, askMaxBytes), Queries: queries, Texts: store.search(queries)}
 	c.index()
-	shown := []map[string]string{}
-	for _, a := range admit(c, tool, ti, nil) {
-		shown = append(shown, map[string]string{"key": a.key(), "title": a.title})
-	}
 	source, offered := "candidates", c
 	held := false
 	for _, e := range c.Entries {
@@ -155,16 +151,36 @@ func fitPoint(p *picture, store *fitStore, point map[string]any) map[string]any 
 		offered.index()
 	}
 	out := map[string]any{"admissible": admissible(tool, ti), "queries": queries, "candidates": len(c.Entries),
-		"source": source, "set": len(offered.Entries), "shown": shown, "admitted": false, "path": "",
-		"score": 0.0, "rank": 0, "why": map[string]float64{}, "stands": false, "by_kind": false, "terms": []any{}}
-	scored := scoreCandidates(offered, tool, ti, nil, 0)
-	picked := pick(scored, nil)
-	for i, a := range scored {
+		"source": source, "set": len(offered.Entries)}
+	at := actionTermsFor(tool, ti)
+	extras := extraTerms(tool, ti, at)
+	open := fitAnswer(scoreWith(offered, at, extras, c.Ask, nil, 0), scoreWith(c, at, extras, c.Ask, nil, 0), kind, title, tool, ti, c.Ask)
+	gated := open
+	if !admissible(tool, ti) {
+		gated = fitAnswer(nil, nil, kind, title, tool, ti, c.Ask)
+	}
+	for k, v := range gated {
+		out[k] = v
+	}
+	out["open"] = open
+	return out
+}
+
+// fitAnswer is what pick does with the entry among the offered candidates, and what it shows from the hook's own.
+func fitAnswer(offered, own []admitted, kind, title, tool string, ti map[string]any, ask string) map[string]any {
+	shown := []map[string]string{}
+	for _, a := range pick(own, nil) {
+		shown = append(shown, map[string]string{"key": a.key(), "title": a.title})
+	}
+	out := map[string]any{"shown": shown, "admitted": false, "path": "", "score": 0.0, "rank": 0,
+		"why": map[string]float64{}, "stands": false, "by_kind": false, "terms": []any{}}
+	picked := pick(offered, nil)
+	for i, a := range offered {
 		if !sameEntry(kind, title, a.kind, a.title) {
 			continue
 		}
 		out["score"], out["rank"], out["why"], out["stands"], out["by_kind"] = a.score, i+1, a.why, a.stands, a.byKind
-		out["terms"] = fitTerms(tool, ti, c.Ask, a.title, a.body)
+		out["terms"] = fitTerms(tool, ti, ask, a.title, a.body)
 		for j, got := range picked {
 			if got.key() == a.key() {
 				out["admitted"], out["path"] = true, "kind"

@@ -126,12 +126,32 @@ def _terms(rows: list[dict]) -> list[dict]:
             for (f, t), c in sorted(n.items(), key=lambda kv: (-kv[1], kv[0]))]
 
 
+def _unfit(unfit: list[dict]) -> dict:
+    let_in = [r for r in unfit if r["admitted"]]
+    return {
+        "windows": len(unfit), "silent": len(unfit) - len(let_in), "admitted": len(let_in),
+        "share": (len(unfit) - len(let_in)) / len(unfit) if unfit else None,
+        "by_path": {p: sum(1 for r in let_in if r["path"] == p) for p in PATHS},
+        "by_source": {s: {"windows": sum(1 for r in unfit if r["source"] == s),
+                          "admitted": sum(1 for r in let_in if r["source"] == s)} for s in SOURCES},
+        "by_term": _terms(let_in),
+    }
+
+
+def _kept(followed: list[dict]) -> dict:
+    kept = sum(1 for r in followed if r["admitted"])
+    return {"windows": len(followed), "kept": kept, "share": kept / len(followed) if followed else None}
+
+
+def _open(r: dict) -> dict:
+    return {**r["open"], "source": r["source"]}
+
+
 def report(rows: list[dict]) -> dict:
     done = [r for r in rows if "missing" not in r]
     both = [(r, _agreed(r)) for r in done]
     unfit = [r for r, a in both if a == "not_applicable"]
     followed = [r for r, a in both if a == "followed"]
-    let_in = [r for r in unfit if r["admitted"]]
 
     def same(r: dict) -> bool:
         return r["admitted"] and r["source"] == "candidates"
@@ -143,21 +163,15 @@ def report(rows: list[dict]) -> dict:
         "disagreed": sum(1 for _, got in both if got is None),
         "sources": {s: sum(1 for r in done if r["source"] == s) for s in SOURCES},
         "not_applicable": {
-            "windows": len(unfit), "silent": len(unfit) - len(let_in), "admitted": len(let_in),
-            "share": (len(unfit) - len(let_in)) / len(unfit) if unfit else None,
+            **_unfit(unfit),
             "not_admissible": sum(1 for r in unfit if not r["admissible"]),
             "turned_down": sum(1 for r in unfit if r["admissible"] and not r["admitted"]),
-            "by_path": {p: sum(1 for r in let_in if r["path"] == p) for p in PATHS},
-            "by_source": {s: {"windows": sum(1 for r in unfit if r["source"] == s),
-                              "admitted": sum(1 for r in let_in if r["source"] == s)} for s in SOURCES},
-            "by_term": _terms(let_in),
             "end_to_end": {"same": sum(1 for r in unfit if same(r)),
                            "other": sum(1 for r in unfit if not same(r) and r["shown"]),
                            "nothing": sum(1 for r in unfit if not same(r) and not r["shown"])},
         },
-        "followed": {"windows": len(followed), "kept": sum(1 for r in followed if r["admitted"]),
-                     "share": sum(1 for r in followed if r["admitted"]) / len(followed) if followed else None,
-                     "end_to_end_same": sum(1 for r in followed if same(r))},
+        "followed": {**_kept(followed), "end_to_end_same": sum(1 for r in followed if same(r))},
+        "open": {"not_applicable": _unfit([_open(r) for r in unfit]), "followed": _kept([_open(r) for r in followed])},
     }
 
 
@@ -179,16 +193,26 @@ def format_report(rep: dict) -> str:
     out.append(f"not applicable, admission stays silent when offered the entry: {_share(na['silent'], na['windows'])}")
     out.append(f"  silent because the call is not one admission acts on: {na['not_admissible']}; "
                f"scored and turned down: {na['turned_down']}")
-    out.append(f"  still admitted: {na['admitted']} (" + ", ".join(f"{p} {n}" for p, n in na["by_path"].items()) + ")")
-    out.append("  still admitted, by where the entry came from: " + ", ".join(
-        f"{s} {v['admitted']} of {v['windows']}" for s, v in na["by_source"].items()))
+    out += _admitted_lines(na)
+    out.append(f"followed, admission keeps the entry: {_share(kept['kept'], kept['windows'])}")
+    e2e = na["end_to_end"]
+    out.append(f"with only its own candidates, on the not-applicable windows the hook shows: the same entry "
+               f"{e2e['same']}, another entry {e2e['other']}, nothing {e2e['nothing']}")
+    wide = rep["open"]
+    out.append("with the gate set aside, every call counted (the score alone; a hook that does not exist):")
+    out.append(f"  not applicable, silent: {_share(wide['not_applicable']['silent'], wide['not_applicable']['windows'])}")
+    out += _admitted_lines(wide["not_applicable"])
+    out.append(f"  followed, kept: {_share(wide['followed']['kept'], wide['followed']['windows'])}")
+    return "\n".join(out)
+
+
+def _admitted_lines(na: dict) -> list[str]:
+    out = [f"  still admitted: {na['admitted']} (" + ", ".join(f"{p} {n}" for p, n in na["by_path"].items()) + ")",
+           "  still admitted, by where the entry came from: " + ", ".join(
+               f"{s} {v['admitted']} of {v['windows']}" for s, v in na["by_source"].items())]
     if na["by_term"]:
         top = na["by_term"][:TOP_TERMS]
         out.append("  terms of the call that matched an admitted entry (windows): " + ", ".join(
             f"{t['from']} {t['term']} {t['windows']}" for t in top)
             + (f", and {len(na['by_term']) - len(top)} more" if len(na["by_term"]) > len(top) else ""))
-    out.append(f"followed, admission keeps the entry: {_share(kept['kept'], kept['windows'])}")
-    e2e = na["end_to_end"]
-    out.append(f"with only its own candidates, on the not-applicable windows the hook shows: the same entry "
-               f"{e2e['same']}, another entry {e2e['other']}, nothing {e2e['nothing']}")
-    return "\n".join(out)
+    return out
