@@ -43,6 +43,7 @@ type picFailure struct {
 	Term    string   `json:"term,omitempty"`
 	Tests   bool     `json:"tests,omitempty"`
 	Lint    bool     `json:"lint,omitempty"`
+	Fresh   bool     `json:"fresh,omitempty"`
 	At      int64    `json:"at"`
 	picTrail
 }
@@ -88,6 +89,7 @@ type picCall struct {
 	Log     string   `json:"log,omitempty"`
 	Reads   []string `json:"reads,omitempty"`
 	Cmd     string   `json:"cmd,omitempty"`
+	Fresh   bool     `json:"fresh,omitempty"`
 	At      int64    `json:"at"`
 	tidy    bool
 }
@@ -360,7 +362,7 @@ func picBash(cmd string) (kinds []string, call picCall) {
 	call.Kind, call.Bare = "read", true
 	testSig, firstEdit, lastEdit, firstTest, lastTest, between, n, placed := "", -1, -1, -1, -1, false, 0, false
 	wrote := picWriteRE.MatchString(cmd) && (strings.Contains(cmd, "python") || strings.Contains(cmd, "node"))
-	var early []string
+	var early, made []string
 	kept := false
 	back, firstLead, nLead, betweenL := false, -1, 0, false
 	for i, seg := range segments(denyTokens(cmd)) {
@@ -379,6 +381,7 @@ func picBash(cmd string) (kinds []string, call picCall) {
 				call.Targets = append(call.Targets, target)
 			}
 			call.Wide = call.Wide || wide
+			call.Fresh = call.Fresh || target != "" && contains(made, target)
 			if n++; firstTest < 0 {
 				firstTest, testSig = i, sig
 			}
@@ -399,6 +402,9 @@ func picBash(cmd string) (kinds []string, call picCall) {
 		case "edit":
 			if w := picWords(seg.toks); len(w) == 0 || cmdBase(w[0]) != "rm" && cmdBase(w[0]) != "rmdir" {
 				kept = true
+			}
+			if firstTest < 0 {
+				made = append(made, picMade(seg.toks)...)
 			}
 			if lastEdit = i; firstEdit < 0 {
 				firstEdit = i
@@ -467,6 +473,26 @@ func picBash(cmd string) (kinds []string, call picCall) {
 	}
 	call.tidy = call.Kind == "edit" && !kept && !wrote
 	return kinds, call
+}
+
+// picMade is the files an authoring segment writes whole.
+func picMade(seg []string) []string {
+	w := picWords(seg)
+	if len(w) == 0 || !picAuthors[cmdBase(w[0])] {
+		return nil
+	}
+	var out []string
+	for i, t := range seg {
+		if !strings.HasPrefix(t, ">") || strings.HasPrefix(t, ">>") || strings.HasPrefix(t, ">&") {
+			continue
+		}
+		if file := strings.TrimLeft(t, ">"); file != "" {
+			out = append(out, file)
+		} else if i+1 < len(seg) {
+			out = append(out, seg[i+1])
+		}
+	}
+	return out
 }
 
 // picInline is an interpreter given its program on the command line or on stdin.
@@ -835,7 +861,7 @@ func (p *picture) toolResult(b map[string]any) {
 	for _, prog := range call.Progs {
 		linter = linter || picLinterRE.MatchString(prog)
 	}
-	trail, closed, carried := picTrail{Opened: call.At}, false, false
+	trail, closed, carried, again := picTrail{Opened: call.At}, false, false, false
 	sift := func(list []picFailure, shelved bool) []picFailure {
 		kept := list[:0]
 		for _, f := range list {
@@ -849,6 +875,7 @@ func (p *picture) toolResult(b map[string]any) {
 			if f.Opened < trail.Opened {
 				trail.Opened = f.Opened
 			}
+			again = true
 			trail.Edited, trail.Reported, carried = trail.Edited || f.Edited, trail.Reported || f.Reported, carried || f.Tests
 			for _, e := range f.Edits {
 				trail.Edits = addFile(trail.Edits, e)
@@ -873,7 +900,7 @@ func (p *picture) toolResult(b map[string]any) {
 	if failed {
 		term, _ := failureTerm(scan, "Bash")
 		p.Open = append(p.Open, picFailure{Sig: call.Sig, Progs: call.Progs, Targets: call.Targets, Wide: call.Wide, Cmd: call.Cmd,
-			Text: cutRunes(shown, picTextBytes), Term: term, Tests: failTests, Lint: failLint && !failTests && !(carried && !closed), At: call.At, picTrail: trail})
+			Text: cutRunes(shown, picTextBytes), Term: term, Tests: failTests, Lint: failLint && !failTests && !(carried && !closed), Fresh: check && call.Fresh && !again, At: call.At, picTrail: trail})
 	} else if call.Kind == "wrap" && !isErr {
 		if p.Shelf = append(p.Shelf, p.Open...); len(p.Shelf) > shelfMax {
 			p.Shelf = p.Shelf[len(p.Shelf)-shelfMax:]
@@ -1051,14 +1078,14 @@ func (p *picture) kbWrite(tool string) {
 
 func (p *picture) settle() {
 	kept := p.Open[:0]
-	recent := false
+	recent, fresh := false, true
 	for _, f := range p.Open {
 		if p.Calls-f.At >= failureMaxAge {
 			continue
 		}
 		kept = append(kept, f)
 		if p.Calls-f.At < debugWindow && !strings.HasPrefix(f.Sig, "edit:") {
-			recent = true
+			recent, fresh = true, fresh && f.Fresh
 		}
 	}
 	p.Open = kept
@@ -1077,7 +1104,9 @@ func (p *picture) settle() {
 		return
 	}
 	if recent {
-		p.Phase = "debug"
+		if p.Phase = "debug"; fresh && p.Recent[len(p.Recent)-1] != "read" {
+			p.Phase = "edit"
+		}
 		return
 	}
 	switch p.Recent[len(p.Recent)-1] {
