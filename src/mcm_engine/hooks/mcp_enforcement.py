@@ -213,15 +213,30 @@ def _find_project_root(cwd: Path) -> Path:
         cur = parent
 
 
+def _session_dir(cwd: Path) -> Path:
+    # Where the host says the session started (#349, #350), else where this event is.
+    raw = os.environ.get("CLAUDE_PROJECT_DIR", "")
+    try:
+        if raw and os.path.isabs(raw) and os.path.isdir(raw):
+            return Path(raw)
+    except (OSError, ValueError):
+        pass
+    return cwd
+
+
+def _session_home(cwd: Path) -> Path:
+    return _find_project_root(_session_dir(cwd))
+
+
 def _state_path(cwd: Path) -> Path:
-    return _find_project_root(cwd) / ".claude" / "mcp-enforcement-state.json"
+    return _session_home(cwd) / ".claude" / "mcp-enforcement-state.json"
 
 
 def _events_path(cwd: Path) -> Path:
     """Append-only JSONL diagnostic log of warn/block events, alongside the
     state file. Lets thresholds be tuned from real block-rate data rather
     than guesswork. One line per warn/block; silent allows aren't logged."""
-    return _find_project_root(cwd) / ".claude" / "mcp-enforcement-events.jsonl"
+    return _session_home(cwd) / ".claude" / "mcp-enforcement-events.jsonl"
 
 
 def _append_event(path: Path, record: dict[str, Any]) -> None:
@@ -881,7 +896,7 @@ def _mcp_http_endpoint(cwd: Path) -> tuple[Optional[str], dict]:
     url: Optional[str] = env_url or None
     headers: dict = {}
     seen: set = set()
-    for base in (cwd, _find_project_root(cwd)):
+    for base in (_session_dir(cwd), _session_home(cwd)):
         p = base / ".mcp.json"
         if p in seen or not p.exists():
             continue
