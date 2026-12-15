@@ -289,3 +289,16 @@ func TestAMutationRunThatEndsRedOpensNothing(t *testing.T) {
 		t.Errorf("fixes = %+v open = %+v", p.Fixes, p.Open)
 	}
 }
+
+func TestARedProofScriptOrACheckoutRestoreOpensNothing(t *testing.T) {
+	later := bash("g", "uv run pytest -q 2>&1 | tail -1") + res("g", "23 passed in 0.45s")
+	for name, cmd := range map[string]string{
+		"script":   "uv run python tmp/2015/red.py 2>&1 | tail -3",
+		"checkout": "sed -i '' 's/return ok/return False/' src/a.py; uv run pytest -q -k scan 2>&1 | tail -1; git checkout -q src/a.py",
+	} {
+		p := feed(tAsk("x"), bash("a", cmd)+res("a", "[m1] 1 failed, 3 passed in 0.2s\n2 failed in 0.1s"), editA, later)
+		if len(p.Fixes) != 0 || len(p.Open) != 0 {
+			t.Errorf("%s: fixes = %+v open = %+v", name, p.Fixes, p.Open)
+		}
+	}
+}
