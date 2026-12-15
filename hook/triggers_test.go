@@ -117,7 +117,7 @@ func triggerKB(t *testing.T, reply func() (text string, isError bool)) *triggerS
 }
 
 func fetchOnce(root string) {
-	fetchTriggers(map[string]any{"session_id": "s1"}, root)
+	fetchTriggers(map[string]any{"session_id": "s1"}, root, triggerBudget)
 	forgetRuleCache()
 }
 

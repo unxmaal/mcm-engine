@@ -297,11 +297,12 @@ func loadTables(kbAt int, docs [][]byte) (table *ruleTable) {
 		kb := at == kbAt
 		var doc struct {
 			Version  int                        `json:"version"`
+			At       json.RawMessage            `json:"at"`
 			Programs map[string]json.RawMessage `json:"programs"`
 			Define   map[string]json.RawMessage `json:"define"`
 			Rules    []json.RawMessage          `json:"rules"`
 		}
-		if json.Unmarshal(data, &doc) != nil || kb && doc.Version != triggerVersion {
+		if json.Unmarshal(data, &doc) != nil || kb && (doc.Version != triggerVersion || !cacheUsable(doc.At)) {
 			continue
 		}
 		for name, raw := range doc.Programs {

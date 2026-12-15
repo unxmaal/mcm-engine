@@ -15,6 +15,8 @@ const (
 	triggerVersion = 1
 	triggerMaxAge  = 10 * time.Minute
 	triggerBudget  = 3 * time.Second
+	triggerStart   = time.Second
+	triggerUseAge  = 7 * 24 * 3600.0
 	triggerCache   = "mcm-rules.cache.json"
 )
 
@@ -66,6 +68,12 @@ func cachedTriggers(root string) []byte {
 	return raw
 }
 
+// cacheUsable: was the cache written within triggerUseAge. A store out of reach must not pin a recalled row.
+func cacheUsable(at json.RawMessage) bool {
+	f, err := strconv.ParseFloat(string(at), 64)
+	return err == nil && f > 0 && float64(nowEpoch())-f <= triggerUseAge
+}
+
 func newerThan(path string, d time.Duration) bool {
 	st, err := os.Stat(path)
 	return err == nil && time.Since(st.ModTime()) < d
@@ -106,7 +114,7 @@ func parseTriggers(text string) *triggerAnswer {
 }
 
 // fetchTriggers asks the store for its rows when the cache is old. Any failure leaves the cache as it was.
-func fetchTriggers(event map[string]any, cwd string) {
+func fetchTriggers(event map[string]any, cwd string, budget time.Duration) {
 	defer func() { recover() }()
 	if cwd == "" || !kbRulesOn() {
 		return
@@ -124,7 +132,13 @@ func fetchTriggers(event map[string]any, cwd string) {
 		return
 	}
 	t0 := time.Now()
-	got, err := callTools(url, headers, []toolCall{{"list_triggers", map[string]any{}}}, triggerBudget)
+	got, err := callResults(url, headers, []toolCall{{"list_triggers", map[string]any{}}}, budget)
+	text := ""
+	if err == nil {
+		if text, err = mcpText(got[0]); err == nil && truthy(got[0]["isError"]) {
+			err = errMCP
+		}
+	}
 	record := map[string]any{"ts": now, "session_id": sessionIDOf(event), "action": "triggers",
 		"count": 0, "ms": time.Since(t0).Milliseconds(), "status": "ok"}
 	defer func() { appendEvent(eventsPath(cwd), record) }()
@@ -135,7 +149,7 @@ func fetchTriggers(event map[string]any, cwd string) {
 		}
 		return
 	}
-	answer := parseTriggers(got[0])
+	answer := parseTriggers(text)
 	if answer == nil {
 		record["status"] = "bad"
 		return

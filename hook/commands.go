@@ -156,7 +156,7 @@ func runSessionStart(raw []byte) int {
 	}
 	emit(map[string]any{"hookEventName": "SessionStart", "additionalContext": directive + "\n\n" + voiceExemplar})
 	if named, _ := event["cwd"].(string); !prepared() {
-		fetchTriggers(event, named)
+		fetchTriggers(event, named, triggerStart)
 	}
 	return 0
 }

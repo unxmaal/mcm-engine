@@ -332,7 +332,7 @@ func prepSearch(url string, headers map[string]string, queries []string) ([]stri
 func prepare(event map[string]any) {
 	cwd, ok := eventCwd(event)
 	if named, _ := event["cwd"].(string); named != "" {
-		defer fetchTriggers(event, named)
+		defer fetchTriggers(event, named, triggerBudget)
 	}
 	session, _ := event["session_id"].(string)
 	if !ok || session == "" {
