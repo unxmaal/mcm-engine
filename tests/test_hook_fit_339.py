@@ -40,6 +40,10 @@ for p in ev["points"]:
         r["shown"] = [{"key": "rule:1", "title": title}]
     elif "OTHER" in title:
         r["shown"] = [{"key": "rule:99", "title": "something else"}]
+    r["open"] = {k: r[k] for k in ("admitted", "path", "score", "rank", "why", "stands", "by_kind", "terms", "shown")}
+    if not r["admissible"] and "KIND" in title:
+        r["open"].update(admitted=True, path="kind", score=2.5, rank=1, by_kind=True,
+                         terms=[{"term": "dockerfile", "from": "kind", "where": "title", "generic": False}])
     out.append(r)
 print(json.dumps({"results": out}))
 '''
@@ -127,6 +131,23 @@ def test_the_shares_and_their_denominators(tmp_path, fake_hook):
     text = fit.format_report(rep)
     assert "3 of 5 (60%)" in text and "1 of 2 (50%)" in text and "kind 1" in text and "stand-out 1" in text
     assert "built from its lesson line" in text and "action build" in text
+
+
+def test_the_same_shares_with_the_gate_on_which_calls_count_set_aside(tmp_path, fake_hook):
+    path, labels, _ = session(tmp_path)
+    rep = fit.report(fit.replay(fit.points([path], labels), fake_hook))
+    wide = rep["open"]
+    na = wide["not_applicable"]
+    assert (na["windows"], na["silent"], na["admitted"]) == (5, 2, 3) and na["share"] == pytest.approx(0.4)
+    assert na["by_path"] == {"kind": 2, "stand-out": 1}
+    assert na["by_source"]["line"] == {"windows": 3, "admitted": 2}
+    assert na["by_term"][0] == {"from": "action", "term": "build", "windows": 2, "generic": True}
+    assert na["by_term"][1] == {"from": "kind", "term": "dockerfile", "windows": 2, "generic": False}
+    assert wide["followed"] == {"windows": 2, "kept": 1, "share": 0.5}
+    text = fit.format_report(rep)
+    assert "gate set aside" in text and "2 of 5 (40%)" in text and "kind 2, stand-out 1" in text
+    none = fit.report([])["open"]
+    assert none["not_applicable"]["share"] is None and none["followed"]["share"] is None
 
 
 def test_a_rate_over_nothing_is_unavailable(tmp_path, fake_hook):

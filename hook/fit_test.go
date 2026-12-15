@@ -23,6 +23,7 @@ type fitResult struct {
 	Why        map[string]float64 `json:"why"`
 	Terms      []fitTerm          `json:"terms"`
 	Shown      []struct{ Key, Title string }
+	Open       *fitResult `json:"open"`
 }
 
 func fitKB(t *testing.T) *fakeStore {
@@ -167,5 +168,36 @@ func TestFitIsReachedOnlyByItsDebugName(t *testing.T) {
 	}
 	if len(names) != 1 || names[0] != "x-fit" || preparedOnly["x-fit"] {
 		t.Fatalf("debugFit is wired as %v", names)
+	}
+}
+
+func TestFitAlsoAnswersWithTheGateOnWhichCallsCountSetAside(t *testing.T) {
+	fitKB(t)
+	root := project(t)
+	ask := tAsk("Write a Dockerfile for the uploader")
+	path := filepath.Join(root, "s.jsonl")
+	writeFile(t, path, ask)
+	docker := fitEntry("rule", "7", "Every Dockerfile sets USER 65532 before CMD (containers)", "")
+	got := runFit(t, map[string]any{"cwd": root, "transcript_path": path, "search": true, "points": []any{
+		map[string]any{"upto": len(ask), "tool_name": "Bash", "tool_input": map[string]any{"command": "docker build -f Dockerfile ."}, "entry": docker},
+		map[string]any{"upto": len(ask), "tool_name": "Bash", "tool_input": map[string]any{"command": "ls -la"},
+			"entry": fitEntry("rule", "13", "Use uv for all Python invocations (tooling)", "")},
+		map[string]any{"upto": len(ask), "tool_name": "Write", "tool_input": map[string]any{"file_path": "/p/Dockerfile", "content": "FROM x\n"}, "entry": docker},
+	}})
+	if len(got) != 3 || got[0].Open == nil || got[1].Open == nil || got[2].Open == nil {
+		t.Fatalf("results: %+v", got)
+	}
+	build, list, write := got[0], got[1], got[2]
+	if build.Admissible || build.Admitted || len(build.Shown) != 0 {
+		t.Errorf("an ordinary command is not one admission acts on: %+v", build)
+	}
+	if !build.Open.Admitted || build.Open.Path == "" || build.Open.Score <= 0 || len(build.Open.Terms) == 0 || len(build.Open.Shown) != 1 {
+		t.Errorf("with the gate set aside the entry that fits the command is admitted: %+v", build.Open)
+	}
+	if list.Open.Admitted || list.Open.Path != "" {
+		t.Errorf("with the gate set aside an entry that does not fit stays out: %+v", list.Open)
+	}
+	if !write.Admitted || !write.Open.Admitted || write.Open.Path != write.Path || write.Open.Score != write.Score {
+		t.Errorf("for a call admission acts on, both answers are the same: %+v / %+v", write, write.Open)
 	}
 }
