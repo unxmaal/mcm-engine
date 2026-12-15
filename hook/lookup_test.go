@@ -26,6 +26,9 @@ func TestAFileTheToolsMadeIsToldFromOneTheWorkIsAbout(t *testing.T) {
 	}
 	nested := mkdirs(t, root, "tmp", "wt-9")
 	mkdirs(t, nested, ".git")
+	mkdirs(t, bare, ".claude", "mcm-picture")
+	plain := mkdirs(t, bare, "scratch", "tool")
+	writeFile(t, filepath.Join(plain, "pyproject.toml"), "[project]\n")
 	for _, path := range []string{
 		filepath.Join(root, "tmp", "tool-route", "run.log"),
 		filepath.Join(root, "tmp", "task-1", "deep", "replay.py"),
@@ -47,6 +50,7 @@ func TestAFileTheToolsMadeIsToldFromOneTheWorkIsAbout(t *testing.T) {
 		filepath.Join(root, "hook", "prepare.go"),
 		filepath.Join(root, "src", "billing", "ledger.py"),
 		filepath.Join(nested, "hook", "prepare.go"),
+		filepath.Join(plain, "src", "tool", "cli.py"),
 		filepath.Join(root, "roles", "web", "tasks", "main.yml"),
 		filepath.Join(root, "src", "template", "render.py"),
 		filepath.Join(root, "src", "csv2json.py"),
