@@ -72,6 +72,12 @@ versioning.
   counts with the same cleaner.
 
 ### Changed
+- **The Go hook's deny table is data** (#300, part 1). The seven denied Bash
+  commands now live in `hook/rules.json`, embedded in the binary and read by
+  one condition engine; no row has code of its own. A row names the program,
+  subcommand, arguments, what follows in the pipeline, and whether the files it
+  would touch hold changes the agent did not make. A bad row is skipped. What
+  is denied does not change.
 - **The hook's count nag is retired** (#295). The "STOP" message after 8
   built-in calls with no KB read, and the reminder every 8 after it, no longer
   fire by default, in the Python hook and the Go hook alike. The look-first

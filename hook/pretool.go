@@ -572,7 +572,7 @@ func runPreToolUse(raw []byte) int {
 
 	if denied := bashDenial(tool, event, s, cwd); denied != nil {
 		appendEvent(eventsPath(cwd), map[string]any{
-			"ts": nowEpoch(), "session_id": sessionID, "tool": tool, "action": "deny", "pattern": denied.id,
+			"ts": nowEpoch(), "session_id": sessionID, "tool": tool, "action": "deny", "pattern": denied.ID,
 		})
 		reason := denied.message()
 		fmt.Fprintln(os.Stderr, reason)
