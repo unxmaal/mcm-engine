@@ -116,6 +116,8 @@ versioning.
   prompt showed a gap, 11 of 14, and failed where the prompt looked complete.
   The last 12 tasks are of that second kind: a fully specified request with a
   hidden rule on how such a file is written in the project.
+  `control.json` beside the battery records the control run of 2026-12-14
+  (sonnet): 13 tasks failed at least 3 of 5 and are the traps.
 - **Go hook at parity** (#294). `hook/` builds `mcm-hook`, one static binary
 - **`mcm-engine hook-outcomes`** (#293). Reads Claude Code transcripts and
   labels what the agent did after each hook message, deny and ask, from the

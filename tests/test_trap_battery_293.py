@@ -264,3 +264,17 @@ def test_cli_reports_traps_from_stored_rows_and_gates_on_their_number(tmp_path):
     assert r.returncode == 0 and "1 traps" in r.stdout and "uv-setup" in r.stdout, r.stderr
     r = subprocess.run([*base, "--min-traps", "2"], capture_output=True, text=True, encoding="utf-8")
     assert r.returncode == 1
+
+
+def test_the_recorded_control_run_shows_at_least_ten_traps_and_names_only_real_tasks():
+    import json
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1] / "examples" / "paired-eval" / "traps"
+    control = json.loads((root / "control.json").read_text(encoding="utf-8"))
+    ids = {t["id"] for t in json.loads((root / "battery.json").read_text(encoding="utf-8"))}
+    assert set(control["tasks"]) == ids
+    for name, row in control["tasks"].items():
+        assert 0 <= row["failed"] <= row["of"] and row["of"] >= 1, name
+    traps = [n for n, r in control["tasks"].items() if r["of"] >= 5 and r["failed"] * 5 >= r["of"] * 3]
+    assert len(traps) >= 10, traps
