@@ -163,8 +163,15 @@ func commandLine(cmd string) string {
 			continue
 		}
 		out = append(out, line)
-		for _, m := range hereDocRE.FindAllStringSubmatch(line, -1) {
-			ends = append(ends, m[1]+m[2]+m[3])
+		for _, m := range hereDocRE.FindAllStringSubmatchIndex(line, -1) {
+			if before := line[:m[0]+1]; strings.Count(before, "((") > strings.Count(before, "))") {
+				continue
+			}
+			for g := 2; g < len(m); g += 2 {
+				if m[g] >= 0 {
+					ends = append(ends, line[m[g]:m[g+1]])
+				}
+			}
 		}
 	}
 	return strings.Join(out, "\n")
