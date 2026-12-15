@@ -120,6 +120,14 @@ versioning.
   into count and risk.
 
 ### Added
+- **`mcm-engine hook-query-yield`** (#353 step 1). Reads the Go hook's
+  `prepare` rows and reports, per lookup query, per shape, per source and per
+  place in the query list: how often it was listed and sent, what it returned,
+  and whether anything it returned was later admitted (with `--transcripts`:
+  shown, opened or fetched). Also time and query count per lookup. To make
+  that computable the `prepare` row gains `src`, `fresh`, `counts` and `found`
+  (at most 24 ids per query; row bounded at 2,500 bytes). Older rows give the
+  sent columns only. No lookup rule changed.
 - **CI reruns a run no runner picked up** (#345). When every unfinished job of
   a CI run was cancelled before a runner took it (a macOS job did this three
   times on 2026-12-15), `rerun-no-runner.yml` reruns the failed jobs once, on
