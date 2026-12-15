@@ -246,3 +246,13 @@ func TestAnEditAfterThePassDoesNotCount(t *testing.T) {
 		t.Errorf("fixes = %+v", p.Fixes)
 	}
 }
+
+func TestASortedNodeSummaryWithFailuresIsNotAPass(t *testing.T) {
+	red := bash("a", nodeRed) + res("a", "rc=1\n✖ a repeated control is hidden everywhere (2277.2ms)\nℹ fail 2")
+	still := bash("b", "perl -0pi -e 's/a/b/' src/inject.js\n"+strings.Replace(nodeRed, "| head -30", "| sort -u | head -24", 1)) +
+		res("b", "8:  const targets = new Map();\nrc=1\n✖ editing the rules file applies live (2276.1ms)\nℹ fail 5\n✖ failing tests:\nℹ pass 6\n✔ rules come back after a reload (236.4ms)\nℹ tests 11")
+	p := feed(tAsk("x"), red, still)
+	if len(p.Fixes) != 0 || len(p.Open) != 1 {
+		t.Errorf("fixes = %+v open = %+v", p.Fixes, p.Open)
+	}
+}
