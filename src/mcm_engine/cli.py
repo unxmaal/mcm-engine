@@ -594,6 +594,22 @@ def cmd_hook_fixes(args: argparse.Namespace) -> None:
     sys.exit(1 if low or high else 0)
 
 
+def cmd_hook_lesson_labels(args):
+    """Candidate rules for a followed lesson, scored against two readers' labels (#336)."""
+    from .eval import lesson_labels as ll
+
+    try:
+        files = ll.transcripts(args.transcript)
+        found = ll.windows_of(files, window=args.window)
+        labels = ll.load_labels(Path(args.labels)) if args.labels else []
+    except (OSError, ValueError) as e:
+        print(f"hook-lesson-labels: {e}", file=sys.stderr)
+        sys.exit(2)
+    rep = ll.score(found, labels)
+    print(json.dumps(rep) if args.json else ll.format_report(rep, len(files)))
+    sys.exit(1 if args.labels and not any(r["passes"] for r in rep["rules"].values()) else 0)
+
+
 def cmd_hook_picture(args):
     """Sample transcript points to label, or score the hook's session picture against labels (#296)."""
     import shlex
@@ -1957,6 +1973,17 @@ def main():
     hf_parser.add_argument("--out", default="", help="directory for usefulness.json (train half) and report.json")
     hf_parser.add_argument("--json", action="store_true")
     hf_parser.set_defaults(func=cmd_hook_feedback)
+
+    hl_parser = subparsers.add_parser(
+        "hook-lesson-labels",
+        help="Score the candidate rules for 'the agent followed a lesson' against two readers' labels: per rule "
+             "and for any of them, precision and recall of followed (#336). Exit 0 only when a rule meets the bar.",
+    )
+    hl_parser.add_argument("transcript", nargs="+", help="transcript .jsonl files or directories of them")
+    hl_parser.add_argument("--labels", default="", help="one JSON row per window: session, tool_use_id, entry, labels")
+    hl_parser.add_argument("--window", type=int, default=5, help="tool calls after a lesson that a rule may read")
+    hl_parser.add_argument("--json", action="store_true")
+    hl_parser.set_defaults(func=cmd_hook_lesson_labels)
 
     hp_parser = subparsers.add_parser(
         "hook-picture",

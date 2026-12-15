@@ -736,7 +736,10 @@ an entry after five showings with no effect, for 30 days or until its title chan
 because the gate could not be decided: in 317 recorded showings no lesson was ever followed by a
 fetch, so there is nothing to learn from yet (#336). `mcm-engine hook-feedback PATH...` reruns the
 gate on a time split of your own sessions and exits 0 only when the learned weight beats the fixed
-one; `lessons-report` shows the counts.
+one; `lessons-report` shows the counts. `mcm-engine hook-lesson-labels PATH... --labels FILE` scores
+four plain rules for "the agent followed the lesson" against two readers' labels; none met the bar
+on held-out sessions (#336), so none is used as a label. The readers also found that 111 of 121
+lessons shown did not fit the call they were shown for (#339).
 
 ### The daemon and container
 

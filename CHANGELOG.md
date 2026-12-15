@@ -95,6 +95,11 @@ versioning.
   into count and risk.
 
 ### Added
+- **`mcm-engine hook-lesson-labels`** (#336) scores candidate rules for "the
+  agent followed the lesson" against two readers' labels. On held-out sessions
+  no rule met the bar (5 predicted, 80% precision), so no new label is used and
+  `MCM_FEEDBACK` stays off. The readers called 111 of 121 shown lessons not
+  applicable to their call (#339).
 - **The hook as a Claude Code plugin** (#304). `mcm-engine hook-plugin` builds
   one plugin per platform (six), zips with reproducible checksums and a
   marketplace file; a tagged release attaches them. Hooks start the binary
