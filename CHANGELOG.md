@@ -78,6 +78,12 @@ versioning.
   subcommand, arguments, what follows in the pipeline, and whether the files it
   would touch hold changes the agent did not make. A bad row is skipped. What
   is denied does not change.
+- **Hook rows serve every tool and action, and can be your own** (#300, part
+  2). A row can test a Write or Edit by path and content, can `ask` or `inject`
+  as well as `deny`, and can `mark` a session flag for a later row to read. The
+  Go hook merges `<project>/.claude/mcm-rules.json` and `MCM_RULES_FILE` over
+  the built-in table. `examples/hook-rules/house-rules.json` turns five
+  CLAUDE.md invariants into rows. The built-in table is unchanged.
 - **The hook's count nag is retired** (#295). The "STOP" message after 8
   built-in calls with no KB read, and the reminder every 8 after it, no longer
   fire by default, in the Python hook and the Go hook alike. The look-first

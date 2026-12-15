@@ -397,7 +397,14 @@ Add to `~/.claude/settings.json` or a project's `.claude/settings.local.json`:
   with the reason and the replacement, and a `deny` event naming the pattern. There is no
   override; edit the table. An error inside the check allows the call. In the Go hook the same
   rows are data (#300): `hook/rules.json`, embedded in the binary and read by one condition
-  engine, so a new row needs no new code. A row that does not parse is skipped.
+  engine, so a new row needs no new code. A row that does not parse is skipped. Rows also serve
+  Write and Edit (conditions on the file path and on what is written), can `ask` or `inject` a
+  line instead of denying, and can `mark` a session flag that a later row reads, so "branch
+  without a fetch first" is two rows. Your own rows go in `<project>/.claude/mcm-rules.json` or
+  the file named by `MCM_RULES_FILE`: a row with a built-in id replaces it, `"off": true` removes
+  it. `examples/hook-rules/house-rules.json` holds one set: no working files in `/tmp`, nothing
+  under `rules/`, ask before a new `.md` file, ask before branching with no fetch, and a note on
+  the first code edit with no issue touched.
 
 #### Wire the compaction hooks (optional)
 
