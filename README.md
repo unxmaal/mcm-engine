@@ -330,7 +330,7 @@ find_duplicate_rules / find_conflicting_rules   →   review   →   supersede_r
 | `mcm-engine hook-outcomes PATH... [--out FILE]` | Read Claude Code transcripts (files or directories) and label what the agent did after each hook message: a gate nag is `complied` or `ignored`, a lesson is `fetched`, `call_failed` or `ran_ok`, a deny is `changed` or `denied_again`, an ask is `approved` or `rejected`, recall is `fetched`, `not_fetched` or `empty`. Also counts hook timeouts and crashes. `--out` writes one JSON row per message; `--min-coverage 0.9` exits 1 when fewer than 90% could be labelled. No model, no store. |
 | `mcm-engine hook-picture` | Checks the Go hook's session picture against hand labels. The hook's `picture` command reads a Claude Code transcript from where it last stopped and keeps, per session, the current user ask, the phase (explore, edit, debug, verify, wrap-up), failures still open, files and commands in play and KB entries already seen, in `<project>/.claude/mcm-picture/<session>.json`. `--sample N --out FILE TRANSCRIPT...` writes N points per transcript, each with the recent actions as text, for a person to label with `phase` and `failing`. `--labels FILE --hook-cmd BIN` scores the hook on them; `--min-phase` and `--min-failing` exit 1 under a floor. |
 | `mcm-engine hook-prepared TRANSCRIPT... --hook-cmd BIN --kb-url URL` | Replays real transcripts against the Go hook's prepared candidates (#297): at each store search that found something, were the first `--top` entries that query finds already in the candidates prepared where the hook last ran. Prints the share, and the share with another point's candidates as the chance floor. `--sample N` takes at most N points per transcript; `--kb-dsn DSN --kb-template NAME` serves a scratch copy of a Postgres database instead of `--kb-url`; `--battery FILE` plants a paired-eval battery's seeds and counts the tasks whose prompt alone brings the seed in; with `--answers FILE` (`examples/paired-eval/traps/natural-answers.json`) it offers the hook a write of each task's answer and counts the seeds shown, the other entries shown, and what is shown with the seed held back (#298); `--min-recall X` exits 1 under X |
-| `mcm-engine cognition scan [--all] [--store DSN] [--project P] [--json]` | A manual look at the unprompted candidates (#301): facts the store can show without any prompt, command or query. Four producers: a decision whose basis was replaced or expired, an open item that is still open, two live entries joined by a `contradicts` edge, and a rotating walk that needs a second concrete reason before it reports. Prints counts, reasons for silence and safe references; writes nothing and bumps no counter. `--all` follows the cursor through the whole store. The same scan is the read-only tool `cognition_candidates`, which takes no foreground text. Nothing delivers these to an agent yet. |
+| `mcm-engine cognition scan [--all] [--store DSN] [--project P] [--json]` | A manual look at the unprompted candidates (#301): facts the store can show without any prompt, command or query. Four producers: a decision whose basis was replaced or expired, an open item that is still open, two live entries joined by a `contradicts` edge, and a rotating walk that needs a second concrete reason before it reports. Prints counts, reasons for silence and safe references; writes nothing and bumps no counter. `--all` follows the cursor through the whole store. The same scan is the read-only tool `cognition_candidates`, which takes no foreground text. The Go hook delivers them when `MCM_COGNITION=live` (see below). |
 | `mcm-engine hook-fixes TRANSCRIPT... --hook-cmd BIN` | Replays real transcripts through the Go hook and lists the fixes it sees (#299): a check that failed, a change, then the same check passing. Prints how many were stored within reach and how many had the error reported first. `--sample N --windows M --out FILE` writes detections and plain stretches of transcript for a reader to label; `--labels FILE` scores the hook against those labels, and `--min-recall` / `--max-false` exit 1 when it falls short. |
 | `mcm-engine hook-build [--out DIR] [--host-only]` | Cross-compile the Go hook in `hook/` to `mcm-hook-<os>-<arch>` for Linux, macOS and Windows on amd64 and arm64, and write `SHA256SUMS`. Needs Go. CI runs it on every push and attaches the files to the release on a `v*` tag. |
 | `mcm-engine hook-bench [--hook-cmd CMD \| --dist DIR]` | Time all six hook commands with no server, with a start-only line for comparison. `--budget-ms N` exits 1 when a command's p95 is over N. With neither option it times this install's Python hook. |
@@ -423,6 +423,25 @@ Add to `~/.claude/settings.json` or a project's `.claude/settings.local.json`:
   file. Rows from the KB can only add: one that names a built-in row's id, or sets `off`, is
   dropped. A cache older than seven days is ignored. Recall the rule and the row goes at the
   next fetch. `MCM_KB_RULES=0` turns the fetch and the cache off.
+
+  **Unprompted observations** (#301) are off unless `MCM_COGNITION=live`, and need the prepared
+  mode. The background `prepare` asks the server for candidates at most every 15 minutes per
+  project, sending the watched entry ids, a cursor, a seed and the project name (the project folder's
+  name, or `MCM_COGNITION_PROJECT`; set it when entries are stored under another name), and nothing from
+  the prompt, the transcript, paths or commands. At a quiet prompt the hook may add one line:
+
+  ```
+  [MCM observation C2PZ] Decision knowledge#41 depended on rule#12. rule#12 was replaced by rule#31 on 12 December.
+  ```
+
+  Quiet means the main agent, not just after compaction, no open failure, not debugging, no
+  fixation warning. At most one line per prompt, two per session, four per project per day, 30
+  minutes and three prompts apart, and never the same fact twice in 30 days. The line is at most
+  320 bytes, built from fixed templates and typed ids. It never goes into an ask or a deny. Every
+  opportunity, scan, candidate decision and notice is an event, with the reason for silence.
+  `install-hook --prepared --wake` adds a second hook that can wake the model, and only for a
+  decision whose basis was replaced or expired; it is not installed by default because it gives
+  the model a turn nobody asked for. `hook-bench --cognition` times the live path.
 
 #### Wire the compaction hooks (optional)
 
