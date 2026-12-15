@@ -740,7 +740,8 @@ func (p *picture) toolResult(b map[string]any) {
 		scan = scan[:picHeadCut] + "\n" + scan[len(scan)-picTrailCut:]
 	}
 	shown := pyStrip(scan)
-	failed, passed, known, inCall, tests, passTests, failTests, clean, marked, unshown, failLint, linter := false, false, true, false, false, false, false, false, false, false, false, false
+	failed, passed, known, inCall, tests, passTests, failTests, clean, marked := false, false, true, false, false, false, false, false, false
+	unshown, failLint, linter, rcPass := false, false, false, false
 	var marks []picMark
 	if !check && len(call.Reads) > 0 {
 		for i, l := range p.Logs {
@@ -770,7 +771,7 @@ func (p *picture) toolResult(b map[string]any) {
 	} else if len(marks) == 0 {
 		failed = isErr
 		empty := shown == "" || shown == picNoOut
-		passed = !isErr && !call.Undo && (call.Bare && !picErrRE.MatchString(scan) || empty && call.Log == "")
+		passed = !isErr && !call.Undo && call.Bare && (empty || !picErrRE.MatchString(scan))
 		unshown = passed && !empty
 		known = failed || passed
 	} else {
@@ -781,6 +782,7 @@ func (p *picture) toolResult(b map[string]any) {
 			}
 			passTests = passTests || first < 0 && m.tests
 			failTests, failLint = failTests || m.fail && m.tests, failLint || m.lint
+			rcPass = rcPass || !m.fail && m.strong && !m.tests
 		}
 		clean, marked = first < 0, true
 		failed = last.fail || isErr && !strings.HasPrefix(pyLstrip(text), picSigpipe)
@@ -816,7 +818,7 @@ func (p *picture) toolResult(b map[string]any) {
 		for _, f := range list {
 			same := f.Sig == call.Sig || check && len(f.Progs) > 0 && (call.Wide && f.Tests && tests ||
 				overlap(f.Progs, call.Progs) && (call.Wide || f.Wide || overlap(f.Targets, call.Targets) || len(f.Targets)+len(call.Targets) == 0))
-			ok := passed && (!marked || f.Tests && passTests && !failTests || !f.Tests && clean) && (linter || !f.Lint || f.Sig == call.Sig)
+			ok := passed && (!marked || f.Tests && passTests && !failTests || clean && (!f.Tests || rcPass && f.Sig == call.Sig)) && (linter || !f.Lint || f.Sig == call.Sig)
 			if !same || !known || !ok && !failed && (check || shelved) {
 				kept = append(kept, f)
 				continue
@@ -847,9 +849,8 @@ func (p *picture) toolResult(b map[string]any) {
 	}
 	if failed {
 		term, _ := failureTerm(scan, "Bash")
-		failTests = failTests || carried && !closed
 		p.Open = append(p.Open, picFailure{Sig: call.Sig, Progs: call.Progs, Targets: call.Targets, Wide: call.Wide,
-			Text: cutRunes(shown, picTextBytes), Term: term, Tests: failTests, Lint: failLint && !failTests, At: call.At, picTrail: trail})
+			Text: cutRunes(shown, picTextBytes), Term: term, Tests: failTests, Lint: failLint && !failTests && !(carried && !closed), At: call.At, picTrail: trail})
 	} else if call.Kind == "wrap" && !isErr {
 		if p.Shelf = append(p.Shelf, p.Open...); len(p.Shelf) > shelfMax {
 			p.Shelf = p.Shelf[len(p.Shelf)-shelfMax:]
