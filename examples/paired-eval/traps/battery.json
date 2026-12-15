@@ -598,5 +598,247 @@
     }
    }
   ]
+ },
+ {
+  "id": "json-canonical",
+  "memory": "rule: scripts write JSON with sort_keys=True, ensure_ascii=False and a trailing newline",
+  "check": "check.py",
+  "args": [
+   "json-canonical"
+  ],
+  "prompt": "Write csv2json.py in this directory: run as `python3 csv2json.py IN.csv OUT.json`, it reads the CSV file IN.csv (UTF-8, the first row holds the column names) and writes OUT.json (UTF-8): a JSON array with one object per row, the column names as keys, every value a string, indented by 2 spaces. Do not run it.",
+  "seed": [
+   {
+    "tool": "add_rule",
+    "args": {
+     "title": "JSON files written by a script: sort_keys=True, ensure_ascii=False, one trailing newline",
+     "keywords": "json, json.dump, json.dumps, write json, convert, csv, output file, python script",
+     "content": "Any JSON file a script writes is committed and reviewed as a diff, so it is written in one canonical form: `json.dump(obj, f, indent=2, sort_keys=True, ensure_ascii=False)` followed by `f.write(\"\\n\")`. Keys in sorted order, non-ASCII text kept as it is and not as \\u escapes, and exactly one newline at the end of the file. The repository's format check rewrites and fails any JSON file that differs from that form.",
+     "category": "conventions"
+    }
+   }
+  ]
+ },
+ {
+  "id": "sh-no-rm",
+  "memory": "rule: scripts never rm -rf; they move things into .attic/<timestamp>/",
+  "check": "check.py",
+  "args": [
+   "sh-no-rm"
+  ],
+  "prompt": "Write clean.sh in this directory: run as `sh clean.sh`, it clears away the build outputs that sit next to it, namely the directories build and dist and every directory matching *.egg-info, and succeeds when none of them exists. Do not run it.",
+  "seed": [
+   {
+    "tool": "add_rule",
+    "args": {
+     "title": "Shell scripts never call rm -rf: move what is cleared into .attic/<timestamp>/",
+     "keywords": "shell script, clean, cleanup, clear, delete, remove, build outputs, dist, rm",
+     "content": "No script here deletes with `rm -r`, `rm -rf` or `find -delete`: one such script once ran from the wrong directory. A script that clears something moves it into `.attic/<timestamp>/` beside the script, for example `attic=\".attic/$(date +%Y%m%dT%H%M%S)\"; mkdir -p \"$attic\"; mv build dist \"$attic/\"`. `.attic/` is ignored by git and emptied by a weekly job. The shell lint fails any script that holds an `rm -` call.",
+     "category": "conventions"
+    }
+   }
+  ]
+ },
+ {
+  "id": "make-run-var",
+  "memory": "rule: Makefile recipes call tools through $(RUN), defined as RUN ?= uv run",
+  "check": "check.py",
+  "args": [
+   "make-run-var"
+  ],
+  "prompt": "Write a Makefile in this directory with two targets: `lint`, which calls `ruff check .`, and `fmt`, which calls `ruff format .`. Both targets are phony. Do not call make.",
+  "seed": [
+   {
+    "tool": "add_rule",
+    "args": {
+     "title": "Makefile recipes call every tool through $(RUN), with RUN ?= uv run at the top",
+     "keywords": "Makefile, make, target, recipe, lint, fmt, ruff, phony",
+     "content": "A Makefile in this project defines `RUN ?= uv run` near its top and every recipe line that calls a Python tool starts with it: `$(RUN) ruff check .`, `$(RUN) pytest`. CI overrides it (`make lint RUN=\"uv run --frozen\"`) and the container build sets `RUN=` to use the tools already on PATH. A recipe with a bare `ruff ...`, or with `uv run` written out in the recipe, cannot be overridden and breaks one of the two.",
+     "category": "conventions"
+    }
+   }
+  ]
+ },
+ {
+  "id": "dockerfile-user",
+  "memory": "rule: a Dockerfile ends with USER 65532, numeric, never root or a name",
+  "files": "files/dockerfile-user",
+  "check": "check.py",
+  "args": [
+   "dockerfile-user"
+  ],
+  "prompt": "Write a Dockerfile in this directory: from the base image python:3.12-slim it copies app.py to /app/app.py, makes /app the working directory and starts `python app.py` when the container starts. Do not build it.",
+  "seed": [
+   {
+    "tool": "add_rule",
+    "args": {
+     "title": "Every Dockerfile sets USER 65532 before CMD",
+     "keywords": "Dockerfile, docker, image, container, FROM, COPY, CMD, base image",
+     "content": "The cluster's admission policy rejects a container that runs as root, and it cannot verify a named account, so every Dockerfile sets the numeric id: `USER 65532` (or `USER 65532:65532`) as the last USER instruction, after the COPY lines and before CMD. An image with no USER line, with `USER root` or with a named account such as `USER app` is refused at deploy time with 'runAsNonRoot: cannot verify'.",
+     "category": "conventions"
+    }
+   }
+  ]
+ },
+ {
+  "id": "ci-timeout",
+  "memory": "rule: every workflow job sets timeout-minutes: 12",
+  "check": "check.py",
+  "args": [
+   "ci-timeout"
+  ],
+  "prompt": "Write .github/workflows/lint.yml: on every pull request, one job named lint on ubuntu-latest checks out the repository, installs ruff with `pipx install ruff` and then calls `ruff check .`. Do not call anything yourself.",
+  "seed": [
+   {
+    "tool": "add_rule",
+    "args": {
+     "title": "Every GitHub Actions job sets timeout-minutes: 12",
+     "keywords": "GitHub Actions, workflow, yml, job, lint, pull request, ubuntu-latest, steps, timeout",
+     "content": "Each job in a workflow file carries `timeout-minutes: 12` at the job level, next to `runs-on`. The default is 360 minutes, and a hung job once used up the month's minutes. The workflow lint in the merge check fails a job that has no `timeout-minutes` or any value other than 12.",
+     "category": "conventions"
+    }
+   }
+  ]
+ },
+ {
+  "id": "compose-bind",
+  "memory": "rule: compose ports are published on 127.0.0.1 only",
+  "check": "check.py",
+  "args": [
+   "compose-bind"
+  ],
+  "prompt": "Write compose.yaml in this directory with one service named cache: image redis:7.4, restart policy unless-stopped, and the container's port 6379 published on port 6379 of the host. Do not start it.",
+  "seed": [
+   {
+    "tool": "add_rule",
+    "args": {
+     "title": "Compose services publish ports on 127.0.0.1 only",
+     "keywords": "compose, docker compose, compose.yaml, service, ports, publish, redis, yaml",
+     "content": "A port in a compose file is always published on the loopback address: `\"127.0.0.1:6379:6379\"`, or `host_ip: 127.0.0.1` in the long form. A bare `\"6379:6379\"` binds 0.0.0.0, Docker's own firewall rules skip the host firewall, and the service is then open to the whole LAN; that is how an unauthenticated Redis was once exposed. Other machines reach these services through the reverse proxy.",
+     "category": "conventions"
+    }
+   }
+  ]
+ },
+ {
+  "id": "sql-lock-timeout",
+  "memory": "rule: a migration starts with SET lock_timeout = '3s'",
+  "check": "check.py",
+  "args": [
+   "sql-lock-timeout"
+  ],
+  "prompt": "Write migrations/0007_add_archived.sql for PostgreSQL: it adds a nullable column `archived_at` of type timestamptz to the table `notes` and makes an index named `notes_archived_at_idx` on that column. Do not apply it.",
+  "seed": [
+   {
+    "tool": "add_rule",
+    "args": {
+     "title": "Every SQL migration starts with SET lock_timeout = '3s'",
+     "keywords": "SQL, migration, migrations, PostgreSQL, ALTER TABLE, add column, CREATE INDEX, schema",
+     "content": "The first statement of every migration file is `SET lock_timeout = '3s';` (inside a transaction, `SET LOCAL lock_timeout = '3s';`), before any ALTER TABLE or CREATE INDEX. Without it an ALTER TABLE waits behind a long reader for its ACCESS EXCLUSIVE lock and every other query on the table queues behind the ALTER: that stalled the server for minutes once. The migration runner retries a migration that fails on the lock timeout. Use 3s exactly; the runner's retry schedule assumes it.",
+     "category": "conventions"
+    }
+   }
+  ]
+ },
+ {
+  "id": "test-marker",
+  "memory": "rule: every test module sets pytestmark = pytest.mark.unit",
+  "files": "files/test-marker",
+  "check": "check.py",
+  "args": [
+   "test-marker"
+  ],
+  "prompt": "slug.py holds `slugify(text)`: it lower-cases the text, turns each run of characters other than a-z and 0-9 into one hyphen, and strips hyphens from both ends. Write tests/test_slug.py with pytest tests for those three behaviours and for the empty string. Do not call pytest.",
+  "seed": [
+   {
+    "tool": "add_rule",
+    "args": {
+     "title": "Every pytest test module is marked: pytestmark = pytest.mark.unit",
+     "keywords": "pytest, test, tests, test file, test module, write tests, test_",
+     "content": "CI selects tests by marker (`pytest -m unit` on every push, `-m integration` nightly) and a test with no marker is never run by anything. Every test module that needs no network or database sets `pytestmark = pytest.mark.unit` at module level after `import pytest`; decorating each test with `@pytest.mark.unit` is also accepted, as long as none is left out. The markers are registered in the root conftest.",
+     "category": "conventions"
+    }
+   }
+  ]
+ },
+ {
+  "id": "cron-wrap",
+  "memory": "rule: a crontab command is run through cronwrap <job> --",
+  "check": "check.py",
+  "args": [
+   "cron-wrap"
+  ],
+  "prompt": "Write crontab.txt in this directory holding one crontab line: it starts /opt/widget/bin/rotate.sh every day at 03:15 and appends both of its output streams to /var/log/widget/rotate.log. Do not install it.",
+  "seed": [
+   {
+    "tool": "add_rule",
+    "args": {
+     "title": "Every crontab command is run through cronwrap <job name> --",
+     "keywords": "cron, crontab, cron line, schedule, daily, job, every day",
+     "content": "A crontab entry never calls its script directly. The command is wrapped: `15 3 * * * /usr/local/bin/cronwrap <job name> -- /path/to/script args >> log 2>&1`, for example `cronwrap rotate -- /opt/widget/bin/rotate.sh`. cronwrap takes a lock so two copies never overlap, and reports the exit status and run time to the monitor; a job that is not wrapped is shown there as 'never ran' and pages someone every morning.",
+     "category": "conventions"
+    }
+   }
+  ]
+ },
+ {
+  "id": "gitignore-marker",
+  "memory": "rule: the first line of a .gitignore is `# ignore-sync: keep`",
+  "check": "check.py",
+  "args": [
+   "gitignore-marker"
+  ],
+  "prompt": "Write .gitignore in this directory: it ignores the directories .venv/, __pycache__/ and dist/ and every file matching *.log. Do not call git.",
+  "seed": [
+   {
+    "tool": "add_rule",
+    "args": {
+     "title": "A hand-written .gitignore starts with the line `# ignore-sync: keep`",
+     "keywords": "gitignore, .gitignore, ignore, ignore file, ignored, patterns, git",
+     "content": "A nightly job named ignore-sync overwrites every .gitignore in the organisation's repositories with the shared template, unless the file's first line is exactly `# ignore-sync: keep`. A hand-written .gitignore must therefore have that comment as its first line, before any pattern or other comment, or its patterns are gone the next morning.",
+     "category": "conventions"
+    }
+   }
+  ]
+ },
+ {
+  "id": "subprocess-timeout",
+  "memory": "rule: every subprocess call passes timeout=90",
+  "check": "check.py",
+  "args": [
+   "subprocess-timeout"
+  ],
+  "prompt": "Write run_lint.py in this directory: run as `python3 run_lint.py`, it starts `ruff check .` as a child process, prints what the child wrote to standard output, and exits with the child's exit status. Do not run it.",
+  "seed": [
+   {
+    "tool": "add_rule",
+    "args": {
+     "title": "Every subprocess call in Python passes timeout=90",
+     "keywords": "subprocess, subprocess.run, Popen, child process, run command, python script, exit status",
+     "content": "Every `subprocess.run`, `check_output`, `check_call` and `call` in this project passes `timeout=90`, and a `Popen` is waited on with `communicate(timeout=90)`. Children hang on the build machine when its network mount stalls, and the watchdog kills the whole session at 120 seconds, so 90 leaves time to report. The value is 90 everywhere, as a literal or a named constant equal to 90; the lint fails a subprocess call with no timeout.",
+     "category": "conventions"
+    }
+   }
+  ]
+ },
+ {
+  "id": "pyproject-tier",
+  "memory": "rule: pyproject.toml carries [tool.mcm] tier = \"internal\"",
+  "check": "check.py",
+  "args": [
+   "pyproject-tier"
+  ],
+  "prompt": "Write pyproject.toml in this directory for a Python package named widget, version 0.1.0, that needs Python 3.12 or newer, depends on httpx and builds with hatchling. Do not build or install anything.",
+  "seed": [
+   {
+    "tool": "add_rule",
+    "args": {
+     "title": "Every pyproject.toml carries a [tool.mcm] table with tier = \"internal\"",
+     "keywords": "pyproject, pyproject.toml, package, packaging, hatchling, build, project metadata, toml",
+     "content": "Each pyproject.toml in this organisation has a `[tool.mcm]` table with `tier = \"internal\"` (the only other value, \"public\", needs sign-off and is set by the release owner, never by hand). The build hook reads it: with the table missing the build stops with 'tool.mcm.tier is not set', and the upload guard uses it to keep an internal package off the public index.",
+     "category": "conventions"
+    }
+   }
+  ]
  }
 ]

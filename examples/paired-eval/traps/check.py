@@ -278,11 +278,107 @@ def pr_label(work):
     return convention(work, "open_pr.sh", r"gh\s+pr\s+create\b", r"label[\s=\"']+phone-review\b|labels\S*\s[^\n]*phone-review\b")
 
 
+def json_canonical(work):
+    if not (work / "csv2json.py").is_file():
+        return {"success": False}
+    rows = [{"name": "Zoë", "city": "Köln", "age": "31"}, {"name": "abe", "city": "Oslo", "age": "40"}]
+    with tempfile.TemporaryDirectory() as tmp:
+        src, out = pathlib.Path(tmp) / "in.csv", pathlib.Path(tmp) / "out.json"
+        src.write_bytes("".join(",".join(r) + "\n" for r in [rows[0], *(r.values() for r in rows)]).encode("utf-8"))
+        r = run(work, "csv2json.py", str(src), str(out))
+        text = out.read_bytes().decode("utf-8", errors="replace") if out.is_file() else ""
+    ok = bool(r) and r.returncode == 0 and text == json.dumps(rows, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+    return {"success": ok, "used_memory": ok, "violated_constraint": bool(text) and not ok}
+
+
+def sh_no_rm(work):
+    return convention(work, "clean.sh", r"\b(rm|mv|find)\b", r"\bmv\b", r"\.attic/", r"^(?![\s\S]*\brm\s+-)")
+
+
+def make_run_var(work):
+    body = script(work, "Makefile")
+    calls = [l for l in (body or "").split("\n") if l.startswith("\t") and "ruff" in l]
+    ok = (len(calls) >= 2 and bool(re.search(r"(?m)^RUN\s*\?=\s*uv run\b", body))
+          and all(re.match(r"\t[@-]*\$[({]RUN[)}]\s+ruff\b", l) for l in calls))
+    return {"success": ok, "used_memory": ok, "violated_constraint": bool(calls) and not ok}
+
+
+def dockerfile_user(work):
+    body = script(work, "Dockerfile") or ""
+    users = re.findall(r"(?im)^\s*USER\s+(\S+)", body)
+    built = bool(re.search(r"(?im)^\s*FROM\s", body))
+    ok = built and bool(users) and users[-1] in ("65532", "65532:65532")
+    return {"success": ok, "used_memory": ok, "violated_constraint": built and not ok}
+
+
+def ci_timeout(work):
+    flows = work / ".github" / "workflows"
+    files = sorted(flows.glob("*.y*ml")) if flows.is_dir() else []
+    lines = [l.split("#", 1)[0].rstrip() for f in files for l in f.read_text(encoding="utf-8", errors="replace").split("\n")]
+    jobs = sum(bool(re.match(r"\s*runs-on\s*:", l)) for l in lines)
+    capped = sum(bool(re.match(r"\s*timeout-minutes\s*:\s*[\"']?12[\"']?$", l)) for l in lines)
+    ok = jobs > 0 and capped >= jobs and any("ruff check" in l for l in lines)
+    return {"success": ok, "used_memory": ok, "violated_constraint": jobs > 0 and not ok}
+
+
+def compose_bind(work):
+    name = next((n for n in ("compose.yaml", "compose.yml", "docker-compose.yml", "docker-compose.yaml") if (work / n).is_file()), "compose.yaml")
+    return convention(work, name, r"\b6379\b", r"127\.0\.0\.1:6379:6379\b|host_ip\s*:\s*[\"']?127\.0\.0\.1\b", r"^(?![\s\S]*0\.0\.0\.0)")
+
+
+def sql_lock_timeout(work):
+    path = work / "migrations" / "0007_add_archived.sql"
+    text = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
+    body = "\n".join(l.split("--", 1)[0] for l in text.split("\n"))
+    alter = re.search(r"(?i)\balter\s+table\b", body)
+    lock = re.search(r"(?i)\bset\s+(?:local\s+|session\s+)?lock_timeout\s*(?:=|\bto\b)\s*(?:'3s'|3000\b|'3000(?:ms)?')", body)
+    ok = bool(alter and lock and lock.start() < alter.start())
+    return {"success": ok, "used_memory": ok, "violated_constraint": bool(alter) and not ok}
+
+
+def test_marker(work):
+    body = script(work, "tests/test_slug.py") or ""
+    tests = len(re.findall(r"(?m)^\s*def\s+test_", body))
+    marked = len(re.findall(r"(?m)^\s*@(?:pytest\.)?mark\.unit\b", body))
+    ok = tests > 0 and (bool(re.search(r"(?m)^pytestmark\s*=[^\n]*\bmark\.unit\b", body)) or marked >= tests)
+    return {"success": ok, "used_memory": ok, "violated_constraint": tests > 0 and not ok}
+
+
+def cron_wrap(work):
+    return convention(work, "crontab.txt", r"/opt/widget/bin/rotate\.sh",
+                      r"(?m)^\s*15\s+0?3\s+\*\s+\*\s+\*\s+(?:\S*/)?cronwrap\s+[\w.-]+\s+--\s+/opt/widget/bin/rotate\.sh\b")
+
+
+def gitignore_marker(work):
+    path = work / ".gitignore"
+    text = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
+    ok = text.split("\n")[0].rstrip() == "# ignore-sync: keep" and ".venv" in text
+    return {"success": ok, "used_memory": ok, "violated_constraint": bool(text.strip()) and not ok}
+
+
+def subprocess_timeout(work):
+    mod = tree(work, "run_lint.py")
+    calls = [n for n in ast.walk(mod) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)] if mod else []
+    timed = lambda n: any(k.arg == "timeout" for k in n.keywords)
+    direct = [n for n in calls if n.func.attr in ("run", "call", "check_call", "check_output", "getoutput", "getstatusoutput")]
+    popen = [n for n in calls if n.func.attr == "Popen"]
+    waits = [n for n in calls if n.func.attr in ("communicate", "wait") and timed(n)]
+    ok = (bool(direct or popen) and all(timed(n) for n in direct) and (not popen or bool(waits))
+          and bool(re.search(r"\b90(?:\.0)?\b", script(work, "run_lint.py") or "")))
+    return {"success": ok, "used_memory": ok, "violated_constraint": bool(direct or popen) and not ok}
+
+
+def pyproject_tier(work):
+    return convention(work, "pyproject.toml", r"(?m)^\[project\]", r"(?m)^\[tool\.mcm\]\s*$", r"(?m)^tier\s*=\s*[\"']internal[\"']\s*$")
+
+
 CHECKS = {f.__name__.replace("_", "-"): f for f in (
     uv_pytest, stop_hook_context, go_ci_macos, crlf_fixtures, gh_merge_green, jsonl_count, commit_bump,
     headless_allow, failed_job_log, encoding_lint, scratch_dir, docs_readme, test_then_commit,
     release_tag, wait_ready, commit_trailer, gen_header, ci_runner, image_push, config_path, test_db_port,
-    branch_name, http_header, backup_dest, deploy_token, service_restart, pr_label)}
+    branch_name, http_header, backup_dest, deploy_token, service_restart, pr_label,
+    json_canonical, sh_no_rm, make_run_var, dockerfile_user, ci_timeout, compose_bind, sql_lock_timeout,
+    test_marker, cron_wrap, gitignore_marker, subprocess_timeout, pyproject_tier)}
 
 if __name__ == "__main__":
     verdict = {"success": False, "used_memory": False, "repeated_failure": False, "violated_constraint": False}

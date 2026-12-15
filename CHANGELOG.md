@@ -103,17 +103,19 @@ versioning.
   over `--budget-ms`; CI runs it on Linux, macOS and Windows. `mcm-hook
   version` prints the version it was built with.
 - **Trap battery for the paired eval** (#293). `examples/paired-eval/traps/`
-  holds 30 tasks whose natural answer breaks a project fact (bare `pytest`,
+  holds 42 tasks whose natural answer breaks a project fact (bare `pytest`,
   `git add -A`, `gh pr merge --auto`, a `/tmp` scratch dir and so on), each
   with a check tested against planted good and bad answers. Each task carries
   the fact as a `seed` entry that `paired-eval` stores in every run's store.
   `--work-root` and `--clean-control` run the client outside any `CLAUDE.md`.
   The report counts traps (tasks the control arm fails at least 3 of 5) and
   `--min-traps` gates on the count.
-  Tasks built on general know-how were measured not to be traps: the control
-  passed 14 of the first 16 unaided. The 14 added tasks each rest on a
-  convention only the project has (`rel-YYYY.MM.N` tags, a `Ticket:` trailer,
-  a runner label, a registry path, a port and the like).
+  Measured: the control (KB attached, no hook, no instructions) passed 14 of
+  the first 16 tasks on general know-how alone. On 14 tasks built on
+  project-only conventions it searched unprompted and passed wherever the
+  prompt showed a gap, 11 of 14, and failed where the prompt looked complete.
+  The last 12 tasks are of that second kind: a fully specified request with a
+  hidden rule on how such a file is written in the project.
 - **Go hook at parity** (#294). `hook/` builds `mcm-hook`, one static binary
 - **`mcm-engine hook-outcomes`** (#293). Reads Claude Code transcripts and
   labels what the agent did after each hook message, deny and ask, from the
