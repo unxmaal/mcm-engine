@@ -346,7 +346,7 @@ func kbSearch(query, cwd string) string {
 }
 
 func injectMaxBytes() int {
-	raw := pyStrip(os.Getenv("MCM_INJECT_MAX_BYTES"))
+	raw := pyStrip(settingValue("INJECT_MAX_BYTES"))
 	if raw == "" {
 		return injectMaxBytesBase
 	}

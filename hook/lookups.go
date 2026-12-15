@@ -1,7 +1,6 @@
 package main
 
 import (
-	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -76,7 +75,7 @@ func ambientRecall(tool string, event, s map[string]any, cwd string) (line strin
 			line = ""
 		}
 	}()
-	switch strings.ToLower(pyStrip(os.Getenv("MCM_AMBIENT_RECALL"))) {
+	switch strings.ToLower(pyStrip(settingValue("AMBIENT_RECALL"))) {
 	case "1", "true", "on", "yes":
 	default:
 		return ""

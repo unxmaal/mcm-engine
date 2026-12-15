@@ -65,7 +65,7 @@ func prepared() bool {
 	if preparedArg {
 		return true
 	}
-	switch strings.ToLower(pyStrip(os.Getenv("MCM_PREPARED"))) {
+	switch strings.ToLower(pyStrip(settingValue("PREPARED"))) {
 	case "1", "true", "on", "yes":
 		return true
 	}

@@ -180,10 +180,34 @@ def plugin_hooks(goos: str, wake: bool = False) -> dict:
     return {"description": "mcm-engine hook", **render_exec(hook_plan(True, wake), f"{PLUGIN_ROOT}/bin/{_plugin_binary(goos)}")}
 
 
-def plugin_manifest(goos: str, goarch: str, version: str) -> dict:
+def switches(src: Path) -> dict:
+    """The hook's own list of stage switches, plugin options and other settings (hook/switches.json)."""
+    try:
+        return json.loads((Path(src) / "switches.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise HookBinaryError(f"cannot read the switch list in {src}: {e}") from e
+
+
+def format_switches(stages: Sequence[dict]) -> str:
+    head = ("stage", "issue", "switch", "default", "acceptance", "values")
+    rows = [(s["stage"], f"#{s['issue']}", f"MCM_{s['switch']}", s["default"] + (" (stage on)" if s["on_by_default"] else ""),
+             s["acceptance"], s["values"]) for s in stages]
+    widths = [max(len(r[i]) for r in [head, *rows]) for i in range(len(head) - 1)]
+    lines = []
+    for row, stage in zip([head, *rows], [None, *stages]):
+        lines.append("  ".join([*(c.ljust(w) for c, w in zip(row, widths)), row[-1]]).rstrip())
+        if stage:
+            lines.append(f"       {stage['evidence']}" + (f" {stage['note']}" if stage["note"] else ""))
+    return "\n".join(lines)
+
+
+def plugin_manifest(goos: str, goarch: str, version: str, options: Sequence[dict] = ()) -> dict:
+    config = {o["name"].lower(): {"type": "string", "title": o["title"], "description": o["description"],
+                                  **({"sensitive": True} if o.get("sensitive") else {})} for o in options}
     return {"name": plugin_name(goos, goarch), "version": version,
             "description": PLUGIN_SAYS.format(goos=goos, goarch=goarch),
-            "author": {"name": OWNER}, "homepage": HOMEPAGE, "repository": HOMEPAGE, "license": "MIT"}
+            "author": {"name": OWNER}, "homepage": HOMEPAGE, "repository": HOMEPAGE, "license": "MIT",
+            **({"userConfig": config} if config else {})}
 
 
 def _json_bytes(doc: dict) -> bytes:
@@ -220,6 +244,7 @@ def plugin_build(src: Path, out: Path, *, version: str, targets: Iterable[tuple[
     """One Claude Code plugin directory and zip per target, their checksums and a marketplace file (#304).
     With ``base_url`` the marketplace names each zip there by its checksum; without, each directory beside it."""
     targets = list(targets)
+    options = switches(src)["options"]
     out = Path(out).resolve()
     out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
@@ -233,7 +258,7 @@ def plugin_build(src: Path, out: Path, *, version: str, targets: Iterable[tuple[
                 binary = asset.read_bytes()
             except OSError as e:
                 raise HookBinaryError(f"no binary {asset.name} to package: {e.strerror or e}") from e
-            files = {".claude-plugin/plugin.json": _json_bytes(plugin_manifest(goos, goarch, version)),
+            files = {".claude-plugin/plugin.json": _json_bytes(plugin_manifest(goos, goarch, version, options)),
                      "hooks/hooks.json": _json_bytes(plugin_hooks(goos, wake)),
                      f"bin/{_plugin_binary(goos)}": binary}
             root = out / name

@@ -75,7 +75,7 @@ type picVerdict struct {
 
 // feedbackMode is "off", "shadow" or "live"; anything but the last two words is off.
 func feedbackMode() string {
-	switch strings.ToLower(pyStrip(os.Getenv("MCM_FEEDBACK"))) {
+	switch strings.ToLower(pyStrip(settingValue("FEEDBACK"))) {
 	case "shadow":
 		return "shadow"
 	case "live":

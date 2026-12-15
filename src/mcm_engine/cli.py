@@ -757,6 +757,18 @@ def cmd_hook_plugin(args):
         print(p)
 
 
+def cmd_hook_switches(args):
+    """Every stage switch of the hook: its default and whether its acceptance is met (#304)."""
+    from . import hookbin
+
+    try:
+        stages = hookbin.switches(Path(args.src))["stages"]
+    except hookbin.HookBinaryError as e:
+        print(f"hook-switches: {e}", file=sys.stderr)
+        sys.exit(1)
+    print(json.dumps(stages, indent=2) if args.json else hookbin.format_switches(stages))
+
+
 def cmd_hook_bench(args):
     """Time every hook command with no server (#294)."""
     import shlex
@@ -2027,6 +2039,13 @@ def main():
                            help="where the zips will be served; the marketplace then names each by URL and checksum")
     hp_parser.add_argument("--wake", action="store_true", help="add the cognition-wake hook (asyncRewake, #301)")
     hp_parser.set_defaults(func=cmd_hook_plugin)
+
+    hs_parser = subparsers.add_parser(
+        "hook-switches", help="List each smart-hook stage's switch, its default and whether "
+                              "its acceptance is met (#304).")
+    hs_parser.add_argument("--src", default="hook", help="the hook's source directory")
+    hs_parser.add_argument("--json", action="store_true")
+    hs_parser.set_defaults(func=cmd_hook_switches)
 
     hn_parser = subparsers.add_parser(
         "hook-bench", help="Time every hook command with no server; exit 1 over --budget-ms (#294).")

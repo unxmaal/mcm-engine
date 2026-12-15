@@ -28,6 +28,7 @@ var commands = map[string]func([]byte) int{
 	"x-rank":                debugRank,
 	"x-term":                debugTerm,
 	"x-weight":              debugWeight,
+	"x-switches":            debugSwitches,
 }
 
 var version = "dev"

@@ -94,7 +94,7 @@ type lessonOutcome struct {
 }
 
 func lessonsEnabled() bool {
-	v, ok := os.LookupEnv("MCM_LESSONS")
+	v, ok := setting("LESSONS")
 	if !ok {
 		return true
 	}
@@ -107,7 +107,7 @@ func lessonsEnabled() bool {
 
 func lessonBudget() time.Duration {
 	secs := lessonBudgetDefault
-	if v, ok := os.LookupEnv("MCM_LESSONS_BUDGET_S"); ok {
+	if v, ok := setting("LESSONS_BUDGET_S"); ok {
 		f, err := strconv.ParseFloat(pyStrip(v), 64)
 		switch {
 		case err != nil:
