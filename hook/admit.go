@@ -9,12 +9,13 @@ import (
 
 // Admission (#298): which prepared candidates are worth showing before this call.
 const (
-	admitPerCall      = 1
+	admitPerCall      = 2
 	admitSessionMax   = 8
 	admitMinScore     = 2.0
 	admitSmallMin     = 1.5
-	admitStandOut     = 3.0
-	admitSetMin       = 12
+	admitStandOut     = 3.5
+	admitSpreadMin    = 0.25
+	admitSetMin       = 6
 	admitExtraMax     = 3.0
 	admitAskMax       = 2.0
 	admitFoundMax     = 1.5
@@ -28,7 +29,7 @@ type admitted struct {
 	score                float64
 	order                int
 	why                  map[string]float64
-	stands               bool
+	stands, byKind       bool
 }
 
 type extraTerm struct {
@@ -51,7 +52,7 @@ func kindWords(path string) []string {
 	case base == "pyproject.toml":
 		return []string{"pyproject"}
 	case strings.Contains(p, ".github/workflows/"):
-		return []string{"workflow", "actions"}
+		return []string{"actions", "ci"}
 	case strings.Contains(base, "compose") && (strings.HasSuffix(base, ".yml") || strings.HasSuffix(base, ".yaml")):
 		return []string{"compose"}
 	case strings.HasPrefix(base, "test_") && strings.HasSuffix(base, ".py"), strings.HasSuffix(base, "_test.py"):
@@ -60,7 +61,9 @@ func kindWords(path string) []string {
 		return []string{"test"}
 	case strings.HasSuffix(base, ".sql"):
 		return []string{"migration", "sql"}
-	case base == "crontab" || strings.HasSuffix(base, ".cron"):
+	case strings.HasSuffix(base, ".sh") || strings.HasSuffix(base, ".bash"):
+		return []string{"shell"}
+	case strings.Contains(base, "crontab") || strings.HasSuffix(base, ".cron"):
 		return []string{"cron", "crontab"}
 	}
 	return nil
@@ -186,18 +189,16 @@ func scoreCandidates(c *candFile, tool string, ti map[string]any) []admitted {
 		sum += out[i].score
 		sq += out[i].score * out[i].score
 	}
-	n := float64(len(out))
+	rest := float64(len(out) - 1)
 	for i := range out {
 		w := out[i].why
+		out[i].byKind = w["kind_title"] > 0
 		out[i].stands = (w["action"] > 0 || w["anchor"] > 0) && out[i].score >= admitSmallMin
 		if len(out) >= admitSetMin {
-			mean := sum / n
-			sd := math.Sqrt(math.Max(sq/n-mean*mean, 0))
-			out[i].why["z"] = 0
-			if sd > 0 {
-				out[i].why["z"] = (out[i].score - mean) / sd
-			}
-			out[i].stands = out[i].why["z"] >= admitStandOut && out[i].score >= admitMinScore
+			mean := (sum - out[i].score) / rest
+			sd := math.Sqrt(math.Max((sq-out[i].score*out[i].score)/rest-mean*mean, 0))
+			w["z"] = (out[i].score - mean) / math.Max(sd, admitSpreadMin)
+			out[i].stands = w["z"] >= admitStandOut && out[i].score >= admitMinScore
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].score > out[j].score })
@@ -227,11 +228,18 @@ func rarity(out []admitted, bodies []string, terms []string, name string) {
 
 func (a admitted) key() string { return strings.ToLower(a.kind) + ":" + a.id }
 
-// admit picks the candidates the session has not seen that clear the score and stand out from the set.
+// admit picks the one candidate that stands out from the set, then entries that name the kind of file, unseen only.
 func admit(c *candFile, tool string, ti map[string]any, seen map[string]bool) []admitted {
+	scored := scoreCandidates(c, tool, ti)
 	var out []admitted
-	for _, a := range scoreCandidates(c, tool, ti) {
-		if a.stands && !seen[a.key()] && len(out) < admitPerCall {
+	for _, a := range scored {
+		if a.stands && !seen[a.key()] {
+			out = append(out, a)
+			break
+		}
+	}
+	for _, a := range scored {
+		if a.byKind && !seen[a.key()] && len(out) < admitPerCall && (len(out) == 0 || out[0].key() != a.key()) {
 			out = append(out, a)
 		}
 	}
