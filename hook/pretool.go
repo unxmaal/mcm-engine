@@ -570,10 +570,14 @@ func runPreToolUse(raw []byte) int {
 		s["last_reset_at"] = now
 	}
 
-	if denied := bashDenial(tool, event, s, cwd); denied != nil {
+	rows := rulesOutcome(tool, event, s, cwd, now)
+	if denied := rows.deny; denied != nil {
 		appendEvent(eventsPath(cwd), map[string]any{
 			"ts": nowEpoch(), "session_id": sessionID, "tool": tool, "action": "deny", "pattern": denied.ID,
 		})
+		if rows.said {
+			writeState(sp, state, key)
+		}
 		reason := denied.message()
 		fmt.Fprintln(os.Stderr, reason)
 		emit(map[string]any{"hookEventName": "PreToolUse", "permissionDecision": "deny",
@@ -639,10 +643,21 @@ func runPreToolUse(raw []byte) int {
 		appendEvent(ep, map[string]any{"ts": nowEpoch(), "session_id": sessionID, "tool": tool, "action": "fix_draft", "at": "pretool"})
 		out = join(out, draft)
 	}
+	for _, r := range rows.applied {
+		appendEvent(ep, map[string]any{
+			"ts": nowEpoch(), "session_id": sessionID, "tool": tool, "action": "rule", "rule": r.ID, "rule_action": r.Action,
+		})
+	}
+	for _, r := range rows.inject {
+		out = join(out, r.injectMessage())
+	}
+	if rows.ask != nil {
+		out = join(rows.ask.askMessage(), out)
+	}
 	if out != "" {
 		fmt.Fprintln(os.Stderr, out)
 		hso := map[string]any{"hookEventName": "PreToolUse"}
-		if atGap && message != "" {
+		if rows.ask != nil || atGap && message != "" {
 			hso["permissionDecision"] = "ask"
 			hso["permissionDecisionReason"] = out
 		} else {

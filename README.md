@@ -397,7 +397,14 @@ Add to `~/.claude/settings.json` or a project's `.claude/settings.local.json`:
   with the reason and the replacement, and a `deny` event naming the pattern. There is no
   override; edit the table. An error inside the check allows the call. In the Go hook the same
   rows are data (#300): `hook/rules.json`, embedded in the binary and read by one condition
-  engine, so a new row needs no new code. A row that does not parse is skipped.
+  engine, so a new row needs no new code. A row that does not parse is skipped. Rows also serve
+  Write and Edit (conditions on the file path and on what is written), can `ask` or `inject` a
+  line instead of denying, and can `mark` a session flag that a later row reads, so "branch
+  without a fetch first" is two rows. Your own rows go in `<project>/.claude/mcm-rules.json` or
+  the file named by `MCM_RULES_FILE`: a row with a built-in id replaces it, `"off": true` removes
+  it. `examples/hook-rules/house-rules.json` holds one set: no working files in `/tmp`, nothing
+  under `rules/`, ask before a new `.md` file, ask before branching with no fetch, and a note on
+  the first code edit with no issue touched.
 
 #### Wire the compaction hooks (optional)
 
@@ -583,6 +590,7 @@ re-indexes on every query (O(N)), so it is not suitable for production query loa
 | `MCM_COVERAGE_GATE` | `0` turns off the hook's look-first gate on consequential operations |
 | `MCM_PREPARED` | Go hook only. `1` (or the word `prepared` before the command, as in `mcm-hook prepared hook`) makes `PreToolUse` and `UserPromptSubmit` read the candidates file that `mcm-hook prepare` wrote and make no network call. Off by default |
 | `MCM_COUNT_NAG` | `1` restores the hook's count nag: "STOP" after 8 built-in calls with no KB read, a reminder every 8 more. Off by default since #295 |
+| `MCM_RULES_FILE` | Go hook only. A JSON file of hook rows read after the embedded table and `<project>/.claude/mcm-rules.json`; a row with a known `id` replaces it, `{"id": ..., "off": true}` removes it. See `examples/hook-rules/house-rules.json`. A missing or unparsable file is ignored |
 | `MCM_FIXATION_THRESHOLD` | same-file edits before the hook's fixation advisory |
 | `MCM_INJECT_MAX_BYTES` | cap on what the prompt hook injects (default 2048, `0` = no cap) |
 | `MCM_SNIPPET_MAX` / `MCM_INLINE_FIELD_MAX` / `MCM_HEADLINE_MAX` | search output caps in characters: match snippet (160), inline Why/Fix field (320), summary headline (300); `0` = no cap |

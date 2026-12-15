@@ -272,7 +272,7 @@ func TestAskAndInjectRowsLoadButDoNotDeny(t *testing.T) {
 	table := rulesWith(t,
 		`{"id": "ask-row", "tool": "Bash", "action": "ask", "when": {"program": ["terraform"], "sub": [["apply"]]}}`,
 		`{"id": "inject-row", "tool": "Bash", "action": "inject", "when": {"program": ["terraform"]}}`,
-		`{"id": "edit-row", "tool": "Edit", "action": "deny", "when": {"program": ["terraform"]}}`)
+		`{"id": "edit-row", "tool": "Edit", "action": "deny", "when": {"path": {"base": ["main.tf"]}}}`)
 	if len(table.rules) != len(rowCommands)+3 {
 		t.Fatalf("%d rows loaded, want %d", len(table.rules), len(rowCommands)+3)
 	}
