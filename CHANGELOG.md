@@ -6,6 +6,14 @@ versioning.
 
 ## [Unreleased]
 
+### Added
+- **The Go hook can show work state at session start** (#356). With
+  `MCM_WORK_STATE=1`, session start and the start after a compaction list what
+  is claimed and what is ready in the project's `.beads/issues.jsonl`, the file
+  the `br` tracker keeps current. The hook reads the file itself; it never runs
+  a tracker. Off by default. Tests hold the hook's lists equal to what `br`
+  0.7.6 and `bd` 1.3.4 printed for the same workspaces.
+
 ### Changed
 - **The Go hook's lookups ask for less and waste less** (#353). No query word
   comes from a scratch or task-output file (`tmp`, `temp`, `scratch`,
