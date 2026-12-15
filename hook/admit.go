@@ -14,6 +14,7 @@ const (
 	admitExtraMax     = 3.0
 	admitContentBytes = 2000
 	admitContentTerms = 8
+	admitAskTerms     = 12
 )
 
 type admitted struct {
@@ -21,6 +22,7 @@ type admitted struct {
 	score                float64
 	order                int
 	why                  map[string]float64
+	anchored             bool
 }
 
 type extraTerm struct {
@@ -140,23 +142,37 @@ func scoreCandidates(c *candFile, tool string, ti map[string]any) []admitted {
 		found[e.Kind+":"+e.ID] = len(e.Queries)
 	}
 	var out []admitted
+	var bodies []string
 	done := map[string]bool{}
-	order := 0
+	ask := prepTerms(c.Ask, admitAskTerms)
 	for _, text := range c.Texts {
-		for _, h := range parseHits(text) {
-			order++
+		for order, h := range parseHits(text) {
 			a := admitted{kind: h.kind, id: h.id, title: h.title, order: order}
 			if done[a.key()] {
 				continue
 			}
 			done[a.key()] = true
 			score, anchored, why := admitScore(at, extras, h.title, h.body, found[a.key()])
-			if anchored {
-				a.score, a.fix, a.why = score, oneLineFix(h.kind, h.body), why
-				out = append(out, a)
+			for _, t := range ask {
+				if termHit(t, h.title) {
+					why["ask_title"]++
+				} else if termHit(t, h.body) {
+					why["ask_body"]++
+				}
 			}
+			why["ask_terms"] = float64(len(ask))
+			why["rank"] = float64(order)
+			a.score, a.fix, a.why, a.anchored = score, oneLineFix(h.kind, h.body), why, anchored
+			out = append(out, a)
+			bodies = append(bodies, h.body)
 		}
 	}
+	rarity(out, bodies, ask, "ask")
+	var ex []string
+	for _, e := range extras {
+		ex = append(ex, e.term)
+	}
+	rarity(out, bodies, append(ex, at.terms...), "act")
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].score != out[j].score {
 			return out[i].score > out[j].score
@@ -166,13 +182,34 @@ func scoreCandidates(c *candFile, tool string, ti map[string]any) []admitted {
 	return out
 }
 
+// rarity adds, per entry, the sum over its matching terms of 1/(candidates the term matches).
+func rarity(out []admitted, bodies []string, terms []string, name string) {
+	for _, t := range terms {
+		var inTitle, inBody []int
+		for i := range out {
+			if termHit(t, out[i].title) {
+				inTitle = append(inTitle, i)
+			} else if termHit(t, bodies[i]) {
+				inBody = append(inBody, i)
+			}
+		}
+		df := float64(len(inTitle) + len(inBody))
+		for _, i := range inTitle {
+			out[i].why[name+"_rare_title"] += 1 / df
+		}
+		for _, i := range inBody {
+			out[i].why[name+"_rare_body"] += 1 / df
+		}
+	}
+}
+
 func (a admitted) key() string { return strings.ToLower(a.kind) + ":" + a.id }
 
 // admit picks at most admitPerCall candidates the session has not seen that fit the call.
 func admit(c *candFile, tool string, ti map[string]any, seen map[string]bool) []admitted {
 	var out []admitted
 	for _, a := range scoreCandidates(c, tool, ti) {
-		if a.score >= admitMinScore && !seen[a.key()] && len(out) < admitPerCall {
+		if a.anchored && a.score >= admitMinScore && !seen[a.key()] && len(out) < admitPerCall {
 			out = append(out, a)
 		}
 	}

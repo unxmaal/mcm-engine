@@ -166,7 +166,7 @@ func debugAdmit(raw []byte) int {
 	}
 	cwd, _ := eventCwd(event)
 	prompt, _ := event["prompt"].(string)
-	c := &candFile{Version: candVersion, Queries: buildQueries(nil, prompt, nil)}
+	c := &candFile{Version: candVersion, Ask: prompt, Queries: buildQueries(nil, prompt, nil)}
 	if url, headers := mcpEndpoint(cwd); url != "" && len(c.Queries) > 0 {
 		if texts, err := prepSearch(url, headers, c.Queries); err == nil {
 			c.Texts = texts
@@ -182,7 +182,7 @@ func debugAdmit(raw []byte) int {
 	}
 	scored := []map[string]any{}
 	for _, a := range scoreCandidates(c, tool, ti) {
-		scored = append(scored, map[string]any{"kind": strings.ToLower(a.kind), "id": a.id, "title": a.title, "score": a.score, "why": a.why})
+		scored = append(scored, map[string]any{"kind": strings.ToLower(a.kind), "id": a.id, "title": a.title, "score": a.score, "why": a.why, "anchored": a.anchored})
 	}
 	shown := []string{}
 	for _, a := range admit(c, tool, ti, nil) {
