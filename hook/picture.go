@@ -41,6 +41,7 @@ type picFailure struct {
 	Text    string   `json:"text"`
 	Term    string   `json:"term,omitempty"`
 	Tests   bool     `json:"tests,omitempty"`
+	Lint    bool     `json:"lint,omitempty"`
 	At      int64    `json:"at"`
 	picTrail
 }
@@ -130,6 +131,8 @@ var (
 	picTestsRE  = regexp.MustCompile(`\d+ (?:passed|passing|failed|failures?)\b|tests? passed\b|Failures: \d|(?:^|\] )FAILED |^--- FAIL|^\s*FAIL\b|✖|ℹ (?:pass|fail) \d|^not ok|^ok\s+\S+\s|^\s*PASS\b|\bpass(?:ed)?[ :=]+\d`)
 	picStrongRE = regexp.MustCompile(`\b(?:rc|RC|exit|EXIT|exit code|exit status)[=:] ?\d|^Success!|^Failure!|BUILD (?:SUCCESSFUL|FAILED)`)
 	picLeadRE   = regexp.MustCompile(`^[A-Za-z][\w:.-]*$`)
+	picLintRE   = regexp.MustCompile(`^[A-Z]{1,4}\d{3,4} (?:\[\*\] )?[A-Z\x60]|^\s*--> \S+:\d+|^\S+:\d+:(?:\d+:)? (?:error|[A-Z]+\d{3,4})\b|Found \d+ errors?|\[lint\]|error TS\d+`)
+	picLinterRE = regexp.MustCompile(`ruff|mypy|flake8|pylint|eslint|tsc|lint|check|clippy|vet|^make |^run |\bci$`)
 	picNpx      = set("npx", "bunx", "pnpx")
 	picUtils    = set("cd", "echo", "printf", "cat", "grep", "egrep", "fgrep", "rg", "tail", "head", "sed", "awk", "cut", "sort", "uniq", "tr", "wc", "ls", "cp", "mv", "rm",
 		"mkdir", "touch", "find", "git", "gh", "test", "true", "false", "sleep", "export", "set", "source", "jq", "tee", "diff", "date", "pwd", "which", "for", "done", "fi",
@@ -737,7 +740,7 @@ func (p *picture) toolResult(b map[string]any) {
 		scan = scan[:picHeadCut] + "\n" + scan[len(scan)-picTrailCut:]
 	}
 	shown := pyStrip(scan)
-	failed, passed, known, inCall, tests, passTests, failTests, clean, marked, unshown := false, false, true, false, false, false, false, false, false, false
+	failed, passed, known, inCall, tests, passTests, failTests, clean, marked, unshown, failLint, linter := false, false, true, false, false, false, false, false, false, false, false, false
 	var marks []picMark
 	if !check && len(call.Reads) > 0 {
 		for i, l := range p.Logs {
@@ -777,7 +780,7 @@ func (p *picture) toolResult(b map[string]any) {
 				first = i
 			}
 			passTests = passTests || first < 0 && m.tests
-			failTests = failTests || m.fail && m.tests
+			failTests, failLint = failTests || m.fail && m.tests, failLint || m.lint
 		}
 		clean, marked = first < 0, true
 		failed = last.fail || isErr && !strings.HasPrefix(pyLstrip(text), picSigpipe)
@@ -804,13 +807,16 @@ func (p *picture) toolResult(b map[string]any) {
 			}
 		}
 	}
-	trail, closed := picTrail{Opened: call.At}, false
+	for _, prog := range call.Progs {
+		linter = linter || picLinterRE.MatchString(prog)
+	}
+	trail, closed, carried := picTrail{Opened: call.At}, false, false
 	sift := func(list []picFailure, shelved bool) []picFailure {
 		kept := list[:0]
 		for _, f := range list {
 			same := f.Sig == call.Sig || check && len(f.Progs) > 0 && (call.Wide && f.Tests && tests ||
 				overlap(f.Progs, call.Progs) && (call.Wide || f.Wide || overlap(f.Targets, call.Targets) || len(f.Targets)+len(call.Targets) == 0))
-			ok := passed && (!marked || f.Tests && passTests && !failTests || !f.Tests && clean)
+			ok := passed && (!marked || f.Tests && passTests && !failTests || !f.Tests && clean) && (linter || !f.Lint || f.Sig == call.Sig)
 			if !same || !known || !ok && !failed && (check || shelved) {
 				kept = append(kept, f)
 				continue
@@ -818,7 +824,7 @@ func (p *picture) toolResult(b map[string]any) {
 			if f.Opened < trail.Opened {
 				trail.Opened = f.Opened
 			}
-			trail.Edited, trail.Reported = trail.Edited || f.Edited, trail.Reported || f.Reported
+			trail.Edited, trail.Reported, carried = trail.Edited || f.Edited, trail.Reported || f.Reported, carried || f.Tests
 			for _, e := range f.Edits {
 				trail.Edits = addFile(trail.Edits, e)
 			}
@@ -841,8 +847,9 @@ func (p *picture) toolResult(b map[string]any) {
 	}
 	if failed {
 		term, _ := failureTerm(scan, "Bash")
+		failTests = failTests || carried && !closed
 		p.Open = append(p.Open, picFailure{Sig: call.Sig, Progs: call.Progs, Targets: call.Targets, Wide: call.Wide,
-			Text: cutRunes(shown, picTextBytes), Term: term, Tests: tests, At: call.At, picTrail: trail})
+			Text: cutRunes(shown, picTextBytes), Term: term, Tests: failTests, Lint: failLint && !failTests, At: call.At, picTrail: trail})
 	} else if call.Kind == "wrap" && !isErr {
 		if p.Shelf = append(p.Shelf, p.Open...); len(p.Shelf) > shelfMax {
 			p.Shelf = p.Shelf[len(p.Shelf)-shelfMax:]
@@ -861,8 +868,8 @@ func (p *picture) fixed(f picFix) {
 }
 
 type picMark struct {
-	fail, tests, strong bool
-	at                  int
+	fail, tests, strong, lint bool
+	at                        int
 }
 
 // picMarks are the lines of a result that show a check failing or passing, in order.
@@ -876,7 +883,7 @@ func picMarks(scan string) []picMark {
 		if line := scan[pos : pos+end]; line != "" {
 			if fail := picFailRE.MatchString(line); fail || picPassRE.MatchString(line) {
 				tests := picTestsRE.MatchString(line)
-				out = append(out, picMark{fail, tests, tests || picStrongRE.MatchString(line), pos})
+				out = append(out, picMark{fail, tests, tests || picStrongRE.MatchString(line), fail && picLintRE.MatchString(line), pos})
 			}
 		}
 		pos += end + 1
