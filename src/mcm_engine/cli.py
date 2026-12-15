@@ -594,6 +594,56 @@ def cmd_hook_fixes(args: argparse.Namespace) -> None:
     sys.exit(1 if low or high else 0)
 
 
+def cmd_hook_fit(args):
+    """What the prepared hook's admission would do at the calls two readers already labelled (#339)."""
+    import shlex
+    import shutil
+    import tempfile
+    from contextlib import contextmanager
+
+    from .eval import fit
+    from .eval import lesson_labels as ll
+
+    if not args.hook_cmd or not args.labels:
+        print("hook-fit: give --labels FILE and --hook-cmd BIN", file=sys.stderr)
+        sys.exit(2)
+    try:
+        files = ll.transcripts(args.transcript)
+        pts = fit.points(files, ll.load_labels(Path(args.labels)))
+    except (OSError, ValueError) as e:
+        print(f"hook-fit: {e}", file=sys.stderr)
+        sys.exit(2)
+
+    label = [args.store]
+
+    @contextmanager
+    def served():
+        if not args.store or args.store.startswith(("http://", "https://")):
+            yield args.store
+            return
+        from psycopg.conninfo import conninfo_to_dict, make_conninfo
+
+        from .eval import paired
+        engine = args.engine_bin or shutil.which("mcm-engine") or "mcm-engine"
+        template = conninfo_to_dict(args.store)["dbname"]
+        label[0] = f"a copy of the database {template}"
+        with paired.scratch_kb(make_conninfo(args.store, dbname="postgres"), template,
+                               engine, Path(tempfile.mkdtemp(prefix="hook-fit-"))) as url:
+            yield url
+
+    with served() as url:
+        rows = fit.replay(pts, shlex.split(args.hook_cmd, posix=os.name != "nt"), kb_url=url)
+    rep = {"store": label[0], **fit.report(rows)}
+    if args.out:
+        out = Path(args.out)
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "rows.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False, sort_keys=True) + "\n" for r in rows),
+                                        encoding="utf-8", newline="\n")
+        (out / "report.json").write_text(json.dumps(rep, indent=1) + "\n", encoding="utf-8", newline="\n")
+    print(json.dumps(rep) if args.json else fit.format_report(rep))
+    sys.exit(0)
+
+
 def cmd_hook_lesson_labels(args):
     """Candidate rules for a followed lesson, scored against two readers' labels (#336)."""
     from .eval import lesson_labels as ll
@@ -1984,6 +2034,22 @@ def main():
     hl_parser.add_argument("--window", type=int, default=5, help="tool calls after a lesson that a rule may read")
     hl_parser.add_argument("--json", action="store_true")
     hl_parser.set_defaults(func=cmd_hook_lesson_labels)
+
+    hfit_parser = subparsers.add_parser(
+        "hook-fit",
+        help="Replay labelled lesson windows through the Go hook's admission: of the windows two readers called "
+             "not applicable, the share it stays silent on, and the followed windows it keeps (#339).",
+    )
+    hfit_parser.add_argument("transcript", nargs="+", help="transcript .jsonl files or directories of them")
+    hfit_parser.add_argument("--labels", default="", help="one JSON row per window: session, tool_use_id, entry, labels")
+    hfit_parser.add_argument("--hook-cmd", default="", help="the Go hook binary")
+    hfit_parser.add_argument("--store", default="",
+                             help="the store the candidates come from: an MCP URL, or a Postgres DSN whose database "
+                                  "is copied and the copy served; without it every entry is built from its lesson line")
+    hfit_parser.add_argument("--engine-bin", default="", help="mcm-engine to serve the copy with")
+    hfit_parser.add_argument("--out", default="", help="directory for rows.jsonl (one row per window) and report.json")
+    hfit_parser.add_argument("--json", action="store_true")
+    hfit_parser.set_defaults(func=cmd_hook_fit)
 
     hp_parser = subparsers.add_parser(
         "hook-picture",

@@ -3,6 +3,7 @@ package main
 import (
 	"math"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 )
@@ -146,11 +147,51 @@ func total(why map[string]float64) float64 {
 	return why["action"] + why["extra"] + ask + math.Max(found, 0) + 0.5*(why["ask_rare_body"]+why["act_rare_body"])
 }
 
+var hereDocRE = regexp.MustCompile(`(?:^|[^<])<<-?[ \t]*(?:'([^']+)'|"([^"]+)"|\\?([A-Za-z_][A-Za-z0-9_]*))`)
+
+// commandLine is a shell command without the bodies of its here-documents: text fed to a program is not the command.
+func commandLine(cmd string) string {
+	if !strings.Contains(cmd, "<<") {
+		return cmd
+	}
+	var out, ends []string
+	for _, line := range strings.Split(cmd, "\n") {
+		if len(ends) > 0 {
+			if strings.TrimLeft(line, "\t") == ends[0] {
+				ends = ends[1:]
+			}
+			continue
+		}
+		out = append(out, line)
+		for _, m := range hereDocRE.FindAllStringSubmatchIndex(line, -1) {
+			if before := line[:m[0]+1]; strings.Count(before, "((") > strings.Count(before, "))") {
+				continue
+			}
+			for g := 2; g < len(m); g += 2 {
+				if m[g] >= 0 {
+					ends = append(ends, line[m[g]:m[g+1]])
+				}
+			}
+		}
+	}
+	return strings.Join(out, "\n")
+}
+
+// admitTerms are the call's terms for admission.
+func admitTerms(tool string, ti map[string]any) *actionTerms {
+	if cmd, ok := ti["command"].(string); ok && strings.EqualFold(tool, "bash") {
+		if line := commandLine(cmd); line != cmd {
+			return actionTermsFor(tool, map[string]any{"command": line})
+		}
+	}
+	return actionTermsFor(tool, ti)
+}
+
 func scoreCandidates(c *candFile, tool string, ti map[string]any, fb *fbFile, now float64) []admitted {
 	if c == nil || !admissible(tool, ti) {
 		return nil
 	}
-	at := actionTermsFor(tool, ti)
+	at := admitTerms(tool, ti)
 	return scoreWith(c, at, extraTerms(tool, ti, at), c.Ask, fb, now)
 }
 

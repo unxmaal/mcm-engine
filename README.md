@@ -739,7 +739,10 @@ gate on a time split of your own sessions and exits 0 only when the learned weig
 one; `lessons-report` shows the counts. `mcm-engine hook-lesson-labels PATH... --labels FILE` scores
 four plain rules for "the agent followed the lesson" against two readers' labels; none met the bar
 on held-out sessions (#336), so none is used as a label. The readers also found that 111 of 121
-lessons shown did not fit the call they were shown for (#339).
+lessons shown did not fit the call they were shown for (#339). `mcm-engine hook-fit PATH...
+--labels FILE --hook-cmd BIN` replays those labelled calls through the prepared hook's admission:
+on held-out windows it stays silent on 36 of 37 misfits and keeps 0 of 3 lessons that were followed,
+because admission does not act on ordinary Bash calls (#341).
 
 ### The daemon and container
 
