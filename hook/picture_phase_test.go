@@ -121,3 +121,36 @@ func TestARedTestInTheCallThatWroteItIsEditing(t *testing.T) {
 		}
 	}
 }
+
+func TestANewAskPutsOpenFailuresAside(t *testing.T) {
+	fail := bash("a", "cd /p/tmp && uv run fb_access.py 4257 --query 2>&1 | tail -5; echo rc=$?") + tRes("a", "rc=134\nInstalled 5 packages in 6ms", false)
+	p := feed(tAsk("it shows Could not reach the controller"), fail)
+	if len(p.Open) != 1 {
+		t.Fatalf("open = %+v", p.Open)
+	}
+	for name, rec := range map[string]string{
+		"a note from the harness":  jl(map[string]any{"type": "user", "isMeta": true, "message": map[string]any{"content": "Stop hook feedback: x"}}),
+		"a background task ending": tAsk("<task-notification> <task-id>b1</task-id>"),
+		"a tool result":            tUse("r", "Read", map[string]any{"file_path": "/p/a.py"}) + tRes("r", "x", false),
+		"a compaction summary":     jl(map[string]any{"type": "user", "isCompactSummary": true, "message": map[string]any{"content": "This session is being continued"}}),
+	} {
+		if q := feed(tAsk("x"), fail, rec); len(q.Open) != 1 {
+			t.Errorf("%s is no new ask: %+v", name, q.Open)
+		}
+	}
+	p.feed([]byte(tAsk("confirmed it's working now. next, revise the alerts") + bash("b", "grep -n key= sensor.py") + tRes("b", "85: key=\"connected\"", false)))
+	if len(p.Open) != 0 || len(p.Shelf) != 1 || p.Phase != "explore" {
+		t.Fatalf("after a new ask: %s open %+v shelf %+v", p.Phase, p.Open, p.Shelf)
+	}
+	q := feed(tAsk("x"), bash("a", "uv run pytest tests/test_a.py -q"), tRes("a", "Exit code 1\n1 failed", true), tAsk("go on"),
+		tUse("e", "Edit", map[string]any{"file_path": "/p/a.py"}), tRes("e", "ok", false),
+		bash("b", "uv run pytest tests/test_a.py -q"), tRes("b", "1 passed", false))
+	if len(q.Fixes) != 1 || len(q.Shelf) != 0 {
+		t.Fatalf("a failure put aside is still fixed by its passing run: fixes %+v shelf %+v", q.Fixes, q.Shelf)
+	}
+	r := feed(tAsk("x"), bash("a", "uv run pytest tests/test_a.py -q"), tRes("a", "Exit code 1\n1 failed", true), tAsk("go on"),
+		bash("b", "uv run pytest tests/test_a.py -q"), tRes("b", "Exit code 1\n1 failed", true))
+	if len(r.Open) != 1 || r.Phase != "debug" {
+		t.Fatalf("failing again after the ask: %s %+v", r.Phase, r.Open)
+	}
+}
