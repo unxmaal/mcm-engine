@@ -136,7 +136,7 @@ func homeParts() map[string]bool {
 }
 
 func (at *actionTerms) addPath(raw string) {
-	p := strings.Trim(raw, `'"`)
+	p := slashed(strings.Trim(raw, `'"`))
 	stem := pyPathName(p)
 	if pySuffix(p) != "" {
 		stem = pyStem(p)
@@ -255,7 +255,7 @@ func actionTermsFor(tool string, ti map[string]any) *actionTerms {
 		if raw := firstTruthy(ti, "file_path", "path"); raw != nil {
 			path := pyStr(raw)
 			at.addPath(path)
-			if m := srcModuleRE.FindStringSubmatch(path); m != nil {
+			if m := srcModuleRE.FindStringSubmatch(slashed(path)); m != nil {
 				at.addModule(strings.ReplaceAll(m[1], "/", "."))
 			}
 		}

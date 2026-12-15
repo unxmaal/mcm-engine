@@ -154,11 +154,21 @@ func mutatorPathValue(tool string, event map[string]any) any {
 	return firstTruthy(toolInput(event), "file_path", "path", "notebook_path")
 }
 
+var pathSep = os.PathSeparator
+
+// slashed is the path with the platform's backslash separators turned into slashes.
+func slashed(p string) string {
+	if pathSep == '\\' {
+		return strings.ReplaceAll(p, `\`, "/")
+	}
+	return p
+}
+
 func fileTopic(path string) string {
 	if path == "" {
 		return ""
 	}
-	base := pyBasename(path)
+	base := pyBasename(slashed(path))
 	if i := strings.LastIndex(base, "."); i >= 0 {
 		base = base[:i]
 	}
