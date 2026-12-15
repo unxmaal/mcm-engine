@@ -240,6 +240,12 @@ func mcpPost(ctx context.Context, url string, headers map[string]string, payload
 
 func mcpResult(msg map[string]any) (map[string]any, error) {
 	if msg == nil || truthy(msg["error"]) {
+		if e := dict(msg["error"]); e != nil {
+			text, _ := e["message"].(string)
+			if code, _ := asInt(e["code"]); code == -32601 || strings.Contains(strings.ToLower(text), "unknown tool") {
+				return nil, errNoTool
+			}
+		}
 		return nil, errMCP
 	}
 	if !truthy(msg["result"]) {

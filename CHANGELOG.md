@@ -95,6 +95,15 @@ versioning.
   into count and risk.
 
 ### Added
+- **The Go hook can deliver an unprompted observation** (#301, part B). Off
+  unless `MCM_COGNITION=live`, prepared mode only. The background `prepare`
+  scans `cognition_candidates` at most every 15 minutes per project and sends
+  nothing from the prompt or transcript. At a quiet prompt the hook may add one
+  line of at most 320 bytes, under caps per prompt, session and day, and never
+  repeats a fact inside 30 days. Each opportunity, scan, decision and notice is
+  logged with its reason. `install-hook --prepared --wake` adds an opt-in hook
+  that can wake the model for a decision whose basis changed. With the switch
+  off, output, state and events are the same as before.
 - **Unprompted candidates, server side** (#301, part A). Four producers find
   facts worth a line with no prompt, command or query as input: a decision
   whose basis was replaced or expired, an open item still open, two live

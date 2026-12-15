@@ -109,9 +109,12 @@ PREPARED_BLOCKING = ("PreToolUse", "UserPromptSubmit")
 PREPARE_ON = ("UserPromptSubmit", "PostToolUse")
 
 
-def settings_snippet(binary: Path, prepared: bool = False) -> dict:
+def settings_snippet(binary: Path, prepared: bool = False, wake: bool = False) -> dict:
     """The settings.json hooks block that runs every hook command through ``binary``. With ``prepared``
-    the blocking hooks read a local file and a background ``prepare`` fills it (#297)."""
+    the blocking hooks read a local file and a background ``prepare`` fills it (#297). With ``wake`` a
+    rewake hook may give the model a turn nobody asked for, so it is never added unasked (#301)."""
+    if wake and not prepared:
+        raise ValueError("the wake hook needs prepared mode")
     exe = f'"{binary.as_posix()}"'
     hooks = {event: [{"hooks": [{"type": "command", "timeout": 5, "command":
                                  f"{exe} {'prepared ' if prepared and event in PREPARED_BLOCKING else ''}{command}"}]}]
@@ -121,6 +124,10 @@ def settings_snippet(binary: Path, prepared: bool = False) -> dict:
         for event in PREPARE_ON:
             hooks.setdefault(event, [{"hooks": []}])[0]["hooks"].append(background)
         hooks["Stop"] = [{"hooks": [{"type": "command", "timeout": 5, "command": f"{exe} prepared stop"}]}]
+    if wake:
+        on_prompt = hooks["UserPromptSubmit"][0]["hooks"]
+        on_prompt[-1] = {**background, "command": f"{exe} noscan prepare"}
+        on_prompt.append({"type": "command", "command": f"{exe} prepared cognition-wake", "asyncRewake": True, "timeout": 15})
     return {"hooks": hooks}
 
 
@@ -161,8 +168,35 @@ def _full_candidates(cwd: Path) -> None:
                                 "queries": [f"q{q}" for q in range(8)], "texts": texts}), encoding="utf-8")
 
 
-def bench(hook_cmd: Sequence[str], *, runs: int = 40, warmup: int = 5) -> dict[str, dict]:
-    """Wall time per command with no server: process start, state read and write."""
+COGNITION_BENCH = ("prepared user-prompt-submit", "prepared user-prompt-submit live")
+_COGNITION_FILES = (".claude/mcm-cognition.json", ".claude/mcm-picture/cognition.json")
+
+
+def _full_cognition(cwd: Path) -> None:
+    """A scan file as large as the hook keeps, and no ledger, so every run takes the whole path to a notice."""
+    cands = [{"version": 1, "producer": "changed_basis", "fact_type": "basis_replaced",
+              "references": [f"knowledge#{4100 + i}", f"rule#{1200 + i}", f"rule#{3100 + i}"],
+              "observed_at": "2026-12-15T00:00:00+00:00", "evidence_at": "2026-12-12T09:00:00+00:00",
+              "expires_at": "2099-01-01T00:00:00+00:00", "confidence": "verified", "urgency": "invalidated",
+              "template": "basis.decision_replaced", "fingerprint": f"{i:016x}",
+              "params": {"decision": f"knowledge#{4100 + i}", "basis": f"rule#{1200 + i}", "successor": f"rule#{3100 + i}"},
+              "labels": {f"knowledge#{4100 + i}": "Release path for the uploader", f"rule#{3100 + i}": "Deploys go through the canary ring"}}
+             for i in range(16)]
+    ledger, scan = (cwd / name for name in _COGNITION_FILES)
+    if ledger.exists():
+        os.remove(ledger)
+    scan.parent.mkdir(parents=True, exist_ok=True)
+    picture = scan.parent / "bench.json"
+    if picture.exists():
+        (scan.parent / "bench-quiet.json").write_bytes(picture.read_bytes())
+    now = time.time()
+    scan.write_text(json.dumps({"version": 1, "at": now, "tried": now, "fails": 0, "scans": 1, "scan": "bench", "status": "ok",
+                                "cursor": "1:knowledge:9:0", "candidates": cands}), encoding="utf-8")
+
+
+def bench(hook_cmd: Sequence[str], *, runs: int = 40, warmup: int = 5, cognition: bool = False) -> dict[str, dict]:
+    """Wall time per command with no server: process start, state read and write. With ``cognition``
+    also the prepared prompt hook, off and live (#301); the live case reaches a notice on every run."""
     env = {k: v for k, v in os.environ.items() if not k.startswith(("MCM_", "CLAUDE"))}
     rep = {}
     with tempfile.TemporaryDirectory() as tmp:
@@ -174,16 +208,25 @@ def bench(hook_cmd: Sequence[str], *, runs: int = 40, warmup: int = 5) -> dict[s
         _full_candidates(cwd)
         is_go = subprocess.run([*hook_cmd, "version"], input=b"", capture_output=True,
                                env=env).stdout.startswith(b"mcm-hook")
-        for command, (event, leaves) in _bench_events(cwd).items():
+        cases = {name: (name.split(), event, leaves, {}, None) for name, (event, leaves) in _bench_events(cwd).items()}
+        if cognition and is_go:
+            prompt = {"session_id": "bench-quiet", "cwd": str(cwd), "hook_event_name": "UserPromptSubmit",
+                      "prompt": "tidy the changelog"}
+            off, live = COGNITION_BENCH
+            cases[off] = (off.split(), prompt, ".git", {}, None)
+            cases[live] = (off.split(), prompt, _COGNITION_FILES[0], {"MCM_COGNITION": "live"}, _full_cognition)
+        for command, (args, event, leaves, extra, before) in cases.items():
             if command in GO_ONLY and not is_go:
                 continue
             raw = json.dumps(event).encode("utf-8")
             times = []
             for i in range(warmup + runs):
+                if before:
+                    before(cwd)
                 t0 = time.perf_counter()
-                p = subprocess.run([*hook_cmd, *command.split()], input=raw, capture_output=True, env=env)
+                p = subprocess.run([*hook_cmd, *args], input=raw, capture_output=True, env={**env, **extra})
                 elapsed = (time.perf_counter() - t0) * 1000.0
-                if p.returncode != 0 or not (cwd / leaves).exists():
+                if p.returncode != 0 or not (cwd / leaves).exists() or (before and b"MCM observation" not in p.stdout):
                     raise HookBinaryError(f"{command}: the hook did not do its work (exit {p.returncode})")
                 if i >= warmup:
                     times.append(elapsed)

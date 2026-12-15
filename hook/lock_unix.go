@@ -5,7 +5,25 @@ package main
 import (
 	"os"
 	"syscall"
+	"time"
 )
+
+// tryLock is lockFile that gives up after wait and says so.
+func tryLock(path string, wait time.Duration) (func(), bool) {
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return nil, false
+	}
+	deadline := time.Now().Add(wait)
+	for syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
+		if time.Now().After(deadline) {
+			f.Close()
+			return nil, false
+		}
+		time.Sleep(time.Millisecond)
+	}
+	return func() { f.Close() }, true
+}
 
 // lockFile takes the same flock the Python hook takes. It returns unlocked on any failure.
 func lockFile(path string) func() {
