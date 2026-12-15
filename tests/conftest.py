@@ -1,4 +1,5 @@
 """Shared fixtures for mcm-engine tests."""
+import os
 import sqlite3
 import tempfile
 from pathlib import Path
@@ -10,6 +11,9 @@ from mcm_engine.db import KnowledgeDB
 from mcm_engine.plugin import MCMPlugin, SearchScope
 from mcm_engine.schema import migrate_core
 from mcm_engine.tracker import SessionTracker
+
+# A hook started by a test must not find the project of the session running the tests (#349).
+os.environ.pop("CLAUDE_PROJECT_DIR", None)
 
 
 @pytest.fixture

@@ -25,6 +25,12 @@ var sessionPaths = map[string]func(cwd string) string{
 	"kb rules mark": triggerTriedPath,
 }
 
+// TestMain drops the project of the session running the tests, so no test writes there (#349).
+func TestMain(m *testing.M) {
+	os.Unsetenv("CLAUDE_PROJECT_DIR")
+	os.Exit(m.Run())
+}
+
 func slashDir(t *testing.T, dir string) string {
 	t.Helper()
 	return filepath.ToSlash(dir)
