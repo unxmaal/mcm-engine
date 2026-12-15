@@ -683,6 +683,19 @@ takes the same subcommands (`mcm-hook hook`, `mcm-hook session-start` and so on)
 opencode, set `MCM_HOOK_BIN` to its path. It talks to the server over HTTP only; with an
 embedded store and no HTTP server, keep the Python hook.
 
+The hook also ships as a Claude Code plugin (#304), one per platform, because a plugin cannot
+choose a binary by operating system. A tagged release attaches six zips
+(`mcm-hook-{linux,darwin,windows}-{amd64,arm64}.zip`), `SHA256SUMS.plugins` and a `marketplace.json`
+that lists them with their checksums. Each plugin holds the binary under `libexec/` and a hooks file
+that starts it directly, with no shell. `mcm-engine hook-plugin --out DIR` builds the same thing
+locally, and `claude --plugin-dir DIR/mcm-hook-<os>-<arch>` tries it for one session. The plugin's
+options (`prepared`, `cognition`, `feedback`, `kb_rules`, `count_nag`, `mcp_url`, `mcp_token`) are
+read where the matching `MCM_` variable is unset. Installed with no options it behaves as the plain
+hook; `prepared` set to 1 turns the prepared mode on. `mcm-engine hook-switches` lists every stage's
+switch, its default and whether its acceptance number is met. The opencode adapter in
+`examples/opencode/` drives the same binary on the five events opencode has (prompt, session start,
+before and after a tool call, tool failure). `install-hook` remains for hosts without plugins.
+
 `mcm-engine install-hook --prepared` prints settings for the prepared mode (#297). There the
 blocking hooks make no network call: `mcm-hook prepare` runs in the background (`"async": true`)
 after each prompt and each tool call, builds up to twelve searches from the open failure, the
