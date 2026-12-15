@@ -202,11 +202,11 @@ func TestAMutationRunThatRestoresIsNotAFix(t *testing.T) {
 
 func TestAResultThatShowsNoPassIsNotAFix(t *testing.T) {
 	for name, close := range map[string]string{
-		"still failing": bash("c", "uv run pytest -q tests/test_a.py 2>&1 | grep -E '^E ' | head -5") + res("c", "E           IndexError: string index out of range"),
-		"coverage":      bash("c", "uv run pytest -q --cov=x tests/test_a.py 2>&1 | grep -E 'TOTAL' | head -5") + res("c", "TOTAL                                  13216   7686   2954     61    35%"),
-		"other output":  bash("c", "uv run pytest -q tests/test_a.py > tmp/log 2>&1; tail -3 conf/topics.toml") + res("c", "name = \"Ultra\"\ncandidates = [\"Ultra 5\"]\n481"),
-		"rc at the top": bash("c", "uv run pytest tests/test_a.py -q > tmp/l 2>&1; echo rc=$?; uv run ruff check . | tail -1; tail -1 tmp/l") + res("c", "rc=2\nAll checks passed!\nmake: *** [lint] Error 1"),
-		"stashed":       bash("c", "git stash -q && uv run pytest -q tests/test_a.py 2>&1 | tail -1; git stash pop -q && git status --short") + res("c", "1 passed in 0.03s\n M src/a.py"),
+		"still failing": bash("k", "uv run pytest -q tests/test_a.py 2>&1 | grep -E '^E ' | head -5") + res("k", "E           IndexError: string index out of range"),
+		"coverage":      bash("k", "uv run pytest -q --cov=x tests/test_a.py 2>&1 | grep -E 'TOTAL' | head -5") + res("k", "TOTAL                                  13216   7686   2954     61    35%"),
+		"other output":  bash("k", "uv run pytest -q tests/test_a.py > tmp/log 2>&1; tail -3 conf/topics.toml") + res("k", "name = \"Ultra\"\ncandidates = [\"Ultra 5\"]\n481"),
+		"rc at the top": bash("k", "uv run pytest tests/test_a.py -q > tmp/l 2>&1; echo rc=$?; uv run ruff check . | tail -1; tail -1 tmp/l") + res("k", "rc=2\nAll checks passed!\nmake: *** [lint] Error 1"),
+		"stashed":       bash("k", "git stash -q && uv run pytest -q tests/test_a.py 2>&1 | tail -1; git stash pop -q && git status --short") + res("k", "1 passed in 0.03s\n M src/a.py"),
 	} {
 		p := feed(tAsk("x"), redA, editA, close)
 		if len(p.Fixes) != 0 {
