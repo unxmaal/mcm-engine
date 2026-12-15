@@ -351,3 +351,90 @@ func TestTheSameFileEditedAheadOfAndBetweenTheChecksIsABreakAndRestore(t *testin
 		t.Errorf("a test edited, then the source: %+v", p.Fixes)
 	}
 }
+
+func fixesOf(parts ...string) int { return len(feed(append([]string{tAsk("x")}, parts...)...).Fixes) }
+
+func TestATerraformTestThatPassesAfterAPatchIsAFix(t *testing.T) {
+	red := bash("a", "cd infra && cat > tests/dns.tftest.hcl <<'EOF'\nrun \"x\" {}\nEOF\nterraform init -backend=false -input=false > /dev/null && terraform test -no-color 2>&1 | tail -6") +
+		res("a", "  run \"x\"... fail\n\nFailure! 0 passed, 1 failed, 8 skipped.")
+	green := bash("g", "cd infra && "+pyEdit+"terraform fmt -recursive . && terraform validate -no-color | tail -2 && terraform test -no-color 2>&1 | tail -3") +
+		res("g", "Success! The configuration is valid.\n\nSuccess! 9 passed, 0 failed.")
+	p := feed(tAsk("x"), red, green)
+	if len(p.Fixes) != 1 || !strings.Contains(p.Fixes[0].Text, "Failure!") || len(p.Open) != 0 {
+		t.Errorf("fixes = %+v open = %+v", p.Fixes, p.Open)
+	}
+}
+
+func TestAConfigSwappedInAndCopiedBackIsNotAFix(t *testing.T) {
+	cmd := "cp supabase/config.toml tmp/config.toml.branch && git show origin/main:supabase/config.toml > supabase/config.toml && npx vitest run test/tooling/x.test.ts 2>&1 | tail -4; " +
+		"echo --- green; cp tmp/config.toml.branch supabase/config.toml; npx vitest run test/tooling/x.test.ts 2>&1 | tail -4"
+	out := " Test Files  1 failed (1)\n      Tests  1 failed (1)\n--- green\n Test Files  1 passed (1)\n      Tests  1 passed (1)"
+	if p := feed(tAsk("x"), bash("a", cmd)+res("a", out)); len(p.Fixes) != 0 || len(p.Open) != 0 {
+		t.Errorf("fixes = %+v open = %+v", p.Fixes, p.Open)
+	}
+}
+
+func TestAProjectScriptIsACheckWhenItsResultShowsOne(t *testing.T) {
+	cmd := "(npm run db:reset > tmp/dbreset.log 2>&1; echo \"reset rc=$?\"); grep -iE 'error|warn|PASS|FAIL' tmp/dbreset.log | tail -8"
+	red := bash("a", cmd) + res("a", "reset rc=1\nERROR:  function public.search(text) does not exist\nFAIL test-db/security/search_path.sql")
+	green := bash("g", cmd) + res("g", "reset rc=0\nPASS test-db/security/search_path.sql All 25 tests passed.")
+	if n := fixesOf(red, editA, green); n != 1 {
+		t.Errorf("npm run db:reset: %d fixes", n)
+	}
+	if n := fixesOf(red, green); n != 0 {
+		t.Errorf("no edit between: %d fixes", n)
+	}
+	other := bash("g", "npm run lint 2>&1 | tail -2") + res("g", "rc=0\nAll 3 tests passed.")
+	if n := fixesOf(red, editA, other); n != 0 {
+		t.Errorf("another script closed it: %d fixes", n)
+	}
+}
+
+func TestAnUnknownProgramIsACheckOnlyByWhatItsResultShows(t *testing.T) {
+	red := bash("a", "bundle exec rspec spec/models 2>&1 | tail -3") + res("a", "Finished in 0.4 seconds\n12 examples, 2 failures")
+	green := bash("g", "bundle exec rspec spec/models 2>&1 | tail -3") + res("g", "Finished in 0.4 seconds\n12 examples, 0 failures")
+	if n := fixesOf(red, editA, green); n != 1 {
+		t.Errorf("rspec: %d fixes", n)
+	}
+	mvn := bash("g", "mvn -q test 2>&1 | tail -2") + res("g", "Tests run: 5, Failures: 0, Errors: 0, Skipped: 0")
+	if p := feed(tAsk("x"), red, editA, mvn); len(p.Fixes) != 0 || len(p.Open) != 1 {
+		t.Errorf("another program closed it: %+v open %+v", p.Fixes, p.Open)
+	}
+	quiet := bash("g", "bundle exec rspec spec/models 2>&1 | grep -c pending") + res("g", "0")
+	if p := feed(tAsk("x"), red, editA, quiet); len(p.Fixes) != 0 || len(p.Open) != 1 {
+		t.Errorf("a result with no marks closed it: %+v open %+v", p.Fixes, p.Open)
+	}
+	for name, part := range map[string]string{
+		"grep":   bash("a", "grep -c passed tmp/t.log; echo rc=$?") + res("a", "0\nrc=1"),
+		"status": bash("a", "gh pr checks 12 | tail -3") + res("a", "build  fail  1m\n1 failed, 2 passed"),
+		"logs":   bash("a", "docker logs web 2>&1 | tail -3") + res("a", "error: connection refused\nError: upstream timed out"),
+		"cat":    bash("a", "cat tmp/t.log | tail -2; echo exit=$?") + res("a", "FAILED tests/test_a.py::test_x\n1 failed in 0.1s\nexit=0"),
+	} {
+		if p := feed(tAsk("x"), part); len(p.Open) != 0 {
+			t.Errorf("%s was read as a failing check: %+v", name, p.Open)
+		}
+	}
+}
+
+func TestCommonRunnersAreChecks(t *testing.T) {
+	for name, c := range map[string][3]string{
+		"cargo":  {"cargo test 2>&1 | tail -2", "test result: FAILED. 3 passed; 1 failed; 0 ignored", "test result: ok. 4 passed; 0 failed; 0 ignored"},
+		"go":     {"cd hook && go test ./... 2>&1 | tail -3", "--- FAIL: TestX (0.00s)\nFAIL\tgithub.com/o/r/hook\t0.3s", "ok  \tgithub.com/o/r/hook\t0.3s"},
+		"tsc":    {"npx tsc --noEmit 2>&1 | head -5", "src/a.ts(3,1): error TS2304: Cannot find name 'x'.", ""},
+		"eslint": {"npx eslint src 2>&1 | tail -2", "✖ 2 problems (2 errors, 0 warnings)", ""},
+		"jest":   {"npx jest src/a.test.ts 2>&1 | tail -4", "Tests:       1 failed, 2 passed, 3 total", "Tests:       3 passed, 3 total"},
+		"vitest": {"pnpm exec vitest run test/a.test.ts 2>&1 | tail -4", " Test Files  1 failed (1)\n      Tests  1 failed | 2 passed (3)", " Test Files  1 passed (1)\n      Tests  3 passed (3)"},
+		"pnpm":   {"pnpm test 2>&1 | tail -3", "Tests  2 failed | 5 passed (7)", "Tests  7 passed (7)"},
+		"yarn":   {"yarn run typecheck 2>&1 | tail -3", "Found 2 errors in 1 file.", "Done in 2.31s.\nrc=0"},
+		"gradle": {"./gradlew test 2>&1 | tail -3", "BUILD FAILED in 3s", "BUILD SUCCESSFUL in 3s"},
+		"tfval":  {"terraform validate -no-color 2>&1 | tail -4", "Error: Unsupported argument\n\n  on main.tf line 3", "Success! The configuration is valid."},
+	} {
+		red, green := bash("a", c[0])+res("a", c[1]), bash("g", c[0])+res("g", c[2])
+		if p := feed(tAsk("x"), red); len(p.Open) != 1 {
+			t.Errorf("%s: the failure did not open: %+v", name, p.Open)
+		}
+		if n := fixesOf(red, editA, green); n != 1 {
+			t.Errorf("%s: %d fixes", name, n)
+		}
+	}
+}
