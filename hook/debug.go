@@ -182,7 +182,7 @@ func debugAdmit(raw []byte) int {
 	}
 	scored := []map[string]any{}
 	for _, a := range scoreCandidates(c, tool, ti) {
-		scored = append(scored, map[string]any{"kind": strings.ToLower(a.kind), "id": a.id, "title": a.title, "score": a.score, "why": a.why, "anchored": a.anchored})
+		scored = append(scored, map[string]any{"kind": strings.ToLower(a.kind), "id": a.id, "title": a.title, "score": a.score, "why": a.why, "stands": a.stands})
 	}
 	shown := []string{}
 	for _, a := range admit(c, tool, ti, nil) {

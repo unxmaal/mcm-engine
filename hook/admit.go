@@ -1,6 +1,7 @@
 package main
 
 import (
+	"math"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -8,10 +9,15 @@ import (
 
 // Admission (#298): which prepared candidates are worth showing before this call.
 const (
-	admitPerCall      = 2
+	admitPerCall      = 1
 	admitSessionMax   = 8
-	admitMinScore     = 1.5
+	admitMinScore     = 2.0
+	admitSmallMin     = 1.5
+	admitStandOut     = 3.0
+	admitSetMin       = 12
 	admitExtraMax     = 3.0
+	admitAskMax       = 2.0
+	admitFoundMax     = 1.5
 	admitContentBytes = 2000
 	admitContentTerms = 8
 	admitAskTerms     = 12
@@ -22,7 +28,7 @@ type admitted struct {
 	score                float64
 	order                int
 	why                  map[string]float64
-	anchored             bool
+	stands               bool
 }
 
 type extraTerm struct {
@@ -106,29 +112,31 @@ func admissible(tool string, ti map[string]any) bool {
 	return false
 }
 
-// score is how well one entry fits the call, and whether a word that is not generic ties them together.
-func admitScore(at *actionTerms, extras []extraTerm, title, body string, found int) (float64, bool, map[string]float64) {
-	score := scoreHit(at, title, body)
-	why := map[string]float64{"action": score, "found": float64(found)}
-	anchored := score > 0
+// callFit scores one entry against the call alone: the lesson score plus the file's kind, name parts and content.
+func callFit(at *actionTerms, extras []extraTerm, title, body string) map[string]float64 {
+	why := map[string]float64{"action": scoreHit(at, title, body)}
 	extra := 0.0
 	for _, e := range extras {
 		if termHit(e.term, title) {
 			extra += e.weight
-			anchored = anchored || !genericTerm(e.term)
 			why[e.from+"_title"]++
+			if !genericTerm(e.term) {
+				why["anchor"] = 1
+			}
 		} else if termHit(e.term, body) {
 			extra += e.weight / 2
 			why[e.from+"_body"]++
 		}
 	}
-	if extra > admitExtraMax {
-		extra = admitExtraMax
-	}
-	if found >= 2 {
-		extra += 0.5
-	}
-	return score + extra, anchored, why
+	why["extra"] = math.Min(extra, admitExtraMax)
+	return why
+}
+
+// total is the fitted admission score (#298): call fit, ask fit, how many queries found it, rare body words.
+func total(why map[string]float64) float64 {
+	ask := math.Min(0.5*why["ask_title"]+0.25*why["ask_body"], admitAskMax)
+	found := math.Min(0.25*(why["found"]-1), admitFoundMax)
+	return why["action"] + why["extra"] + ask + math.Max(found, 0) + 0.5*(why["ask_rare_body"]+why["act_rare_body"])
 }
 
 func scoreCandidates(c *candFile, tool string, ti map[string]any) []admitted {
@@ -152,7 +160,8 @@ func scoreCandidates(c *candFile, tool string, ti map[string]any) []admitted {
 				continue
 			}
 			done[a.key()] = true
-			score, anchored, why := admitScore(at, extras, h.title, h.body, found[a.key()])
+			why := callFit(at, extras, h.title, h.body)
+			why["found"] = float64(found[a.key()])
 			for _, t := range ask {
 				if termHit(t, h.title) {
 					why["ask_title"]++
@@ -160,9 +169,7 @@ func scoreCandidates(c *candFile, tool string, ti map[string]any) []admitted {
 					why["ask_body"]++
 				}
 			}
-			why["ask_terms"] = float64(len(ask))
-			why["rank"] = float64(order)
-			a.score, a.fix, a.why, a.anchored = score, oneLineFix(h.kind, h.body), why, anchored
+			a.fix, a.why = oneLineFix(h.kind, h.body), why
 			out = append(out, a)
 			bodies = append(bodies, h.body)
 		}
@@ -173,12 +180,27 @@ func scoreCandidates(c *candFile, tool string, ti map[string]any) []admitted {
 		ex = append(ex, e.term)
 	}
 	rarity(out, bodies, append(ex, at.terms...), "act")
-	sort.SliceStable(out, func(i, j int) bool {
-		if out[i].score != out[j].score {
-			return out[i].score > out[j].score
+	sum, sq := 0.0, 0.0
+	for i := range out {
+		out[i].score = total(out[i].why)
+		sum += out[i].score
+		sq += out[i].score * out[i].score
+	}
+	n := float64(len(out))
+	for i := range out {
+		w := out[i].why
+		out[i].stands = (w["action"] > 0 || w["anchor"] > 0) && out[i].score >= admitSmallMin
+		if len(out) >= admitSetMin {
+			mean := sum / n
+			sd := math.Sqrt(math.Max(sq/n-mean*mean, 0))
+			out[i].why["z"] = 0
+			if sd > 0 {
+				out[i].why["z"] = (out[i].score - mean) / sd
+			}
+			out[i].stands = out[i].why["z"] >= admitStandOut && out[i].score >= admitMinScore
 		}
-		return out[i].order < out[j].order
-	})
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].score > out[j].score })
 	return out
 }
 
@@ -205,11 +227,11 @@ func rarity(out []admitted, bodies []string, terms []string, name string) {
 
 func (a admitted) key() string { return strings.ToLower(a.kind) + ":" + a.id }
 
-// admit picks at most admitPerCall candidates the session has not seen that fit the call.
+// admit picks the candidates the session has not seen that clear the score and stand out from the set.
 func admit(c *candFile, tool string, ti map[string]any, seen map[string]bool) []admitted {
 	var out []admitted
 	for _, a := range scoreCandidates(c, tool, ti) {
-		if a.anchored && a.score >= admitMinScore && !seen[a.key()] && len(out) < admitPerCall {
+		if a.stands && !seen[a.key()] && len(out) < admitPerCall {
 			out = append(out, a)
 		}
 	}

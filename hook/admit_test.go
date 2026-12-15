@@ -73,7 +73,7 @@ func TestAnEntryThatOnlySharesACommonWordIsNotAdmitted(t *testing.T) {
 	}
 }
 
-func TestAtMostTwoPerCallAndNeverWhatTheSessionHasSeen(t *testing.T) {
+func TestNeverMoreThanTheCallLimitAndNeverWhatTheSessionHasSeen(t *testing.T) {
 	more := strings.ReplaceAll(dockerRule, "#7]", "#8]")
 	third := strings.ReplaceAll(dockerRule, "#7]", "#9]")
 	c := cands(dockerRule, more, third)
