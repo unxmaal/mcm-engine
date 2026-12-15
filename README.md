@@ -716,6 +716,15 @@ in play) to what it prints today. Both read local files only. On one delegated t
 was only in the parent's failure output, the subagent got it right 3 times of 3 with the brief and
 0 of 3 without (`examples/paired-eval/subagent/`).
 
+The hook can learn which entries are worth showing (#303), and this is off: `MCM_FEEDBACK=shadow`
+counts, per entry, how often it was shown and how often the agent then opened it, in
+`<project>/.claude/mcm-usefulness.json`; `live` also weighs the ranking by that and stops showing
+an entry after five showings with no effect, for 30 days or until its title changes. It stays off
+because the gate could not be decided: in 317 recorded showings no lesson was ever followed by a
+fetch, so there is nothing to learn from yet (#336). `mcm-engine hook-feedback PATH...` reruns the
+gate on a time split of your own sessions and exits 0 only when the learned weight beats the fixed
+one; `lessons-report` shows the counts.
+
 ### The daemon and container
 
 Rebuild and redeploy the image, or restart `serve` from the updated code. Schema

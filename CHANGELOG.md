@@ -95,6 +95,13 @@ versioning.
   into count and risk.
 
 ### Added
+- **Learned usefulness for hook entries, off by default** (#303).
+  `MCM_FEEDBACK=shadow|live` makes the Go hook count showings and effects per
+  entry, weigh ranking by them and stop showing an entry after five showings
+  with no effect. `mcm-engine hook-feedback` is the gate: train on the earliest
+  60% of sessions, test on the rest. On the sessions to hand it prints "cannot
+  be decided" (no lesson was ever followed by a fetch, #336), so the default is
+  off. `lessons-report` gains a usefulness section.
 - **Subagents start with what the parent learned; a compaction keeps the
   picture** (#302). In the prepared mode a `SubagentStart` hook gives a new
   subagent the parent's open failures, unstored fixes and top prepared entries
