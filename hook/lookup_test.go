@@ -487,3 +487,15 @@ func TestAPatternGivenToGrepIsALookupWordAsItIsForTheGrepTool(t *testing.T) {
 		t.Errorf("the pattern's words come first and three are kept: %v", many)
 	}
 }
+
+func TestWordsAnOlderBuildKeptAreListedOnlyUntilFourNewerOnesArrive(t *testing.T) {
+	p := feed(tAsk("yes please"))
+	p.Words = []string{"hook_event_name", "headRefOid"}
+	if q := buildQueries(p, "", nil); !has(q, "hook_event_name") {
+		t.Errorf("a stored word is not listed while it is among the newest: %v", q)
+	}
+	p.note("aa_one", "bb_two", "cc_three", "dd_four")
+	if q := buildQueries(p, "", nil); has(q, "hook_event_name") || has(q, "headRefOid") || !has(q, "aa_one") {
+		t.Errorf("an old word outlives %d newer ones: %v", prepWordTerms, q)
+	}
+}
