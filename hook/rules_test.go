@@ -152,8 +152,8 @@ func TestRowsReadFromDataKeepTheirEdges(t *testing.T) {
 		{"echo -n auto", ctx, ""},
 		{"git restore a.txt", ctx, "discard-unowned-changes"},
 		{"git checkout .", ctx, "discard-unowned-changes"},
-		{"cd " + repo + " && git restore --source HEAD a.txt", denyContext{cwd: t.TempDir()}, "discard-unowned-changes"},
-		{"git -C " + repo + " checkout -- a.txt", denyContext{cwd: t.TempDir()}, "discard-unowned-changes"},
+		{"cd " + filepath.ToSlash(repo) + " && git restore --source HEAD a.txt", denyContext{cwd: t.TempDir()}, "discard-unowned-changes"},
+		{"git -C " + filepath.ToSlash(repo) + " checkout -- a.txt", denyContext{cwd: t.TempDir()}, "discard-unowned-changes"},
 		{"git restore --staged a.txt", ctx, ""},
 		{"git restore --staged --worktree a.txt", ctx, "discard-unowned-changes"},
 		{"git checkout -- a.txt", mine, ""},
@@ -359,5 +359,33 @@ func TestBashDenialReadsTheEmbeddedTable(t *testing.T) {
 	}
 	if hit := bashDenial("Read", event, map[string]any{}, t.TempDir()); hit != nil {
 		t.Errorf("Read was denied by %q", hit.ID)
+	}
+}
+
+func TestAPathInACommandIsAbsoluteTheWayAShellReadsIt(t *testing.T) {
+	base := t.TempDir()
+	for _, p := range []string{"/", "/usr/lib", "C:/Users/x", `c:\Users\x`, `\\host\share`} {
+		if !shellAbs(p) {
+			t.Errorf("%q is not absolute", p)
+		}
+		if got := joinPath(base, p); got != p {
+			t.Errorf("%q joined onto the cwd: %q", p, got)
+		}
+	}
+	for _, p := range []string{"sub", "./a", "..", "C:", "c:x", "a/b", ""} {
+		if shellAbs(p) {
+			t.Errorf("%q is absolute", p)
+		}
+		if got := joinPath(base, p); got != filepath.Join(base, p) {
+			t.Errorf("%q not joined onto the cwd: %q", p, got)
+		}
+	}
+	for in, want := range map[string]string{
+		"/c/Users/x": "c:/Users/x", "/D/a": "D:/a", "/c": "c:/", "/c/": "c:/",
+		"/usr/lib": "/usr/lib", "/": "/", "sub/c/x": "sub/c/x", "C:/x": "C:/x",
+	} {
+		if got := msysDrive(in); got != want {
+			t.Errorf("msysDrive(%q) = %q, want %q", in, got, want)
+		}
 	}
 }
