@@ -291,7 +291,6 @@ func TestBudgetsThirtyMinutesThreePromptsTwoASessionFourADay(t *testing.T) {
 
 func TestOnlyAQuietMainPromptIsSpokenTo(t *testing.T) {
 	failing := `{"version": ` + itoaPic() + `, "offset": 0, "phase": "edit", "calls": 9, "pending": {}, "open": [{"sig": "test:pytest", "text": "FAILED", "at": 8}]}`
-	debug := `{"version": ` + itoaPic() + `, "offset": 0, "phase": "debug", "calls": 9, "pending": {}, "open": []}`
 	cases := []struct {
 		name, reason string
 		setup        func(root string)
@@ -304,7 +303,6 @@ func TestOnlyAQuietMainPromptIsSpokenTo(t *testing.T) {
 			writeFile(t, statePath(root), `{"s1": {"last_reset_at": 1797299000.0, "last_compaction_at": 1797299999.0}}`)
 		}, "", nil},
 		{"open failure", "open_failure", func(root string) { writeFile(t, picturePath(root, "s1"), failing) }, "", nil},
-		{"debug phase", "debug", func(root string) { writeFile(t, picturePath(root, "s1"), debug) }, "", nil},
 		{"broken picture", "picture_unreadable", func(root string) { writeFile(t, picturePath(root, "s1"), `{"version": [`) }, "", nil},
 		{"historical prompt", "historical", nil, "do the same thing as last time", nil},
 		{"fixation warning", "fixation", func(root string) {

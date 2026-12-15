@@ -987,7 +987,6 @@ func (r *cogRun) busy(prev float64) string {
 	}
 	var p struct {
 		Version int               `json:"version"`
-		Phase   string            `json:"phase"`
 		Open    []json.RawMessage `json:"open"`
 	}
 	switch {
@@ -995,8 +994,6 @@ func (r *cogRun) busy(prev float64) string {
 		return "picture_unreadable"
 	case len(p.Open) > 0:
 		return "open_failure"
-	case p.Phase == "debug":
-		return "debug"
 	}
 	return ""
 }

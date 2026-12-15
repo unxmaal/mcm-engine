@@ -72,6 +72,10 @@ versioning.
   counts with the same cleaner.
 
 ### Changed
+- An unprompted observation is no longer withheld because the session
+  picture says the phase is `debug` (#346). Phase agrees with readers on about
+  60% of unseen points (#318), so nothing decides on it alone; an open failure
+  still holds a notice back.
 - Admission takes a call's terms from what is run, not from where or on what
   (#341, #342): lines inside quoted arguments and `-c` scripts, the project's
   own name in the working directory, a `cd` target or a repo flag, and path
