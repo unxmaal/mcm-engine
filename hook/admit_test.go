@@ -453,3 +453,44 @@ func TestAShortDirectoryNameDoesNotHideWhatIsWritten(t *testing.T) {
 		t.Errorf("admitted %q from a project under one-letter directories", keysOf(got))
 	}
 }
+
+const pathRule = "[RULE #93] billing: retry_policy.py rewrites the queue, run it with --dry-run first (ops)\n" +
+	"  Fix: pass --dry-run.\n  Match: retry_policy billing queue"
+
+func TestAPathGivenToAProgramIsNotWhatIsRun(t *testing.T) {
+	c := cands(append(filler(14), pathRule, importRule)...)
+	asked := func(cmd string) string {
+		return keysOf(admit(c, "Bash", map[string]any{"command": cmd}, "", nil))
+	}
+	for name, cmd := range map[string]string{
+		"searched":            "rm -f hits.txt; grep -n ACTIVE src/billing/retry_policy.py | head -5",
+		"listed":              "rm -rf build; ls -la src/billing/retry_policy.py",
+		"redirect target":     "rm -rf build; date > logs/retry_policy.log",
+		"flag value":          "rm -rf build; tar -czf out.tgz -C src/billing retry_policy.py",
+		"glob":                "rm -rf build; du -s retry_policy/* billing/*",
+		"dotted pattern":      "rm -f hits.txt; grep -rn retry_policy.max src",
+		"after a subcommand":  "rm -rf build; git diff main -- src/billing/retry_policy.py",
+		"given to a module":   "rm -rf build; python3 -m pytest src/billing/retry_policy.py",
+		"given to a script":   "rm -rf build; python3 tools/run.py src/billing/retry_policy.py",
+		"beside -c":           "rm -rf build; python3 -c '' src/billing/retry_policy.py",
+		"absolute":            "rm -rf build; wc -l /srv/billing/retry_policy.py",
+		"own program's input": "rm -rf build; ./tools/lint src/billing/retry_policy.py",
+	} {
+		if got := asked(cmd); got != "" {
+			t.Errorf("%s: admitted %q for a path the command is only given", name, got)
+		}
+	}
+	for name, cmd := range map[string]string{
+		"script of an interpreter": "rm -rf build; python3 src/billing/retry_policy.py --apply",
+		"behind a runner":          "rm -rf build; uv run python src/billing/retry_policy.py",
+		"shell script":             "rm -rf build; bash -x src/billing/retry_policy.sh",
+		"module":                   "rm -rf build; python3 -m billing.retry_policy --apply",
+	} {
+		if got := asked(cmd); got != "rule:93" {
+			t.Errorf("%s: admitted %q; the script or module is what is run", name, got)
+		}
+	}
+	if got := asked("rm -rf build && import retry src/billing/retry_policy.py"); got != "rule:91" {
+		t.Errorf("command words beside a path: admitted %q", got)
+	}
+}
