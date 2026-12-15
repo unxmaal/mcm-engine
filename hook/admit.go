@@ -300,8 +300,7 @@ func interpreter(word string) bool {
 	return shells[base] || strings.HasPrefix(base, "python")
 }
 
-// withoutPaths empties the path arguments of each command in a line already through bareWords. With scripts,
-// the first path after an interpreter and a -m module stay: they are what is run.
+// withoutPaths empties path arguments in a line from bareWords; scripts keeps an interpreter's script and a -m module.
 func withoutPaths(line string, scripts bool) string {
 	var b strings.Builder
 	at := 0
@@ -341,8 +340,7 @@ func withoutPaths(line string, scripts bool) string {
 	return b.String()
 }
 
-// admitTerms are the call's terms for admission: its command words, a script or module it runs, the file it
-// writes. A scope word stays only as a command word.
+// admitTerms are the call's terms for admission; a scope word stays only as a command word.
 func admitTerms(tool string, ti map[string]any, cwd string) *actionTerms {
 	cmd, bash := ti["command"].(string)
 	if bash = bash && strings.EqualFold(tool, "bash"); !bash {
