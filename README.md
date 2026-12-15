@@ -435,7 +435,7 @@ Add to `~/.claude/settings.json` or a project's `.claude/settings.local.json`:
   [MCM observation C2PZ] Decision knowledge#41 depended on rule#12. rule#12 was replaced by rule#31 on 12 December.
   ```
 
-  Quiet means the main agent, not just after compaction, no open failure, not debugging, no
+  Quiet means the main agent, not just after compaction, no open failure, no
   fixation warning. At most one line per prompt, two per session, four per project per day, 30
   minutes and three prompts apart, and never the same fact twice in 30 days. The line is at most
   320 bytes, built from fixed templates and typed ids. It never goes into an ask or a deny. Every
