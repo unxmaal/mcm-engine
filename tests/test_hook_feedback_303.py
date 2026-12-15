@@ -373,3 +373,9 @@ def test_the_bench_times_the_prepared_hook_with_a_full_usefulness_file(binary):
     assert "prepared hook feedback" in rep and rep["prepared hook feedback"]["p95_ms"] > 0
     full = hookbin.full_usefulness()
     assert len(full["entries"]) == 2000 and full["version"] == 1
+
+
+@pytest.mark.gauntlet("a-closed-table-fronting-an-open-set", site="src/mcm_engine/hookbin.py:SAYS")
+def test_every_command_with_words_to_prove_is_a_bench_command():
+    assert set(hookbin.SAYS) <= set(hookbin.BENCH_EVENTS)
+    assert hookbin.SAYS["prepared hook feedback"] == b"Lessons matching this action"
