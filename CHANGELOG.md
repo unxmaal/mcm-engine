@@ -104,6 +104,11 @@ versioning.
   into count and risk.
 
 ### Added
+- **CI reruns a run no runner picked up** (#345). When every unfinished job of
+  a CI run was cancelled before a runner took it (a macOS job did this three
+  times on 2026-12-15), `rerun-no-runner.yml` reruns the failed jobs once, on
+  main or a pull request from this repository whose head is still current. A
+  job that started, a real failure and a second attempt are left alone.
 - **`mcm-engine hook-fit`** (#339) replays reader-labelled lesson calls through
   the prepared hook's admission, asking the real decision code. Held-out: silent
   on 36 of 37 misfit showings, keeps 0 of 3 followed lessons; the gate on which
