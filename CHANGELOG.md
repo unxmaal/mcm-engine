@@ -72,6 +72,8 @@ versioning.
   counts with the same cleaner.
 
 ### Changed
+- Admission no longer scores the body of a here-document as if its lines were
+  commands (#339).
 - **The Go hook's deny table is data** (#300, part 1). The seven denied Bash
   commands now live in `hook/rules.json`, embedded in the binary and read by
   one condition engine; no row has code of its own. A row names the program,
@@ -95,6 +97,10 @@ versioning.
   into count and risk.
 
 ### Added
+- **`mcm-engine hook-fit`** (#339) replays reader-labelled lesson calls through
+  the prepared hook's admission, asking the real decision code. Held-out: silent
+  on 36 of 37 misfit showings, keeps 0 of 3 followed lessons; the gate on which
+  calls count does that, not the score (#341).
 - **`mcm-engine hook-lesson-labels`** (#336) scores candidate rules for "the
   agent followed the lesson" against two readers' labels. On held-out sessions
   no rule met the bar (5 predicted, 80% precision), so no new label is used and
