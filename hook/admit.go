@@ -25,11 +25,11 @@ const (
 )
 
 type admitted struct {
-	kind, id, title, fix string
-	score                float64
-	order                int
-	why                  map[string]float64
-	stands, byKind       bool
+	kind, id, title, body string
+	score                 float64
+	order                 int
+	why                   map[string]float64
+	stands, byKind        bool
 }
 
 type extraTerm struct {
@@ -120,15 +120,16 @@ func admissible(tool string, ti map[string]any) bool {
 // callFit scores one entry against the call alone: the lesson score plus the file's kind, name parts and content.
 func callFit(at *actionTerms, extras []extraTerm, title, body string) map[string]float64 {
 	why := map[string]float64{"action": scoreHit(at, title, body)}
+	lowTitle, lowBody := strings.ToLower(title), strings.ToLower(body)
 	extra := 0.0
 	for _, e := range extras {
-		if termHit(e.term, title) {
+		if hitLower(e.term, lowTitle) {
 			extra += e.weight
 			why[e.from+"_title"]++
 			if !genericTerm(e.term) {
 				why["anchor"] = 1
 			}
-		} else if termHit(e.term, body) {
+		} else if hitLower(e.term, lowBody) {
 			extra += e.weight / 2
 			why[e.from+"_body"]++
 		}
@@ -155,9 +156,12 @@ func scoreCandidates(c *candFile, tool string, ti map[string]any) []admitted {
 		found[e.Kind+":"+e.ID] = len(e.Queries)
 	}
 	var out []admitted
-	var bodies []string
+	var titles, bodies []string
 	done := map[string]bool{}
 	ask := prepTerms(c.Ask, admitAskTerms)
+	for i := range ask {
+		ask[i] = strings.ToLower(ask[i])
+	}
 	for _, text := range c.Texts {
 		for order, h := range parseHits(text) {
 			a := admitted{kind: h.kind, id: h.id, title: h.title, order: order}
@@ -167,24 +171,25 @@ func scoreCandidates(c *candFile, tool string, ti map[string]any) []admitted {
 			done[a.key()] = true
 			why := callFit(at, extras, h.title, h.body)
 			why["found"] = float64(found[a.key()])
+			lowTitle, lowBody := strings.ToLower(h.title), strings.ToLower(h.body)
 			for _, t := range ask {
-				if termHit(t, h.title) {
+				if hitLower(t, lowTitle) {
 					why["ask_title"]++
-				} else if termHit(t, h.body) {
+				} else if hitLower(t, lowBody) {
 					why["ask_body"]++
 				}
 			}
-			a.fix, a.why = oneLineFix(h.kind, h.body), why
+			a.body, a.why = h.body, why
 			out = append(out, a)
-			bodies = append(bodies, h.body)
+			titles, bodies = append(titles, lowTitle), append(bodies, lowBody)
 		}
 	}
-	rarity(out, bodies, ask, "ask")
+	rarity(out, titles, bodies, ask, "ask")
 	var ex []string
 	for _, e := range extras {
 		ex = append(ex, e.term)
 	}
-	rarity(out, bodies, append(ex, at.terms...), "act")
+	rarity(out, titles, bodies, append(ex, at.terms...), "act")
 	sum, sq := 0.0, 0.0
 	for i := range out {
 		out[i].score = total(out[i].why)
@@ -208,13 +213,14 @@ func scoreCandidates(c *candFile, tool string, ti map[string]any) []admitted {
 }
 
 // rarity adds, per entry, the sum over its matching terms of 1/(candidates the term matches).
-func rarity(out []admitted, bodies []string, terms []string, name string) {
+func rarity(out []admitted, titles, bodies []string, terms []string, name string) {
 	for _, t := range terms {
+		t = strings.ToLower(t)
 		var inTitle, inBody []int
 		for i := range out {
-			if termHit(t, out[i].title) {
+			if hitLower(t, titles[i]) {
 				inTitle = append(inTitle, i)
-			} else if termHit(t, bodies[i]) {
+			} else if hitLower(t, bodies[i]) {
 				inBody = append(inBody, i)
 			}
 		}
@@ -251,7 +257,7 @@ func admit(c *candFile, tool string, ti map[string]any, seen map[string]bool) []
 func admittedLessons(got []admitted) []lesson {
 	var out []lesson
 	for _, a := range got {
-		out = append(out, lesson{kind: a.kind, id: a.id, title: a.title, fix: a.fix, score: a.score})
+		out = append(out, lesson{kind: a.kind, id: a.id, title: a.title, fix: oneLineFix(a.kind, a.body), score: a.score})
 	}
 	return out
 }
@@ -291,4 +297,25 @@ func preparedLessons(tool string, event, s map[string]any, cwd string) *lessonOu
 	}
 	out.status, out.ids, out.text = "injected", lessonKeys(lessons), renderLessons(lessons)
 	return out
+}
+
+// hitLower is termHit for a lower-case term and text, without a regexp.
+func hitLower(term, low string) bool {
+	if term == "" {
+		return false
+	}
+	short := runeLen(term) < 4
+	for from := 0; from <= len(low)-len(term); {
+		i := strings.Index(low[from:], term)
+		if i < 0 {
+			return false
+		}
+		i += from
+		end := i + len(term)
+		if (i == 0 || !isASCIIAlnum(rune(low[i-1]))) && (!short || end == len(low) || !isASCIIAlnum(rune(low[end]))) {
+			return true
+		}
+		from = i + 1
+	}
+	return false
 }

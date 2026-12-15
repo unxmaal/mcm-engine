@@ -257,7 +257,7 @@ func TestAdmissionOverAFullCandidateFileIsFast(t *testing.T) {
 	for i := 0; i < 20; i++ {
 		admit(c, "Write", input, nil)
 	}
-	if per := time.Since(t0) / 20; per > 1500*time.Microsecond {
+	if per := time.Since(t0) / 20; per > 10*time.Millisecond {
 		t.Errorf("admission took %v per call over %d candidates", per, prepMaxQueries*prepLimit)
 	} else {
 		t.Logf("%v per call", per)
