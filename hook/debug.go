@@ -157,3 +157,38 @@ func debugPrepare(raw []byte) int {
 	json.NewEncoder(os.Stdout).Encode(answer(buildQueries(p, prompt, call)))
 	return 0
 }
+
+// debugAdmit prepares from the prompt alone, then scores the candidates against the call in the event.
+func debugAdmit(raw []byte) int {
+	event, ok := readEvent(raw)
+	if !ok {
+		return 0
+	}
+	cwd, _ := eventCwd(event)
+	prompt, _ := event["prompt"].(string)
+	c := &candFile{Version: candVersion, Queries: buildQueries(nil, prompt, nil)}
+	if url, headers := mcpEndpoint(cwd); url != "" && len(c.Queries) > 0 {
+		if texts, err := prepSearch(url, headers, c.Queries); err == nil {
+			c.Texts = texts
+			c.index()
+		}
+	}
+	if len(c.Texts) != len(c.Queries) {
+		c.Texts = make([]string, len(c.Queries))
+	}
+	tool, ti := truthyStr(event["tool_name"]), dict(event["tool_input"])
+	if ti == nil {
+		ti = map[string]any{}
+	}
+	scored := []map[string]any{}
+	for _, a := range scoreCandidates(c, tool, ti) {
+		scored = append(scored, map[string]any{"kind": strings.ToLower(a.kind), "id": a.id, "title": a.title, "score": a.score})
+	}
+	shown := []string{}
+	for _, a := range admit(c, tool, ti, nil) {
+		shown = append(shown, a.key())
+	}
+	json.NewEncoder(os.Stdout).Encode(map[string]any{"queries": c.Queries, "candidates": len(c.Entries),
+		"scored": scored, "admitted": shown})
+	return 0
+}

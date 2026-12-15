@@ -28,7 +28,7 @@ func cands(texts ...string) *candFile {
 func keysOf(got []admitted) string {
 	var k []string
 	for _, a := range got {
-		k = append(k, a.kind+":"+a.id)
+		k = append(k, a.key())
 	}
 	return strings.Join(k, ",")
 }

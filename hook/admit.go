@@ -1,0 +1,220 @@
+package main
+
+import (
+	"path/filepath"
+	"sort"
+	"strings"
+)
+
+// Admission (#298): which prepared candidates are worth showing before this call.
+const (
+	admitPerCall      = 2
+	admitSessionMax   = 8
+	admitMinScore     = 1.5
+	admitExtraMax     = 3.0
+	admitContentBytes = 2000
+	admitContentTerms = 8
+)
+
+type admitted struct {
+	kind, id, title, fix string
+	score                float64
+	order                int
+}
+
+type extraTerm struct {
+	term   string
+	weight float64
+}
+
+// kindWords are the words an entry would use for the kind of file at path.
+func kindWords(path string) []string {
+	p := strings.ToLower(filepath.ToSlash(path))
+	base := p[strings.LastIndex(p, "/")+1:]
+	switch {
+	case base == "dockerfile" || strings.HasPrefix(base, "dockerfile."):
+		return []string{"dockerfile", "docker"}
+	case base == ".gitignore":
+		return []string{"gitignore"}
+	case base == "makefile" || strings.HasSuffix(base, ".mk"):
+		return []string{"makefile"}
+	case base == "pyproject.toml":
+		return []string{"pyproject"}
+	case strings.Contains(p, ".github/workflows/"):
+		return []string{"workflow", "actions"}
+	case strings.Contains(base, "compose") && (strings.HasSuffix(base, ".yml") || strings.HasSuffix(base, ".yaml")):
+		return []string{"compose"}
+	case strings.HasPrefix(base, "test_") && strings.HasSuffix(base, ".py"), strings.HasSuffix(base, "_test.py"):
+		return []string{"pytest", "test"}
+	case strings.HasSuffix(base, "_test.go"):
+		return []string{"test"}
+	case strings.HasSuffix(base, ".sql"):
+		return []string{"migration", "sql"}
+	case base == "crontab" || strings.HasSuffix(base, ".cron"):
+		return []string{"cron", "crontab"}
+	}
+	return nil
+}
+
+func extraTerms(tool string, ti map[string]any, at *actionTerms) []extraTerm {
+	var out []extraTerm
+	seen := map[string]bool{}
+	for _, t := range at.terms {
+		seen[t] = true
+	}
+	add := func(term string, weight float64) {
+		t := strings.ToLower(pyStrip(term))
+		if runeLen(t) < 3 || stopWords[t] || askStop[t] {
+			return
+		}
+		for k := range seen {
+			if strings.HasPrefix(k, t) || strings.HasPrefix(t, k) {
+				return
+			}
+		}
+		seen[t] = true
+		out = append(out, extraTerm{t, weight})
+	}
+	path := truthyStr(firstTruthy(ti, "file_path", "path", "notebook_path"))
+	for _, w := range kindWords(path) {
+		if !seen[w] {
+			seen[w] = true
+			out = append(out, extraTerm{w, 1.5})
+		}
+	}
+	for _, part := range namePartRE.FindAllString(fileTopic(path), -1) {
+		add(part, 1.0)
+	}
+	content := truthyStr(firstTruthy(ti, "content", "new_string", "new_source"))
+	for _, w := range prepTerms(cutBytes(content, admitContentBytes), admitContentTerms) {
+		add(w, 1.0)
+	}
+	return out
+}
+
+func admissible(tool string, ti map[string]any) bool {
+	switch strings.ToLower(tool) {
+	case "write", "edit", "multiedit", "notebookedit":
+		return true
+	case "bash":
+		return consequentialBashRE.MatchString(truthyStr(ti["command"]))
+	}
+	return false
+}
+
+// score is how well one entry fits the call, and whether a word that is not generic ties them together.
+func admitScore(at *actionTerms, extras []extraTerm, title, body string, found int) (float64, bool) {
+	score := scoreHit(at, title, body)
+	anchored := score > 0
+	extra := 0.0
+	for _, e := range extras {
+		if termHit(e.term, title) {
+			extra += e.weight
+			anchored = anchored || !genericTerm(e.term)
+		} else if termHit(e.term, body) {
+			extra += e.weight / 2
+		}
+	}
+	if extra > admitExtraMax {
+		extra = admitExtraMax
+	}
+	if found >= 2 {
+		extra += 0.5
+	}
+	return score + extra, anchored
+}
+
+func scoreCandidates(c *candFile, tool string, ti map[string]any) []admitted {
+	if c == nil || !admissible(tool, ti) {
+		return nil
+	}
+	at := actionTermsFor(tool, ti)
+	extras := extraTerms(tool, ti, at)
+	found := map[string]int{}
+	for _, e := range c.Entries {
+		found[e.Kind+":"+e.ID] = len(e.Queries)
+	}
+	var out []admitted
+	done := map[string]bool{}
+	order := 0
+	for _, text := range c.Texts {
+		for _, h := range parseHits(text) {
+			order++
+			a := admitted{kind: h.kind, id: h.id, title: h.title, order: order}
+			if done[a.key()] {
+				continue
+			}
+			done[a.key()] = true
+			score, anchored := admitScore(at, extras, h.title, h.body, found[a.key()])
+			if anchored {
+				a.score, a.fix = score, oneLineFix(h.kind, h.body)
+				out = append(out, a)
+			}
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].score != out[j].score {
+			return out[i].score > out[j].score
+		}
+		return out[i].order < out[j].order
+	})
+	return out
+}
+
+func (a admitted) key() string { return strings.ToLower(a.kind) + ":" + a.id }
+
+// admit picks at most admitPerCall candidates the session has not seen that fit the call.
+func admit(c *candFile, tool string, ti map[string]any, seen map[string]bool) []admitted {
+	var out []admitted
+	for _, a := range scoreCandidates(c, tool, ti) {
+		if a.score >= admitMinScore && !seen[a.key()] && len(out) < admitPerCall {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+func admittedLessons(got []admitted) []lesson {
+	var out []lesson
+	for _, a := range got {
+		out = append(out, lesson{kind: a.kind, id: a.id, title: a.title, fix: a.fix, score: a.score})
+	}
+	return out
+}
+
+// preparedLessons is the prepared PreToolUse's one voice: admission within the session's budget.
+func preparedLessons(tool string, event, s map[string]any, cwd string) *lessonOutcome {
+	ti := toolInput(event)
+	c := freshCandidates(event, cwd)
+	if c == nil || !admissible(tool, ti) {
+		return nil
+	}
+	out := &lessonOutcome{query: actionTermsFor(tool, ti).query(), ids: []string{}, status: "none"}
+	shown, ok := s["admit_shown"].(map[string]any)
+	if !ok {
+		shown = map[string]any{}
+		s["admit_shown"] = shown
+	}
+	left := admitSessionMax - len(shown)
+	if left <= 0 {
+		out.status = "budget"
+		return out
+	}
+	seen := map[string]bool{}
+	for k := range shown {
+		seen[k] = true
+	}
+	got := admit(c, tool, ti, seen)
+	if len(got) > left {
+		got = got[:left]
+	}
+	if len(got) == 0 {
+		return out
+	}
+	lessons := admittedLessons(got)
+	for _, l := range lessons {
+		shown[l.key()] = true
+	}
+	out.status, out.ids, out.text = "injected", lessonKeys(lessons), renderLessons(lessons)
+	return out
+}
