@@ -445,6 +445,40 @@ def cmd_hook_outcomes(args):
     sys.exit(1 if short else 0)
 
 
+def cmd_hook_picture(args):
+    """Sample transcript points to label, or score the hook's session picture against labels (#296)."""
+    import shlex
+
+    from .eval import picture as pic
+
+    try:
+        if args.sample:
+            if not args.transcript or not args.out:
+                print("hook-picture: --sample needs --out and at least one transcript", file=sys.stderr)
+                sys.exit(2)
+            files = []
+            for p in map(Path, args.transcript):
+                files.extend(sorted(p.glob("*.jsonl")) if p.is_dir() else [p])
+            points = pic.sample(files, per_session=args.sample, seed=args.seed)
+            Path(args.out).write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in points),
+                                      encoding="utf-8", newline="\n")
+            print(f"{len(points)} points from {len(files)} transcripts written to {args.out}")
+            return
+        if not args.labels or not args.hook_cmd:
+            print("hook-picture: give --sample N --out FILE TRANSCRIPT..., or --labels FILE --hook-cmd CMD",
+                  file=sys.stderr)
+            sys.exit(2)
+        rows = pic.load_labels(Path(args.labels))
+    except (OSError, ValueError) as e:
+        print(f"hook-picture: {e}", file=sys.stderr)
+        sys.exit(2)
+    rep = pic.score(rows, shlex.split(args.hook_cmd, posix=os.name != "nt"))
+    print(json.dumps(rep) if args.json else pic.format_report(rep))
+    short = ((args.min_phase is not None and (rep["phase_agreement"] or 0.0) < args.min_phase)
+             or (args.min_failing is not None and (rep["failing_agreement"] or 0.0) < args.min_failing))
+    sys.exit(1 if short else 0)
+
+
 def _package_version() -> str:
     from importlib.metadata import PackageNotFoundError, version
     try:
@@ -1621,6 +1655,22 @@ def main():
                            help="exit 1 when the labelled share is below this (0 to 1)")
     hq_parser.add_argument("--json", action="store_true")
     hq_parser.set_defaults(func=cmd_hook_outcomes)
+
+    hp_parser = subparsers.add_parser(
+        "hook-picture",
+        help="Check the hook's session picture (phase, open failure) against hand labels: --sample writes "
+             "points to label, --labels scores them (#296).",
+    )
+    hp_parser.add_argument("transcript", nargs="*", help="transcript .jsonl files or directories (with --sample)")
+    hp_parser.add_argument("--sample", type=int, default=0, help="points to take per transcript")
+    hp_parser.add_argument("--seed", type=int, default=0)
+    hp_parser.add_argument("--out", default="", help="where --sample writes its points")
+    hp_parser.add_argument("--labels", default="", help="labelled points: phase and failing filled in")
+    hp_parser.add_argument("--hook-cmd", default="", help="the Go hook binary")
+    hp_parser.add_argument("--min-phase", type=float, default=None, help="exit 1 under this phase agreement")
+    hp_parser.add_argument("--min-failing", type=float, default=None, help="exit 1 under this failing agreement")
+    hp_parser.add_argument("--json", action="store_true")
+    hp_parser.set_defaults(func=cmd_hook_picture)
 
     hb_parser = subparsers.add_parser(
         "hook-build", help="Cross-compile the Go hook for every release target and write SHA256SUMS (#294).")
