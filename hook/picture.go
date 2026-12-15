@@ -89,6 +89,7 @@ type picCall struct {
 	Reads   []string `json:"reads,omitempty"`
 	Cmd     string   `json:"cmd,omitempty"`
 	At      int64    `json:"at"`
+	tidy    bool
 }
 
 // picLog is a check whose output went to a file and whose own result showed nothing.
@@ -360,6 +361,7 @@ func picBash(cmd string) (kinds []string, call picCall) {
 	testSig, firstEdit, lastEdit, firstTest, lastTest, between, n, placed := "", -1, -1, -1, -1, false, 0, false
 	wrote := picWriteRE.MatchString(cmd) && (strings.Contains(cmd, "python") || strings.Contains(cmd, "node"))
 	var early []string
+	kept := false
 	back, firstLead, nLead, betweenL := false, -1, 0, false
 	for i, seg := range segments(denyTokens(cmd)) {
 		k, sig, prog, target, wide := picSegment(seg.toks)
@@ -395,6 +397,9 @@ func picBash(cmd string) (kinds []string, call picCall) {
 				between = true
 			}
 		case "edit":
+			if w := picWords(seg.toks); len(w) == 0 || cmdBase(w[0]) != "rm" && cmdBase(w[0]) != "rmdir" {
+				kept = true
+			}
 			if lastEdit = i; firstEdit < 0 {
 				firstEdit = i
 			}
@@ -460,6 +465,7 @@ func picBash(cmd string) (kinds []string, call picCall) {
 	if len(kinds) == 0 {
 		kinds = []string{"read"}
 	}
+	call.tidy = call.Kind == "edit" && !kept && !wrote
 	return kinds, call
 }
 
@@ -669,6 +675,9 @@ func (p *picture) toolUse(b map[string]any) {
 			if k == "edit" && !call.Late {
 				p.edited("")
 			}
+		}
+		if call.tidy && len(p.Recent) > 0 && p.Recent[len(p.Recent)-1] == "wrap" {
+			kinds = []string{}
 		}
 		if head := picCommandHead(cmd); head != "" && (len(p.Commands) == 0 || p.Commands[0] != head) {
 			p.Commands = append([]string{head}, p.Commands...)
