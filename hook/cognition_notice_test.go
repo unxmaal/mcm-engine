@@ -307,6 +307,9 @@ func TestOnlyAQuietMainPromptIsSpokenTo(t *testing.T) {
 		{"debug phase", "debug", func(root string) { writeFile(t, picturePath(root, "s1"), debug) }, "", nil},
 		{"broken picture", "picture_unreadable", func(root string) { writeFile(t, picturePath(root, "s1"), `{"version": [`) }, "", nil},
 		{"historical prompt", "historical", nil, "do the same thing as last time", nil},
+		{"fixation warning", "fixation", func(root string) {
+			writeFile(t, statePath(root), `{"s1": {"last_reset_at": 1797299000.0, "fixation_locus": "/p/a.py", "fixation_run": 9}}`)
+		}, "", nil},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -328,6 +331,9 @@ func TestOnlyAQuietMainPromptIsSpokenTo(t *testing.T) {
 				t.Fatalf("a subagent prompt was counted: %d", l.Prompts)
 			}
 			os.Remove(picturePath(root, "s1"))
+			if c.reason == "fixation" {
+				writeFile(t, statePath(root), `{"s1": {"last_reset_at": 1797299000.0, "fixation_locus": "/p/a.py", "fixation_run": 7}}`)
+			}
 			*now += 5
 			if say(t, root) == "" {
 				t.Fatal("the next quiet prompt got nothing")
