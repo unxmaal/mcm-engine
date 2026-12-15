@@ -113,7 +113,7 @@ func TestAScratchFileGivesNoLookupWordAndAnOrdinaryFileStillDoes(t *testing.T) {
 	}
 	for _, call := range []map[string]any{
 		{"tool_name": "Write", "tool_input": map[string]any{"file_path": filepath.Join(root, "tmp", "probe-353", "gatecheck.py"), "content": "x"}},
-		{"tool_name": "Bash", "tool_input": map[string]any{"command": "cat " + task + " " + filepath.Join(root, "tmp", "probe-353", "gatecheck.py")}},
+		{"tool_name": "Bash", "tool_input": map[string]any{"command": "cat " + filepath.ToSlash(task) + " " + filepath.ToSlash(filepath.Join(root, "tmp", "probe-353", "gatecheck.py"))}},
 	} {
 		q, _ := buildQueriesFrom(nil, "", call)
 		for _, junk := range []string{"bqzkwmvhx", "gatecheck", "probe-353", "tasks"} {
@@ -123,7 +123,7 @@ func TestAScratchFileGivesNoLookupWordAndAnOrdinaryFileStillDoes(t *testing.T) {
 		}
 	}
 	q, src = buildQueriesFrom(nil, "", map[string]any{"tool_name": "Bash",
-		"tool_input": map[string]any{"command": "uv run pytest " + filepath.Join(root, "tests", "test_ledger.py")}})
+		"tool_input": map[string]any{"command": "uv run pytest " + filepath.ToSlash(filepath.Join(root, "tests", "test_ledger.py"))}})
 	if i := at(q, "test_ledger"); i < 0 || src[i] != "call" {
 		t.Errorf("an ordinary path argument is no longer a query: %v", q)
 	}
