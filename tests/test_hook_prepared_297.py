@@ -359,7 +359,9 @@ assert sys.argv[-1] == "x-admit" and ev["tool_name"] == "Write" and ev["tool_inp
 rows = {"one": ([["rule", "1", "Seed one"], ["rule", "9", "Other"]], ["rule:1"]),
         "two": ([["rule", "2", "Seed two"], ["rule", "9", "Other"]], ["rule:9"]),
         "three": ([], [])}[ev["prompt"]]
+assert ev["without"] == ["Seed " + ev["prompt"]]
 print(json.dumps({"queries": ["q"], "candidates": len(rows[0]), "admitted": rows[1],
+                  "admitted_without": ["rule:9"] if ev["prompt"] == "one" else [],
                   "scored": [{"kind": k, "id": i, "title": t, "score": 2.0} for k, i, t in rows[0]]}))
 '''
 
@@ -372,5 +374,5 @@ def test_battery_admission_counts_seeds_shown_and_other_entries_shown(tmp_path):
     answers = {n: {f"{n}.py": "x = 1\n"} for n in ("one", "two", "three")}
     rep = prep.battery_admission(tasks, answers, [sys.executable, str(script)], kb_url="http://unused/mcp")
     assert rep["tasks"] == 3 and rep["seed_shown"] == 1 and rep["seed_in_candidates"] == 2
-    assert rep["others_shown"] == 1
+    assert rep["others_shown"] == 1 and rep["shown_without_seed"] == 1
     assert [r["task"] for r in rep["rows"] if not r["seed_shown"]] == ["two", "three"]
