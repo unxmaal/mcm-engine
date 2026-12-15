@@ -182,15 +182,15 @@ def _full_cognition(cwd: Path) -> None:
               "params": {"decision": f"knowledge#{4100 + i}", "basis": f"rule#{1200 + i}", "successor": f"rule#{3100 + i}"},
               "labels": {f"knowledge#{4100 + i}": "Release path for the uploader", f"rule#{3100 + i}": "Deploys go through the canary ring"}}
              for i in range(16)]
-    for name in _COGNITION_FILES:
-        (cwd / name).unlink(missing_ok=True)
-    path = cwd / _COGNITION_FILES[1]
-    path.parent.mkdir(parents=True, exist_ok=True)
-    picture = path.parent / "bench.json"
+    ledger, scan = (cwd / name for name in _COGNITION_FILES)
+    if ledger.exists():
+        os.remove(ledger)
+    scan.parent.mkdir(parents=True, exist_ok=True)
+    picture = scan.parent / "bench.json"
     if picture.exists():
-        (path.parent / "bench-quiet.json").write_bytes(picture.read_bytes())
+        (scan.parent / "bench-quiet.json").write_bytes(picture.read_bytes())
     now = time.time()
-    path.write_text(json.dumps({"version": 1, "at": now, "tried": now, "fails": 0, "scans": 1, "scan": "bench", "status": "ok",
+    scan.write_text(json.dumps({"version": 1, "at": now, "tried": now, "fails": 0, "scans": 1, "scan": "bench", "status": "ok",
                                 "cursor": "1:knowledge:9:0", "candidates": cands}), encoding="utf-8")
 
 
