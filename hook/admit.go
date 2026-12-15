@@ -26,7 +26,8 @@ const (
 
 type admitted struct {
 	kind, id, title, body string
-	score                 float64
+	score, fixed, weight  float64
+	suppressed            bool
 	order                 int
 	why                   map[string]float64
 	stands, byKind        bool
@@ -145,16 +146,16 @@ func total(why map[string]float64) float64 {
 	return why["action"] + why["extra"] + ask + math.Max(found, 0) + 0.5*(why["ask_rare_body"]+why["act_rare_body"])
 }
 
-func scoreCandidates(c *candFile, tool string, ti map[string]any) []admitted {
+func scoreCandidates(c *candFile, tool string, ti map[string]any, fb *fbFile, now float64) []admitted {
 	if c == nil || !admissible(tool, ti) {
 		return nil
 	}
 	at := actionTermsFor(tool, ti)
-	return scoreWith(c, at, extraTerms(tool, ti, at), c.Ask)
+	return scoreWith(c, at, extraTerms(tool, ti, at), c.Ask, fb, now)
 }
 
-// scoreWith is the admission score of every candidate for the given call terms and ask, best first.
-func scoreWith(c *candFile, at *actionTerms, extras []extraTerm, askText string) []admitted {
+// scoreWith is the admission score of every candidate for the given call terms and ask, best first; fb weighs it by what showing it led to.
+func scoreWith(c *candFile, at *actionTerms, extras []extraTerm, askText string, fb *fbFile, now float64) []admitted {
 	found := map[string]int{}
 	for _, e := range c.Entries {
 		found[e.Kind+":"+e.ID] = len(e.Queries)
@@ -196,7 +197,11 @@ func scoreWith(c *candFile, at *actionTerms, extras []extraTerm, askText string)
 	rarity(out, titles, bodies, append(ex, at.terms...), "act")
 	sum, sq := 0.0, 0.0
 	for i := range out {
-		out[i].score = total(out[i].why)
+		out[i].fixed, out[i].weight = total(out[i].why), 1
+		if fb != nil {
+			out[i].weight, out[i].suppressed = fb.judge(out[i].key(), titleHash(out[i].kind, out[i].title), now)
+		}
+		out[i].score = out[i].fixed * out[i].weight
 		sum += out[i].score
 		sq += out[i].score * out[i].score
 	}
@@ -242,18 +247,29 @@ func (a admitted) key() string { return strings.ToLower(a.kind) + ":" + a.id }
 
 // admit picks the one candidate that stands out from the set, then entries that name the kind of file, unseen only.
 func admit(c *candFile, tool string, ti map[string]any, seen map[string]bool) []admitted {
-	scored := scoreCandidates(c, tool, ti)
+	return pick(scoreCandidates(c, tool, ti, nil, 0), seen)
+}
+
+func pick(scored []admitted, seen map[string]bool) []admitted {
 	var out []admitted
 	for _, a := range scored {
-		if a.stands && !seen[a.key()] {
+		if a.stands && !a.suppressed && !seen[a.key()] {
 			out = append(out, a)
 			break
 		}
 	}
 	for _, a := range scored {
-		if a.byKind && !seen[a.key()] && len(out) < admitPerCall && (len(out) == 0 || out[0].key() != a.key()) {
+		if a.byKind && !a.suppressed && !seen[a.key()] && len(out) < admitPerCall && (len(out) == 0 || out[0].key() != a.key()) {
 			out = append(out, a)
 		}
+	}
+	return out
+}
+
+func admittedKeys(got []admitted) []string {
+	out := []string{}
+	for _, a := range got {
+		out = append(out, a.key())
 	}
 	return out
 }
@@ -289,6 +305,20 @@ func preparedLessons(tool string, event, s map[string]any, cwd string) *lessonOu
 		seen[k] = true
 	}
 	got := admit(c, tool, ti, seen)
+	if mode := feedbackMode(); mode != "off" {
+		if fb := fbLoad(fbPath(cwd)); fb != nil {
+			scored := scoreCandidates(c, tool, ti, fb, float64(nowEpoch()))
+			learned := pick(scored, seen)
+			items := map[string]fbItem{}
+			for _, a := range scored {
+				items[a.key()] = fbItem{a.key(), a.fixed, a.weight, a.suppressed}
+			}
+			out.feedback = fbAudit(mode, admittedKeys(got), admittedKeys(learned), items)
+			if mode == "live" {
+				got = learned
+			}
+		}
+	}
 	if len(got) > left {
 		got = got[:left]
 	}

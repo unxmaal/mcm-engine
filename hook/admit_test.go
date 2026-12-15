@@ -231,7 +231,7 @@ func TestAKindWordThatIsAlsoTheFileNameStillCountsAsTheKind(t *testing.T) {
 	if !strings.Contains(keysOf(got), "rule:55") {
 		t.Errorf("admitted %q", keysOf(got))
 	}
-	for _, a := range scoreCandidates(c, "Write", map[string]any{"file_path": "/repo/pyproject.toml"}) {
+	for _, a := range scoreCandidates(c, "Write", map[string]any{"file_path": "/repo/pyproject.toml"}, nil, 0) {
 		if a.id == "55" && !a.byKind {
 			t.Error("the pyproject rule is not marked as naming the kind")
 		}

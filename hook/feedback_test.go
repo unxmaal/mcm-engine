@@ -255,6 +255,17 @@ func TestLiveHoldsBackASuppressedEntryAndSaysSoInTheEvent(t *testing.T) {
 	if !strings.Contains(other, "RULE #11") {
 		t.Errorf("an entry with no history was held back: %q", other)
 	}
+	if rec := fbEvent(t, root, "lessons"); rec["status"] != "injected" || rec["feedback"] != nil {
+		t.Errorf("nothing to audit, yet the event carries it: %v", rec)
+	}
+}
+
+func TestASuppressedEntryIsPickedByNeitherPath(t *testing.T) {
+	scored := []admitted{{kind: "RULE", id: "1", stands: true, suppressed: true}, {kind: "RULE", id: "2", byKind: true, suppressed: true},
+		{kind: "RULE", id: "3", stands: true}, {kind: "RULE", id: "4", byKind: true}}
+	if got := pick(scored, nil); keysOf(got) != "rule:3,rule:4" {
+		t.Errorf("picked %s", keysOf(got))
+	}
 }
 
 func TestTheWeightMultipliesTheFixedScoreSoAnEffectiveEntryRanksUp(t *testing.T) {
@@ -456,5 +467,24 @@ func TestAFullFileIsStillSmallEnoughToReadOnTheBlockingPath(t *testing.T) {
 	raw, _ := json.Marshal(f)
 	if len(raw) > 200*1024 {
 		t.Errorf("a full file is %d bytes", len(raw))
+	}
+}
+
+func TestLessonsLookedUpInlineFollowTheSameSwitch(t *testing.T) {
+	root := project(t)
+	useless(t, root, "rule:7")
+	at := &actionTerms{terms: []string{"dockerfile", "user", "cmd"}, strong: map[string]bool{"dockerfile": true, "user": true, "cmd": true}}
+	run := func(mode string) *lessonOutcome {
+		t.Setenv("MCM_FEEDBACK", mode)
+		return finishLessons(at, []string{dockerRule}, map[string]any{}, &lessonOutcome{ids: []string{}}, root)
+	}
+	if out := run("off"); out.status != "injected" || out.feedback != nil {
+		t.Errorf("off: %+v", out)
+	}
+	if out := run("shadow"); out.status != "injected" || out.feedback == nil || out.feedback["changed"] != true {
+		t.Errorf("shadow: %+v", out)
+	}
+	if out := run("live"); out.status != "none" || out.text != "" || out.feedback == nil {
+		t.Errorf("live: %+v", out)
 	}
 }
