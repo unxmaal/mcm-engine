@@ -10,7 +10,7 @@ import tempfile
 from pathlib import Path
 from typing import Optional, Sequence
 
-LOOSE_SCOPES = 3
+LOOSE_SCOPES = 1
 _CALL_FIELDS = ("command", "file_path", "path")
 _HEAD = re.compile(r"^\[([A-Z]+)(?:/[A-Za-z_]+)? #(\d+)\]\s*(.*)$")
 

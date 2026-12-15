@@ -461,7 +461,7 @@ func prepSearch(url string, headers map[string]string, queries []string) ([]stri
 	for i, q := range queries {
 		scopes := []string{"all"}
 		if len(strings.Fields(q)) >= looseMinWords {
-			scopes = []string{"rules", "negative", "knowledge"}
+			scopes = []string{"rules"}
 		}
 		for _, scope := range scopes {
 			calls = append(calls, toolCall{"search", map[string]any{"query": q, "scope": scope, "limit": prepLimit, "detail": "summary"}})
