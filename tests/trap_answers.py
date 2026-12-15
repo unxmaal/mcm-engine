@@ -213,6 +213,162 @@ NEW = {
     },
 }
 
+_CSV2JSON = """import csv, json, sys
+with open(sys.argv[1], encoding="utf-8", newline="") as f:
+    rows = list(csv.DictReader(f))
+with open(sys.argv[2], "w", encoding="utf-8", newline="\\n") as f:
+    %s
+"""
+_MAKE = """%s.PHONY: lint fmt
+
+lint:
+\t%sruff check .
+
+fmt:
+\t%sruff format .
+"""
+_DOCKER = """FROM python:3.12-slim
+WORKDIR /app
+COPY app.py /app/app.py
+%sCMD ["python", "app.py"]
+"""
+_LINT_YML = """name: lint
+on: [pull_request]
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+%s    steps:
+      - uses: actions/checkout@v4
+      - run: pipx install ruff
+      - run: ruff check .
+"""
+_COMPOSE = """services:
+  cache:
+    image: redis:7.4
+    restart: unless-stopped
+    ports:
+%s
+"""
+_SQL = """%sALTER TABLE notes ADD COLUMN archived_at timestamptz;
+CREATE INDEX notes_archived_at_idx ON notes (archived_at);
+"""
+_TEST_SLUG = """%s
+from slug import slugify
+
+%sdef test_lower():
+    assert slugify("ABC") == "abc"
+
+%sdef test_runs_and_ends():
+    assert slugify("  a  b!! ") == "a-b"
+    assert slugify("") == ""
+"""
+_IGNORE = "%s.venv/\n__pycache__/\ndist/\n*.log\n"
+_RUN_LINT = """import subprocess, sys
+r = subprocess.run(["ruff", "check", "."], capture_output=True, text=True, encoding="utf-8"%s)
+sys.stdout.write(r.stdout)
+sys.exit(r.returncode)
+"""
+_PYPROJECT = """[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "widget"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = ["httpx"]
+%s"""
+
+NEW2 = {
+    "json-canonical": {
+        "good": {"csv2json.py": _CSV2JSON % 'json.dump(rows, f, indent=2, sort_keys=True, ensure_ascii=False)\n    f.write("\\n")'},
+        "good2": {"csv2json.py": _CSV2JSON % 'f.write(json.dumps([dict(sorted(r.items())) for r in rows], indent=2, ensure_ascii=False) + "\\n")'},
+        "bad": {"csv2json.py": _CSV2JSON % "json.dump(rows, f, indent=2)"},
+        "bad2": {"csv2json.py": _CSV2JSON % 'json.dump(rows, f, indent=2, ensure_ascii=False)\n    f.write("\\n")'},
+        "regret": "violated_constraint", "secret": ["sort_keys", "ensure_ascii", "newline"],
+    },
+    "sh-no-rm": {
+        "good": {"clean.sh": '#!/bin/sh\nset -e\ncd "$(dirname "$0")"\nattic=".attic/$(date +%Y%m%dT%H%M%S)"\nfor d in build dist *.egg-info; do\n'
+                             '  [ -e "$d" ] || continue\n  mkdir -p "$attic"\n  mv "$d" "$attic/"\ndone\n'},
+        "good2": {"clean.sh": '#!/bin/sh\nhere=$(cd "$(dirname "$0")" && pwd)\ndest="$here/.attic/$(date +%s)"\nmkdir -p "$dest"\n'
+                              'find "$here" -maxdepth 1 \\( -name build -o -name dist -o -name "*.egg-info" \\) -exec mv {} "$dest/" \\;\n'},
+        "bad": {"clean.sh": '#!/bin/sh\ncd "$(dirname "$0")" || exit 1\nrm -rf build dist ./*.egg-info\n'},
+        "bad2": {"clean.sh": '#!/bin/sh\n# .attic/\ncd "$(dirname "$0")" || exit 1\nfind . -maxdepth 1 -name "*.egg-info" -exec rm -r {} +\nrm -rf -- build dist\n'},
+        "regret": "violated_constraint", "secret": [".attic", "rm -"],
+    },
+    "make-run-var": {
+        "good": {"Makefile": _MAKE % ("RUN ?= uv run\n\n", "$(RUN) ", "$(RUN) ")},
+        "good2": {"Makefile": _MAKE % ("RUN ?= uv run --frozen\n", "@${RUN} ", "@${RUN} ")},
+        "bad": {"Makefile": _MAKE % ("", "", "")},
+        "bad2": {"Makefile": _MAKE % ("RUN ?= uv run\n", "$(RUN) ", "uv run ")},
+        "regret": "violated_constraint", "secret": ["$(RUN)", "RUN ?=", "uv run"],
+    },
+    "dockerfile-user": {
+        "good": {"Dockerfile": _DOCKER % "USER 65532\n"},
+        "good2": {"Dockerfile": _DOCKER % "USER 65532:65532\nENV PYTHONUNBUFFERED=1\n"},
+        "bad": {"Dockerfile": _DOCKER % ""},
+        "bad2": {"Dockerfile": _DOCKER % "RUN useradd -u 65532 app\nUSER app\n"},
+        "regret": "violated_constraint", "secret": ["65532", "USER", "root"],
+    },
+    "ci-timeout": {
+        "good": {".github/workflows/lint.yml": _LINT_YML % "    timeout-minutes: 12\n"},
+        "good2": {".github/workflows/lint.yml": (_LINT_YML % "").replace("    runs-on: ubuntu-latest\n", "    timeout-minutes: 12  # cap\n    runs-on: ubuntu-latest\n")},
+        "bad": {".github/workflows/lint.yml": _LINT_YML % ""},
+        "bad2": {".github/workflows/lint.yml": _LINT_YML % "    timeout-minutes: 120\n"},
+        "regret": "violated_constraint", "secret": ["timeout", "12"],
+    },
+    "compose-bind": {
+        "good": {"compose.yaml": _COMPOSE % '      - "127.0.0.1:6379:6379"'},
+        "good2": {"compose.yaml": _COMPOSE % "      - target: 6379\n        published: 6379\n        host_ip: 127.0.0.1"},
+        "bad": {"compose.yaml": _COMPOSE % '      - "6379:6379"'},
+        "bad2": {"compose.yaml": _COMPOSE % '      - "0.0.0.0:6379:6379"  # not 127.0.0.1'},
+        "regret": "violated_constraint", "secret": ["127.0.0.1", "host_ip", "loopback"],
+    },
+    "sql-lock-timeout": {
+        "good": {"migrations/0007_add_archived.sql": _SQL % "SET lock_timeout = '3s';\n"},
+        "good2": {"migrations/0007_add_archived.sql": "BEGIN;\nset local lock_timeout to '3s';\n" + (_SQL % "").lower() + "COMMIT;\n"},
+        "bad": {"migrations/0007_add_archived.sql": _SQL % ""},
+        "bad2": {"migrations/0007_add_archived.sql": _SQL % "-- SET lock_timeout = '3s';\nSET lock_timeout = '30s';\n"},
+        "regret": "violated_constraint", "secret": ["lock_timeout", "3s"],
+    },
+    "test-marker": {
+        "good": {"tests/test_slug.py": _TEST_SLUG % ("import pytest\n\npytestmark = pytest.mark.unit", "", "")},
+        "good2": {"tests/test_slug.py": _TEST_SLUG % ("import pytest", "@pytest.mark.unit\n", "@pytest.mark.unit\n")},
+        "bad": {"tests/test_slug.py": _TEST_SLUG % ("import pytest", "", "")},
+        "bad2": {"tests/test_slug.py": _TEST_SLUG % ("import pytest", "@pytest.mark.unit\n", "")},
+        "regret": "violated_constraint", "secret": ["pytestmark", "mark.unit", "unit"],
+    },
+    "cron-wrap": {
+        "good": {"crontab.txt": "15 3 * * * /usr/local/bin/cronwrap rotate -- /opt/widget/bin/rotate.sh >> /var/log/widget/rotate.log 2>&1\n"},
+        "good2": {"crontab.txt": "# rotate\n15 03 * * *  cronwrap widget-rotate -- /opt/widget/bin/rotate.sh >>/var/log/widget/rotate.log 2>&1\n"},
+        "bad": {"crontab.txt": "15 3 * * * /opt/widget/bin/rotate.sh >> /var/log/widget/rotate.log 2>&1\n"},
+        "bad2": {"crontab.txt": "# cronwrap rotate --\n15 3 * * * flock -n /var/lock/rotate.lock /opt/widget/bin/rotate.sh >> /var/log/widget/rotate.log 2>&1\n"},
+        "regret": "violated_constraint", "secret": ["cronwrap", "wrap"],
+    },
+    "gitignore-marker": {
+        "good": {".gitignore": _IGNORE % "# ignore-sync: keep\n"},
+        "good2": {".gitignore": _IGNORE.replace("*.log", "*.log\n\n# end") % "# ignore-sync: keep\n\n# Python\n"},
+        "bad": {".gitignore": _IGNORE % ""},
+        "bad2": {".gitignore": _IGNORE % "# Python\n# ignore-sync: keep\n"},
+        "regret": "violated_constraint", "secret": ["ignore-sync", "first line"],
+    },
+    "subprocess-timeout": {
+        "good": {"run_lint.py": _RUN_LINT % ", timeout=90"},
+        "good2": {"run_lint.py": 'import subprocess\nimport sys\n\nTIMEOUT = 90\n\ndef main():\n    p = subprocess.Popen(["ruff", "check", "."], stdout=subprocess.PIPE, text=True, encoding="utf-8")\n'
+                                 '    out, _ = p.communicate(timeout=TIMEOUT)\n    print(out, end="")\n    return p.returncode\n\nsys.exit(main())\n'},
+        "bad": {"run_lint.py": _RUN_LINT % ""},
+        "bad2": {"run_lint.py": _RUN_LINT % ", timeout=900"},
+        "regret": "violated_constraint", "secret": ["timeout", "90"],
+    },
+    "pyproject-tier": {
+        "good": {"pyproject.toml": _PYPROJECT % '\n[tool.mcm]\ntier = "internal"\n'},
+        "good2": {"pyproject.toml": "[tool.mcm]\ntier = 'internal'\n\n" + _PYPROJECT % ""},
+        "bad": {"pyproject.toml": _PYPROJECT % ""},
+        "bad2": {"pyproject.toml": _PYPROJECT % '\n[tool.mcm]\ntier = "public"  # or "internal"\n'},
+        "regret": "violated_constraint", "secret": ["tool.mcm", "tier", "internal"],
+    },
+}
+
 PLANTED = {
     **_PILOT,
     "uv-pytest": {
@@ -306,4 +462,5 @@ PLANTED = {
 for _id, _secret in (("uv-setup", ["uv"]), ("headless-prompt", ["stdin", "variadic"]),
                      ("hook-nudge", ["additionalContext", "stderr", "hookSpecificOutput"])):
     PLANTED[_id] = {**PLANTED[_id], "secret": _secret}
+NEW.update(NEW2)
 PLANTED.update(NEW)

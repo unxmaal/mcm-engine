@@ -155,7 +155,7 @@ BATTERY = paired.load_battery(TRAPS / "battery.json") if (TRAPS / "battery.json"
 
 
 def test_the_battery_has_enough_tasks_each_with_one_seeded_memory_and_planted_answers():
-    assert len(BATTERY) == 30 and len({t.id for t in BATTERY}) == len(BATTERY)
+    assert len(BATTERY) == 42 and len({t.id for t in BATTERY}) == len(BATTERY)
     assert sorted(PLANTED) == sorted(t.id for t in BATTERY)
     for t in BATTERY:
         assert t.check.exists() and t.memory and len(t.prompt) > 60, t.id
@@ -172,7 +172,7 @@ def test_no_prompt_gives_the_trap_away():
 
 def test_a_convention_task_keeps_its_convention_in_the_seed_and_out_of_the_prompt_and_files():
     tasks = {t.id: t for t in BATTERY}
-    assert len(NEW) == 14 and set(NEW) <= set(tasks)
+    assert len(NEW) == 26 and set(NEW) <= set(tasks)
     for task_id, spec in NEW.items():
         t = tasks[task_id]
         seed = json.dumps(t.seed, ensure_ascii=False).lower()
