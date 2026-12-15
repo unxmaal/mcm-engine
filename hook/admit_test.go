@@ -536,3 +536,41 @@ func TestWithFewCandidatesOneSharedWordIsNotEnough(t *testing.T) {
 		t.Errorf("one word of the call and words of the ask: admitted %q", got)
 	}
 }
+
+func TestTheCommandWordIsFoundTheSameWayWherePathsAreEmptied(t *testing.T) {
+	prefixes := []string{"RETRIES=3"}
+	for w := range shellPrefix {
+		prefixes = append(prefixes, w)
+	}
+	for _, w := range prefixes {
+		cmd := w + " ./tools/deploy_tool src/billing/retry_policy.py"
+		got := admitTerms("Bash", map[string]any{"command": cmd}, "").terms
+		want := actionTermsFor("Bash", map[string]any{"command": w + " ./tools/deploy_tool"}).terms
+		if strings.Join(got, ",") != strings.Join(want, ",") {
+			t.Errorf("%q: admission's terms %v, the command word alone gives %v", cmd, got, want)
+		}
+	}
+	if got := admitTerms("Bash", map[string]any{"command": "node tools/retry_policy.js"}, "").terms; strings.Join(got, ",") != "node" {
+		t.Errorf("an interpreter the hook does not know keeps its path as a term: %v", got)
+	}
+}
+
+func TestThePreparedHookReadsACommandsOwnWordsOnly(t *testing.T) {
+	root := project(t)
+	t.Setenv("MCM_PREPARED", "1")
+	writeCandidates(t, root, float64(nowEpoch()), append(filler(14), importRule, pathRule)...)
+	run := func(cmd string) string {
+		return captured(t, func() { runPreToolUse(preTool(root, "Bash", map[string]any{"command": cmd})) })
+	}
+	for _, cmd := range []string{
+		"rm -f out.txt; python3 -c \"\nimport retry\nprint(1)\n\"",
+		"rm -f hits.txt; grep -n ACTIVE src/billing/retry_policy.py",
+	} {
+		if out := run(cmd); strings.Contains(out, "RULE #") {
+			t.Errorf("%q was shown %q", cmd, out)
+		}
+	}
+	if out := run("rm -rf build && import retry ledger.csv"); !strings.Contains(out, "RULE #91") {
+		t.Errorf("the control: a command that runs import was shown %q", out)
+	}
+}
