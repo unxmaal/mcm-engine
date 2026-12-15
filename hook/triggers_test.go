@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -37,8 +38,14 @@ func writeCache(t *testing.T, root, doc string) string {
 	return path
 }
 
-func cacheOf(rules string) string {
-	return `{"version": 1, "at": 1, "rules": [` + rules + `]}`
+func cacheAt(at float64, rules string) string {
+	return `{"version": 1, "at": ` + strconv.FormatFloat(at, 'f', 3, 64) + `, "rules": [` + rules + `]}`
+}
+
+func cacheOf(rules string) string { return cacheAt(float64(nowEpoch()), rules) }
+
+func freshHead() string {
+	return `{"version": 1, "at": ` + strconv.FormatFloat(float64(nowEpoch()), 'f', 3, 64) + `,`
 }
 
 // age makes the cache and the note of the last try look this old.
@@ -132,7 +139,7 @@ func TestRowsInTheCacheAreAddedToTheTable(t *testing.T) {
 	if rulesFor(root) != defaultRules() {
 		t.Fatal("with no cache the table is not the embedded one")
 	}
-	writeCache(t, root, `{"version": 1, "at": 1,
+	writeCache(t, root, freshHead()+`
 	  "programs": {"frobnicate": {"value_flags": ["--ctx"]}},
 	  "define": {"frob-eat": {"program": ["frobnicate"], "sub": [["eat"]]}},
 	  "rules": [{"id": "kb-12", "kb": "RULE #12", "tool": "Bash", "action": "deny", "reason": "frobnicate eats the disk", "when": {"ref": "frob-eat"}},
@@ -164,7 +171,7 @@ func TestRowsInTheCacheAreAddedToTheTable(t *testing.T) {
 
 func TestTheCacheCannotTurnOffOrReplaceWhatIsBuiltIn(t *testing.T) {
 	root := kbHook(t)
-	writeCache(t, root, `{"version": 1, "at": 1,
+	writeCache(t, root, freshHead()+`
 	  "programs": {"git": {}, "podman": {"value_flags": ["--url"]}},
 	  "define": {"test-runner": {"program": ["never-a-test-runner"]}},
 	  "rules": [{"id": "git-add-all", "off": true},
@@ -473,5 +480,89 @@ func TestInPlainModeSessionStartFetches(t *testing.T) {
 	})
 	if n := kb.asked("list_triggers"); n != 1 {
 		t.Errorf("an event that names no directory fetched: %d calls", n)
+	}
+}
+
+func TestACacheNotRenewedForAWeekIsIgnored(t *testing.T) {
+	root := kbHook(t)
+	now := float64(nowEpoch())
+	day := 86400.0
+	writeCache(t, root, cacheAt(now-6*day, frobRow))
+	if got := hookSays(t, root, "Bash", bashIn("frobnicate x")); got["permissionDecision"] != "deny" {
+		t.Fatalf("a cache six days old does not deny: %v", got)
+	}
+	for name, doc := range map[string]string{
+		"eight days old": cacheAt(now-8*day, frobRow),
+		"no at":          `{"version": 1, "rules": [` + frobRow + `]}`,
+		"at is text":     `{"version": 1, "at": "yesterday", "rules": [` + frobRow + `]}`,
+		"at is null":     `{"version": 1, "at": null, "rules": [` + frobRow + `]}`,
+		"at is a list":   `{"version": 1, "at": [], "rules": [` + frobRow + `]}`,
+		"at is zero":     `{"version": 1, "at": 0, "rules": [` + frobRow + `]}`,
+	} {
+		writeCache(t, root, doc)
+		table := rulesFor(root)
+		if len(table.rules) != len(rowCommands) || deniedBy(table, "frobnicate x", denyContext{cwd: root}) != "" {
+			t.Errorf("%s: the cache was used", name)
+		}
+		if got := hookSays(t, root, "Bash", bashIn("frobnicate x")); len(got) != 0 {
+			t.Errorf("%s: the hook said %v", name, got)
+		}
+		if got := hookSays(t, root, "Bash", bashIn("git add -A")); got["permissionDecision"] != "deny" {
+			t.Errorf("%s: the built-in rows are gone: %v", name, got)
+		}
+	}
+}
+
+func TestSessionStartDoesNotWaitLongForAStoreThatNeverAnswers(t *testing.T) {
+	root := kbHook(t)
+	old := cacheOf(frobRow)
+	writeCache(t, root, old)
+	age(t, root, time.Hour)
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	t.Cleanup(srv.Close)
+	t.Cleanup(func() { close(release) })
+	t.Setenv("MCM_MCP_URL", srv.URL)
+	t0 := time.Now()
+	out := captured(t, func() {
+		runSessionStart(event(map[string]any{"session_id": "s1", "cwd": root, "source": "startup"}))
+	})
+	took := time.Since(t0)
+	if took > 1500*time.Millisecond || took < 500*time.Millisecond {
+		t.Errorf("session-start took %v with a silent store", took)
+	}
+	if !strings.Contains(out, "SessionStart") {
+		t.Errorf("output %q", out)
+	}
+	if raw, _ := os.ReadFile(triggerCachePath(root)); string(raw) != old {
+		t.Error("the old cache was changed")
+	}
+	if events := triggerEvents(t, root); len(events) != 1 || events[0]["status"] != "timeout" {
+		t.Errorf("events %v", events)
+	}
+}
+
+func TestAnErrorResultIsAFailedFetchWhateverItsText(t *testing.T) {
+	root := kbHook(t)
+	triggerKB(t, func() (string, bool) { return frobDoc, true })
+	fetchOnce(root)
+	if _, err := os.Stat(triggerCachePath(root)); err == nil {
+		t.Error("an error result was written as a cache")
+	}
+	old := cacheOf(`{"id": "kb-1", "tool": "Bash", "action": "deny", "reason": "r", "when": {"program": ["widget"]}}`)
+	writeCache(t, root, old)
+	age(t, root, time.Hour)
+	fetchOnce(root)
+	if raw, _ := os.ReadFile(triggerCachePath(root)); string(raw) != old {
+		t.Error("an error result replaced the old cache")
+	}
+	events := triggerEvents(t, root)
+	if len(events) != 2 || events[0]["status"] != "error" || events[1]["status"] != "error" || events[1]["count"] != float64(0) {
+		t.Errorf("events %v", events)
 	}
 }

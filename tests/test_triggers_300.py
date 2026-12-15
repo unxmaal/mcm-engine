@@ -255,7 +255,7 @@ def test_a_rule_stored_today_denies_the_call_after_the_next_fetch_and_stops_when
 def test_a_store_that_cannot_answer_leaves_the_cache_and_the_hook_alone(binary, tmp_path):
     root = _project(tmp_path, "down")
     (root / ".claude").mkdir()
-    kept = json.dumps({"version": 1, "at": 1, "rules": [{**ROW, "id": "kb-3", "kb": "RULE #3"}]})
+    kept = json.dumps({"version": 1, "at": time.time(), "rules": [{**ROW, "id": "kb-3", "kb": "RULE #3"}]})
     (root / CACHE).write_text(kept, encoding="utf-8")
     os.utime(root / CACHE, (1, 1))
     p = _run(binary, ["prepare"], {"hook_event_name": "UserPromptSubmit", "session_id": "s", "cwd": str(root),
