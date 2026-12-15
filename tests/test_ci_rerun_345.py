@@ -185,7 +185,7 @@ def _fake(tmp_path, answers):
     (tmp_path / "answers.json").write_text(json.dumps(answers), encoding="utf-8")
     (tmp_path / "gh.log").write_text("", encoding="utf-8")
     env = {"PATH": str(bindir), "GH_LOG": str(tmp_path / "gh.log"), "GH_ANSWERS": str(tmp_path / "answers.json"),
-           "GH_TOKEN": "t", "GITHUB_REPOSITORY": R}
+           "GH_TOKEN": "t", "GITHUB_REPOSITORY": R, "GITHUB_ACTIONS": "true"}
     return env
 
 
@@ -272,6 +272,22 @@ def test_dry_run_says_what_it_would_do_and_issues_no_rerun(tmp_path):
     assert p.returncode == 0, p.stderr
     assert p.stdout == f"run {rid}: would rerun, cancelled before a runner took it: {MACOS}\n"
     assert len(calls) == 4 and not [c for c in calls if c[0] == "run"]
+
+
+@POSIX
+@pytest.mark.gauntlet("an-effect-reachable-from-a-run-that-is-not-the-live-deploy",
+                      site=".github/scripts/rerun_no_runner.py:gh:binary:gh")
+@pytest.mark.parametrize("actions", [None, "", "false"])
+def test_outside_github_actions_nothing_is_rerun_whatever_the_flags(tmp_path, actions):
+    rid, answers = _answers("main_no_runner")
+    env = _fake(tmp_path, answers)
+    del env["GITHUB_ACTIONS"]
+    if actions is not None:
+        env["GITHUB_ACTIONS"] = actions
+    p = subprocess.run([sys.executable, "-I", "-S", str(SCRIPT), str(rid)], env=env, capture_output=True, text=True)
+    assert p.returncode == 0, p.stderr
+    assert p.stdout == f"run {rid}: would rerun, cancelled before a runner took it: {MACOS}\n"
+    assert len(_calls(tmp_path)) == 4 and not [c for c in _calls(tmp_path) if c[0] == "run"]
 
 
 @POSIX
@@ -375,6 +391,7 @@ def test_no_expression_reaches_a_run_body():
 
 @POSIX
 @pytest.mark.skipif(shutil.which("bash") is None, reason="the step runs under bash")
+@pytest.mark.gauntlet("each-half-verified-against-its-own-spec-the-seam-against-nothing", site="env:GITHUB_REPOSITORY")
 def test_the_step_as_written_reruns_the_recorded_main_cancel(tmp_path):
     rid, answers = _answers("main_no_runner")
     env = _fake(tmp_path, answers)
