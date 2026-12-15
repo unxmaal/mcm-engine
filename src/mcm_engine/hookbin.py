@@ -5,11 +5,13 @@ import hashlib
 import json
 import os
 import platform
+import shutil
 import subprocess
 import tempfile
 import time
 import urllib.error
 import urllib.request
+import zipfile
 from pathlib import Path
 from typing import Iterable, Optional, Sequence
 
@@ -110,27 +112,158 @@ PREPARED_EVENTS = PREPARED_BLOCKING + ("SessionStart",)
 PREPARE_ON = ("UserPromptSubmit", "PostToolUse")
 
 
+def hook_plan(prepared: bool = False, wake: bool = False) -> dict[str, list[dict]]:
+    """Per event, the hook handlers to wire: each is a handler with ``args`` where its command goes.
+    The settings block and the plugin's hooks file are both rendered from this (#304)."""
+    if wake and not prepared:
+        raise ValueError("the wake hook needs prepared mode")
+    plan = {event: [{"type": "command", "timeout": 5,
+                     "args": (["prepared"] if prepared and event in PREPARED_EVENTS else []) + [command]}]
+            for event, command in EVENTS.items()}
+    if prepared:
+        background = {"type": "command", "args": ["prepare"], "async": True, "timeout": 15}
+        for event in PREPARE_ON:
+            plan.setdefault(event, []).append(dict(background))
+        for event, command in (("Stop", "stop"), ("SubagentStart", "subagent-start")):
+            plan[event] = [{"type": "command", "timeout": 5, "args": ["prepared", command]}]
+    if wake:
+        on_prompt = plan["UserPromptSubmit"]
+        on_prompt[-1] = {**background, "args": ["noscan", "prepare"]}
+        on_prompt.append({"type": "command", "args": ["prepared", "cognition-wake"], "asyncRewake": True, "timeout": 15})
+    return plan
+
+
+def _render(plan: dict[str, list[dict]], command) -> dict:
+    return {"hooks": {event: [{"hooks": [{k: v for key, value in h.items()
+                                          for k, v in (command(value) if key == "args" else {key: value}).items()}
+                                         for h in handlers]}]
+                      for event, handlers in plan.items()}}
+
+
+def render_shell(plan: dict[str, list[dict]], binary: Path) -> dict:
+    """Shell form: one quoted command line per handler, as settings.json takes it."""
+    exe = f'"{binary.as_posix()}"'
+    return _render(plan, lambda args: {"command": " ".join([exe, *args])})
+
+
+def render_exec(plan: dict[str, list[dict]], binary: str) -> dict:
+    """Exec form: the binary and its argument list, so no shell runs on any system."""
+    return _render(plan, lambda args: {"command": binary, "args": list(args)})
+
+
 def settings_snippet(binary: Path, prepared: bool = False, wake: bool = False) -> dict:
     """The settings.json hooks block that runs every hook command through ``binary``. With ``prepared``
     the blocking hooks read a local file and a background ``prepare`` fills it (#297). With ``wake`` a
     rewake hook may give the model a turn nobody asked for, so it is never added unasked (#301)."""
-    if wake and not prepared:
-        raise ValueError("the wake hook needs prepared mode")
-    exe = f'"{binary.as_posix()}"'
-    hooks = {event: [{"hooks": [{"type": "command", "timeout": 5, "command":
-                                 f"{exe} {'prepared ' if prepared and event in PREPARED_EVENTS else ''}{command}"}]}]
-             for event, command in EVENTS.items()}
-    if prepared:
-        background = {"type": "command", "command": f"{exe} prepare", "async": True, "timeout": 15}
-        for event in PREPARE_ON:
-            hooks.setdefault(event, [{"hooks": []}])[0]["hooks"].append(background)
-        for event, command in (("Stop", "stop"), ("SubagentStart", "subagent-start")):
-            hooks[event] = [{"hooks": [{"type": "command", "timeout": 5, "command": f"{exe} prepared {command}"}]}]
-    if wake:
-        on_prompt = hooks["UserPromptSubmit"][0]["hooks"]
-        on_prompt[-1] = {**background, "command": f"{exe} noscan prepare"}
-        on_prompt.append({"type": "command", "command": f"{exe} prepared cognition-wake", "asyncRewake": True, "timeout": 15})
-    return {"hooks": hooks}
+    return render_shell(hook_plan(prepared, wake), binary)
+
+
+PLUGIN_SUMS = "SHA256SUMS.plugins"
+PLUGIN_ROOT = "${CLAUDE_PLUGIN_ROOT}"
+MARKETPLACE = "mcm-engine"
+OWNER = "unxmaal"
+HOMEPAGE = "https://github.com/unxmaal/mcm-engine"
+PLUGIN_SAYS = "mcm-engine hook for {goos} {goarch}: looks things up in the knowledge base before a tool call needs them."
+_ZIP_TIME = (1980, 1, 1, 0, 0, 0)
+
+
+def plugin_name(goos: str, goarch: str) -> str:
+    return f"mcm-hook-{goos}-{goarch}"
+
+
+def _plugin_binary(goos: str) -> str:
+    return "mcm-hook.exe" if goos == "windows" else "mcm-hook"
+
+
+def plugin_hooks(goos: str, wake: bool = False) -> dict:
+    """The plugin's hooks/hooks.json: the prepared plan, run from the plugin's own directory."""
+    return {"description": "mcm-engine hook", **render_exec(hook_plan(True, wake), f"{PLUGIN_ROOT}/bin/{_plugin_binary(goos)}")}
+
+
+def plugin_manifest(goos: str, goarch: str, version: str) -> dict:
+    return {"name": plugin_name(goos, goarch), "version": version,
+            "description": PLUGIN_SAYS.format(goos=goos, goarch=goarch),
+            "author": {"name": OWNER}, "homepage": HOMEPAGE, "repository": HOMEPAGE, "license": "MIT"}
+
+
+def _json_bytes(doc: dict) -> bytes:
+    return (json.dumps(doc, indent=2) + "\n").encode("utf-8")
+
+
+def _zip(dest: Path, files: dict[str, bytes]) -> None:
+    """A zip whose bytes depend on the file contents only: fixed order, times and modes."""
+    with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+        for name in sorted(files):
+            info = zipfile.ZipInfo(name, _ZIP_TIME)
+            info.create_system = 3
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.external_attr = (0o100755 if name.startswith("bin/") else 0o100644) << 16
+            z.writestr(info, files[name], compresslevel=9)
+
+
+def parse_targets(text: str) -> list[tuple[str, str]]:
+    """``all`` or a comma list of os/arch, each of which must be a release target."""
+    if text.strip() in ("", "all"):
+        return list(TARGETS)
+    picked = []
+    for item in text.split(","):
+        pair = tuple(item.strip().split("/"))
+        if pair not in TARGETS:
+            raise HookBinaryError(f"{item.strip()} is not a hook target; the targets are "
+                                  + ", ".join(f"{o}/{a}" for o, a in TARGETS))
+        picked.append(pair)
+    return picked
+
+
+def plugin_build(src: Path, out: Path, *, version: str, targets: Iterable[tuple[str, str]] = TARGETS,
+                 base_url: str = "", wake: bool = False, dist: Optional[Path] = None, go: str = "go") -> list[Path]:
+    """One Claude Code plugin directory and zip per target, their checksums and a marketplace file (#304).
+    With ``base_url`` the marketplace names each zip there by its checksum; without, each directory beside it."""
+    targets = list(targets)
+    out = Path(out).resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        if dist is None:
+            dist = Path(tmp)
+            build(src, dist, version=version, targets=targets, go=go)
+        zips, entries = [], []
+        for goos, goarch in targets:
+            name, asset = plugin_name(goos, goarch), Path(dist) / asset_name(goos, goarch)
+            try:
+                binary = asset.read_bytes()
+            except OSError as e:
+                raise HookBinaryError(f"no binary {asset.name} to package: {e.strerror or e}") from e
+            files = {".claude-plugin/plugin.json": _json_bytes(plugin_manifest(goos, goarch, version)),
+                     "hooks/hooks.json": _json_bytes(plugin_hooks(goos, wake)),
+                     f"bin/{_plugin_binary(goos)}": binary}
+            root = out / name
+            if root.exists():
+                shutil.rmtree(root)
+            for rel, data in files.items():
+                path = root / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+                os.chmod(path, 0o755 if rel.startswith("bin/") else 0o644)
+            _zip(out / f"{name}.zip", files)
+            zips.append(out / f"{name}.zip")
+            digest = _sha256(zips[-1])
+            source = ({"source": "archive", "url": f"{base_url.rstrip('/')}/{name}.zip", "sha256": digest}
+                      if base_url else f"./{name}")
+            entries.append({"name": name, "source": source, "version": version,
+                            "description": PLUGIN_SAYS.format(goos=goos, goarch=goarch)})
+    lines = [f"{_sha256(p)}  {p.name}" for p in sorted(zips, key=lambda p: p.name)]
+    (out / PLUGIN_SUMS).write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+    market = {"name": MARKETPLACE, "owner": {"name": OWNER},
+              "description": "The mcm-engine hook, one plugin per system. Install the one that matches this machine.",
+              "plugins": entries}
+    local, hosted = out / ".claude-plugin" / "marketplace.json", out / "marketplace.json"
+    stale, dest = (local, hosted) if base_url else (hosted, local)
+    stale.unlink(missing_ok=True)
+    if stale is local and local.parent.is_dir() and not any(local.parent.iterdir()):
+        local.parent.rmdir()
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(_json_bytes(market))
+    return zips
 
 
 def _bench_events(cwd: Path) -> dict[str, tuple[dict, str]]:
