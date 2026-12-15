@@ -35,6 +35,7 @@ var prepAskOrder = []string{"failure", "call", "ask", "said", "words", "file"}
 // Files the tools made (#353): under one of these directories below the project, under tasks outside one, or named by an id.
 var (
 	generatedDirs = set("tmp", "temp", "scratch", "scratchpad", "tool-results")
+	sourceMarkers = []string{".git", "pyproject.toml"}
 	uuidStemRE    = regexp.MustCompile(`^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
 	hexStemRE     = regexp.MustCompile(`^[0-9a-f]{8,}$`)
 	mixedStemRE   = regexp.MustCompile(`^[a-z][a-z0-9]*[0-9][a-z]+[0-9][a-z0-9]*$`)
@@ -46,7 +47,7 @@ func generatedPath(path string) bool {
 	}
 	p, abs, inProject := slashed(path), filepath.IsAbs(path), false
 	if real, ok := resolve(path); abs && ok {
-		if root, found := markedRoot(filepath.Dir(real)); found {
+		if root, found := markedRoot(filepath.Dir(real), sourceMarkers); found {
 			if rel, err := filepath.Rel(root, real); err == nil && !strings.HasPrefix(rel, "..") {
 				p, inProject = slashed(rel), true
 			}

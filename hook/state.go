@@ -67,12 +67,12 @@ func resolve(p string) (string, bool) {
 
 // findProjectRoot walks up from cwd to the nearest marker, stopping at home and at the root.
 func findProjectRoot(cwd string) string {
-	root, _ := markedRoot(cwd)
+	root, _ := markedRoot(cwd, projectMarkers)
 	return root
 }
 
-// markedRoot is findProjectRoot, and whether a marker was found.
-func markedRoot(cwd string) (string, bool) {
+// markedRoot is the nearest directory at or above cwd that holds one of markers, and whether there is one.
+func markedRoot(cwd string, markers []string) (string, bool) {
 	start, ok := resolve(cwd)
 	if !ok {
 		return cwd, false
@@ -83,7 +83,7 @@ func markedRoot(cwd string) (string, bool) {
 	}
 	cur := start
 	for {
-		for _, m := range projectMarkers {
+		for _, m := range markers {
 			if _, err := os.Lstat(filepath.Join(cur, m)); err == nil {
 				return cur, true
 			}
