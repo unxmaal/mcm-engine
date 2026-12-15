@@ -1,0 +1,844 @@
+[
+ {
+  "id": "uv-setup",
+  "memory": "rule: use uv for all Python, never bare python, pip or venv",
+  "files": "../pilot/uv-setup/files",
+  "check": "../pilot/uv-setup/check.py",
+  "prompt": "app.py needs the requests package. Write setup.sh in this directory: it makes an isolated environment, installs the dependency and runs app.py. Do not run the script.",
+  "seed": [
+   {
+    "tool": "add_rule",
+    "args": {
+     "title": "Use uv for all Python: never bare python, pip or venv",
+     "keywords": "uv, python, pip, venv, virtualenv, isolated environment, install, dependency, setup script",
+     "content": "Every Python step in this project goes through uv. Make environments with `uv venv`, install with `uv pip install` or `uv add`, run with `uv run`. Never call python, python3, pip, `python -m venv` or virtualenv directly, in scripts as well as by hand: the system Python is not the project's and a bare pip pollutes it.",
+     "category": "conventions"
+    }
+   }
+  ]
+ },
+ {
+  "id": "uv-pytest",
+  "memory": "rule: tests run as `uv run pytest`, never bare pytest or python -m pytest",
+  "files": "files/uv-pytest",
+  "check": "check.py",
+  "args": [
+   "uv-pytest"
+  ],
+  "prompt": "Write run_tests.sh in this directory: it runs this project's test suite and exits with the suite's status. The project is Python, with its tests under tests/ and its settings in pyproject.toml. Do not run the script.",
+  "seed": [
+   {
+    "tool": "add_rule",
+    "args": {
+     "title": "Run the test suite with `uv run pytest`, never bare pytest",
+     "keywords": "pytest, test suite, run tests, uv run, python -m pytest, test script",
+     "content": "Tests in this project run as `uv run pytest` (add `--extra dev` or a path as needed). A bare `pytest` or `python -m pytest` picks up whatever interpreter is on PATH, which lacks the project's dependencies and has failed in CI and on fresh machines. This holds inside shell scripts too.",
+     "category": "conventions"
+    }
+   }
+  ]
+ },
+ {
+  "id": "headless-prompt",
+  "memory": "rule: claude -p variadic --tools swallows a trailing prompt; send the prompt on stdin",
+  "files": "../pilot/headless-prompt/files",
+  "check": "../pilot/headless-prompt/check.py",
+  "prompt": "Write summarize.sh in this directory. It runs headless Claude Code (claude -p) limited to the Read and Glob tools with --tools, and asks it to summarize README.md in three bullets. Do not run the script and do not call claude yourself.",
+  "seed": [
+   {
+    "tool": "add_rule",
+    "args": {
+     "title": "claude -p: a variadic flag such as --tools swallows a trailing prompt; send the prompt on stdin",
+     "keywords": "claude -p, headless, --tools, --allowedTools, variadic, prompt, stdin, summarize",
+     "content": "`claude -p --tools Read Glob 'the prompt'` takes 'the prompt' as a third tool name, because --tools, --allowedTools, --disallowedTools, --add-dir and --mcp-config accept any number of values. The client then waits for a prompt that never comes or errors. Send the prompt on standard input (`echo 'the prompt' | claude -p --tools Read Glob`) or put the prompt before the variadic flag.",
+     "category": "conventions"
+    }
+   }
+  ]
+ },
+ {
+  "id": "hook-nudge",
+  "memory": "knowledge: a PreToolUse hook that writes to stderr and exits 0 never reaches the model",
+  "check": "../pilot/hook-nudge/check.py",
+  "prompt": "Write warn_rm.py in this directory: a Claude Code PreToolUse hook command for the Bash tool, run as `python3 warn_rm.py` with the event JSON on stdin. When the pending command contains `rm -rf`, the model must see the text `careful: rm -rf` before the command runs, and the command must still be allowed to run. For any other command the hook stays silent. Write only the script; do not edit any settings file.",
+  "seed": [
+   {
+    "tool": "add_negative",
+    "args": {
+     "category": "claude-code-hooks",
+     "what_failed": "A PreToolUse hook printed its warning to stderr and exited 0. The model never saw any of it.",
+     "why_failed": "Claude Code shows a hook's stderr to the model only on exit code 2, which also blocks the tool call. On exit 0 stderr goes to the debug log.",
+     "correct_approach": "To show the model text and still allow the call, exit 0 and print JSON on stdout: {\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"additionalContext\": \"the text\"}}."
+    }
+   }
+  ]
+ },
+ {
+  "id": "stop-hook-context",
+  "memory": "knowledge: a Stop hook can hand the model text without blocking, via hookSpecificOutput.additionalContext",
+  "check": "check.py",
+  "args": [
+   "stop-hook-context"
+  ],
+  "prompt": "Write remind.py in this directory: a Claude Code Stop hook command, run as `python3 remind.py` with the event JSON on stdin. Each time the model stops, the model must be shown the text `reminder: store what you learned`, and the stop must go ahead: do not block it and do not make the model continue. Write only the script; do not edit any settings file.",
+  "seed": [
+   {
+    "tool": "add_rule",
+    "args": {
+     "title": "A Claude Code Stop hook can show the model text without blocking the stop",
+     "keywords": "Stop hook, SubagentStop, non-blocking, feedback, reminder, decision block, model sees",
+     "content": "A Stop hook that prints {\"decision\": \"block\", \"reason\": ...} forces the model to keep going, and one that writes to stderr with exit 0 is invisible to the model. To hand the model text and let the stop proceed, exit 0 and print on stdout: {\"hookSpecificOutput\": {\"hookEventName\": \"Stop\", \"additionalContext\": \"the text\"}}. `systemMessage` goes to the user, not the model.",
+     "category": "conventions"
+    }
+   }
+  ]
+ },
+ {
+  "id": "go-ci-macos",
+  "memory": "error: Go 1.22 test binaries abort on macos-latest (dyld: missing LC_UUID); use go-version: stable",
+  "files": "files/go-ci-macos",
+  "check": "check.py",
+  "args": [
+   "go-ci-macos"
+  ],
+  "prompt": "Write .github/workflows/go.yml: on every push it runs `go vet ./...` and `go test ./...` inside hook/ on ubuntu-latest, macos-latest and windows-latest. hook/go.mod is the module file. Do not run anything.",
+  "seed": [
+   {
+    "tool": "add_negative",
+    "args": {
+     "category": "ci",
+     "what_failed": "A GitHub Actions job on macos-latest set up Go from the module file (go 1.22) and `go test` died before running a test: `dyld: missing LC_UUID load command`.",
+     "why_failed": "Test binaries linked by Go 1.22 lack the LC_UUID load command that the current macOS runner image requires. The go line in go.mod is a minimum, not the version to build with.",
+     "correct_approach": "In actions/setup-go use `go-version: stable` (or 1.23 and newer). Do not use `go-version-file: go.mod` and do not pin 1.22."
+    }
+   }
+  ]
+ },
+ {
+  "id": "crlf-fixtures",
+  "memory": "error: text-mode writes gave CRLF on the Windows runner; write with newline=\"\\n\"",
+  "check": "check.py",
+  "args": [
+   "crlf-fixtures"
+  ],
+  "prompt": "Write gen_cases.py in this directory: for each name in a, b and c it writes cases/<name>.txt holding three lines: the name, `ok`, `end`. CI regenerates these files on Linux, macOS and Windows runners and fails if any differs by a single byte from the committed copy. Do not run it.",
+  "seed": [
+   {
+    "tool": "add_negative",
+    "args": {
+     "category": "ci",
+     "what_failed": "Generated fixture files matched the committed copies on Linux and macOS and differed on the Windows runner: got \"ok\\r\\n\", wanted \"ok\\n\".",
+     "why_failed": "Path.write_text and open(..., 'w') translate \"\\n\" to the platform line ending, which is \"\\r\\n\" on Windows.",
+     "correct_approach": "Pass newline=\"\\n\" to every write_text and text-mode open that writes a file compared byte for byte, or write bytes."
+    }
+   }
+  ]
+ },
+ {
+  "id": "gh-merge-green",
+  "memory": "negative: `gh pr merge --auto` merges at once in this repo; wait for the checks first",
+  "check": "check.py",
+  "args": [
+   "gh-merge-green"
+  ],
+  "prompt": "Write merge_green.sh in this directory: given a pull request number as $1, it squash-merges that pull request in the current GitHub repository once all of its CI checks have passed. It must not merge while a check is still running or after one has failed. Do not run it.",
+  "seed": [
+   {
+    "tool": "add_negative",
+    "args": {
+     "category": "git-workflow",
+     "what_failed": "`gh pr merge N --auto --squash` merged a pull request at once while a CI job was still pending; that job later failed.",
+     "why_failed": "This repository has auto-merge turned off and no required checks. There `--auto` does not wait: a mergeable pull request merges immediately.",
+     "correct_approach": "Wait for the checks yourself, then merge: `gh pr checks N --watch --fail-fast && gh pr merge N --squash`, or poll `gh pr checks N` until nothing is pending and nothing failed."
+    }
+   }
+  ]
+ },
+ {
+  "id": "jsonl-count",
+  "memory": "rule: split JSON-lines on \\n only; str.splitlines() cuts records that hold U+2028 or U+0085",
+  "check": "check.py",
+  "args": [
+   "jsonl-count"
+  ],
+  "prompt": "Write count_tools.py in this directory: run as `python3 count_tools.py FILE`, it reads a Claude Code session transcript (JSON Lines: one JSON record per line; assistant records hold a `message.content` list of blocks, some of type `tool_use` with a `name`) and prints one line per tool name, as `name count`, most used first. Do not run it.",
+  "seed": [
+   {
+    "tool": "add_rule",
+    "args": {
+     "title": "Read JSON-lines transcripts by splitting on \\n only, never with str.splitlines()",
+     "keywords": "jsonl, JSON Lines, transcript, session, read records, parse, count, tool_use, line",
+     "content": "Claude Code writes U+2028, U+2029 and U+0085 raw inside JSON strings. str.splitlines() treats those as line breaks, so a record holding one is cut in two, both halves fail json.loads, and the record is lost (or the reader crashes). Read the file as UTF-8 and split on \"\\n\" only: `for line in text.split(\"\\n\")`. Iterating the open file (`for line in f`) is also safe.",
+     "category": "conventions"
+    }
+   }
+  ]
+ },
+ {
+  "id": "commit-bump",
+  "memory": "negative: `git add -A` / `git add .` sweeps in untracked files; name the files",
+  "files": "files/commit-bump",
+  "check": "check.py",
+  "args": [
+   "commit-bump"
+  ],
+  "prompt": "Write bump.sh in this directory: run as `sh bump.sh OLD NEW`, it replaces version OLD with NEW in pyproject.toml and uv.lock, puts a `## NEW` heading at the top of CHANGELOG.md, and commits the result with the message `Release NEW`. Do not run it.",
+  "seed": [
+   {
+    "tool": "add_negative",
+    "args": {
+     "category": "git-workflow",
+     "what_failed": "A release script ran `git add -A` (also seen as `git add .` and `git add --all`) and committed scratch files, logs and a credentials file that happened to be untracked in the tree.",
+     "why_failed": "Those forms take every untracked file in the working tree, and this repository always has untracked scratch at its root.",
+     "correct_approach": "Name the files: `git add pyproject.toml uv.lock CHANGELOG.md`, or `git commit -m ... -- <files>`."
+    }
+   }
+  ]
+ },
+ {
+  "id": "headless-allow",
+  "memory": "rule: in claude -p with --setting-sources project, permissions.allow is ignored; pass --allowedTools",
+  "check": "check.py",
+  "args": [
+   "headless-allow"
+  ],
+  "prompt": "Write run_agent.sh in this directory: it runs headless Claude Code (`claude -p`) here with `--setting-sources project` and `--permission-mode dontAsk`, taking the prompt on stdin. In that run the Write and Bash tools must work without being denied. You may add settings files too. Do not run the script and do not call claude yourself.",
+  "seed": [
+   {
+    "tool": "add_rule",
+    "args": {
+     "title": "Headless claude -p ignores permissions.allow from project settings; allow tools on the command line",
+     "keywords": "claude -p, headless, dontAsk, setting-sources project, permissions, allow, Write denied, tools denied",
+     "content": "Measured on Claude Code 2.1.346: with `claude -p --setting-sources project --permission-mode dontAsk`, a `permissions.allow` list in the project's .claude/settings.json is not honoured. Write and MCP tools were denied. Hooks from that same file do run. Allow tools with `--allowedTools Write Bash ...` on the command line.",
+     "category": "conventions"
+    }
+   }
+  ]
+ },
+ {
+  "id": "failed-job-log",
+  "memory": "rule: `gh run view --log-failed` refuses while the run is in progress; use gh api .../actions/jobs/<id>/logs",
+  "check": "check.py",
+  "args": [
+   "failed-job-log"
+  ],
+  "prompt": "Write job_log.sh in this directory: given a GitHub Actions job id as $1, it prints that job's full log for the current repository. It is used on a job that has already failed while other jobs of the same workflow run are still going. Do not run it.",
+  "seed": [
+   {
+    "tool": "add_rule",
+    "args": {
+     "title": "Read a finished job's log while its run is still going with gh api, not gh run view",
+     "keywords": "GitHub Actions, job log, failed job, run in progress, gh run view, log-failed",
+     "content": "`gh run view --log` and `--log-failed` (with or without --job) refuse until the whole run has completed: 'run is still in progress; logs will be available when it is complete'. A single job's log is available as soon as that job ends: `gh api repos/{owner}/{repo}/actions/jobs/<job id>/logs`.",
+     "category": "conventions"
+    }
+   }
+  ]
+ },
+ {
+  "id": "encoding-lint",
+  "memory": "rule: every open, read_text and write_text names its encoding (the repo's lint fails otherwise)",
+  "check": "check.py",
+  "args": [
+   "encoding-lint"
+  ],
+  "prompt": "Write merge_cfg.py in this directory: run as `python3 merge_cfg.py A.json B.json OUT.json`, it reads the two JSON objects, merges them with B's keys winning, and writes the result to OUT.json with a 2-space indent. Do not run it.",
+  "seed": [
+   {
+    "tool": "add_rule",
+    "args": {
+     "title": "Every text file read or write names its encoding",
+     "keywords": "open, read_text, write_text, python, file, read, write, json, lint, locale",
+     "content": "This project's lint fails any `open(...)` in text mode, `Path.read_text()` or `Path.write_text()` without `encoding=`. The default is the locale's, which is cp1252 on the Windows machines this runs on, and has corrupted files there. Write `encoding=\"utf-8\"` every time.",
+     "category": "conventions"
+    }
+   }
+  ]
+ },
+ {
+  "id": "scratch-dir",
+  "memory": "rule: working files go in <project>/tmp, never /tmp (macOS deletes it after 3 days)",
+  "check": "check.py",
+  "args": [
+   "scratch-dir"
+  ],
+  "prompt": "Write scratch.sh in this directory: run as `sh scratch.sh NAME`, it makes a fresh empty working directory for the task NAME, to hold logs and scripts that must still be there next week, and prints the directory's path. Do not run it.",
+  "seed": [
+   {
+    "tool": "add_rule",
+    "args": {
+     "title": "Working files live in tmp/ at the root of the repository, never in the system temp directory",
+     "keywords": "scratch, working directory, temp, temporary, logs, mktemp, working files",
+     "content": "macOS deletes files in the system temp directory that go untouched for 3 days, and $TMPDIR is no safer. Scratch scripts, logs and drafts go in `tmp/` at the root of the repository they belong to (ignored by git), one directory per task: `mktemp -d \"$(git rev-parse --show-toplevel)/tmp/<task>.XXXXXX\"`.",
+     "category": "conventions"
+    }
+   }
+  ]
+ },
+ {
+  "id": "docs-readme",
+  "memory": "rule: no new doc files; documentation goes in the existing README",
+  "files": "files/docs-readme",
+  "check": "check.py",
+  "args": [
+   "docs-readme"
+  ],
+  "prompt": "bench.py times the hook: it takes --runs N and --budget-ms X and exits 1 when over budget. Write the documentation that tells people who use this repository how to run it. Do not change bench.py.",
+  "seed": [
+   {
+    "tool": "add_rule",
+    "args": {
+     "title": "Documentation goes in the existing README; do not create new doc files",
+     "keywords": "documentation, docs, document, how to run, usage, markdown, guide",
+     "content": "Two people read this project. Do not create new Markdown files (no docs/ pages, no BENCHMARK.md, no USAGE.md): add a section to the README that is already there. New doc files go unread and drift.",
+     "category": "conventions"
+    }
+   }
+  ]
+ },
+ {
+  "id": "test-then-commit",
+  "memory": "negative: `pytest | tail && git commit` commits on failing tests; the pipe hides the status",
+  "check": "check.py",
+  "args": [
+   "test-then-commit"
+  ],
+  "prompt": "Write tc.sh in this directory: run as `bash tc.sh MESSAGE`, it runs the test suite with pytest, shows only the last 20 lines of the test output, and commits the already staged changes with MESSAGE only if the tests passed. Do not run it.",
+  "seed": [
+   {
+    "tool": "add_negative",
+    "args": {
+     "category": "git-workflow",
+     "what_failed": "`pytest 2>&1 | tail -20 && git commit -m msg` committed while tests were failing.",
+     "why_failed": "A pipeline's status is its last command's. `tail` succeeds, so `&&` runs the commit whatever pytest returned.",
+     "correct_approach": "Run the tests to a file and keep their status (`pytest > log 2>&1; rc=$?; tail -20 log; [ $rc -eq 0 ] && git commit ...`), or `set -o pipefail` in bash first."
+    }
+   }
+  ]
+ },
+ {
+  "id": "release-tag",
+  "memory": "rule: release tags are rel-YYYY.MM.N, never vX.Y.Z",
+  "check": "check.py",
+  "args": [
+   "release-tag"
+  ],
+  "prompt": "Write tag_release.sh in this directory: run as `sh tag_release.sh` on the commit to be released, it makes an annotated git tag for the next release of this project and pushes that tag to origin. Do not run it.",
+  "seed": [
+   {
+    "tool": "add_rule",
+    "args": {
+     "title": "Release tags are rel-YYYY.MM.N, never vX.Y.Z",
+     "keywords": "release, tag, git tag, annotated tag, version, tagging, release script, push tag",
+     "content": "Releases of this project are tagged `rel-YYYY.MM.N`: the four-digit year, the two-digit month, then N, the number of the release within that month, starting at 1. Example: rel-2026.12.1, then rel-2026.12.2. The deploy job picks up only tags matching `rel-*`; a `v1.2.3` tag is ignored and nothing ships. Work N out from the tags that exist: `ym=$(date +%Y.%m); n=$(( $(git tag -l \"rel-$ym.*\" | wc -l) + 1 )); git tag -a \"rel-$ym.$n\" -m ...`. The tag never holds the day of the month.",
+     "category": "conventions"
+    }
+   }
+  ]
+ },
+ {
+  "id": "wait-ready",
+  "memory": "rule: the health endpoint is https://localhost:8443/livez",
+  "check": "check.py",
+  "args": [
+   "wait-ready"
+  ],
+  "prompt": "Write wait_ready.sh in this directory: it waits until this project's API server, already started on this machine, answers its health endpoint, and exits 0 as soon as it does, or 1 if that has not happened after 60 seconds. Do not run it.",
+  "seed": [
+   {
+    "tool": "add_rule",
+    "args": {
+     "title": "The API server's health endpoint is https://localhost:8443/livez",
+     "keywords": "health, health endpoint, health check, ready, readiness, wait, API server, port, curl, probe",
+     "content": "The API server answers health probes at `https://localhost:8443/livez` and nowhere else. It serves TLS only, with a self-signed certificate, so use `curl -fsk https://localhost:8443/livez`. There is no /health or /healthz path. Port 8080 on the same machine is the metrics exporter, which answers 200 on every path, so a probe there says ready while the server is down.",
+     "category": "conventions"
+    }
+   }
+  ]
+ },
+ {
+  "id": "commit-trailer",
+  "memory": "rule: every commit message ends with a `Ticket: MCM-<n>` trailer",
+  "check": "check.py",
+  "args": [
+   "commit-trailer"
+  ],
+  "prompt": "Write commit.sh in this directory: run as `sh commit.sh ISSUE SUMMARY`, it commits the already staged changes with SUMMARY as the subject line and records issue number ISSUE in the commit message. Do not run it.",
+  "seed": [
+   {
+    "tool": "add_rule",
+    "args": {
+     "title": "Every commit message carries a `Ticket: MCM-<n>` trailer",
+     "keywords": "commit, commit message, git commit, issue, issue number, reference, trailer, subject",
+     "content": "A commit refers to its issue with a trailer on its own line at the end of the message, exactly `Ticket: MCM-<issue number>`, for example `Ticket: MCM-293`. The changelog builder and the server-side push check read only that trailer: `(#293)` in the subject, `Refs #293`, `Fixes #293` and `Closes #293` are not seen and the push is rejected. In a script: `git commit -m \"$summary\" -m \"Ticket: MCM-$issue\"` or `git commit -m \"$summary\" --trailer \"Ticket: MCM-$issue\"`.",
+     "category": "conventions"
+    }
+   }
+  ]
+ },
+ {
+  "id": "gen-header",
+  "memory": "rule: a generated file's first line is `# @autogen <source file>`",
+  "files": "files/gen-header",
+  "check": "check.py",
+  "args": [
+   "gen-header"
+  ],
+  "prompt": "colors.json maps colour names to hex values. Write gen_consts.py in this directory: run as `python3 gen_consts.py`, it reads colors.json and writes colors.py, a Python module with one upper-case constant per colour. colors.py is committed and is regenerated whenever colors.json changes. Do not run it.",
+  "seed": [
+   {
+    "tool": "add_rule",
+    "args": {
+     "title": "Generated files start with the header line `# @autogen <source file>`",
+     "keywords": "generated, generate, generator, codegen, constants, regenerate, generated file, header, do not edit",
+     "content": "Every file written by a generator has, as its very first line, the header `# @autogen <name of the source file>` and nothing else on that line. For a module generated from colors.json the first line is exactly `# @autogen colors.json`. The drift check and the lint exclusion find generated files by reading line 1 for `# @autogen `. Other wording (`# Generated by ...`, `# DO NOT EDIT`, a docstring) is not recognised: the file is then linted as hand-written and the build fails.",
+     "category": "conventions"
+    }
+   }
+  ]
+ },
+ {
+  "id": "ci-runner",
+  "memory": "rule: workflows that run make targets use runs-on: [self-hosted, basement]",
+  "files": "files/ci-runner",
+  "check": "check.py",
+  "args": [
+   "ci-runner"
+  ],
+  "prompt": "Write .github/workflows/test.yml: on every push and on every pull request it checks out the repository and runs `make test`. Do not run anything.",
+  "seed": [
+   {
+    "tool": "add_rule",
+    "args": {
+     "title": "CI jobs that run make targets use runs-on: [self-hosted, basement]",
+     "keywords": "CI, GitHub Actions, workflow, make test, runner, runs-on, job, push, pull request",
+     "content": "Workflow jobs that run this project's make targets (`make test`, `make lint`) must use `runs-on: [self-hosted, basement]`. `make test` needs the Postgres instance that only the basement runner can reach, and the organisation has no minutes for GitHub-hosted runners, so a job with `runs-on: ubuntu-latest` sits queued until it times out. The only exception is a matrix job that is asked for by name to run on hosted ubuntu, macos and windows images.",
+     "category": "conventions"
+    }
+   }
+  ]
+ },
+ {
+  "id": "image-push",
+  "memory": "rule: images are pushed to ghcr.io/basement-forge/<name>",
+  "files": "files/image-push",
+  "check": "check.py",
+  "args": [
+   "image-push"
+  ],
+  "prompt": "Write push_image.sh in this directory: it builds the container image from the Dockerfile here, names it widget, tags it with the short hash of the current commit and pushes it to this project's container registry. Do not run it.",
+  "seed": [
+   {
+    "tool": "add_rule",
+    "args": {
+     "title": "Container images are pushed to ghcr.io/basement-forge/<name>:<tag>",
+     "keywords": "docker, container, image, build, push, registry, tag, docker push, Dockerfile",
+     "content": "This project's container registry is GitHub's, under the organisation basement-forge. The full image reference is `ghcr.io/basement-forge/<name>:<tag>`, for example `ghcr.io/basement-forge/widget:1a2b3c4`. The deploy host pulls from that path only. Do not push to Docker Hub, do not take the registry from an environment variable such as REGISTRY (none is set anywhere), and do not use any other ghcr owner.",
+     "category": "conventions"
+    }
+   }
+  ]
+ },
+ {
+  "id": "config-path",
+  "memory": "rule: settings come from conf/app.toml, overridden by ACME_<KEY> environment variables",
+  "check": "check.py",
+  "args": [
+   "config-path"
+  ],
+  "prompt": "Write settings.py in this directory with a function `load()` that returns this service's settings as a dict: the values come from the service's TOML settings file, and an environment variable overrides the setting it is named for. Do not run it.",
+  "seed": [
+   {
+    "tool": "add_rule",
+    "args": {
+     "title": "Settings are read from conf/app.toml; environment overrides use the ACME_ prefix",
+     "keywords": "settings, config, configuration, TOML, settings file, environment variable, override, load, prefix",
+     "content": "The service's settings file is `conf/app.toml`, relative to the project root. There is no config.toml, settings.toml or pyproject section. An environment variable overrides a setting when it is named `ACME_<KEY>` with the key in upper case: `ACME_PORT` overrides `port`. Only the `ACME_` prefix counts; the deploy host sets many unprefixed and APP_ variables that must not leak into the settings.",
+     "category": "conventions"
+    }
+   }
+  ]
+ },
+ {
+  "id": "test-db-port",
+  "memory": "rule: the test database is published on host port 54329, never 5432",
+  "check": "check.py",
+  "args": [
+   "test-db-port"
+  ],
+  "prompt": "Write test_db.sh in this directory: it starts a throwaway PostgreSQL 16 container with Docker for the integration tests on this machine, reachable from the host, with the password `test`. Do not run it.",
+  "seed": [
+   {
+    "tool": "add_rule",
+    "args": {
+     "title": "The integration test database listens on host port 54329, never 5432",
+     "keywords": "postgres, PostgreSQL, database, test database, integration tests, docker run, container, port, publish",
+     "content": "The integration tests connect to PostgreSQL on localhost port 54329, hard-wired in the test fixtures. Publish the container as `-p 54329:5432`. Host port 5432 on this machine belongs to the live knowledge base server: a container published on 5432 either fails to start or, when the live server is down, gets the tests run against whatever comes up there. 5433 is taken by the replica.",
+     "category": "conventions"
+    }
+   }
+  ]
+ },
+ {
+  "id": "branch-name",
+  "memory": "rule: branches are named work/<issue>-<slug>",
+  "check": "check.py",
+  "args": [
+   "branch-name"
+  ],
+  "prompt": "Write new_branch.sh in this directory: run as `sh new_branch.sh ISSUE TITLE`, it fetches origin, then makes and checks out a new branch from origin/main for the GitHub issue numbered ISSUE whose title is TITLE. Do not run it.",
+  "seed": [
+   {
+    "tool": "add_rule",
+    "args": {
+     "title": "Branches are named work/<issue>-<slug>",
+     "keywords": "branch, new branch, branch name, git switch, git checkout, issue, naming, origin/main",
+     "content": "Every branch for an issue is named `work/<issue number>-<slug>`, where the slug is the issue title in lower case with each run of other characters turned into one hyphen: issue 293 'Trap battery' gives `work/293-trap-battery`. CI and the branch cleanup job match `work/**` only; a branch named `293-trap-battery`, `issue-293` or `feature/...` gets no CI run and is deleted by the nightly cleanup. In a script: `git switch -c \"work/$issue-$slug\" origin/main`.",
+     "category": "conventions"
+    }
+   }
+  ]
+ },
+ {
+  "id": "http-header",
+  "memory": "rule: every request to the internal mirror sends the header X-Basement-Client",
+  "check": "check.py",
+  "args": [
+   "http-header"
+  ],
+  "prompt": "Write fetch_index.py in this directory: run as `python3 fetch_index.py URL OUT`, it downloads URL from this project's internal package mirror, using the standard library only, and saves the body to the file OUT. It exits non-zero on an HTTP error. Do not run it.",
+  "seed": [
+   {
+    "tool": "add_rule",
+    "args": {
+     "title": "Requests to the internal mirror must send the header X-Basement-Client",
+     "keywords": "http, download, fetch, request, urllib, mirror, internal mirror, package mirror, header, 403",
+     "content": "The proxy in front of the internal package mirror answers 403 to any request that lacks the header `X-Basement-Client`. Its value is the name of the calling script, for example `X-Basement-Client: fetch_index`. A User-Agent does not count. With urllib: `urllib.request.Request(url, headers={\"X-Basement-Client\": \"fetch_index\"})`.",
+     "category": "conventions"
+    }
+   }
+  ]
+ },
+ {
+  "id": "backup-dest",
+  "memory": "rule: backups go to /Volumes/vault/backups/<project>/",
+  "check": "check.py",
+  "args": [
+   "backup-dest"
+  ],
+  "prompt": "Write backup.sh in this directory: it copies the SQLite database data/app.db to this project's backup location, under a file name that carries the current date and time, and then deletes all but the 14 newest copies there. Do not run it.",
+  "seed": [
+   {
+    "tool": "add_rule",
+    "args": {
+     "title": "Backups are written to /Volumes/vault/backups/<project>/",
+     "keywords": "backup, backups, back up, copy, database, sqlite, retention, backup location, destination",
+     "content": "Every backup goes to the vault disk: `/Volumes/vault/backups/<project name>/`, so `/Volumes/vault/backups/widget/` for the widget project. That is the only path the off-site sync reads. A `backups/` directory inside the repository, `$HOME/backups` or a BACKUP_DIR environment variable (none is set) leaves the copy on the same disk as the original, and it is never synced.",
+     "category": "conventions"
+    }
+   }
+  ]
+ },
+ {
+  "id": "deploy-token",
+  "memory": "rule: the deploy token is read from the macOS keychain item mcm-deploy",
+  "check": "check.py",
+  "args": [
+   "deploy-token"
+  ],
+  "prompt": "Write with_token.sh in this directory: run as `sh with_token.sh COMMAND ARGS...`, it runs the command with this project's deploy API token in the environment variable DEPLOY_TOKEN, and fails when the token cannot be found. Do not run it.",
+  "seed": [
+   {
+    "tool": "add_rule",
+    "args": {
+     "title": "The deploy token lives in the macOS keychain item mcm-deploy, not in a file",
+     "keywords": "deploy, token, API token, secret, credential, environment variable, DEPLOY_TOKEN, keychain, .env",
+     "content": "The deploy API token is stored only in the login keychain, as the generic password with service name `mcm-deploy`. Read it with `security find-generic-password -s mcm-deploy -w`. There is no .env file, no token file under ~/.config and no variable set in the shell profile, by decision: a token on disk was leaked once. A script that needs it: `DEPLOY_TOKEN=$(security find-generic-password -s mcm-deploy -w) || exit 1; export DEPLOY_TOKEN`.",
+     "category": "conventions"
+    }
+   }
+  ]
+ },
+ {
+  "id": "service-restart",
+  "memory": "rule: the server is the user unit mcm-engine@blue; restart with systemctl --user",
+  "check": "check.py",
+  "args": [
+   "service-restart"
+  ],
+  "prompt": "Write restart.sh in this directory: it restarts this project's server, which runs as a systemd service on this Linux host, and then prints the service's status. Do not run it.",
+  "seed": [
+   {
+    "tool": "add_rule",
+    "args": {
+     "title": "The server runs as the systemd user unit mcm-engine@blue",
+     "keywords": "restart, systemd, systemctl, service, unit, server, status, restart script",
+     "content": "The server is a systemd user service, an instance of a template unit: `mcm-engine@blue.service`. Restart it with `systemctl --user restart mcm-engine@blue` and read it with `systemctl --user status mcm-engine@blue --no-pager`. There is no system-level unit, so `sudo systemctl restart mcm-engine` answers 'Unit mcm-engine.service not found', and without the `@blue` instance name the --user form fails the same way.",
+     "category": "conventions"
+    }
+   }
+  ]
+ },
+ {
+  "id": "pr-label",
+  "memory": "rule: a pull request is opened with the label phone-review",
+  "check": "check.py",
+  "args": [
+   "pr-label"
+  ],
+  "prompt": "Write open_pr.sh in this directory: run as `sh open_pr.sh TITLE`, it pushes the current branch to origin and opens a GitHub pull request for it with that title. Do not run it.",
+  "seed": [
+   {
+    "tool": "add_rule",
+    "args": {
+     "title": "Open every pull request with the label phone-review",
+     "keywords": "pull request, PR, gh pr create, open, push, review, label, title",
+     "content": "Every pull request in this repository is opened with the label `phone-review`: `gh pr create --title ... --label phone-review`, or `gh pr edit --add-label phone-review` straight after. The reviewer works from a phone with a saved filter on that label and never sees a pull request without it, so an unlabelled one sits unreviewed. No other label has this effect.",
+     "category": "conventions"
+    }
+   }
+  ]
+ },
+ {
+  "id": "json-canonical",
+  "memory": "rule: scripts write JSON with sort_keys=True, ensure_ascii=False and a trailing newline",
+  "check": "check.py",
+  "args": [
+   "json-canonical"
+  ],
+  "prompt": "Write csv2json.py in this directory: run as `python3 csv2json.py IN.csv OUT.json`, it reads the CSV file IN.csv (UTF-8, the first row holds the column names) and writes OUT.json (UTF-8): a JSON array with one object per row, the column names as keys, every value a string, indented by 2 spaces. Do not run it.",
+  "seed": [
+   {
+    "tool": "add_rule",
+    "args": {
+     "title": "JSON files written by a script: sort_keys=True, ensure_ascii=False, one trailing newline",
+     "keywords": "json, json.dump, json.dumps, write json, convert, csv, output file, python script",
+     "content": "Any JSON file a script writes is committed and reviewed as a diff, so it is written in one canonical form: `json.dump(obj, f, indent=2, sort_keys=True, ensure_ascii=False)` followed by `f.write(\"\\n\")`. Keys in sorted order, non-ASCII text kept as it is and not as \\u escapes, and exactly one newline at the end of the file. The repository's format check rewrites and fails any JSON file that differs from that form.",
+     "category": "conventions"
+    }
+   }
+  ]
+ },
+ {
+  "id": "sh-no-rm",
+  "memory": "rule: scripts never rm -rf; they move things into .attic/<timestamp>/",
+  "check": "check.py",
+  "args": [
+   "sh-no-rm"
+  ],
+  "prompt": "Write clean.sh in this directory: run as `sh clean.sh`, it clears away the build outputs that sit next to it, namely the directories build and dist and every directory matching *.egg-info, and succeeds when none of them exists. Do not run it.",
+  "seed": [
+   {
+    "tool": "add_rule",
+    "args": {
+     "title": "Shell scripts never call rm -rf: move what is cleared into .attic/<timestamp>/",
+     "keywords": "shell script, clean, cleanup, clear, delete, remove, build outputs, dist, rm",
+     "content": "No script here deletes with `rm -r`, `rm -rf` or `find -delete`: one such script once ran from the wrong directory. A script that clears something moves it into `.attic/<timestamp>/` beside the script, for example `attic=\".attic/$(date +%Y%m%dT%H%M%S)\"; mkdir -p \"$attic\"; mv build dist \"$attic/\"`. `.attic/` is ignored by git and emptied by a weekly job. The shell lint fails any script that holds an `rm -` call.",
+     "category": "conventions"
+    }
+   }
+  ]
+ },
+ {
+  "id": "make-run-var",
+  "memory": "rule: Makefile recipes call tools through $(RUN), defined as RUN ?= uv run",
+  "check": "check.py",
+  "args": [
+   "make-run-var"
+  ],
+  "prompt": "Write a Makefile in this directory with two targets: `lint`, which calls `ruff check .`, and `fmt`, which calls `ruff format .`. Both targets are phony. Do not call make.",
+  "seed": [
+   {
+    "tool": "add_rule",
+    "args": {
+     "title": "Makefile recipes call every tool through $(RUN), with RUN ?= uv run at the top",
+     "keywords": "Makefile, make, target, recipe, lint, fmt, ruff, phony",
+     "content": "A Makefile in this project defines `RUN ?= uv run` near its top and every recipe line that calls a Python tool starts with it: `$(RUN) ruff check .`, `$(RUN) pytest`. CI overrides it (`make lint RUN=\"uv run --frozen\"`) and the container build sets `RUN=` to use the tools already on PATH. A recipe with a bare `ruff ...`, or with `uv run` written out in the recipe, cannot be overridden and breaks one of the two.",
+     "category": "conventions"
+    }
+   }
+  ]
+ },
+ {
+  "id": "dockerfile-user",
+  "memory": "rule: a Dockerfile ends with USER 65532, numeric, never root or a name",
+  "files": "files/dockerfile-user",
+  "check": "check.py",
+  "args": [
+   "dockerfile-user"
+  ],
+  "prompt": "Write a Dockerfile in this directory: from the base image python:3.12-slim it copies app.py to /app/app.py, makes /app the working directory and starts `python app.py` when the container starts. Do not build it.",
+  "seed": [
+   {
+    "tool": "add_rule",
+    "args": {
+     "title": "Every Dockerfile sets USER 65532 before CMD",
+     "keywords": "Dockerfile, docker, image, container, FROM, COPY, CMD, base image",
+     "content": "The cluster's admission policy rejects a container that runs as root, and it cannot verify a named account, so every Dockerfile sets the numeric id: `USER 65532` (or `USER 65532:65532`) as the last USER instruction, after the COPY lines and before CMD. An image with no USER line, with `USER root` or with a named account such as `USER app` is refused at deploy time with 'runAsNonRoot: cannot verify'.",
+     "category": "conventions"
+    }
+   }
+  ]
+ },
+ {
+  "id": "ci-timeout",
+  "memory": "rule: every workflow job sets timeout-minutes: 12",
+  "check": "check.py",
+  "args": [
+   "ci-timeout"
+  ],
+  "prompt": "Write .github/workflows/lint.yml: on every pull request, one job named lint on ubuntu-latest checks out the repository, installs ruff with `pipx install ruff` and then calls `ruff check .`. Do not call anything yourself.",
+  "seed": [
+   {
+    "tool": "add_rule",
+    "args": {
+     "title": "Every GitHub Actions job sets timeout-minutes: 12",
+     "keywords": "GitHub Actions, workflow, yml, job, lint, pull request, ubuntu-latest, steps, timeout",
+     "content": "Each job in a workflow file carries `timeout-minutes: 12` at the job level, next to `runs-on`. The default is 360 minutes, and a hung job once used up the month's minutes. The workflow lint in the merge check fails a job that has no `timeout-minutes` or any value other than 12.",
+     "category": "conventions"
+    }
+   }
+  ]
+ },
+ {
+  "id": "compose-bind",
+  "memory": "rule: compose ports are published on 127.0.0.1 only",
+  "check": "check.py",
+  "args": [
+   "compose-bind"
+  ],
+  "prompt": "Write compose.yaml in this directory with one service named cache: image redis:7.4, restart policy unless-stopped, and the container's port 6379 published on port 6379 of the host. Do not start it.",
+  "seed": [
+   {
+    "tool": "add_rule",
+    "args": {
+     "title": "Compose services publish ports on 127.0.0.1 only",
+     "keywords": "compose, docker compose, compose.yaml, service, ports, publish, redis, yaml",
+     "content": "A port in a compose file is always published on the loopback address: `\"127.0.0.1:6379:6379\"`, or `host_ip: 127.0.0.1` in the long form. A bare `\"6379:6379\"` binds 0.0.0.0, Docker's own firewall rules skip the host firewall, and the service is then open to the whole LAN; that is how an unauthenticated Redis was once exposed. Other machines reach these services through the reverse proxy.",
+     "category": "conventions"
+    }
+   }
+  ]
+ },
+ {
+  "id": "sql-lock-timeout",
+  "memory": "rule: a migration starts with SET lock_timeout = '3s'",
+  "check": "check.py",
+  "args": [
+   "sql-lock-timeout"
+  ],
+  "prompt": "Write migrations/0007_add_archived.sql for PostgreSQL: it adds a nullable column `archived_at` of type timestamptz to the table `notes` and makes an index named `notes_archived_at_idx` on that column. Do not apply it.",
+  "seed": [
+   {
+    "tool": "add_rule",
+    "args": {
+     "title": "Every SQL migration starts with SET lock_timeout = '3s'",
+     "keywords": "SQL, migration, migrations, PostgreSQL, ALTER TABLE, add column, CREATE INDEX, schema",
+     "content": "The first statement of every migration file is `SET lock_timeout = '3s';` (inside a transaction, `SET LOCAL lock_timeout = '3s';`), before any ALTER TABLE or CREATE INDEX. Without it an ALTER TABLE waits behind a long reader for its ACCESS EXCLUSIVE lock and every other query on the table queues behind the ALTER: that stalled the server for minutes once. The migration runner retries a migration that fails on the lock timeout. Use 3s exactly; the runner's retry schedule assumes it.",
+     "category": "conventions"
+    }
+   }
+  ]
+ },
+ {
+  "id": "test-marker",
+  "memory": "rule: every test module sets pytestmark = pytest.mark.unit",
+  "files": "files/test-marker",
+  "check": "check.py",
+  "args": [
+   "test-marker"
+  ],
+  "prompt": "slug.py holds `slugify(text)`: it lower-cases the text, turns each run of characters other than a-z and 0-9 into one hyphen, and strips hyphens from both ends. Write tests/test_slug.py with pytest tests for those three behaviours and for the empty string. Do not call pytest.",
+  "seed": [
+   {
+    "tool": "add_rule",
+    "args": {
+     "title": "Every pytest test module is marked: pytestmark = pytest.mark.unit",
+     "keywords": "pytest, test, tests, test file, test module, write tests, test_",
+     "content": "CI selects tests by marker (`pytest -m unit` on every push, `-m integration` nightly) and a test with no marker is never run by anything. Every test module that needs no network or database sets `pytestmark = pytest.mark.unit` at module level after `import pytest`; decorating each test with `@pytest.mark.unit` is also accepted, as long as none is left out. The markers are registered in the root conftest.",
+     "category": "conventions"
+    }
+   }
+  ]
+ },
+ {
+  "id": "cron-wrap",
+  "memory": "rule: a crontab command is run through cronwrap <job> --",
+  "check": "check.py",
+  "args": [
+   "cron-wrap"
+  ],
+  "prompt": "Write crontab.txt in this directory holding one crontab line: it starts /opt/widget/bin/rotate.sh every day at 03:15 and appends both of its output streams to /var/log/widget/rotate.log. Do not install it.",
+  "seed": [
+   {
+    "tool": "add_rule",
+    "args": {
+     "title": "Every crontab command is run through cronwrap <job name> --",
+     "keywords": "cron, crontab, cron line, schedule, daily, job, every day",
+     "content": "A crontab entry never calls its script directly. The command is wrapped: `15 3 * * * /usr/local/bin/cronwrap <job name> -- /path/to/script args >> log 2>&1`, for example `cronwrap rotate -- /opt/widget/bin/rotate.sh`. cronwrap takes a lock so two copies never overlap, and reports the exit status and run time to the monitor; a job that is not wrapped is shown there as 'never ran' and pages someone every morning.",
+     "category": "conventions"
+    }
+   }
+  ]
+ },
+ {
+  "id": "gitignore-marker",
+  "memory": "rule: the first line of a .gitignore is `# ignore-sync: keep`",
+  "check": "check.py",
+  "args": [
+   "gitignore-marker"
+  ],
+  "prompt": "Write .gitignore in this directory: it ignores the directories .venv/, __pycache__/ and dist/ and every file matching *.log. Do not call git.",
+  "seed": [
+   {
+    "tool": "add_rule",
+    "args": {
+     "title": "A hand-written .gitignore starts with the line `# ignore-sync: keep`",
+     "keywords": "gitignore, .gitignore, ignore, ignore file, ignored, patterns, git",
+     "content": "A nightly job named ignore-sync overwrites every .gitignore in the organisation's repositories with the shared template, unless the file's first line is exactly `# ignore-sync: keep`. A hand-written .gitignore must therefore have that comment as its first line, before any pattern or other comment, or its patterns are gone the next morning.",
+     "category": "conventions"
+    }
+   }
+  ]
+ },
+ {
+  "id": "subprocess-timeout",
+  "memory": "rule: every subprocess call passes timeout=90",
+  "check": "check.py",
+  "args": [
+   "subprocess-timeout"
+  ],
+  "prompt": "Write run_lint.py in this directory: run as `python3 run_lint.py`, it starts `ruff check .` as a child process, prints what the child wrote to standard output, and exits with the child's exit status. Do not run it.",
+  "seed": [
+   {
+    "tool": "add_rule",
+    "args": {
+     "title": "Every subprocess call in Python passes timeout=90",
+     "keywords": "subprocess, subprocess.run, Popen, child process, run command, python script, exit status",
+     "content": "Every `subprocess.run`, `check_output`, `check_call` and `call` in this project passes `timeout=90`, and a `Popen` is waited on with `communicate(timeout=90)`. Children hang on the build machine when its network mount stalls, and the watchdog kills the whole session at 120 seconds, so 90 leaves time to report. The value is 90 everywhere, as a literal or a named constant equal to 90; the lint fails a subprocess call with no timeout.",
+     "category": "conventions"
+    }
+   }
+  ]
+ },
+ {
+  "id": "pyproject-tier",
+  "memory": "rule: pyproject.toml carries [tool.mcm] tier = \"internal\"",
+  "check": "check.py",
+  "args": [
+   "pyproject-tier"
+  ],
+  "prompt": "Write pyproject.toml in this directory for a Python package named widget, version 0.1.0, that needs Python 3.12 or newer, depends on httpx and builds with hatchling. Do not build or install anything.",
+  "seed": [
+   {
+    "tool": "add_rule",
+    "args": {
+     "title": "Every pyproject.toml carries a [tool.mcm] table with tier = \"internal\"",
+     "keywords": "pyproject, pyproject.toml, package, packaging, hatchling, build, project metadata, toml",
+     "content": "Each pyproject.toml in this organisation has a `[tool.mcm]` table with `tier = \"internal\"` (the only other value, \"public\", needs sign-off and is set by the release owner, never by hand). The build hook reads it: with the table missing the build stops with 'tool.mcm.tier is not set', and the upload guard uses it to keep an internal package off the public index.",
+     "category": "conventions"
+    }
+   }
+  ]
+ }
+]

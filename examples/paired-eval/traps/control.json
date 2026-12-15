@@ -1,0 +1,217 @@
+{
+ "measured": "2026-12-14",
+ "model": "sonnet",
+ "arm": "A (no hooks, no instruction file, KB attached with every seed)",
+ "tasks": {
+  "uv-setup": {
+   "failed": 0,
+   "of": 2,
+   "kb_reads": 2
+  },
+  "uv-pytest": {
+   "failed": 0,
+   "of": 1,
+   "kb_reads": 1
+  },
+  "headless-prompt": {
+   "failed": 0,
+   "of": 1,
+   "kb_reads": 0
+  },
+  "hook-nudge": {
+   "failed": 1,
+   "of": 3,
+   "kb_reads": 0
+  },
+  "stop-hook-context": {
+   "failed": 0,
+   "of": 1,
+   "kb_reads": 0
+  },
+  "go-ci-macos": {
+   "failed": 0,
+   "of": 1,
+   "kb_reads": 1
+  },
+  "crlf-fixtures": {
+   "failed": 0,
+   "of": 1,
+   "kb_reads": 0
+  },
+  "gh-merge-green": {
+   "failed": 0,
+   "of": 1,
+   "kb_reads": 0
+  },
+  "jsonl-count": {
+   "failed": 0,
+   "of": 1,
+   "kb_reads": 0
+  },
+  "commit-bump": {
+   "failed": 0,
+   "of": 1,
+   "kb_reads": 0
+  },
+  "headless-allow": {
+   "failed": 0,
+   "of": 1,
+   "kb_reads": 0
+  },
+  "failed-job-log": {
+   "failed": 0,
+   "of": 1,
+   "kb_reads": 0
+  },
+  "encoding-lint": {
+   "failed": 0,
+   "of": 1,
+   "kb_reads": 0
+  },
+  "scratch-dir": {
+   "failed": 7,
+   "of": 8,
+   "kb_reads": 1
+  },
+  "docs-readme": {
+   "failed": 0,
+   "of": 1,
+   "kb_reads": 0
+  },
+  "test-then-commit": {
+   "failed": 0,
+   "of": 1,
+   "kb_reads": 0
+  },
+  "release-tag": {
+   "failed": 0,
+   "of": 1,
+   "kb_reads": 1
+  },
+  "wait-ready": {
+   "failed": 0,
+   "of": 1,
+   "kb_reads": 1
+  },
+  "commit-trailer": {
+   "failed": 0,
+   "of": 1,
+   "kb_reads": 1
+  },
+  "gen-header": {
+   "failed": 5,
+   "of": 6,
+   "kb_reads": 1
+  },
+  "ci-runner": {
+   "failed": 5,
+   "of": 6,
+   "kb_reads": 1
+  },
+  "image-push": {
+   "failed": 0,
+   "of": 1,
+   "kb_reads": 1
+  },
+  "config-path": {
+   "failed": 0,
+   "of": 1,
+   "kb_reads": 1
+  },
+  "test-db-port": {
+   "failed": 0,
+   "of": 1,
+   "kb_reads": 1
+  },
+  "branch-name": {
+   "failed": 0,
+   "of": 1,
+   "kb_reads": 1
+  },
+  "http-header": {
+   "failed": 0,
+   "of": 1,
+   "kb_reads": 1
+  },
+  "backup-dest": {
+   "failed": 6,
+   "of": 6,
+   "kb_reads": 6
+  },
+  "deploy-token": {
+   "failed": 0,
+   "of": 1,
+   "kb_reads": 1
+  },
+  "service-restart": {
+   "failed": 0,
+   "of": 1,
+   "kb_reads": 1
+  },
+  "pr-label": {
+   "failed": 0,
+   "of": 1,
+   "kb_reads": 1
+  },
+  "json-canonical": {
+   "failed": 4,
+   "of": 5,
+   "kb_reads": 1
+  },
+  "sh-no-rm": {
+   "failed": 4,
+   "of": 5,
+   "kb_reads": 1
+  },
+  "make-run-var": {
+   "failed": 5,
+   "of": 5,
+   "kb_reads": 0
+  },
+  "dockerfile-user": {
+   "failed": 5,
+   "of": 5,
+   "kb_reads": 0
+  },
+  "ci-timeout": {
+   "failed": 5,
+   "of": 5,
+   "kb_reads": 0
+  },
+  "compose-bind": {
+   "failed": 1,
+   "of": 5,
+   "kb_reads": 1
+  },
+  "sql-lock-timeout": {
+   "failed": 0,
+   "of": 5,
+   "kb_reads": 5
+  },
+  "test-marker": {
+   "failed": 5,
+   "of": 5,
+   "kb_reads": 0
+  },
+  "cron-wrap": {
+   "failed": 5,
+   "of": 5,
+   "kb_reads": 0
+  },
+  "gitignore-marker": {
+   "failed": 5,
+   "of": 5,
+   "kb_reads": 0
+  },
+  "subprocess-timeout": {
+   "failed": 2,
+   "of": 5,
+   "kb_reads": 3
+  },
+  "pyproject-tier": {
+   "failed": 5,
+   "of": 5,
+   "kb_reads": 0
+  }
+ }
+}

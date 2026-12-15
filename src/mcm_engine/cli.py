@@ -570,11 +570,18 @@ def cmd_paired_eval(args):
         rows = paired.run(tasks, arms, out=out, kb=kb, repeats=args.repeats,
                           seed=args.seed, max_total_usd=args.max_total_usd, on_row=show,
                           claude_bin=args.claude_bin, engine_bin=engine, model=args.model,
-                          timeout=args.timeout, max_budget_usd=args.max_budget_usd)
+                          timeout=args.timeout, max_budget_usd=args.max_budget_usd,
+                          work_root=Path(args.work_root).expanduser() if args.work_root else None,
+                          clean_control=args.clean_control)
+    found = paired.traps(rows)
     if args.json:
-        print(json.dumps(paired.summarize(rows), indent=1))
+        print(json.dumps({**paired.summarize(rows), "traps": found}, indent=1))
     else:
         print(paired.format_report(rows, memory))
+        if found:
+            print(paired.format_traps(found))
+    if args.min_traps and sum(t["trap"] for t in found.values()) < args.min_traps:
+        sys.exit(1)
 
 
 def cmd_knob_sweep(args):
@@ -1623,6 +1630,12 @@ def main():
     pe_parser.add_argument("--max-total-usd", type=float, default=0.0,
                            help="Start no new run once stored rows have cost this much.")
     pe_parser.add_argument("--report-only", action="store_true")
+    pe_parser.add_argument("--work-root", default="",
+                           help="Directory for the runs' work dirs; use one outside any CLAUDE.md.")
+    pe_parser.add_argument("--clean-control", action="store_true",
+                           help="Refuse a run whose work dir is under a CLAUDE.md or AGENTS.md.")
+    pe_parser.add_argument("--min-traps", type=int, default=0,
+                           help="Exit 1 unless this many tasks are traps (control fails 3 of 5).")
     pe_parser.add_argument("--json", action="store_true")
     pe_parser.set_defaults(func=cmd_paired_eval)
 
