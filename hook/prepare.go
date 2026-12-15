@@ -27,6 +27,11 @@ const (
 	prepFoundMax   = 24
 )
 
+// One lookup asks at most prepAskMax one-term queries, taken in this order of source; the rest wait (#353).
+const prepAskMax = 4
+
+var prepAskOrder = []string{"failure", "call", "ask", "said", "words", "file"}
+
 // Files the tools made (#353): under one of these directories below the project, under tasks outside one, or named by an id.
 var (
 	generatedDirs = set("tmp", "temp", "scratch", "scratchpad", "tool-results")
@@ -373,6 +378,70 @@ func loose(terms []string) string {
 	return strings.Join(words, " ")
 }
 
+// looseKey names a loose query by its words, whatever their order; "" for a one-term query.
+func looseKey(q string) string {
+	words := strings.Fields(strings.ToLower(q))
+	if len(words) < looseMinWords {
+		return ""
+	}
+	sort.Strings(words)
+	return strings.Join(words, " ")
+}
+
+// planRound is what a lookup asks now and what waits; known holds the answers it can reuse. max 0 is no cap.
+func planRound(queries, src []string, prev *candFile, max int) (known map[string]string, ask, deferred []int) {
+	known = map[string]string{}
+	byWords := map[string]string{}
+	if prev != nil {
+		for i, q := range prev.Queries {
+			known[q] = prev.Texts[i]
+			if k := looseKey(q); k != "" {
+				byWords[k] = prev.Texts[i]
+			}
+		}
+	}
+	rank := func(i int) int {
+		for r, s := range prepAskOrder {
+			if s == src[i] {
+				return r
+			}
+		}
+		return len(prepAskOrder)
+	}
+	var single []int
+	for i, q := range queries {
+		if _, was := known[q]; was {
+			continue
+		}
+		if k := looseKey(q); k == "" {
+			single = append(single, i)
+		} else if text, was := byWords[k]; was {
+			known[q] = text
+		} else {
+			ask = append(ask, i)
+		}
+	}
+	sort.SliceStable(single, func(a, b int) bool { return rank(single[a]) < rank(single[b]) })
+	if max > 0 && len(single) > max {
+		single, deferred = single[:max], append(deferred, single[max:]...)
+	}
+	ask = append(ask, single...)
+	sort.Ints(ask)
+	sort.Ints(deferred)
+	return known, ask, deferred
+}
+
+// answered are the queries that have an answer, in list order, and their texts.
+func answered(queries []string, known map[string]string) (qs, texts []string) {
+	qs, texts = []string{}, []string{}
+	for _, q := range queries {
+		if text, ok := known[q]; ok {
+			qs, texts = append(qs, q), append(texts, text)
+		}
+	}
+	return qs, texts
+}
+
 func sameStrings(a, b []string) bool {
 	if len(a) != len(b) {
 		return false
@@ -448,31 +517,32 @@ func prepare(event map[string]any) {
 		call = event
 	}
 	queries, src := buildQueriesFrom(p, ask, call)
-	if len(queries) == 0 || (prev != nil && sameStrings(prev.Queries, queries)) {
+	if len(queries) == 0 {
+		return
+	}
+	known, freshAt, deferred := planRound(queries, src, prev, prepAskMax)
+	if had, _ := answered(queries, known); prev != nil && len(freshAt) == 0 && sameStrings(prev.Queries, had) {
 		return
 	}
 	url, headers := mcpEndpoint(cwd)
 	if url == "" {
 		return
 	}
-	known := map[string]string{}
-	if prev != nil {
-		for i, q := range prev.Queries {
-			known[q] = prev.Texts[i]
-		}
+	fresh := []string{}
+	for _, i := range freshAt {
+		fresh = append(fresh, queries[i])
 	}
-	var fresh []string
-	freshAt := []int{}
-	for i, q := range queries {
-		if _, was := known[q]; !was {
-			fresh, freshAt = append(fresh, q), append(freshAt, i)
-		}
+	if freshAt == nil {
+		freshAt = []int{}
+	}
+	if deferred == nil {
+		deferred = []int{}
 	}
 	t0 := time.Now()
 	got, err := prepSearch(url, headers, fresh)
 	ms := time.Since(t0).Milliseconds()
 	record := map[string]any{"ts": nowEpoch(), "session_id": session, "action": "prepare",
-		"queries": queries, "asked": len(fresh), "ms": ms, "src": src, "fresh": freshAt}
+		"queries": queries, "asked": len(fresh), "ms": ms, "src": src, "fresh": freshAt, "deferred": deferred}
 	if err != nil {
 		record["status"] = "error"
 		if isTimeout(err) {
@@ -488,10 +558,8 @@ func prepare(event map[string]any) {
 		counts, found = append(counts, n), append(found, ids)
 	}
 	record["counts"], record["found"] = counts, found
-	c := &candFile{Version: candVersion, At: now, Ask: cutBytes(ask, askMaxBytes), Queries: queries, Ms: ms}
-	for _, q := range queries {
-		c.Texts = append(c.Texts, known[q])
-	}
+	c := &candFile{Version: candVersion, At: now, Ask: cutBytes(ask, askMaxBytes), Ms: ms}
+	c.Queries, c.Texts = answered(queries, known)
 	c.index()
 	saveCandidates(path, c)
 	record["status"], record["entries"] = "ok", len(c.Entries)

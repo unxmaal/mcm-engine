@@ -430,8 +430,8 @@ func TestRoundsReplayTheCapAndACutSeesOnlyWhatWasAsked(t *testing.T) {
 	if !has(capped[1].Queries, "ledger") {
 		t.Errorf("the call of the round is not in play: %v", capped[1].Queries)
 	}
-	if rounds[0][0] != prepAskMax || rounds[0][1] == 0 || rounds[1][0] != prepAskMax {
-		t.Errorf("rounds as asked, waiting, listed: %v", rounds)
+	if rounds[0][0] != prepAskMax || rounds[0][1] != 1 || rounds[0][2] == 0 || rounds[1][0] != prepAskMax || rounds[0][3] <= prepAskMax {
+		t.Errorf("rounds as one-term asked, loose asked, waiting, listed: %v", rounds)
 	}
 	seen := map[string]int{}
 	for _, q := range kb.asked() {
@@ -440,7 +440,7 @@ func TestRoundsReplayTheCapAndACutSeesOnlyWhatWasAsked(t *testing.T) {
 		}
 	}
 	lifted, rounds := run(map[string]any{"ask_max": 0})
-	if count(lifted[0].Queries) <= prepAskMax || rounds[0][1] != 0 {
+	if count(lifted[0].Queries) <= prepAskMax || rounds[0][2] != 0 {
 		t.Errorf("with the cap lifted: %v, rounds %v", lifted[0].Queries, rounds)
 	}
 	plain := captured(t, func() {

@@ -134,6 +134,10 @@ func debugPrepare(raw []byte) int {
 	if truthy(event["tool_name"]) {
 		call = event
 	}
+	if rounds, ok := event["rounds"].([]any); ok {
+		json.NewEncoder(os.Stdout).Encode(replayRounds(event, data, rounds, prompt, cwd))
+		return 0
+	}
 	if cuts, ok := event["uptos"].([]any); ok {
 		p, at := newPicture(), 0
 		results := []*candFile{}
@@ -158,6 +162,86 @@ func debugPrepare(raw []byte) int {
 	}
 	json.NewEncoder(os.Stdout).Encode(answer(buildQueries(p, prompt, call)))
 	return 0
+}
+
+// replayRounds runs one lookup per round as prepare would, each with its call, and answers for the rounds named in "uptos".
+// "ask_max" replaces the cap (0 lifts it). Each round is reported as one-term asked, loose asked, waiting, listed.
+func replayRounds(event map[string]any, data []byte, rounds []any, prompt, cwd string) map[string]any {
+	max := prepAskMax
+	if f, ok := asFloat(event["ask_max"]); ok {
+		max = int(f)
+	}
+	url, headers := "", map[string]string(nil)
+	if truthy(event["search"]) {
+		url, headers = mcpEndpoint(cwd)
+	}
+	p, at := newPicture(), 0
+	var prev *candFile
+	memo, atCut, costs := map[string]string{}, map[int]*candFile{}, [][]int{}
+	for _, r := range rounds {
+		in := dict(r)
+		f, _ := asFloat(in["upto"])
+		upto := int(f)
+		if upto > at && upto <= len(data) {
+			p.feed(data[at:upto])
+			at = upto
+		}
+		var call map[string]any
+		if truthy(in["tool_name"]) {
+			call = in
+		}
+		queries, src := buildQueriesFrom(p, prompt, call)
+		known, ask, deferred := planRound(queries, src, prev, max)
+		var need []string
+		for _, i := range ask {
+			if _, was := memo[queries[i]]; !was {
+				need = append(need, queries[i])
+			}
+		}
+		failed := false
+		if url != "" && len(need) > 0 {
+			texts, err := prepSearch(url, headers, need)
+			failed = err != nil
+			for i := range texts {
+				heads := []string{}
+				for _, block := range entryBlocks(texts[i]) {
+					heads = append(heads, strings.SplitN(block, "\n", 2)[0])
+				}
+				memo[need[i]] = strings.Join(heads, "\n")
+			}
+		}
+		loose := 0
+		for _, i := range ask {
+			if looseKey(queries[i]) != "" {
+				loose++
+			}
+		}
+		costs = append(costs, []int{len(ask) - loose, loose, len(deferred), len(queries)})
+		if !failed {
+			for _, i := range ask {
+				known[queries[i]] = memo[queries[i]]
+			}
+			prev = &candFile{Version: candVersion}
+			prev.Queries, prev.Texts = answered(queries, known)
+		}
+		if prev != nil {
+			out := &candFile{Version: candVersion, Queries: prev.Queries, Texts: prev.Texts}
+			out.index()
+			out.Texts = nil
+			atCut[upto] = out
+		}
+	}
+	results := []*candFile{}
+	cuts, _ := event["uptos"].([]any)
+	for _, c := range cuts {
+		f, _ := asFloat(c)
+		out := atCut[int(f)]
+		if out == nil {
+			out = &candFile{Version: candVersion, Queries: []string{}, Entries: []candEntry{}}
+		}
+		results = append(results, out)
+	}
+	return map[string]any{"results": results, "rounds": costs}
 }
 
 // debugAdmit prepares from the prompt alone, then scores the candidates against the call in the event.
