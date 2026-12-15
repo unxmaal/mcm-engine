@@ -384,7 +384,7 @@ def _plugin_calls(wake):
 @pytest.mark.parametrize("wake", [False, True])
 def test_with_the_switch_off_the_plugin_form_is_the_plain_hook_and_the_rest_do_nothing(dist, tmp_path, wake):
     host = dist / hookbin.asset_name(*hookbin.host_target())
-    said = 0
+    said = wrote = 0
     with _Counter() as server:
         for mine, theirs in _plugin_calls(wake):
             off = {"MCM_MCP_URL": server.url}
@@ -395,13 +395,13 @@ def test_with_the_switch_off_the_plugin_form_is_the_plain_hook_and_the_rest_do_n
                 server.hits.clear()
                 want = _run_in_fresh_project(host, tmp_path / "p", [mine[-1]], off)
                 assert (out, files, asked) == (*want, len(server.hits)), mine
-                assert files, mine
                 said += bool(out)
+                wrote += bool(files)
             else:
                 assert (out, files, server.hits) == (b"", set(), []), mine
             for word in ("0", "off", ""):
                 assert _run_in_fresh_project(host, tmp_path / "p", mine, {**off, "MCM_PREPARED": word}) == (out, files), (mine, word)
-    assert said >= 1
+    assert said >= 1 and wrote >= 3
 
 
 @pytest.mark.parametrize("wake", [False, True])

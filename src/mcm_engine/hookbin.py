@@ -160,6 +160,7 @@ def settings_snippet(binary: Path, prepared: bool = False, wake: bool = False) -
 
 PLUGIN_SUMS = "SHA256SUMS.plugins"
 PLUGIN_ROOT = "${CLAUDE_PLUGIN_ROOT}"
+PLUGIN_DIR = "libexec"
 MARKETPLACE = "mcm-engine"
 OWNER = "unxmaal"
 HOMEPAGE = "https://github.com/unxmaal/mcm-engine"
@@ -175,9 +176,16 @@ def _plugin_binary(goos: str) -> str:
     return "mcm-hook.exe" if goos == "windows" else "mcm-hook"
 
 
+def plugin_plan(plan: dict[str, list[dict]]) -> dict[str, list[dict]]:
+    """The same handlers in the form that leaves prepared mode to the PREPARED switch."""
+    return {event: [{**h, "args": ["plugin", *(a for a in h["args"] if a != "prepared")]} for h in handlers]
+            for event, handlers in plan.items()}
+
+
 def plugin_hooks(goos: str, wake: bool = False) -> dict:
-    """The plugin's hooks/hooks.json: the prepared plan, run from the plugin's own directory."""
-    return {"description": "mcm-engine hook", **render_exec(hook_plan(True, wake), f"{PLUGIN_ROOT}/bin/{_plugin_binary(goos)}")}
+    """The plugin's hooks/hooks.json: every event of the prepared plan, run from the plugin's own directory."""
+    return {"description": "mcm-engine hook",
+            **render_exec(plugin_plan(hook_plan(True, wake)), f"{PLUGIN_ROOT}/{PLUGIN_DIR}/{_plugin_binary(goos)}")}
 
 
 def switches(src: Path) -> dict:
@@ -221,7 +229,7 @@ def _zip(dest: Path, files: dict[str, bytes]) -> None:
             info = zipfile.ZipInfo(name, _ZIP_TIME)
             info.create_system = 3
             info.compress_type = zipfile.ZIP_DEFLATED
-            info.external_attr = (0o100755 if name.startswith("bin/") else 0o100644) << 16
+            info.external_attr = (0o100755 if name.startswith(PLUGIN_DIR + "/") else 0o100644) << 16
             z.writestr(info, files[name], compresslevel=9)
 
 
@@ -260,7 +268,7 @@ def plugin_build(src: Path, out: Path, *, version: str, targets: Iterable[tuple[
                 raise HookBinaryError(f"no binary {asset.name} to package: {e.strerror or e}") from e
             files = {".claude-plugin/plugin.json": _json_bytes(plugin_manifest(goos, goarch, version, options)),
                      "hooks/hooks.json": _json_bytes(plugin_hooks(goos, wake)),
-                     f"bin/{_plugin_binary(goos)}": binary}
+                     f"{PLUGIN_DIR}/{_plugin_binary(goos)}": binary}
             root = out / name
             if root.exists():
                 shutil.rmtree(root)
@@ -268,7 +276,7 @@ def plugin_build(src: Path, out: Path, *, version: str, targets: Iterable[tuple[
                 path = root / rel
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(data)
-                os.chmod(path, 0o755 if rel.startswith("bin/") else 0o644)
+                os.chmod(path, 0o755 if rel.startswith(PLUGIN_DIR + "/") else 0o644)
             _zip(out / f"{name}.zip", files)
             zips.append(out / f"{name}.zip")
             digest = _sha256(zips[-1])

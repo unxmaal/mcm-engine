@@ -54,7 +54,7 @@ async function ask(args, event) {
 async function decide(tool, sessionID, cwd, args) {
   const { go } = await hookBinary();
   const event = { tool_name: tool, session_id: sessionID, cwd, tool_input: args && typeof args === "object" ? args : {} };
-  return go ? ask(["prepared", "hook"], { hook_event_name: "PreToolUse", ...event }) : ask(["hook"], event);
+  return go ? ask(["plugin", "hook"], { hook_event_name: "PreToolUse", ...event }) : ask(["hook"], event);
 }
 
 function resultText(result) {
@@ -103,15 +103,15 @@ export default {
         });
       }
     });
-    // The rest is the Go hook's prepared mode: nothing is sent to any other hook.
+    // The Go hook only: after `plugin` it follows MCM_PREPARED. Nothing below is sent to any other hook.
     await ctx.tool.hook("execute.after", async (event) => {
       try {
         if (!(await hookBinary()).go) return;
         const base = { tool_name: event.tool, session_id: event.sessionID, cwd, tool_input: event.input ?? {} };
-        ask(["prepare"], { hook_event_name: "PostToolUse", ...base, tool_response: resultText(event.result) });
+        ask(["plugin", "prepare"], { hook_event_name: "PostToolUse", ...base, tool_response: resultText(event.result) });
         const error = failure(event);
         if (error) {
-          const d = await ask(["post-tool-use-failure"], { hook_event_name: "PostToolUseFailure", ...base, error });
+          const d = await ask(["plugin", "post-tool-use-failure"], { hook_event_name: "PostToolUseFailure", ...base, error });
           await note(event.sessionID, d.text, `${KEY}.failure`);
         }
       } catch {}
@@ -123,14 +123,14 @@ export default {
         const base = { session_id: event.sessionID, cwd };
         if (!started.has(event.sessionID)) {
           started.add(event.sessionID);
-          const d = await ask(["prepared", "session-start"], { hook_event_name: "SessionStart", source: "startup", ...base });
+          const d = await ask(["plugin", "session-start"], { hook_event_name: "SessionStart", source: "startup", ...base });
           await note(event.sessionID, d.text, `${KEY}.session`);
         }
         const text = typeof event.prompt === "string" ? event.prompt : event.prompt?.text || "";
         const submit = { hook_event_name: "UserPromptSubmit", prompt: text, ...base };
-        const d = await ask(["prepared", "user-prompt-submit"], submit);
+        const d = await ask(["plugin", "user-prompt-submit"], submit);
         await note(event.sessionID, d.text, `${KEY}.prompt`);
-        ask(["prepare"], submit);
+        ask(["plugin", "prepare"], submit);
       } catch {}
     });
   },
