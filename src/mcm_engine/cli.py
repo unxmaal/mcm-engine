@@ -760,6 +760,9 @@ def cmd_hook_prepared(args):
         print("hook-prepared: give --hook-cmd BIN and a store: --kb-url URL, or --kb-dsn DSN --kb-template NAME",
               file=sys.stderr)
         sys.exit(2)
+    if args.rounds < 0 or (args.ask_max is not None and (args.ask_max < 0 or not args.rounds)):
+        print("hook-prepared: --ask-max N (0 or more) is read only with --rounds N (1 or more)", file=sys.stderr)
+        sys.exit(2)
     hook = shlex.split(args.hook_cmd, posix=os.name != "nt")
     if args.battery:
         from .eval import paired
