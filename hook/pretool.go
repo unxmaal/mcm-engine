@@ -596,6 +596,7 @@ func runPreToolUse(raw []byte) int {
 	accumulateMetrics(tool, event, s)
 	ambient := ambientRecall(tool, event, s, cwd)
 	lesson := lessonsFor(tool, event, s, cwd)
+	draft := fixNote(event, s, cwd)
 
 	writeState(sp, state, key)
 
@@ -633,6 +634,10 @@ func runPreToolUse(raw []byte) int {
 	out := join(join(join(message, fixation), ambient), gateMsg)
 	if lesson != nil {
 		out = join(out, lesson.text)
+	}
+	if draft != "" {
+		appendEvent(ep, map[string]any{"ts": nowEpoch(), "session_id": sessionID, "tool": tool, "action": "fix_draft", "at": "pretool"})
+		out = join(out, draft)
 	}
 	if out != "" {
 		fmt.Fprintln(os.Stderr, out)

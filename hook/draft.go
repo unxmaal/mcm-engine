@@ -1,0 +1,127 @@
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+)
+
+// Write side (#299): a fix the session made and did not store is handed to the agent once.
+const (
+	fixDraftAfter = 6
+	fixShownMax   = 32
+	fixDraftCmd   = 160
+	fixDraftText  = 240
+)
+
+func fixKey(f picFix) string { return strconv.FormatInt(f.At, 10) + " " + f.Sig }
+
+func fixDraft(f picFix) string {
+	var names []string
+	for _, path := range f.Files {
+		names = append(names, filepath.Base(slashed(path)))
+	}
+	edits := "an edit"
+	if len(names) > 0 {
+		edits = "edits to " + strings.Join(names, ", ")
+	}
+	lines := pySplitLines(pyStrip(f.Text))
+	if len(lines) > 2 {
+		lines = lines[:2]
+	}
+	out := "[mcm-engine] A fix was not stored. `" + cutRunes(f.Cmd, fixDraftCmd) + "` failed with:\n  " +
+		cutRunes(strings.Join(lines, " | "), fixDraftText) + "\nand passed after " + edits + ".\n" +
+		"If it would bite again, store it now with add_rule: the error text, the cause and the change, all in `content`."
+	if !f.Reported {
+		out += " Log the error with report_error first."
+	}
+	return out + " If it was a slip not worth keeping, carry on."
+}
+
+// pendingFix is the oldest unstored fix at least minAge calls old that this session has not been handed.
+func pendingFix(event, s map[string]any, cwd string, minAge int64) *picFix {
+	session, _ := event["session_id"].(string)
+	if session == "" {
+		return nil
+	}
+	p := loadPicture(picturePath(cwd, session))
+	if p == nil {
+		return nil
+	}
+	shown, _ := s["fix_shown"].([]any)
+	for i := range p.Fixes {
+		f := p.Fixes[i]
+		if f.Stored || p.Calls-f.At < minAge {
+			continue
+		}
+		seen := false
+		for _, k := range shown {
+			seen = seen || k == fixKey(f)
+		}
+		if !seen {
+			return &f
+		}
+	}
+	return nil
+}
+
+func markFix(s map[string]any, f *picFix) {
+	shown, _ := s["fix_shown"].([]any)
+	shown = append(shown, fixKey(*f))
+	if len(shown) > fixShownMax {
+		shown = shown[len(shown)-fixShownMax:]
+	}
+	s["fix_shown"] = shown
+}
+
+// fixNote is the draft for PreToolUse in prepared mode, or nothing.
+func fixNote(event, s map[string]any, cwd string) (out string) {
+	defer func() {
+		if recover() != nil {
+			out = ""
+		}
+	}()
+	if !prepared() {
+		return ""
+	}
+	f := pendingFix(event, s, cwd, fixDraftAfter)
+	if f == nil {
+		return ""
+	}
+	markFix(s, f)
+	return fixDraft(*f)
+}
+
+// runStop asks once for an unstored fix before the turn ends.
+func runStop(raw []byte) int {
+	event, ok := readEvent(raw)
+	if !ok || !prepared() || truthy(event["stop_hook_active"]) {
+		return 0
+	}
+	cwd, ok := eventCwd(event)
+	if !ok {
+		return 0
+	}
+	key := agentKey(event)
+	sp := statePath(cwd)
+	state := readState(sp)
+	s, ok := state[key].(map[string]any)
+	if !ok {
+		s = map[string]any{"builtin_calls": int64(0), "last_reset_at": nowEpoch(), "first_seen_at": nowISO()}
+		state[key] = s
+	}
+	f := pendingFix(event, s, cwd, 0)
+	if f == nil {
+		return 0
+	}
+	markFix(s, f)
+	writeState(sp, state, key)
+	appendEvent(eventsPath(cwd), map[string]any{"ts": nowEpoch(), "session_id": event["session_id"], "action": "fix_draft",
+		"at": "stop", "fix": fixKey(*f)})
+	if raw, err := json.Marshal(map[string]any{"decision": "block", "reason": fixDraft(*f)}); err == nil {
+		os.Stdout.Write(append(raw, '\n'))
+	}
+	return 0
+}

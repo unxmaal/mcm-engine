@@ -15,6 +15,7 @@ var commands = map[string]func([]byte) int{
 	"post-tool-use-failure": runPostToolUseFailure,
 	"picture":               runPicture,
 	"prepare":               runPrepare,
+	"stop":                  runStop,
 	"version":               printVersion,
 	"x-picture":             debugPicture,
 	"x-kind":                debugKind,
