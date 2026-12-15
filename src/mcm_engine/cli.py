@@ -202,6 +202,19 @@ def cmd_cognition_report(args):
     print(json.dumps(rep) if args.json else ops.format_report(rep))
 
 
+def cmd_cognition_feedback(args):
+    """Record what the operator said about one notice (#301)."""
+    from . import cognition_ops as ops
+
+    try:
+        got = ops.feedback(ops.root_of(Path(args.cwd) if args.cwd else Path.cwd()), args.notice, args.label, now=time.time())
+    except (ops.OpsError, OSError) as e:
+        print(f"cognition feedback: {e}", file=sys.stderr)
+        sys.exit(getattr(e, "code", 1))
+    print(f"notice {got['notice']}: {got['label']}" + ("" if got["recorded"] else " (already recorded)")
+          + (f"; the hook will not repeat {got['fingerprint']}" if got["fingerprint"] else ""))
+
+
 def _exit_fail_open(hook_main) -> None:
     """Run a hook entry point; an unexpected fault allows the call and says nothing (#305)."""
     try:
@@ -2033,6 +2046,14 @@ def main():
                              help="Only this producer's notices, selections and feedback.")
     crep_parser.add_argument("--json", action="store_true")
     crep_parser.set_defaults(func=cmd_cognition_report)
+
+    cfb_parser = cog_sub.add_parser(
+        "feedback", help="Say what a notice was worth. A later label replaces an earlier one; "
+                         "`dismissed` also stops the hook repeating it.")
+    cfb_parser.add_argument("notice", metavar="NOTICE_ID", help="The four characters in [MCM observation XXXX].")
+    cfb_parser.add_argument("label", metavar="LABEL", choices=_cog.LABELS, help=", ".join(_cog.LABELS))
+    cfb_parser.add_argument("--cwd", default="", help="A directory inside the project (default: here).")
+    cfb_parser.set_defaults(func=cmd_cognition_feedback)
 
     # ingest (polymorphic bulk import)
     ingest_parser = subparsers.add_parser(

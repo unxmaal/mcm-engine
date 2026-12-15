@@ -3,7 +3,11 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import re
+import tempfile
+import time
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -14,6 +18,12 @@ REPORT_VERSION = 1
 EVENT_VERSION = 1
 PREFIX = "cognition_"
 EVENTS = ".claude/mcp-enforcement-events.jsonl"
+LEDGER = ".claude/mcm-cognition.json"
+SCAN = ".claude/mcm-picture/cognition.json"
+LEDGER_VERSION = 1
+LABELS = ("helpful", "irrelevant", "disruptive", "wrong", "stale", "dismissed")
+LOCK_WAIT = 2.0
+_FP_RE = re.compile(r"^[0-9a-f]{16}$")
 PRODUCERS = ("changed_basis", "conflicting_evidence", "pending_intention", "exploration")
 ACTIONS = ("opportunity", "scan", "candidate", "notice", "feedback")
 NOT_A_MAIN_PROMPT = ("subagent", "invalid_mode")
@@ -294,3 +304,114 @@ def format_report(rep: dict) -> str:
     ]
     lines += [f"  unavailable: {name}: {why}" for name, why in rep["unavailable"].items()]
     return "\n".join(lines)
+
+
+class OpsError(Exception):
+    """A command that cannot go on; ``code`` is its exit status."""
+
+    def __init__(self, code: int, message: str):
+        super().__init__(message)
+        self.code = code
+
+
+@contextmanager
+def ledger_lock(ledger: Path, wait: float = LOCK_WAIT):
+    """The lock the Go hook takes around the ledger: flock on <ledger>.lock, or a .held file on Windows."""
+    path = Path(str(ledger) + ".lock")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    deadline = time.monotonic() + wait
+    busy = OpsError(1, f"the hook holds the lock {path}; nothing was written, try again")
+    if os.name == "nt":
+        held = Path(str(path) + ".held")
+        while True:
+            try:
+                os.close(os.open(held, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+                break
+            except FileExistsError:
+                if time.monotonic() > deadline:
+                    raise busy from None
+                time.sleep(0.005)
+        try:
+            yield
+        finally:
+            held.unlink(missing_ok=True)
+        return
+    import fcntl
+
+    with open(path, "a", encoding="utf-8") as fh:
+        while True:
+            try:
+                fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.monotonic() > deadline:
+                    raise busy from None
+                time.sleep(0.005)
+        yield
+
+
+def _write_atomic(path: Path, data: bytes) -> None:
+    fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=path.name + ".", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+def _load_ledger(path: Path) -> Optional[dict]:
+    """The ledger, None when there is none; one the hook would not accept raises."""
+    try:
+        raw = path.read_bytes()
+    except FileNotFoundError:
+        return None
+    try:
+        doc = json.loads(raw.decode("utf-8"))
+    except ValueError:
+        doc = None
+    if not isinstance(doc, dict) or doc.get("version") != LEDGER_VERSION or not isinstance(doc.get("dismissed", {}), dict):
+        raise OpsError(1, f"the ledger {path} is not one the hook would read; it was left alone and nothing was recorded")
+    return doc
+
+
+def _fingerprint(notice: dict, ledger: Optional[dict]) -> str:
+    fp = notice.get("fingerprint")
+    if isinstance(fp, str) and _FP_RE.match(fp):
+        return fp
+    shown = (ledger or {}).get("emitted")
+    for fp, entry in (shown.items() if isinstance(shown, dict) else ()):
+        if isinstance(entry, dict) and entry.get("id") == notice.get("notice") and _FP_RE.match(fp):
+            return fp
+    return ""
+
+
+def feedback(root: Path, notice_id: str, label: str, *, now: float, wait: float = LOCK_WAIT) -> dict:
+    """Append one label for a notice; ``dismissed`` also tells the hook not to say it again."""
+    root, notice_id = Path(root), notice_id.strip().upper()
+    if label not in LABELS:
+        raise OpsError(2, f"unknown label {label!r}; use one of: {', '.join(LABELS)}")
+    events_path, ledger_path = root / EVENTS, root / LEDGER
+    events = read_events(events_path)
+    known = [e for e in events if e.get("action") == PREFIX + "notice" and e.get("v") == EVENT_VERSION
+             and e.get("notice") == notice_id]
+    if not known:
+        raise OpsError(2, f"no notice {notice_id} in {events_path}; nothing was written")
+    earlier = [e.get("label") for e in events if e.get("action") == PREFIX + "feedback" and e.get("notice") == notice_id]
+    out = {"notice": notice_id, "label": label, "recorded": earlier[-1:] != [label], "fingerprint": ""}
+    if label == "dismissed":
+        if not _fingerprint(known[-1], _load_ledger(ledger_path)):
+            raise OpsError(2, f"notice {notice_id} has no fingerprint in its event or in the ledger, so it cannot be "
+                              "dismissed; nothing was written")
+        with ledger_lock(ledger_path, wait):
+            ledger = _load_ledger(ledger_path)
+            out["fingerprint"] = _fingerprint(known[-1], ledger)
+            ledger = ledger if ledger is not None else {"version": LEDGER_VERSION}
+            ledger.setdefault("dismissed", {})[out["fingerprint"]] = now
+            _write_atomic(ledger_path, json.dumps(ledger).encode("utf-8"))
+    if out["recorded"]:
+        line = json.dumps({"ts": now, "action": PREFIX + "feedback", "v": EVENT_VERSION, "notice": notice_id, "label": label})
+        with open(events_path, "ab") as f:
+            f.write((line + "\n").encode("utf-8"))
+    return out
