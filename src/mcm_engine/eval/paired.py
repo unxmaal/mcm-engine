@@ -23,7 +23,8 @@ from typing import Callable, Iterator, Optional
 from ..hooks.mcp_enforcement import COMPLIANCE_TOOL_NAMES
 from ..jsonl import lines as jsonl_lines
 
-ARMS = ("A", "B", "C", "D")
+ARMS = ("A", "B", "C", "D", "P")
+GO_ARMS = ("P",)
 CONTROL = "A"
 ALLOW = ["Bash", "Read", "Edit", "Write", "Glob", "Grep", "mcp__mcm-engine"]
 KB_READS = COMPLIANCE_TOOL_NAMES
@@ -34,19 +35,25 @@ _HOOKS = {
     "C": {"PreToolUse": ("hook", {}), "UserPromptSubmit": ("user-prompt-submit", {})},
     "D": {"PreToolUse": ("hook", {}), "UserPromptSubmit": ("user-prompt-submit", {}),
           "PostToolUseFailure": ("post-tool-use-failure", {})},
+    "P": {"PreToolUse": ("prepared hook", {}), "UserPromptSubmit": ("prepare", {}), "PostToolUse": ("prepare", {})},
 }
 _MATCHER = "Edit|Write|NotebookEdit|Bash|mcp__.+?__(search|report_error|sync_rules|session_start|get_resume_context|read_rule)"
 
 
-def arm_settings(arm: str, engine_bin: str, kb_url: str) -> dict:
+def arm_settings(arm: str, engine_bin: str, kb_url: str, hook_bin: str = "") -> dict:
     if arm not in ARMS:
         raise ValueError(f"unknown arm {arm!r}; choose from {', '.join(ARMS)}")
+    if arm in GO_ARMS and not hook_bin:
+        raise ValueError(f"arm {arm} runs the Go hook: give --hook-bin")
+    binary = hook_bin if arm in GO_ARMS else engine_bin
     hooks = {}
     for event, (sub, env) in _HOOKS.get(arm, {}).items():
         pairs = {"MCM_MCP_URL": kb_url, **env}
         prefix = " ".join(f"{k}={shlex.quote(v)}" for k, v in pairs.items())
         entry = {"hooks": [{"type": "command", "timeout": 2,
-                            "command": f"{prefix} {shlex.quote(engine_bin)} {sub}"}]}
+                            "command": f"{prefix} {shlex.quote(binary)} {sub}"}]}
+        if sub == "prepare":
+            entry["hooks"][0].update({"async": True, "timeout": 15})
         if event == "PreToolUse":
             entry["matcher"] = _MATCHER
         hooks[event] = [entry]
@@ -181,7 +188,7 @@ def _hook_events(work: Path) -> dict:
 
 def run_one(task: Task, arm: str, *, rep: int, out: Path, claude_bin: str, engine_bin: str,
             model: str, kb_url: str, timeout: float = 1200, max_budget_usd: float = 0.0,
-            work_root: Optional[Path] = None, clean_control: bool = False) -> dict:
+            work_root: Optional[Path] = None, clean_control: bool = False, hook_bin: str = "") -> dict:
     name = f"{task.id}-{arm}-{rep}"
     cell = Path(out).resolve() / "runs" / name
     home = Path(work_root).resolve() / name if work_root else cell
@@ -201,7 +208,7 @@ def run_one(task: Task, arm: str, *, rep: int, out: Path, claude_bin: str, engin
     subprocess.run(["git", "init", "-q"], cwd=work, check=True)
     (work / ".claude").mkdir(exist_ok=True)
     (work / ".claude" / "settings.json").write_text(
-        json.dumps(arm_settings(arm, engine_bin, kb_url), indent=1), encoding="utf-8")
+        json.dumps(arm_settings(arm, engine_bin, kb_url, hook_bin), indent=1), encoding="utf-8")
     mcp = cell / "mcp.json"
     mcp.write_text(json.dumps({"mcpServers": {"mcm-engine": {"type": "http", "url": kb_url}}}), encoding="utf-8")
     argv = [claude_bin, "-p", "--model", model, "--output-format", "stream-json", "--verbose",

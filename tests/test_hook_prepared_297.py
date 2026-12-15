@@ -70,6 +70,17 @@ def test_a_target_is_a_search_that_found_something_cut_where_the_hook_last_ran(t
     assert g["transcript"] == str(t)
 
 
+def test_a_result_wrapped_as_a_json_object_is_read_too(tmp_path):
+    t = tmp_path / "s.jsonl"
+    wrapped = json.dumps({"result": FOUND})
+    write(t, [ask("go"), use("a", SEARCH, query="dockerfile"), res("a", wrapped),
+              use("b", SEARCH, query="json"), res("b", [{"type": "text", "text": wrapped}]),
+              use("c", SEARCH, query="none"), res("c", json.dumps({"result": "No results for 'none'."}))])
+    got = prep.targets(t)
+    assert [g["query"] for g in got] == ["dockerfile", "json"]
+    assert [e["id"] for e in got[0]["found"]] == ["7", "31"] == [e["id"] for e in got[1]["found"]]
+
+
 FAKE_HOOK = r'''
 import json, sys
 ev = json.loads(sys.stdin.read())
@@ -125,6 +136,9 @@ def test_sample_is_repeatable_and_bounded():
     a, b = prep.sample(pts, 12, seed=3), prep.sample(pts, 12, seed=3)
     assert a == b and len(a) == 12 and prep.sample(pts, 0, seed=3) == pts
     assert prep.sample(pts, 12, seed=4) != a
+    two = pts + [{"transcript": "u", "offset": i, "query": str(i), "found": []} for i in range(5)]
+    got = prep.sample(two, 12, seed=3)
+    assert sum(p["transcript"] == "t" for p in got) == 12 and sum(p["transcript"] == "u" for p in got) == 5
 
 
 def _cli(*args):
@@ -288,7 +302,7 @@ def store(tmp_path):
     th.join(timeout=5)
 
 
-SEED_FLOOR = 38
+SEED_FLOOR = 40
 
 
 @needs_go
@@ -299,17 +313,9 @@ def test_the_candidates_prepared_from_a_trap_prompt_hold_its_seed(binary, store,
     for t in tasks:
         for s in t.seed:
             call_tools(store, [(s["tool"], s["args"])], timeout=30)
-    root = _project(tmp_path, "p")
-    held, missed = 0, []
-    for t in tasks:
-        p = _run(binary, ["x-prepare"], {"cwd": str(root), "prompt": t.prompt, "search": True}, {"MCM_MCP_URL": store})
-        got = json.loads(p.stdout)
-        titles = " | ".join(e["title"] for e in got["entries"])
-        wanted = [s["args"].get("title") or s["args"].get("topic") or s["args"].get("category") for s in t.seed]
-        if any(w and w in titles for w in wanted):
-            held += 1
-        else:
-            missed.append((t.id, got["queries"]))
+    rep = prep.battery_recall(tasks, [str(binary)], kb_url=store)
+    assert rep["tasks"] == len(tasks) == 42
+    held, missed = rep["held"], rep["missed"]
     assert held >= SEED_FLOOR, f"{held} of {len(tasks)}; missed {missed}"
 
 

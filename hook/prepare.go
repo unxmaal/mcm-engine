@@ -51,7 +51,13 @@ type candFile struct {
 	Ms      int64       `json:"ms"`
 }
 
+var preparedArg bool
+
+// prepared is on with MCM_PREPARED=1 or the word "prepared" before the command.
 func prepared() bool {
+	if preparedArg {
+		return true
+	}
 	switch strings.ToLower(pyStrip(os.Getenv("MCM_PREPARED"))) {
 	case "1", "true", "on", "yes":
 		return true

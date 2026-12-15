@@ -45,6 +45,9 @@ func run(args []string) (code int) {
 	if len(args) == 0 {
 		return 0
 	}
+	for _, a := range args[:len(args)-1] {
+		preparedArg = preparedArg || a == "prepared"
+	}
 	cmd, ok := commands[args[len(args)-1]]
 	if !ok {
 		return 0

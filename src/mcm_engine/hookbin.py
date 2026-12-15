@@ -105,11 +105,22 @@ def install(dest_dir: Path, *, version: str, from_dir: Optional[Path] = None,
     return dest
 
 
-def settings_snippet(binary: Path) -> dict:
-    """The settings.json hooks block that runs every hook command through ``binary``."""
-    return {"hooks": {event: [{"hooks": [
-        {"type": "command", "command": f'"{binary.as_posix()}" {command}', "timeout": 5}]}]
-        for event, command in EVENTS.items()}}
+PREPARED_BLOCKING = ("PreToolUse", "UserPromptSubmit")
+PREPARE_ON = ("UserPromptSubmit", "PostToolUse")
+
+
+def settings_snippet(binary: Path, prepared: bool = False) -> dict:
+    """The settings.json hooks block that runs every hook command through ``binary``. With ``prepared``
+    the blocking hooks read a local file and a background ``prepare`` fills it (#297)."""
+    exe = f'"{binary.as_posix()}"'
+    hooks = {event: [{"hooks": [{"type": "command", "timeout": 5, "command":
+                                 f"{exe} {'prepared ' if prepared and event in PREPARED_BLOCKING else ''}{command}"}]}]
+             for event, command in EVENTS.items()}
+    if prepared:
+        background = {"type": "command", "command": f"{exe} prepare", "async": True, "timeout": 15}
+        for event in PREPARE_ON:
+            hooks.setdefault(event, [{"hooks": []}])[0]["hooks"].append(background)
+    return {"hooks": hooks}
 
 
 def _bench_events(cwd: Path) -> dict[str, tuple[dict, str]]:
@@ -125,10 +136,26 @@ def _bench_events(cwd: Path) -> dict[str, tuple[dict, str]]:
         "user-prompt-submit": ({**base, "prompt": "do the same thing as last time"}, events),
         "post-tool-use-failure": ({**base, "tool_name": "Bash",
                                   "error": "Exit code 1\nbash: frobnicate_widget: command not found"}, state),
+        "prepared hook": ({**base, "tool_name": "Write", "tool_input": {
+            "file_path": str(cwd / "Dockerfile"), "content": "FROM python:3.12-slim\n"}}, state),
+        "prepare": ({**base, "hook_event_name": "UserPromptSubmit", "prompt": "Write a Dockerfile for the uploader",
+                     "transcript_path": str(cwd / "transcript.jsonl")}, ".claude/mcm-picture/bench.json"),
     }
 
 
-BENCH_EVENTS = tuple(EVENTS.values())
+GO_ONLY = ("prepared hook", "prepare")
+BENCH_EVENTS = tuple(EVENTS.values()) + GO_ONLY
+
+
+def _full_candidates(cwd: Path) -> None:
+    """A candidates file as large as prepare ever writes, so the prepared hook is timed at its worst."""
+    block = ("[RULE #{n}] Every Dockerfile sets USER 65532 before CMD (containers)\n"
+             "  A Dockerfile that ends as root fails the image scan. Fix: add USER 65532 before CMD.\n")
+    texts = ["\n".join(block.format(n=q * 10 + i) for i in range(8)) for q in range(8)]
+    path = cwd / ".claude" / "mcm-picture" / "bench.cand.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"version": 1, "at": time.time(), "ask": "", "ms": 0, "entries": [],
+                                "queries": [f"q{q}" for q in range(8)], "texts": texts}), encoding="utf-8")
 
 
 def bench(hook_cmd: Sequence[str], *, runs: int = 40, warmup: int = 5) -> dict[str, dict]:
@@ -141,12 +168,17 @@ def bench(hook_cmd: Sequence[str], *, runs: int = 40, warmup: int = 5) -> dict[s
         usage = json.dumps({"message": {"usage": {"input_tokens": 1200, "output_tokens": 300}}})
         (cwd / "transcript.jsonl").write_text((usage + "\n") * 500, encoding="utf-8", newline="\n")
         env.update(HOME=str(cwd), USERPROFILE=str(cwd))
+        _full_candidates(cwd)
+        is_go = subprocess.run([*hook_cmd, "version"], input=b"", capture_output=True,
+                               env=env).stdout.startswith(b"mcm-hook")
         for command, (event, leaves) in _bench_events(cwd).items():
+            if command in GO_ONLY and not is_go:
+                continue
             raw = json.dumps(event).encode("utf-8")
             times = []
             for i in range(warmup + runs):
                 t0 = time.perf_counter()
-                p = subprocess.run([*hook_cmd, command], input=raw, capture_output=True, env=env)
+                p = subprocess.run([*hook_cmd, *command.split()], input=raw, capture_output=True, env=env)
                 elapsed = (time.perf_counter() - t0) * 1000.0
                 if p.returncode != 0 or not (cwd / leaves).exists():
                     raise HookBinaryError(f"{command}: the hook did not do its work (exit {p.returncode})")

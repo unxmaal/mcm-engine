@@ -113,6 +113,14 @@ func debugPrepare(raw []byte) int {
 		call = event
 	}
 	out := &candFile{Version: candVersion, Queries: buildQueries(p, prompt, call), Texts: []string{}, Entries: []candEntry{}}
+	if given, ok := event["queries"].([]any); ok {
+		out.Queries = []string{}
+		for _, q := range given {
+			if s, ok := q.(string); ok {
+				out.Queries = append(out.Queries, s)
+			}
+		}
+	}
 	if truthy(event["search"]) && len(out.Queries) > 0 {
 		cwd, _ := eventCwd(event)
 		if url, headers := mcpEndpoint(cwd); url != "" {

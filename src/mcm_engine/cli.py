@@ -502,6 +502,84 @@ def cmd_hook_build(args):
         print(p)
 
 
+def _replay_store(args):
+    """The store a replay runs against: the URL given, or a scratch copy of a Postgres template."""
+    import shutil
+    import tempfile
+    from contextlib import contextmanager
+
+    @contextmanager
+    def given():
+        yield args.kb_url
+
+    if args.kb_url:
+        return given()
+    from .eval import paired
+    engine = args.engine_bin or shutil.which("mcm-engine") or "mcm-engine"
+    return paired.scratch_kb(args.kb_dsn, args.kb_template, engine, Path(tempfile.mkdtemp(prefix="hook-prepared-")))
+
+
+def cmd_hook_prepared(args):
+    """Replay: at each search an agent made, did the hook's prepared candidates hold what it found (#297)."""
+    import shlex
+
+    from .eval import prepared as prep
+
+    if not args.hook_cmd or not (args.kb_url or (args.kb_dsn and args.kb_template)):
+        print("hook-prepared: give --hook-cmd BIN and a store: --kb-url URL, or --kb-dsn DSN --kb-template NAME",
+              file=sys.stderr)
+        sys.exit(2)
+    hook = shlex.split(args.hook_cmd, posix=os.name != "nt")
+    if args.battery:
+        from .eval import paired
+        from .hooks.mcp_http import call_tools
+        try:
+            tasks = paired.load_battery(Path(args.battery))
+        except (OSError, ValueError) as e:
+            print(f"hook-prepared: {e}", file=sys.stderr)
+            sys.exit(2)
+        with _replay_store(args) as url:
+            for t in tasks:
+                for s in t.seed:
+                    call_tools(url, [(s["tool"], s["args"])], timeout=60)
+            rep = prep.battery_recall(tasks, hook, kb_url=url)
+        if args.json:
+            print(json.dumps(rep))
+        else:
+            print(f"candidates prepared from the prompt held the task's seed: {rep['held']} of {rep['tasks']}")
+            for m in rep["missed"]:
+                print(f"  missed {m['task']}: {', '.join(m['queries'])}")
+        sys.exit(1 if args.min_recall is not None and rep["held"] < args.min_recall * max(rep["tasks"], 1) else 0)
+    try:
+        if args.points:
+            points = prep.load_points(Path(args.points))
+        else:
+            files = []
+            for p in map(Path, args.transcript):
+                files.extend(sorted(p.glob("*.jsonl")) if p.is_dir() else [p])
+            if not files:
+                raise ValueError("no transcripts given")
+            points = [t for f in files for t in prep.targets(f)]
+            if not points:
+                print(f"no searches that found anything in {len(files)} transcripts")
+                return
+        points = prep.sample(points, args.sample, seed=args.seed)
+        if args.save_points:
+            Path(args.save_points).write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in points),
+                                              encoding="utf-8", newline="\n")
+    except (OSError, ValueError) as e:
+        print(f"hook-prepared: {e}", file=sys.stderr)
+        sys.exit(2)
+
+    with _replay_store(args) as url:
+        rep = prep.score(points, hook, kb_url=url, top=args.top)
+    if args.json:
+        print(json.dumps(rep))
+    else:
+        print(prep.format_report(rep))
+    sys.exit(1 if args.min_recall is not None and (rep["recall"] or 0.0) < args.min_recall else 0)
+
+
 def cmd_hook_bench(args):
     """Time every hook command with no server (#294)."""
     import shlex
@@ -534,7 +612,7 @@ def cmd_install_hook(args):
         print(f"install-hook: {e}", file=sys.stderr)
         sys.exit(1)
     print(f"installed {path}\nhooks block for settings.json:")
-    print(json.dumps(hookbin.settings_snippet(path), indent=2))
+    print(json.dumps(hookbin.settings_snippet(path, prepared=args.prepared), indent=2))
 
 
 def cmd_paired_eval(args):
@@ -572,7 +650,7 @@ def cmd_paired_eval(args):
                           claude_bin=args.claude_bin, engine_bin=engine, model=args.model,
                           timeout=args.timeout, max_budget_usd=args.max_budget_usd,
                           work_root=Path(args.work_root).expanduser() if args.work_root else None,
-                          clean_control=args.clean_control)
+                          clean_control=args.clean_control, hook_bin=args.hook_bin)
     found = paired.traps(rows)
     if args.json:
         print(json.dumps({**paired.summarize(rows), "traps": found}, indent=1))
@@ -1632,6 +1710,7 @@ def main():
     pe_parser.add_argument("--report-only", action="store_true")
     pe_parser.add_argument("--work-root", default="",
                            help="Directory for the runs' work dirs; use one outside any CLAUDE.md.")
+    pe_parser.add_argument("--hook-bin", default="", help="the Go hook binary, for arm P")
     pe_parser.add_argument("--clean-control", action="store_true",
                            help="Refuse a run whose work dir is under a CLAUDE.md or AGENTS.md.")
     pe_parser.add_argument("--min-traps", type=int, default=0,
@@ -1685,6 +1764,29 @@ def main():
     hp_parser.add_argument("--json", action="store_true")
     hp_parser.set_defaults(func=cmd_hook_picture)
 
+    hr_parser = subparsers.add_parser(
+        "hook-prepared",
+        help="Replay real transcripts: at each store search that found something, were those entries already "
+             "among the candidates the hook had prepared (#297).",
+    )
+    hr_parser.add_argument("transcript", nargs="*", help="transcript .jsonl files or directories")
+    hr_parser.add_argument("--battery", default="",
+                           help="a paired-eval battery: plant its seeds and count the tasks whose prompt alone "
+                                "brings the seed into the candidates")
+    hr_parser.add_argument("--points", default="", help="score saved points instead of reading transcripts")
+    hr_parser.add_argument("--save-points", default="", help="write the points that are scored to this file")
+    hr_parser.add_argument("--hook-cmd", default="", help="the Go hook binary")
+    hr_parser.add_argument("--kb-url", default="", help="MCP URL of the store to replay against")
+    hr_parser.add_argument("--kb-dsn", default="", help="Postgres DSN; with --kb-template a scratch copy is served")
+    hr_parser.add_argument("--kb-template", default="", help="database to copy for the replay")
+    hr_parser.add_argument("--engine-bin", default="", help="mcm-engine to serve the scratch copy with")
+    hr_parser.add_argument("--sample", type=int, default=0, help="score at most this many points per transcript, picked by --seed")
+    hr_parser.add_argument("--seed", type=int, default=0)
+    hr_parser.add_argument("--top", type=int, default=3, help="how many of the search's first entries count")
+    hr_parser.add_argument("--min-recall", type=float, default=None, help="exit 1 under this share (0 to 1)")
+    hr_parser.add_argument("--json", action="store_true")
+    hr_parser.set_defaults(func=cmd_hook_prepared)
+
     hb_parser = subparsers.add_parser(
         "hook-build", help="Cross-compile the Go hook for every release target and write SHA256SUMS (#294).")
     hb_parser.add_argument("--src", default="hook")
@@ -1709,6 +1811,8 @@ def main():
     ih_parser.add_argument("--version", default="", help="release to install; defaults to this package's version")
     ih_parser.add_argument("--dir", default="", help="where to put it; defaults to ~/.local/bin")
     ih_parser.add_argument("--from-dir", default="", help="install from a hook-build directory, not a release")
+    ih_parser.add_argument("--prepared", action="store_true",
+                           help="print settings where the blocking hooks read a file a background prepare fills (#297)")
     ih_parser.set_defaults(func=cmd_install_hook)
 
     ks_parser = subparsers.add_parser(
