@@ -396,8 +396,8 @@ func TestAnUnknownProgramIsACheckOnlyByWhatItsResultShows(t *testing.T) {
 	if n := fixesOf(red, editA, green); n != 1 {
 		t.Errorf("rspec: %d fixes", n)
 	}
-	mvn := bash("g", "mvn -q test 2>&1 | tail -2") + res("g", "Tests run: 5, Failures: 0, Errors: 0, Skipped: 0")
-	if p := feed(tAsk("x"), red, editA, mvn); len(p.Fixes) != 0 || len(p.Open) != 1 {
+	swift := bash("g", "swift test 2>&1 | tail -2") + res("g", "Executed 5 tests, with 0 failures (0 unexpected) in 0.2 seconds")
+	if p := feed(tAsk("x"), red, editA, swift); len(p.Fixes) != 0 || len(p.Open) != 1 {
 		t.Errorf("another program closed it: %+v open %+v", p.Fixes, p.Open)
 	}
 	quiet := bash("g", "bundle exec rspec spec/models 2>&1 | grep -c pending") + res("g", "0")
