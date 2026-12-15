@@ -453,3 +453,37 @@ func TestRoundsReplayTheCapAndACutSeesOnlyWhatWasAsked(t *testing.T) {
 		t.Errorf("without rounds every listed query is still answered at a cut: %q", plain)
 	}
 }
+
+func TestAPatternGivenToGrepIsALookupWordAsItIsForTheGrepTool(t *testing.T) {
+	for cmd, want := range map[string][]string{
+		`grep -rn "follow_type\|retry_backoff" src/ | head -5`:          {"follow_type", "retry_backoff"},
+		`cd /repo && rg -n 'minItems' . --glob '*.py'`:                  {"minItems"},
+		`git grep -n -e "lane_gate" -- src`:                             {"lane_gate"},
+		`sudo /usr/bin/egrep -c 'StartCalendarInterval' ~/x.plist`:      {"StartCalendarInterval"},
+		`cat notes.txt | grep -i "harness_error" ; grep more_holdout f`: {"harness_error", "more_holdout"},
+	} {
+		got := callWords("Bash", "Bash", map[string]any{"command": cmd})
+		for _, w := range want {
+			if !has(got, w) {
+				t.Errorf("%q: the pattern word %q is lost: %v", cmd, w, got)
+			}
+		}
+	}
+	for cmd, junk := range map[string][]string{
+		`grep -rhnE "x" . ; lsof -iTCP -sTCP:LISTEN`:                                      {"rhnE", "iTCP", "sTCP"},
+		`bash -c "grep -n 'permission_mode' f" ; echo "grep stop_hook_active here"`:       {"permission_mode", "stop_hook_active"},
+		"cat > f.sh <<'EOF'\ngrep -n \"transcript_path\" x\nEOF\njq '.tool_input' f.json": {"transcript_path", "tool_input"},
+		`grep -n "ok" src/hook_event_name.go --include 'session_id*'`:                     {"session_id"},
+	} {
+		got := callWords("Bash", "Bash", map[string]any{"command": cmd})
+		for _, w := range junk {
+			if has(got, w) {
+				t.Errorf("%q: %q is taken as a word: %v", cmd, w, got)
+			}
+		}
+	}
+	many := callWords("Bash", "Bash", map[string]any{"command": `grep -n "aa_one\|bb_two\|cc_three\|dd_four\|ee_five" tests/test_ledger.py`})
+	if len(many) != 3 || many[0] != "aa_one" {
+		t.Errorf("the pattern's words come first and three are kept: %v", many)
+	}
+}
