@@ -198,8 +198,29 @@ func expandUser(p string) string {
 	return p
 }
 
+func driveLetter(c byte) bool { return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' }
+
+// shellAbs: a leading slash is absolute in a shell on every OS, and so is a drive path.
+func shellAbs(p string) bool {
+	if strings.HasPrefix(p, "/") || strings.HasPrefix(p, `\`) {
+		return true
+	}
+	return len(p) >= 3 && driveLetter(p[0]) && p[1] == ':' && (p[2] == '/' || p[2] == '\\') || filepath.IsAbs(p)
+}
+
+// msysDrive turns git-bash's /c/dir into c:/dir.
+func msysDrive(p string) string {
+	if len(p) >= 2 && p[0] == '/' && driveLetter(p[1]) && (len(p) == 2 || p[2] == '/') {
+		return p[1:2] + ":/" + strings.TrimPrefix(p[2:], "/")
+	}
+	return p
+}
+
 func joinPath(base, p string) string {
-	if filepath.IsAbs(p) {
+	if runtime.GOOS == "windows" {
+		p = msysDrive(p)
+	}
+	if shellAbs(p) {
 		return p
 	}
 	return filepath.Join(base, p)
