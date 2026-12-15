@@ -123,7 +123,7 @@ var (
 	picUtils    = set("cd", "echo", "printf", "cat", "grep", "egrep", "fgrep", "rg", "tail", "head", "sed", "awk", "cut", "sort", "uniq", "tr", "wc", "ls", "cp", "mv", "rm",
 		"mkdir", "touch", "find", "git", "gh", "test", "true", "false", "sleep", "export", "set", "source", "jq", "tee", "diff", "date", "pwd", "which", "for", "done", "fi",
 		"case", "esac", "read", "kill", "pkill", "pgrep", "ps", "chmod", "ln", "open", "curl", "wget", "perl", "python", "python3", "node", "sh", "bash", "zsh", "stat", "du", "df",
-		"basename", "dirname", "local", "return", "exit", "wait", "trap", "unset", "eval", "type", "less", "file", "xxd", "tar", "ssh", "scp", "rsync", "lsof", "launchctl", "defaults")
+		"basename", "dirname", "local", "return", "exit", "wait", "trap", "unset", "eval", "type", "less", "file", "xxd", "tar", "ssh", "scp", "rsync", "lsof", "launchctl", "defaults", "sqlite3", "psql", "mysql", "redis-cli")
 	picUndoRE   = regexp.MustCompile(`\.bak\b|\.orig\b|\bgit stash\b|\bgit (?:checkout|restore) (?:-q )?(?:-- |\S*[/.]\S)|\b(?:red|mut)\.py\b|(?i:mutat|red.?proof|\b(?:broken|restored|reverted)\b)`)
 	picSigpipe  = "Exit code 141"
 	picKeywords = set("do", "then", "else", "elif", "if", "while", "until", "{")
@@ -706,7 +706,6 @@ func (p *picture) toolResult(b map[string]any) {
 	shown := pyStrip(scan)
 	failed, passed, known, inCall, tests, passTests, clean, marked := false, false, true, false, false, false, false, false
 	var marks []picMark
-	progs := call.Leads
 	if check {
 		marks = picMarks(scan)
 	} else if len(call.Leads) > 0 {
@@ -718,9 +717,6 @@ func (p *picture) toolResult(b map[string]any) {
 		if check = len(marks) > 0; check {
 			call.Progs, call.Sig = call.Leads, "test:"+call.Leads[0]
 		}
-	}
-	if check {
-		progs = call.Progs
 	}
 	if !check {
 		failed = isErr && (call.Kind != "read" || picErrRE.MatchString(picExitRE.ReplaceAllString(scan, "")))
@@ -782,7 +778,7 @@ func (p *picture) toolResult(b map[string]any) {
 	}
 	if failed {
 		term, _ := failureTerm(scan, "Bash")
-		p.Open = append(p.Open, picFailure{Sig: call.Sig, Progs: progs, Targets: call.Targets, Wide: call.Wide,
+		p.Open = append(p.Open, picFailure{Sig: call.Sig, Progs: call.Progs, Targets: call.Targets, Wide: call.Wide,
 			Text: cutRunes(shown, picTextBytes), Term: term, Tests: tests, At: call.At, picTrail: trail})
 	} else if call.Kind == "wrap" && !isErr {
 		p.Open = p.Open[:0]
