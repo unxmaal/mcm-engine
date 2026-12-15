@@ -256,3 +256,36 @@ func TestASortedNodeSummaryWithFailuresIsNotAPass(t *testing.T) {
 		t.Errorf("fixes = %+v open = %+v", p.Fixes, p.Open)
 	}
 }
+
+const lintTest = "cd ~/p && make lint test > tmp/t.log 2>&1; rc=$?; grep -E '^(FAILED|All checks)' tmp/t.log | head; tail -1 tmp/t.log; echo rc=$rc"
+
+func TestALintPassAheadOfFailingTestsClosesNothing(t *testing.T) {
+	red := bash("a", lintTest) + res("a", "All checks passed!\n2 failed in 0.49s\nrc=2")
+	still := bash("k", lintTest) + res("k", "All checks passed!\nFAILED tests/test_auth.py::test_the_header - assert\n1 failed, 288 passed in 75.64s\nrc=2")
+	green := bash("g", lintTest) + res("g", "All checks passed!\n289 passed in 77.37s\nrc=0")
+	if p := feed(tAsk("x"), red, editA, still); len(p.Fixes) != 0 || len(p.Open) != 1 {
+		t.Errorf("fixes = %+v open = %+v", p.Fixes, p.Open)
+	}
+	if p := feed(tAsk("x"), red, editA, still, green); len(p.Fixes) != 1 || p.Fixes[0].Opened != 1 {
+		t.Errorf("then green: %+v", p.Fixes)
+	}
+	lint := bash("a", lintTest) + res("a", "I001 [*] Import block is un-sorted or un-formatted\n  --> src/command.py:1:1\nrc=2")
+	if p := feed(tAsk("x"), lint, editA, still); len(p.Fixes) != 0 {
+		t.Errorf("lint fixed, tests red: %+v", p.Fixes)
+	}
+	only := bash("k", "cd ~/p && make lint test 2>&1 | grep -E '^All checks'") + res("k", "All checks passed!")
+	if p := feed(tAsk("x"), red, editA, only); len(p.Fixes) != 0 || len(p.Open) != 1 {
+		t.Errorf("a lint line alone closed a test failure: %+v open %+v", p.Fixes, p.Open)
+	}
+}
+
+func TestAMutationRunThatEndsRedOpensNothing(t *testing.T) {
+	cmd := "rp () {\n  cp \"$3\" tmp/rp.bak\n  sed -i '' \"$2\" \"$3\"\n  out=$(uv run pytest -q -k \"$4\" 2>&1 | tail -2)\n  cp tmp/rp.bak \"$3\"\n  echo \"[$1] $out\"\n}\n" +
+		"rp \"ok guard\" 's/a/b/' cli.py \"ok_flag\"\nrp \"no backfill\" '/UPDATE runs/d' store.py \"connect_restores\""
+	out := "[ok guard] ..   [100%]\n2 passed, 106 deselected in 0.05s\n[no backfill] FAILED tests/test_c.py::test_connect\n2 failed, 106 deselected in 0.11s"
+	later := bash("g", "git diff --stat && uv run pytest -q 2>&1 | tail -3") + res("g", " 6 files changed, 125 insertions(+)\n108 passed in 0.45s")
+	p := feed(tAsk("x"), bash("a", cmd)+res("a", out), editA, later)
+	if len(p.Fixes) != 0 || len(p.Open) != 0 {
+		t.Errorf("fixes = %+v open = %+v", p.Fixes, p.Open)
+	}
+}
