@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import datetime
 from pathlib import Path
 from typing import Iterable, Optional
 
@@ -29,6 +30,11 @@ _ID_RE = re.compile(r"\b(RULE|NEGATIVE|ERROR|KNOWLEDGE)(?:/[A-Z_]+)? #(\d+)")
 _DENY_RE = re.compile(r"\[mcm-engine\] DENIED \(([^,)]+)([^)]*)\)")
 _BARE_ID_RE = re.compile(r"#(\d+)")
 _HOOK_CMD_RE = re.compile(r"mcm-engine|mcm-hook")
+NOTICE = "observation"
+NOTICE_SECONDS = 30 * 60.0
+_NOTICE_RE = re.compile(r"^\[MCM observation ([0-9A-Z]{4})\] (.+)$", re.M)
+_REF_RE = re.compile(r"\b(rule|knowledge|negative|error|session|snapshot)#(\d+)")
+_WAKE_TYPES = ("async_hook_response", "hook_blocking_error", "hook_system_message", "hook_stopped_continuation")
 
 
 def split_messages(text: str) -> list[str]:
@@ -74,6 +80,67 @@ def _text(content) -> str:
     return content if isinstance(content, str) else json.dumps(content)
 
 
+def _strings(value) -> list[str]:
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        value = list(value.values())
+    return [s for v in value for s in _strings(v)] if isinstance(value, list) else []
+
+
+def _stamp(record: dict) -> Optional[float]:
+    try:
+        return datetime.fromisoformat(str(record.get("timestamp")).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def _is_main(record: dict) -> bool:
+    return not record.get("isSidechain") and not record.get("agentId")
+
+
+def _wake_texts(record: dict) -> list[str]:
+    """Text a rewake hook put in front of the model: a system reminder, or the hook's own record."""
+    att = record.get("attachment")
+    if isinstance(att, dict):
+        return _strings({k: v for k, v in att.items() if k != "type"}) if att.get("type") in _WAKE_TYPES else []
+    if record.get("type") != "user" or not _is_main(record):
+        return []
+    msg = record.get("message")
+    content = msg.get("content") if isinstance(msg, dict) else None
+    texts = [content] if isinstance(content, str) else [
+        b.get("text") for b in _blocks(record) if b.get("type") == "text" and isinstance(b.get("text"), str)]
+    return [t for t in texts if "<system-reminder>" in t]
+
+
+def _opened(records: list[dict], pos: int, refs: list[str], calls: list[dict], result: dict, window: int) -> str:
+    """opened, not_opened, or unknown when the transcript or a compaction cuts the window short."""
+    start = _stamp(records[pos])
+    cut = next((i for i in range(pos + 1, len(records)) if isinstance(records[i], dict) and (
+        records[i].get("isCompactSummary") or records[i].get("subtype") == "compact_boundary")), len(records))
+
+    def late(i: int) -> bool:
+        at = _stamp(records[i]) if isinstance(records[i], dict) else None
+        return start is not None and at is not None and at - start > NOTICE_SECONDS
+
+    seen = 0
+    for c in calls:
+        if c["pos"] <= pos or not c["main"]:
+            continue
+        if c["pos"] > cut:
+            return "unknown"
+        if late(c["pos"]):
+            return "not_opened"
+        if _fetched_id(c) in refs and not result.get(c["id"]):
+            return "opened"
+        seen += 1
+        if seen >= window:
+            return "not_opened"
+    if cut < len(records):
+        return "unknown"
+    return "not_opened" if any(late(i) for i in range(pos + 1, len(records))) else "unknown"
+
+
 class Rows(list):
     repeated = 0
 
@@ -89,7 +156,7 @@ def _label(records: list[dict], window: int, session: str) -> Rows:
                 if b["id"] in call_at:
                     repeated += 1
                     continue
-                call = {"id": b["id"], "name": str(b.get("name") or ""), "pos": pos,
+                call = {"id": b["id"], "name": str(b.get("name") or ""), "pos": pos, "main": _is_main(rec),
                         "input": b.get("input") if isinstance(b.get("input"), dict) else {}}
                 call_at[b["id"]] = call
                 calls.append(call)
@@ -101,6 +168,10 @@ def _label(records: list[dict], window: int, session: str) -> Rows:
                 if m:
                     pending.append((pos, "PreToolUse", tid, "deny", text[text.index(TAG):], m))
         att = rec.get("attachment") if isinstance(rec.get("attachment"), dict) else None
+        for text in _wake_texts(rec):
+            for m in _NOTICE_RE.finditer(text):
+                pending.append((pos, str((att or {}).get("hookEvent") or "UserPromptSubmit"),
+                                str((att or {}).get("toolUseID") or ""), NOTICE, m.group(0), ("wake", m.group(1))))
         if not att:
             continue
         event, tid, typ = str(att.get("hookEvent") or ""), str(att.get("toolUseID") or ""), att.get("type")
@@ -109,6 +180,8 @@ def _label(records: list[dict], window: int, session: str) -> Rows:
             for text in content if isinstance(content, list) else [content]:
                 for message in split_messages(text):
                     pending.append((pos, event, tid, kind_of(message, event), message, None))
+                for m in _NOTICE_RE.finditer(str(text)):
+                    pending.append((pos, event, tid, NOTICE, m.group(0), ("context", m.group(1))))
         elif typ == "hook_success" and "permissionDecision" in str(att.get("stdout")):
             try:
                 hso = json.loads(att["stdout"]).get("hookSpecificOutput") or {}
@@ -124,9 +197,13 @@ def _label(records: list[dict], window: int, session: str) -> Rows:
             if typ == "hook_non_blocking_error" or att.get("timedOut"):
                 pending.append((pos, event, tid, "timeout" if typ == "hook_cancelled" else "crash", "", None))
 
-    denied, once = set(), []
+    denied, once, said = set(), [], set()
     for item in pending:
-        if item[3] == "deny":
+        if item[3] == NOTICE:
+            if item[5][1] in said:
+                continue
+            said.add(item[5][1])
+        elif item[3] == "deny":
             if item[2] in denied:
                 continue
             denied.add(item[2])
@@ -140,6 +217,13 @@ def _label(records: list[dict], window: int, session: str) -> Rows:
         ids = _ids(message)
         uuid = records[pos].get("uuid")
         key = (tid, kind, tuple(ids)) if tid in call_at else (uuid, len(rows)) if uuid else None
+        if kind == NOTICE:
+            refs = list(dict.fromkeys(f"{k}:{n}" for k, n in _REF_RE.findall(message)))
+            outcome = _opened(records, pos, refs, calls, result, window)
+            rows.append({"_key": (NOTICE, deny[1], tuple(refs)), "session": session, "event": event, "tool_use_id": tid,
+                         "kind": kind, "ids": refs, "fetched": outcome == "opened", "notice": deny[1],
+                         "channel": deny[0], "outcome": outcome})
+            continue
         row = {"_key": key, "session": session, "event": event, "tool_use_id": tid, "kind": kind, "ids": ids,
                "fetched": bool(ids) and any(_fetched_id(c) in ids and not result.get(c["id"]) for c in nxt[:window])}
         if kind == "gate":

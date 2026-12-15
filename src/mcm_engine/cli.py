@@ -189,6 +189,57 @@ def cmd_cognition_scan(args):
         sys.exit(2)
 
 
+def cmd_cognition_report(args):
+    """What the hook logged about unprompted observations in this project (#301)."""
+    from . import cognition_ops as ops
+    from .cognition import PRODUCERS
+
+    if args.producer and args.producer not in PRODUCERS:
+        print(f"cognition report: unknown producer {args.producer!r}; one of: {', '.join(PRODUCERS)}", file=sys.stderr)
+        sys.exit(2)
+    events = ops.root_of(Path(args.cwd) if args.cwd else Path.cwd()) / ops.EVENTS
+    try:
+        rep = ops.report(events, since=args.since, now=time.time(), producer=args.producer)
+    except OSError as e:
+        print(f"cognition report: cannot read {events}: {e.strerror or e}", file=sys.stderr)
+        sys.exit(2)
+    print(json.dumps(rep) if args.json else ops.format_report(rep))
+
+
+def cmd_cognition_feedback(args):
+    """Record what the operator said about one notice (#301)."""
+    from . import cognition_ops as ops
+
+    try:
+        got = ops.feedback(ops.root_of(Path(args.cwd) if args.cwd else Path.cwd()), args.notice, args.label, now=time.time(),
+                           wait=ops.LOCK_WAIT)
+    except (ops.OpsError, OSError) as e:
+        print(f"cognition feedback: {e}", file=sys.stderr)
+        sys.exit(getattr(e, "code", 1))
+    print(f"notice {got['notice']}: {got['label']}" + ("" if got["recorded"] else " (already recorded)")
+          + (f"; the hook will not repeat {got['fingerprint']}" if got["fingerprint"] else ""))
+
+
+def cmd_cognition_status(args):
+    """How this project is set up for unprompted observations; writes nothing (#301)."""
+    from . import cognition_ops as ops
+
+    doc = ops.status(Path(args.cwd) if args.cwd else Path.cwd(), now=time.time())
+    print(json.dumps(doc) if args.json else ops.format_status(doc))
+
+
+def cmd_cognition_clean(args):
+    """Preview, or with --yes remove, this project's cognition files and events (#301)."""
+    from . import cognition_ops as ops
+
+    try:
+        doc = ops.clean(ops.root_of(Path(args.cwd) if args.cwd else Path.cwd()), yes=args.yes)
+    except OSError as e:
+        print(f"cognition clean: {e}", file=sys.stderr)
+        sys.exit(1)
+    print(ops.format_clean(doc, args.yes))
+
+
 def _exit_fail_open(hook_main) -> None:
     """Run a hook entry point; an unexpected fault allows the call and says nothing (#305)."""
     try:
@@ -1829,7 +1880,8 @@ def main():
     hq_parser = subparsers.add_parser(
         "hook-outcomes",
         help="Label what the agent did after each hook message, deny and ask in Claude Code "
-             "transcripts, and count hook timeouts (#293).",
+             "transcripts, and count hook timeouts (#293). An unprompted observation is `opened` when one "
+             "of its entries is fetched within the window or 30 minutes, else `not_opened`, or `unknown` (#301).",
     )
     hq_parser.add_argument("transcript", nargs="+", help="transcript .jsonl files or directories of them")
     hq_parser.add_argument("--out", default="", help="write one JSON row per message to this file")
@@ -1981,7 +2033,8 @@ def main():
     pf_parser.set_defaults(func=cmd_corpus_preflight)
 
     cog_parser = subparsers.add_parser(
-        "cognition", help="Unprompted observations (#301). `scan` reads once and writes nothing.")
+        "cognition", help="Unprompted observations (#301): scan the store by hand, report what the hook logged, "
+                          "rate a notice, check a project's setup, clean up.")
     cog_sub = cog_parser.add_subparsers(dest="cognition_command", required=True)
     scan_parser = cog_sub.add_parser(
         "scan", help="Run the producers once and print counts and references.")
@@ -2003,6 +2056,46 @@ def main():
     scan_parser.add_argument("--config", help="Path to mcm-engine.yaml")
     scan_parser.add_argument("--project-root", help="Project root directory")
     scan_parser.set_defaults(func=cmd_cognition_scan)
+
+    from . import cognition_ops as _cog
+
+    def _since(text: str) -> float:
+        try:
+            return _cog.parse_since(text)
+        except ValueError as e:
+            raise argparse.ArgumentTypeError(str(e)) from e
+
+    crep_parser = cog_sub.add_parser(
+        "report", help="Count what the hook logged in this project: reach, notices, scan reliability, cost, feedback.")
+    crep_parser.add_argument("--since", type=_since, default="7d", help="How far back to count: 90m, 36h, 7d, 2w (default 7d).")
+    crep_parser.add_argument("--cwd", default="", help="A directory inside the project (default: here).")
+    crep_parser.add_argument("--producer", default="",
+                             help="Only this producer's notices, selections and feedback: changed_basis, "
+                                  "conflicting_evidence, pending_intention or exploration.")
+    crep_parser.add_argument("--json", action="store_true")
+    crep_parser.set_defaults(func=cmd_cognition_report)
+
+    cfb_parser = cog_sub.add_parser(
+        "feedback", help="Say what a notice was worth. A later label replaces an earlier one; "
+                         "`dismissed` also stops the hook repeating it.")
+    cfb_parser.add_argument("notice", metavar="NOTICE_ID", help="The four characters in [MCM observation XXXX].")
+    cfb_parser.add_argument("label", metavar="LABEL", choices=_cog.LABELS, help=", ".join(_cog.LABELS))
+    cfb_parser.add_argument("--cwd", default="", help="A directory inside the project (default: here).")
+    cfb_parser.set_defaults(func=cmd_cognition_feedback)
+
+    cst_parser = cog_sub.add_parser(
+        "status", help="Mode, wiring, endpoint host, last scan and notice, budgets left and the latest reason "
+                       "for silence. Reads only; prints no secret.")
+    cst_parser.add_argument("--cwd", default="", help="A directory inside the project (default: here).")
+    cst_parser.add_argument("--json", action="store_true")
+    cst_parser.set_defaults(func=cmd_cognition_status)
+
+    ccl_parser = cog_sub.add_parser(
+        "clean", help="List this project's cognition files (scan file, ledger, lock) and events; "
+                      "--yes removes them. Nothing else, and never the KB.")
+    ccl_parser.add_argument("--cwd", default="", help="A directory inside the project (default: here).")
+    ccl_parser.add_argument("--yes", action="store_true", help="Remove what the preview lists.")
+    ccl_parser.set_defaults(func=cmd_cognition_clean)
 
     # ingest (polymorphic bulk import)
     ingest_parser = subparsers.add_parser(

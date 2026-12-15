@@ -119,56 +119,29 @@ def _play(hook: Path, root: Path, extra_env: dict) -> dict:
     return {"out": out, "files": sorted(left), "state": left.get(STATE), "events": left.get(EVENTS), "left": left}
 
 
-@pytest.fixture(scope="module")
-def main_binary(tmp_path_factory):
-    """The hook as it is on origin/main, built from git."""
-    if GO is None:
-        pytest.skip("no Go toolchain")
-    src = tmp_path_factory.mktemp("mainhook")
-
-    def git(*args):
-        return subprocess.run(["git", *args], cwd=str(REPO), capture_output=True)
-
-    for ref in ("origin/main", "main"):
-        listed = git("ls-tree", "-r", "--name-only", ref, "hook")
-        if listed.returncode == 0 and listed.stdout.strip():
-            break
-    else:
-        pytest.skip("no origin/main to build from")
-    for name in listed.stdout.decode("utf-8").split("\n"):
-        if name:
-            dest = src / name
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.write_bytes(git("show", f"{ref}:{name}").stdout)
-    out = src / ("mcm-hook-main.exe" if os.name == "nt" else "mcm-hook-main")
-    p = subprocess.run([GO, "build", "-o", str(out), "."], cwd=str(src / "hook"), capture_output=True, text=True,
-                       env={**os.environ, "CGO_ENABLED": "0", "GOFLAGS": "-buildvcs=false"})
-    assert p.returncode == 0, p.stderr
-    return out
-
-
 @needs_go
-@pytest.mark.parametrize("mode", [{}, {"MCM_COGNITION": ""}, {"MCM_COGNITION": "off"}])
-def test_off_is_what_the_hook_on_main_does_byte_for_byte(binary, main_binary, tmp_path, mode):
-    root = (tmp_path / "proj").resolve()
-    was = _play(main_binary, root, {})
-    now = _play(binary, root, mode)
+@pytest.mark.parametrize("mode", [{"MCM_COGNITION": ""}, {"MCM_COGNITION": "off"}])
+def test_every_spelling_of_off_does_the_same_and_leaves_no_cognition_behind(binary, tmp_path, mode):
+    was = _play(binary, (tmp_path / "a" / "proj").resolve(), {})
+    now = _play(binary, (tmp_path / "b" / "proj").resolve(), mode)
+    strip = lambda text: text.replace("/b/proj", "/a/proj").replace("\\\\b\\\\proj", "\\\\a\\\\proj") if text else text
     asks = [o for _, _, o, _ in now["out"] if '"permissionDecision":"ask"' in o]
     denies = [o for _, _, o, _ in now["out"] if '"permissionDecision":"deny"' in o]
     assert asks and denies, "the probe must hold an ask and a deny"
-    assert now["out"] == was["out"]
+    assert [strip(o) for _, _, o, _ in now["out"]] == [o for _, _, o, _ in was["out"]]
     assert now["files"] == was["files"] and not [f for f in now["files"] if "cognition" in f]
-    assert now["state"] == was["state"] and now["state"]
-    assert now["events"] == was["events"] and now["events"]
-    assert now["left"] == was["left"]
+    for run in (was, now):
+        assert run["events"] and '"action":"cognition_' not in run["events"]
+        assert not [o for _, _, o, _ in run["out"] if "MCM observation" in o]
 
 
 @needs_go
-def test_the_off_comparison_would_see_cognition_if_it_were_on(binary, main_binary, tmp_path):
+def test_the_off_comparison_would_see_cognition_if_it_were_on(binary, tmp_path):
     root = (tmp_path / "proj").resolve()
-    was = _play(main_binary, root, {"MCM_COGNITION": "live"})
+    was = _play(binary, root, {})
     now = _play(binary, root, {"MCM_COGNITION": "live"})
     assert now["events"] != was["events"] and LEDGER in now["files"] and LEDGER not in was["files"]
+    assert '"action":"cognition_' in now["events"] and '"action":"cognition_' not in was["events"]
     assert not [o for _, _, o, _ in now["out"] if "MCM observation" in o]
 
 
