@@ -506,3 +506,20 @@ func TestAnUnmarkedResultWithTextIsNotAPass(t *testing.T) {
 		t.Errorf("fixes = %+v open = %+v", p.Fixes, p.Open)
 	}
 }
+
+func TestALintFailureIsNotClosedByACallThatRunsNoLint(t *testing.T) {
+	red := bash("a", "uv run pytest -q 2>&1 | tail -1; uv run ruff check src tests 2>&1 | head -3") +
+		res("a", "12 passed in 0.30s\nE501 Line too long (106 > 100)\n  --> src/roster.py:58:101")
+	narrow := bash("k", "uv run pytest tests/test_clubs.py -q 2>&1 | tail -1") + res("k", "7 passed in 3.22s")
+	lint := bash("g", "uv run ruff check src tests && uv run pytest -q 2>&1 | tail -1") + res("g", "All checks passed!\n12 passed in 0.31s")
+	quiet := bash("g", "uv run ruff check -q src tests && uv run pytest -q 2>&1 | tail -1") + res("g", "12 passed in 0.31s")
+	if p := feed(tAsk("x"), red, editA, narrow); len(p.Fixes) != 0 || len(p.Open) != 1 {
+		t.Errorf("tests alone: fixes = %+v open = %+v", p.Fixes, p.Open)
+	}
+	if n := fixesOf(red, editA, narrow, lint); n != 1 {
+		t.Errorf("then lint: %d fixes", n)
+	}
+	if n := fixesOf(red, editA, quiet); n != 1 {
+		t.Errorf("quiet lint ahead of the tests: %d fixes", n)
+	}
+}
