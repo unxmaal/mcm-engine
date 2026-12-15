@@ -39,7 +39,7 @@ def detect(paths: Iterable[Path], hook_cmd: Sequence[str]) -> list[dict]:
     return rows
 
 
-def view(path: Path, start: int, end: int) -> str:
+def view(path: Path, start: int, end: int, limit: int = VIEW_MAX_LINES) -> str:
     """Lines start..end of a transcript as one short line per call, result or user text."""
     out = []
     with open(path, "rb") as f:
@@ -64,9 +64,9 @@ def view(path: Path, start: int, end: int) -> str:
                     out.append(f"L{n} {_result_line(b).strip()}")
                 elif b.get("type") == "text" and _text([b]).strip():
                     out.append(f"L{n} SAID: {_cut(_text([b]))}")
-    if len(out) > VIEW_MAX_LINES:
-        half = VIEW_MAX_LINES // 2
-        out = out[:half] + [f"... {len(out) - VIEW_MAX_LINES} lines left out ..."] + out[-half:]
+    if limit and len(out) > limit:
+        half = limit // 2
+        out = out[:half] + [f"... {len(out) - limit} lines left out ..."] + out[-half:]
     return "\n".join(out)
 
 
@@ -90,7 +90,7 @@ def sample(paths: Iterable[Path], hook_cmd: Sequence[str], out: Path, *, fixes_n
         total = _lines(path)
         start = rng.randint(1, max(1, total - window_lines + 1))
         end = start + window_lines - 1
-        rows.append({"transcript": str(path), "from": start, "to": end, "found": [], "view": view(path, start, end)})
+        rows.append({"transcript": str(path), "from": start, "to": end, "found": [], "view": view(path, start, end, limit=0)})
     out.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8", newline="\n")
     return len(rows)
 
