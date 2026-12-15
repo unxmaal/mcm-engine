@@ -119,7 +119,7 @@ var (
 	picUndoRE   = regexp.MustCompile(`\.bak\b|\.orig\b|\bgit stash\b|\bgit (?:checkout|restore) (?:-q )?(?:-- |\S*[/.]\S)|\b(?:red|mut)\.py\b|(?i:mutat|red.?proof|\b(?:broken|restored|reverted)\b)`)
 	picSigpipe  = "Exit code 141"
 	picKeywords = set("do", "then", "else", "elif", "if", "while", "until", "{")
-	picWriteRE  = regexp.MustCompile(`write_(?:text|bytes)\(|open\([^)\n]*['"][wa]b?['"]`)
+	picWriteRE  = regexp.MustCompile(`write_(?:text|bytes)\(|writeFileSync\(|open\([^)\n]*['"][wa]b?['"]`)
 	picErrRE    = regexp.MustCompile(`(?i)\b(?:error|failed|refused|denied|not found|no such file|traceback|cannot|fatal|timed out|unreachable)\b`)
 	picExitRE   = regexp.MustCompile(`(?m)^Exit code \d+$`)
 	picBrokenRE = regexp.MustCompile(`(?i)\b(?:bug|broken|fail(?:s|ed|ing|ure)?|errors?|crash(?:es|ed|ing)?|not working|doesn'?t work|won'?t|will not|can'?t|cannot|could ?n[o']t|unable to|why (?:is|does|did|are|do)|debug|regression)\b`)
@@ -311,7 +311,7 @@ func picSegment(seg []string) (kind, sig, prog, target string, wide bool) {
 // picBash sorts a command line: each thing it does in order, and the strongest of them with its name.
 func picBash(cmd string) (kinds []string, call picCall) {
 	call.Kind, call.Bare = "read", true
-	testSig, firstEdit, firstTest, lastTest, between, n, placed := "", -1, -1, -1, false, 0, false
+	testSig, firstEdit, lastEdit, firstTest, lastTest, between, n, placed := "", -1, -1, -1, -1, false, 0, false
 	wrote := picWriteRE.MatchString(cmd) && (strings.Contains(cmd, "python") || strings.Contains(cmd, "node"))
 	for i, seg := range segments(denyTokens(cmd)) {
 		k, sig, prog, target, wide := picSegment(seg.toks)
@@ -332,11 +332,11 @@ func picBash(cmd string) (kinds []string, call picCall) {
 			if n++; firstTest < 0 {
 				firstTest, testSig = i, sig
 			}
-			if lastTest = i; firstEdit > firstTest {
+			if lastTest = i; lastEdit > firstTest {
 				between = true
 			}
 		case "edit":
-			if firstEdit < 0 || firstTest >= 0 && firstEdit < firstTest {
+			if lastEdit = i; firstEdit < 0 {
 				firstEdit = i
 			}
 		}
@@ -374,8 +374,8 @@ func picInline(seg []string) bool {
 	if len(w) == 0 || !picPythonRE.MatchString(cmdBase(w[0])) && cmdBase(w[0]) != "node" {
 		return false
 	}
-	for _, t := range w[1:] {
-		if t == "-c" || t == "-e" || strings.HasPrefix(t, "<<") {
+	for i, t := range w[1:] {
+		if strings.HasPrefix(t, "<<") || (t == "-c" || t == "-e") && i+2 < len(w) && picWriteRE.MatchString(w[i+2]) {
 			return true
 		}
 	}
