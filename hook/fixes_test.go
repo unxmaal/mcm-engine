@@ -339,3 +339,15 @@ func TestAReadOnlyInlineScriptAfterThePassIsNotALateEdit(t *testing.T) {
 		t.Errorf("fixes = %+v", p.Fixes)
 	}
 }
+
+func TestTheSameFileEditedAheadOfAndBetweenTheChecksIsABreakAndRestore(t *testing.T) {
+	cmd := "cd ~/p && sed -i '' 's/\\[\"sketch\", \"card\"\\]/[\"sketch\"]/' src/k/stages.py && uv run pytest -q tests/test_stages.py -k card 2>&1 | grep -E -o '[0-9]+ (failed|passed)'; " +
+		"sed -i '' 's/\"enum\": \\[\"sketch\"\\]/\"enum\": [\"sketch\", \"card\"]/' src/k/stages.py && uv run pytest -q tests/test_stages.py -k card 2>&1 | grep -E -o '[0-9]+ (failed|passed)'"
+	if p := feed(tAsk("x"), bash("a", cmd)+res("a", "1 failed\n1 passed")); len(p.Fixes) != 0 || len(p.Open) != 0 {
+		t.Errorf("fixes = %+v open = %+v", p.Fixes, p.Open)
+	}
+	other := strings.Replace(cmd, "src/k/stages.py && uv run pytest -q tests/test_stages.py -k card 2>&1 | grep -E -o '[0-9]+ (failed|passed)'; ", "tests/test_stages.py && uv run pytest -q tests/test_stages.py 2>&1 | tail -1; ", 1)
+	if p := feed(tAsk("x"), bash("a", other)+res("a", "1 failed\n1 passed")); len(p.Fixes) != 1 {
+		t.Errorf("a test edited, then the source: %+v", p.Fixes)
+	}
+}
