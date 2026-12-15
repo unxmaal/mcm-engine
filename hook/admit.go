@@ -77,9 +77,16 @@ func extraTerms(tool string, ti map[string]any, at *actionTerms) []extraTerm {
 	for _, t := range at.terms {
 		seen[t] = true
 	}
+	scoped := map[string]bool{}
+	for t := range at.scope {
+		scoped[t] = true
+		for _, part := range namePartRE.FindAllString(t, -1) {
+			scoped[part] = true
+		}
+	}
 	add := func(term string, weight float64, from string) {
 		t := strings.ToLower(pyStrip(term))
-		if runeLen(t) < 3 || stopWords[t] || askStop[t] {
+		if runeLen(t) < 3 || stopWords[t] || askStop[t] || scoped[t] {
 			return
 		}
 		for k := range seen {
@@ -243,14 +250,108 @@ func bareWords(cmd string) string {
 	return b.String()
 }
 
-// admitTerms are the call's terms for admission.
-func admitTerms(tool string, ti map[string]any, cwd string) *actionTerms {
-	if cmd, ok := ti["command"].(string); ok && strings.EqualFold(tool, "bash") {
-		if line := bareWords(commandLine(cmd)); line != cmd {
-			return actionTermsFor(tool, map[string]any{"command": line})
+var (
+	argRE       = regexp.MustCompile(`\S+`)
+	ownerRepoRE = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
+	scopeSkip   = set("", ".", "..", "~")
+)
+
+func addParts(scope map[string]bool, path string) {
+	for _, part := range strings.Split(slashed(path), "/") {
+		if part = strings.ToLower(part); !scopeSkip[part] {
+			scope[part] = true
 		}
 	}
-	return actionTermsFor(tool, ti)
+}
+
+// scopeWords name where a call runs: the project root's path, a cd target, the value of a repo flag (#341).
+func scopeWords(cmd, cwd string) map[string]bool {
+	scope := map[string]bool{}
+	if cwd != "" {
+		addParts(scope, findProjectRoot(cwd))
+	}
+	for _, seg := range segments(denyTokens(cmd)) {
+		toks := seg.toks
+		for len(toks) > 0 && (shellPrefix[toks[0]] || assignRE.MatchString(toks[0])) {
+			toks = toks[1:]
+		}
+		for i, t := range toks {
+			switch {
+			case i == 0 && (t == "cd" || t == "pushd"):
+				for _, target := range toks[1:] {
+					if !strings.HasPrefix(target, "-") {
+						addParts(scope, target)
+						break
+					}
+				}
+			case (t == "-R" || t == "--repo") && i+1 < len(toks) && ownerRepoRE.MatchString(toks[i+1]):
+				addParts(scope, toks[i+1])
+			case strings.HasPrefix(t, "--repo=") && ownerRepoRE.MatchString(t[len("--repo="):]):
+				addParts(scope, t[len("--repo="):])
+			}
+		}
+	}
+	return scope
+}
+
+// withoutPaths empties the path arguments of each command in a line already through bareWords.
+func withoutPaths(line string) string {
+	var b strings.Builder
+	at := 0
+	for _, m := range append(segmentSplitRE.FindAllStringIndex(line, -1), []int{len(line), len(line)}) {
+		seg := line[at:m[0]]
+		words := argRE.FindAllStringIndex(seg, -1)
+		word := func(i int) string { return seg[words[i][0]:words[i][1]] }
+		i, from := 0, 0
+		for i < len(words) && (shellPrefix[word(i)] || assignRE.MatchString(word(i))) {
+			i++
+		}
+		for i++; i < len(words); i++ {
+			a := word(i)
+			if a == "-m" {
+				i++
+			}
+			if i < len(words) && (a == "-m" || pathishRE.MatchString(a) && !strings.HasPrefix(a, "-")) {
+				b.WriteString(seg[from:words[i][0]] + "''")
+				from = words[i][1]
+			}
+		}
+		b.WriteString(seg[from:] + line[m[0]:m[1]])
+		at = m[1]
+	}
+	return b.String()
+}
+
+// admitTerms are the call's terms for admission; a scope word stays only as a command word.
+func admitTerms(tool string, ti map[string]any, cwd string) *actionTerms {
+	cmd, bash := ti["command"].(string)
+	bash = bash && strings.EqualFold(tool, "bash")
+	if !bash {
+		cmd = ""
+	}
+	line := bareWords(commandLine(cmd))
+	at := actionTermsFor(tool, ti)
+	if line != cmd {
+		at = actionTermsFor(tool, map[string]any{"command": line})
+	}
+	at.scope = scopeWords(commandLine(cmd), cwd)
+	if len(at.scope) == 0 {
+		return at
+	}
+	run := map[string]bool{}
+	if bash {
+		for _, t := range actionTermsFor(tool, map[string]any{"command": withoutPaths(line)}).terms {
+			run[t] = true
+		}
+	}
+	kept := at.terms[:0]
+	for _, t := range at.terms {
+		if run[t] || !at.scope[t] {
+			kept = append(kept, t)
+		}
+	}
+	at.terms = kept
+	return at
 }
 
 func scoreCandidates(c *candFile, tool string, ti map[string]any, cwd string, fb *fbFile, now float64) []admitted {

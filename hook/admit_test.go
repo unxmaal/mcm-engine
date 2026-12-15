@@ -444,3 +444,12 @@ func TestThePreparedHookScopesByTheEventsWorkingDirectory(t *testing.T) {
 		t.Errorf("the control: a Dockerfile write was shown %q", out)
 	}
 }
+
+func TestAShortDirectoryNameDoesNotHideWhatIsWritten(t *testing.T) {
+	c := cands(append(filler(14), backupRule)...)
+	got := admit(c, "Write", map[string]any{"file_path": "/b/a/n/job.sh",
+		"content": "#!/bin/sh\ntar czf /tmp/data-$(date +%F).tgz data\n# nightly backup archive\n"}, "/b/a/n", nil)
+	if keysOf(got) != "rule:77" {
+		t.Errorf("admitted %q from a project under one-letter directories", keysOf(got))
+	}
+}
