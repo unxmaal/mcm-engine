@@ -6,6 +6,12 @@ versioning.
 
 ## [Unreleased]
 
+### Fixed
+- The no-runner auto-rerun (#345) now also acts on a tag push, while the tag
+  still points at the run's commit (#363). The `v5.1.0` run lost its macOS job
+  to a missing runner, so the hook binaries were not attached until a manual
+  rerun.
+
 ## [5.1.0] — 2026-12-15
 
 ### Added

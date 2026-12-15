@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+from urllib.parse import quote
 
 DONE = ("success", "skipped")
 RETRIED = ("failure", "cancelled")
@@ -14,12 +15,12 @@ def started(job):
     return bool(job.get("runner_name")) or any(s.get("started_at") for s in job.get("steps") or [])
 
 
-def decide(run, jobs, tip, default_branch="main"):
+def decide(run, jobs, tip, default_branch="main", tag=False):
     if run.get("run_attempt") != 1:
         return False, f"attempt {run.get('run_attempt')} is not the first"
     event = run.get("event")
     if event == "push":
-        if run.get("head_branch") != default_branch:
+        if run.get("head_branch") != default_branch and not tag:
             return False, f"push to {run.get('head_branch')}, not to {default_branch}"
     elif event == "pull_request":
         head = (run.get("head_repository") or {}).get("full_name")
@@ -64,7 +65,20 @@ def gh(*argv):
     return p.stdout
 
 
+def tag_commit(repo, name):
+    """The commit a tag of exactly this name points at, or None when there is no such tag."""
+    for ref in json.loads(gh("api", f"repos/{repo}/git/matching-refs/tags/{quote(name, safe='/')}")):
+        if ref.get("ref") == f"refs/tags/{name}":
+            obj = ref["object"]
+            if obj.get("type") == "tag":
+                obj = json.loads(gh("api", f"repos/{repo}/git/tags/{obj['sha']}"))["object"]
+            return obj["sha"]
+    return None
+
+
 def tip_of(run, repo, default_branch):
+    if run.get("event") == "push" and run.get("head_branch") != default_branch:
+        return tag_commit(repo, str(run.get("head_branch")))
     if run.get("event") == "push":
         return json.loads(gh("api", f"repos/{repo}/git/ref/heads/{default_branch}"))["object"]["sha"]
     if run.get("event") == "pull_request" and (run.get("head_repository") or {}).get("full_name") == repo:
@@ -98,7 +112,9 @@ def main(argv=None):
     if listing["total_count"] != len(jobs):
         rerun, reason = False, f"read {len(jobs)} of {listing['total_count']} jobs"
     else:
-        rerun, reason = decide(run, jobs, tip_of(run, a.repo, default_branch), default_branch)
+        tip = tip_of(run, a.repo, default_branch)
+        tag = run.get("event") == "push" and run.get("head_branch") != default_branch and tip is not None
+        rerun, reason = decide(run, jobs, tip or "", default_branch, tag=tag)
     verdict = rerun_failed(a.run_id, a.repo, a.dry_run) if rerun else "no rerun"
     print(f"run {a.run_id}: {verdict}, {reason}")
     return 0
