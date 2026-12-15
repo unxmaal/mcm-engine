@@ -123,11 +123,23 @@ jobs:
           if [ "$GITHUB_REF_TYPE" != "tag" ]; then VERSION="${VERSION}+${GITHUB_SHA::7}"; fi
           uv run mcm-engine hook-build --out dist --version "$VERSION"
           cat dist/SHA256SUMS
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - name: Package one Claude Code plugin per target, twice, and compare
+        run: |
+          BASE=""
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then BASE="https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME"; fi
+          uv run mcm-engine hook-plugin --dist dist --out plugins --version "$VERSION" --base-url "$BASE"
+          uv run mcm-engine hook-plugin --out plugins-again --version "$VERSION" --base-url "$BASE"
+          cmp plugins/SHA256SUMS.plugins plugins-again/SHA256SUMS.plugins
+          cat plugins/SHA256SUMS.plugins
 
       - uses: actions/upload-artifact@v4
         with:
           name: mcm-hook
-          path: dist/
+          path: |
+            dist/
+            plugins/
           retention-days: 14
 
       - name: Attach to the release
@@ -136,7 +148,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes
-          gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+          gh release upload "$GITHUB_REF_NAME" dist/* plugins/*.zip plugins/SHA256SUMS.plugins plugins/marketplace.json --clobber
 
   embedded-py312:
     # #214: gauntlet needs 3.12, so tests/test_gauntlet.py only runs here.
