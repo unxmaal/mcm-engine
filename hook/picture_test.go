@@ -543,6 +543,8 @@ func TestAnAskAboutSomethingBrokenMakesLookingAroundDebugging(t *testing.T) {
 		"CI is failing on main, fix it":                   "debug",
 		"there's a bug in the parser":                     "debug",
 		"getting an error when I run the importer":        "debug",
+		"the app shows Could not reach the controller":    "debug",
+		"it is unable to log in since the upgrade":        "debug",
 		"add a dark mode to the settings page":            "explore",
 		"write a prefix tree":                             "explore",
 	} {

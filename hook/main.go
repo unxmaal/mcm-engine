@@ -16,6 +16,7 @@ var commands = map[string]func([]byte) int{
 	"picture":               runPicture,
 	"version":               printVersion,
 	"x-picture":             debugPicture,
+	"x-kind":                debugKind,
 	"x-terms":               debugTerms,
 	"x-rank":                debugRank,
 	"x-term":                debugTerm,

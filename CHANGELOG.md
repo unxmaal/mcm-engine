@@ -83,6 +83,17 @@ versioning.
   into count and risk.
 
 ### Added
+- **Session picture in the Go hook** (#296). `mcm-hook picture` reads the
+  transcript from the byte offset it stored last time and keeps a small file
+  per session: the current user ask, the phase (explore, edit, debug, verify,
+  wrap-up), failures still open, the files and commands in play, and the KB
+  entries already shown. Plain code, no model. A backlog over 4 MB is skipped
+  to its tail, so one update stays bounded. Nothing reads the picture yet; the
+  later stages of #292 do. `mcm-engine hook-picture` samples transcript points
+  for hand labels and scores the picture against them. Measured on three real
+  sessions no rule was tuned on, against points two labellers agree on: phase
+  17 of 31 (55%), open failure 22 of 31 (71%). Phase is a hint, not a fact
+  yet (#318); files, commands and seen entries are exact.
 - **Hook binary: build, install, timing** (#294). `mcm-engine hook-build`
   cross-compiles the Go hook for six targets and writes `SHA256SUMS`; CI runs
   it on every push and attaches the files to the GitHub release on a `v*` tag.
