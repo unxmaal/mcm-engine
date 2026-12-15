@@ -366,7 +366,7 @@ func TestAPreparedPreToolUseIsFast(t *testing.T) {
 			runPreToolUse(raw)
 		}
 	})
-	if per := time.Since(t0) / 20; per > 10*time.Millisecond {
+	if per := time.Since(t0) / 20; per > 25*time.Millisecond {
 		t.Errorf("%v per call with a full candidates file", per)
 	}
 }

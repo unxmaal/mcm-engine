@@ -83,6 +83,21 @@ versioning.
   into count and risk.
 
 ### Added
+- **Prepared candidates for the Go hook** (#297). `mcm-hook prepare` runs in
+  the background after each prompt and tool call, asks the store up to twelve
+  questions built from the session (open failure, the call at hand, words of
+  recent calls, files in play, last assistant text, the ask) and writes the
+  answers beside the session picture. With `MCM_PREPARED=1`, or
+  `mcm-hook prepared hook`, `PreToolUse` and `UserPromptSubmit` read that file
+  and make no network call. `mcm-engine install-hook --prepared` prints the
+  settings; `hook-bench` times the prepared hook with a full file;
+  `paired-eval` arm P runs it. `mcm-engine hook-prepared` replays real
+  transcripts and counts how often the candidates already held what a store
+  search then found. Measured on a 2,188-entry copy of the store: 40% on
+  transcripts the queries were not tuned on (47 of 117; 20% with another
+  point's candidates), 65% on the tuned half. The 60% target of #297 is not
+  met. The seed of 38 of 42 trap tasks is in the candidates prepared from the
+  prompt alone. Off by default.
 - **Session picture in the Go hook** (#296). `mcm-hook picture` reads the
   transcript from the byte offset it stored last time and keeps a small file
   per session: the current user ask, the phase (explore, edit, debug, verify,

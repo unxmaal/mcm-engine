@@ -329,6 +329,7 @@ find_duplicate_rules / find_conflicting_rules   →   review   →   supersede_r
 | `mcm-engine hook-contract [--hook-cmd CMD]` | Run a hook executable against the recorded cases in `tests/hook_contract/cases/` and compare its output, exit code, state file, event log and server requests. With no `--hook-cmd` it checks this install's own hook. `--record` rewrites the expectations from what the hook does; `--only a,b` picks cases; `--json` for machines. Exit 1 on any difference. |
 | `mcm-engine hook-outcomes PATH... [--out FILE]` | Read Claude Code transcripts (files or directories) and label what the agent did after each hook message: a gate nag is `complied` or `ignored`, a lesson is `fetched`, `call_failed` or `ran_ok`, a deny is `changed` or `denied_again`, an ask is `approved` or `rejected`, recall is `fetched`, `not_fetched` or `empty`. Also counts hook timeouts and crashes. `--out` writes one JSON row per message; `--min-coverage 0.9` exits 1 when fewer than 90% could be labelled. No model, no store. |
 | `mcm-engine hook-picture` | Checks the Go hook's session picture against hand labels. The hook's `picture` command reads a Claude Code transcript from where it last stopped and keeps, per session, the current user ask, the phase (explore, edit, debug, verify, wrap-up), failures still open, files and commands in play and KB entries already seen, in `<project>/.claude/mcm-picture/<session>.json`. `--sample N --out FILE TRANSCRIPT...` writes N points per transcript, each with the recent actions as text, for a person to label with `phase` and `failing`. `--labels FILE --hook-cmd BIN` scores the hook on them; `--min-phase` and `--min-failing` exit 1 under a floor. |
+| `mcm-engine hook-prepared TRANSCRIPT... --hook-cmd BIN --kb-url URL` | Replays real transcripts against the Go hook's prepared candidates (#297): at each store search that found something, were the first `--top` entries that query finds already in the candidates prepared where the hook last ran. Prints the share, and the share with another point's candidates as the chance floor. `--sample N` takes at most N points per transcript; `--kb-dsn DSN --kb-template NAME` serves a scratch copy of a Postgres database instead of `--kb-url`; `--battery FILE` plants a paired-eval battery's seeds and counts the tasks whose prompt alone brings the seed in; `--min-recall X` exits 1 under X |
 | `mcm-engine hook-build [--out DIR] [--host-only]` | Cross-compile the Go hook in `hook/` to `mcm-hook-<os>-<arch>` for Linux, macOS and Windows on amd64 and arm64, and write `SHA256SUMS`. Needs Go. CI runs it on every push and attaches the files to the release on a `v*` tag. |
 | `mcm-engine hook-bench [--hook-cmd CMD \| --dist DIR]` | Time all six hook commands with no server, with a start-only line for comparison. `--budget-ms N` exits 1 when a command's p95 is over N. With neither option it times this install's Python hook. |
 | `mcm-engine install-hook [--version X] [--dir DIR]` | Download `mcm-hook` for this machine from the release for `X` (default: this package's version), check it against `SHA256SUMS`, install it to `DIR` (default `~/.local/bin`) and print the `settings.json` hooks block that uses it. `--from-dir` installs from a `hook-build` directory. |
@@ -577,6 +578,7 @@ re-indexes on every query (O(N)), so it is not suitable for production query loa
 | `MCM_MCP_URL` / `MCM_MCP_TOKEN` | MCP endpoint and bearer token the hooks, `ingest --remote` and the scripts call |
 | `MCM_RULES_DIR` | rules tree `scripts/import_rules.py` reads (default `~/projects/rules`) |
 | `MCM_COVERAGE_GATE` | `0` turns off the hook's look-first gate on consequential operations |
+| `MCM_PREPARED` | Go hook only. `1` (or the word `prepared` before the command, as in `mcm-hook prepared hook`) makes `PreToolUse` and `UserPromptSubmit` read the candidates file that `mcm-hook prepare` wrote and make no network call. Off by default |
 | `MCM_COUNT_NAG` | `1` restores the hook's count nag: "STOP" after 8 built-in calls with no KB read, a reminder every 8 more. Off by default since #295 |
 | `MCM_FIXATION_THRESHOLD` | same-file edits before the hook's fixation advisory |
 | `MCM_INJECT_MAX_BYTES` | cap on what the prompt hook injects (default 2048, `0` = no cap) |
@@ -627,6 +629,13 @@ needs no Python: `mcm-engine install-hook` fetches it and prints the settings to
 takes the same subcommands (`mcm-hook hook`, `mcm-hook session-start` and so on). For
 opencode, set `MCM_HOOK_BIN` to its path. It talks to the server over HTTP only; with an
 embedded store and no HTTP server, keep the Python hook.
+
+`mcm-engine install-hook --prepared` prints settings for the prepared mode (#297). There the
+blocking hooks make no network call: `mcm-hook prepare` runs in the background (`"async": true`)
+after each prompt and each tool call, builds up to twelve searches from the open failure, the
+call at hand, the words of recent calls, the files in play, the last assistant text and the ask,
+and writes what the store returns to `.claude/mcm-picture/<session>.cand.json`. `PreToolUse`
+reads that file. With no file, an old file or a broken one it says nothing.
 
 ### The daemon and container
 
