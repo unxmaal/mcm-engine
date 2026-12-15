@@ -1,8 +1,10 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -199,5 +201,255 @@ func TestLookupKeepsWhatAdmissionDropsOnPurpose(t *testing.T) {
 	quoted := `psql -c "select 1" && sh -c 'terraform apply'`
 	if got := admitTerms("Bash", map[string]any{"command": quoted}, root).terms; strings.Join(got, " ") != strings.Join(lookupTerms("Bash", map[string]any{"command": quoted}), " ") {
 		t.Errorf("the two readings of a quoted command differ: %v", got)
+	}
+}
+
+const wideAsk = "Write csv2json.py: it reads the uploader ledger and prints refunds as json with a Dockerfile beside the compose manifest"
+
+func ints(v any) []int {
+	out := []int{}
+	list, _ := v.([]any)
+	for _, n := range list {
+		f, _ := n.(float64)
+		out = append(out, int(f))
+	}
+	return out
+}
+
+func oneTerm(q string) bool { return len(strings.Fields(q)) < looseMinWords }
+
+func TestALookupAsksAtMostFourOneTermQueriesAndSaysWhichWait(t *testing.T) {
+	root := project(t)
+	kb := fakeKB(t, func(string) string { return dockerRule })
+	prepareOnce(root, wideAsk)
+	rows := prepareRows(t, root)
+	if len(rows) != 1 {
+		t.Fatalf("%d prepare rows", len(rows))
+	}
+	row := rows[0]
+	queries, fresh, waiting := strs(row["queries"]), ints(row["fresh"]), ints(row["deferred"])
+	if _, said := row["deferred"]; !said || len(waiting) == 0 {
+		t.Fatalf("an ask with %d terms and nothing waits: %v", len(queries), row)
+	}
+	state := map[int]string{}
+	single := 0
+	for _, i := range fresh {
+		state[i] = "asked"
+		if oneTerm(queries[i]) {
+			single++
+		}
+	}
+	for _, i := range waiting {
+		if state[i] != "" {
+			t.Errorf("query %d is both asked and waiting", i)
+		}
+		if state[i] = "waiting"; !oneTerm(queries[i]) {
+			t.Errorf("the loose query %q waits", queries[i])
+		}
+	}
+	if single != prepAskMax || len(state) != len(queries) {
+		t.Errorf("%d one-term queries asked, cap %d; %d of %d accounted for", single, prepAskMax, len(state), len(queries))
+	}
+	if row["asked"] != float64(len(fresh)) || len(row["found"].([]any)) != len(fresh) || len(strs(row["counts"])) != len(fresh) {
+		t.Errorf("the row does not describe what was asked: %v", row)
+	}
+	sent := map[string]bool{}
+	for _, q := range kb.asked() {
+		sent[q] = true
+	}
+	c := loadCandidates(candPath(root, "s1"))
+	if c == nil || len(c.Queries) != len(fresh) || len(c.Texts) != len(c.Queries) {
+		t.Fatalf("candidates %+v", c)
+	}
+	for i, q := range queries {
+		if sent[q] != (state[i] == "asked") {
+			t.Errorf("%q is logged as %s, sent to the store: %v", q, state[i], sent[q])
+		}
+		if has(c.Queries, q) != (state[i] == "asked") {
+			t.Errorf("%q is %s and the candidates file disagrees: %v", q, state[i], c.Queries)
+		}
+	}
+}
+
+func TestAQueryThatWaitedIsAskedInALaterLookupAndEachIsAskedOnce(t *testing.T) {
+	root := project(t)
+	kb := fakeKB(t, func(string) string { return dockerRule })
+	for i := 0; i < 8; i++ {
+		prepareOnce(root, wideAsk)
+	}
+	rows := prepareRows(t, root)
+	if len(rows) < 2 || len(rows) > 4 {
+		t.Fatalf("%d lookups to ask every query of one ask", len(rows))
+	}
+	queries := strs(rows[0]["queries"])
+	left := len(ints(rows[0]["deferred"]))
+	for n, row := range rows[1:] {
+		now := len(ints(row["deferred"]))
+		if len(ints(row["fresh"])) == 0 || now >= left {
+			t.Errorf("lookup %d asked %v with %d waiting, %d before", n+2, row["fresh"], now, left)
+		}
+		left = now
+	}
+	if left != 0 {
+		t.Errorf("%d queries never got their turn", left)
+	}
+	times := map[string]int{}
+	for _, q := range kb.asked() {
+		times[q]++
+	}
+	for _, q := range queries {
+		want := 1
+		if !oneTerm(q) {
+			want = 3
+		}
+		if times[q] != want {
+			t.Errorf("%q went to the store %d times, want %d", q, times[q], want)
+		}
+	}
+	c := loadCandidates(candPath(root, "s1"))
+	if c == nil || !sameStrings(c.Queries, queries) {
+		t.Errorf("the candidates do not hold every query once all were asked: %+v", c)
+	}
+}
+
+func TestWhenMoreThanFourAreNewTheyAreTakenInOrderOfSource(t *testing.T) {
+	queries := []string{"f1", "c1", "c2", "w1", "w2", "w3", "w4", "p1", "p2", "s1", "s2", "a1", "a2", "c1 c2 w1 w2"}
+	src := []string{"failure", "call", "call", "words", "words", "words", "words", "file", "file", "said", "said", "ask", "ask", "loose"}
+	round := func(prev *candFile, max int) (asked, waiting []string, c *candFile) {
+		known, ask, deferred := planRound(queries, src, prev, max)
+		for _, i := range ask {
+			asked = append(asked, queries[i])
+			known[queries[i]] = ""
+		}
+		for _, i := range deferred {
+			waiting = append(waiting, queries[i])
+		}
+		c = &candFile{}
+		c.Queries, c.Texts = answered(queries, known)
+		return
+	}
+	var prev *candFile
+	for n, want := range []string{"f1 c1 c2 a1 c1 c2 w1 w2", "a2 s1 s2 w1", "w2 w3 w4 p1", "p2", ""} {
+		asked, waiting, c := round(prev, prepAskMax)
+		sort.Strings(asked)
+		wanted := strings.Fields(want)
+		if n == 0 {
+			wanted = []string{"f1", "c1", "c2", "a1", "c1 c2 w1 w2"}
+		}
+		sort.Strings(wanted)
+		if !sameStrings(asked, wanted) {
+			t.Errorf("round %d asked %v, want %v", n+1, asked, wanted)
+		}
+		if len(c.Queries)+len(waiting) != len(queries) {
+			t.Errorf("round %d: %d answered and %d waiting of %d", n+1, len(c.Queries), len(waiting), len(queries))
+		}
+		prev = c
+	}
+	if asked, waiting, _ := round(nil, 0); len(asked) != len(queries) || len(waiting) != 0 {
+		t.Errorf("with no cap %d asked, %d waiting", len(asked), len(waiting))
+	}
+	src[3] = "a source nobody ranked"
+	if _, ask, deferred := planRound(queries, src, nil, 100); len(ask) != len(queries) || len(deferred) != 0 {
+		t.Errorf("a query from an unranked source is dropped: %v %v", ask, deferred)
+	}
+	ranked := append([]string{"loose"}, prepAskOrder...)
+	sort.Strings(ranked)
+	all := append([]string{}, prepSources...)
+	sort.Strings(all)
+	if !sameStrings(ranked, all) {
+		t.Errorf("the order of preference %v does not rank every source of %v once", prepAskOrder, prepSources)
+	}
+}
+
+func TestTheLooseQueryIsAskedAgainOnlyWhenItsWordsChange(t *testing.T) {
+	prev := &candFile{Queries: []string{"alpha beta gamma delta", "alpha"}, Texts: []string{dockerRule, jsonNote}}
+	known, ask, deferred := planRound([]string{"delta", "delta gamma beta Alpha"}, []string{"ask", "loose"}, prev, prepAskMax)
+	if len(ask) != 1 || ask[0] != 0 || len(deferred) != 0 || known["delta gamma beta Alpha"] != dockerRule {
+		t.Errorf("the same words in another order were asked again: ask %v known %v", ask, known)
+	}
+	if _, ask, _ = planRound([]string{"alpha beta gamma epsilon"}, []string{"loose"}, prev, prepAskMax); len(ask) != 1 {
+		t.Errorf("a loose query with a new word was not asked: %v", ask)
+	}
+	if _, ask, _ = planRound([]string{"beta alpha"}, []string{"words"}, &candFile{Queries: []string{"alpha beta"}, Texts: []string{""}}, prepAskMax); len(ask) != 1 {
+		t.Errorf("a short query is matched by its words: %v", ask)
+	}
+}
+
+func TestAFailedLookupSaysWhatWaitedAndRecordsNothingAsAsked(t *testing.T) {
+	root := project(t)
+	t.Setenv("MCM_MCP_URL", "http://127.0.0.1:1/mcp")
+	t.Setenv("MCM_KB_RULES", "0")
+	prepareOnce(root, wideAsk)
+	row := prepareRows(t, root)[0]
+	if row["status"] == "ok" || len(ints(row["deferred"])) == 0 || len(ints(row["fresh"]))+len(ints(row["deferred"])) != len(strs(row["queries"])) {
+		t.Errorf("a failed round: %v", row)
+	}
+	if loadCandidates(candPath(root, "s1")) != nil {
+		t.Error("a failed first round left a candidates file")
+	}
+}
+
+func TestRoundsReplayTheCapAndACutSeesOnlyWhatWasAsked(t *testing.T) {
+	kb := fakeKB(t, func(string) string { return dockerRule })
+	lines := []string{tAsk(wideAsk),
+		tUse("e1", "Edit", map[string]any{"file_path": "/repo/src/ledger.py", "old_string": "a", "new_string": "b"}),
+		tRes("e1", "ok", false)}
+	path := filepath.Join(t.TempDir(), "s.jsonl")
+	writeFile(t, path, strings.Join(lines, "\n")+"\n")
+	first := len(lines[0]) + 1
+	second := first + len(lines[1]) + len(lines[2]) + 2
+	edit := map[string]any{"upto": second, "tool_name": "Edit", "tool_input": map[string]any{"file_path": "/repo/src/ledger.py"}}
+	run := func(extra map[string]any) (results []struct{ Queries []string }, rounds [][]int) {
+		in := map[string]any{"transcript_path": path, "search": true, "uptos": []any{first, second},
+			"rounds": []any{map[string]any{"upto": first}, edit}}
+		for k, v := range extra {
+			in[k] = v
+		}
+		var got struct {
+			Results []struct{ Queries []string } `json:"results"`
+			Rounds  [][]int                      `json:"rounds"`
+		}
+		out := captured(t, func() { debugPrepare(event(in)) })
+		if json.Unmarshal([]byte(out), &got) != nil || len(got.Results) != 2 || len(got.Rounds) != 2 {
+			t.Fatalf("output %q", out)
+		}
+		return got.Results, got.Rounds
+	}
+	count := func(qs []string) (n int) {
+		for _, q := range qs {
+			if oneTerm(q) {
+				n++
+			}
+		}
+		return
+	}
+	capped, rounds := run(nil)
+	if count(capped[0].Queries) != prepAskMax || count(capped[1].Queries) != 2*prepAskMax {
+		t.Errorf("answered at the cuts: %v then %v", capped[0].Queries, capped[1].Queries)
+	}
+	if !has(capped[1].Queries, "ledger") {
+		t.Errorf("the call of the round is not in play: %v", capped[1].Queries)
+	}
+	if rounds[0][0] != prepAskMax || rounds[0][1] == 0 || rounds[1][0] != prepAskMax {
+		t.Errorf("rounds as asked, waiting, listed: %v", rounds)
+	}
+	seen := map[string]int{}
+	for _, q := range kb.asked() {
+		if seen[q]++; oneTerm(q) && seen[q] > 1 {
+			t.Errorf("%q was asked twice", q)
+		}
+	}
+	lifted, rounds := run(map[string]any{"ask_max": 0})
+	if count(lifted[0].Queries) <= prepAskMax || rounds[0][1] != 0 {
+		t.Errorf("with the cap lifted: %v, rounds %v", lifted[0].Queries, rounds)
+	}
+	plain := captured(t, func() {
+		debugPrepare(event(map[string]any{"transcript_path": path, "uptos": []any{first, second}}))
+	})
+	var old struct {
+		Results []struct{ Queries []string } `json:"results"`
+	}
+	if json.Unmarshal([]byte(plain), &old) != nil || len(old.Results) != 2 || count(old.Results[0].Queries) <= prepAskMax {
+		t.Errorf("without rounds every listed query is still answered at a cut: %q", plain)
 	}
 }
