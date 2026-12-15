@@ -450,3 +450,59 @@ func TestAnErrorWithNoCheckMarksIsNotClosedByAnUnknownProgramsPass(t *testing.T)
 		t.Errorf("a database client was read as a failing check: %+v", p.Open)
 	}
 }
+
+func TestACommitOfTheFailingTestsKeepsTheFailureOpen(t *testing.T) {
+	red := bash("a", "uv run pytest -q tests/test_infra.py 2>&1 | tail -1; (cd infra && terraform test -no-color > ../tmp/tf.log 2>&1; echo tftest=$?)") +
+		res("a", "2 failed, 6 passed in 0.41s\ntftest=1")
+	commit := bash("c", "cp tmp/tf.log tmp/red.log && git add tests/test_infra.py infra/tests && git commit -q -m \"Failing tests: budget alerts (#98)\" && echo committed") +
+		res("c", "ok committed")
+	edit := bash("e", "sed -i '' 's/alerts = \\[\\]/alerts = var.budget_alerts/' infra/budget.tf") + res("e", "")
+	green := bash("g", "(cd infra && terraform validate -no-color | tail -1; echo validate=$?); make check > tmp/check-green.log 2>&1; rc=$?; echo check=$rc; grep -E 'passed|failed|All checks' tmp/check-green.log") +
+		res("g", "Success! The configuration is valid.\nvalidate=0\ncheck=0\nAll checks passed!\n328 passed, 11 skipped in 41.2s")
+	p := feed(tAsk("x"), red, commit, edit, green)
+	if len(p.Fixes) != 1 || p.Fixes[0].Opened != 1 || !strings.Contains(p.Fixes[0].Text, "2 failed") {
+		t.Errorf("fixes = %+v", p.Fixes)
+	}
+}
+
+const vitestLog = "npx vitest run tests/x.test.ts > tmp/va.log 2>&1; grep -B2 -A8 \"AssertionError\" tmp/va.log | head -20"
+
+func TestACheckSentToALogIsReadFromTheCallThatShowsTheLog(t *testing.T) {
+	red := bash("a", vitestLog) + res("a", "AssertionError: expected 5 to be 6 // Object.is equality\n\n- Expected\n+ Received")
+	quiet := bash("q", vitestLog) + res("q", "(Bash completed with no output)")
+	show := bash("s", "grep -E \"×|✓|Tests|Error|expected\" tmp/va.log | head") + res("s", "      Tests  6 passed (6)")
+	p := feed(tAsk("x"), red, editA, quiet)
+	if len(p.Fixes) != 0 || len(p.Open) != 1 {
+		t.Fatalf("before the log is read: fixes = %+v open = %+v", p.Fixes, p.Open)
+	}
+	if p = feed(tAsk("x"), red, editA, quiet, show); len(p.Fixes) != 1 || !strings.Contains(p.Fixes[0].Cmd, "vitest run") || !strings.Contains(p.Fixes[0].Text, "AssertionError") {
+		t.Errorf("fixes = %+v", p.Fixes)
+	}
+	other := bash("s", "grep -E \"Tests\" tmp/other.log | head") + res("s", "      Tests  6 passed (6)")
+	if n := fixesOf(red, editA, quiet, other); n != 0 {
+		t.Errorf("another file's marks closed it: %d fixes", n)
+	}
+	still := bash("s", "tail -3 tmp/va.log") + res("s", " Test Files  1 failed (1)\n      Tests  1 failed | 5 passed (6)")
+	if p = feed(tAsk("x"), red, editA, quiet, still); len(p.Fixes) != 0 || len(p.Open) != 1 {
+		t.Errorf("a log that shows failures: fixes = %+v open = %+v", p.Fixes, p.Open)
+	}
+	if n := fixesOf(red, editA, show); n != 0 {
+		t.Errorf("a log read with no run of the check since the failure: %d fixes", n)
+	}
+}
+
+func TestAResultThatStillCountsFailuresIsNotAPass(t *testing.T) {
+	both := bash("k", "uv run pytest tests/test_a.py -q -k one 2>&1 | tail -1; uv run pytest tests/test_a.py -q 2>&1 | tail -1") +
+		res("k", "1 passed, 3 deselected in 0.10s\n2 failed, 5 passed in 0.30s")
+	if p := feed(tAsk("x"), redA, editA, both); len(p.Fixes) != 0 || len(p.Open) != 1 {
+		t.Errorf("fixes = %+v open = %+v", p.Fixes, p.Open)
+	}
+}
+
+func TestAnUnmarkedResultWithTextIsNotAPass(t *testing.T) {
+	red := bash("a", "cd hook && go build ./...") + tRes("a", "Exit code 1\n./x.go:3:1: syntax error: unexpected }", true)
+	text := bash("k", "cd hook && go build ./... && grep -n \"func main\" main.go") + res("k", "12:func main() {")
+	if p := feed(tAsk("x"), red, editA, text); len(p.Fixes) != 0 || len(p.Open) != 1 {
+		t.Errorf("fixes = %+v open = %+v", p.Fixes, p.Open)
+	}
+}
