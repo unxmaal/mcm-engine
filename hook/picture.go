@@ -116,7 +116,7 @@ var (
 	picFailRE   = regexp.MustCompile(`(?m)(?:^|[^\d.])[1-9]\d* (?:failed|errors?)\b|^--- FAIL|^FAIL\b|^FAILED |\b(?:rc|RC|exit|EXIT|exit code|exit status)[=:] ?[1-9]|^\s*✖|ℹ fail [1-9]|^not ok\b|^make(?:\[\d+\])?: \*\*\*|^Traceback \(most recent|^E {2,}\S|^[A-Z]{1,4}\d{3,4} (?:\[\*\] )?[A-Z\x60]|^\s*--> \S+:\d+:\d+|^\S+:\d+:(?:\d+:)? (?:error|[A-Z]+\d{3,4})\b|^error(?:\[\w+\])?:`)
 	picPassRE   = regexp.MustCompile(`(?:^|[^\d.])[1-9]\d* (?:passed|passing)\b|\b(?:rc|RC|exit|EXIT|exit code|exit status)[=:] ?0\b|\bfail(?:ed|ures)?[ :=]+0\b|^ok\s+\S+\s+(?:\(cached\)|[\d.]+s)|^PASS\b|^All checks passed|^Success: no issues|^OK(?: \(.*\))?$`)
 	picTestsRE  = regexp.MustCompile(`\d+ (?:passed|passing|failed)\b|FAILED |^--- FAIL|^FAIL\b|✖|ℹ (?:pass|fail) \d|^not ok|^ok\s+\S+\s|^PASS\b|\bpass(?:ed)?[ :=]+\d`)
-	picUndoRE   = regexp.MustCompile(`\.bak\b|\.orig\b|\bgit stash\b|\bgit (?:checkout|restore) (?:-q )?(?:-- |\S*[/.]\S)|\b(?:red|mut)\.py\b|(?i:mutat|red.?proof)`)
+	picUndoRE   = regexp.MustCompile(`\.bak\b|\.orig\b|\bgit stash\b|\bgit (?:checkout|restore) (?:-q )?(?:-- |\S*[/.]\S)|\b(?:red|mut)\.py\b|(?i:mutat|red.?proof|\b(?:broken|restored|reverted)\b)`)
 	picSigpipe  = "Exit code 141"
 	picKeywords = set("do", "then", "else", "elif", "if", "while", "until", "{")
 	picWriteRE  = regexp.MustCompile(`write_(?:text|bytes)\(|open\([^)\n]*['"][wa]b?['"]`)
@@ -311,9 +311,13 @@ func picSegment(seg []string) (kind, sig, prog, target string, wide bool) {
 // picBash sorts a command line: each thing it does in order, and the strongest of them with its name.
 func picBash(cmd string) (kinds []string, call picCall) {
 	call.Kind, call.Bare = "read", true
-	testSig, firstEdit, firstTest, lastTest, between, n := "", -1, -1, -1, false, 0
+	testSig, firstEdit, firstTest, lastTest, between, n, placed := "", -1, -1, -1, false, 0, false
+	wrote := picWriteRE.MatchString(cmd) && (strings.Contains(cmd, "python") || strings.Contains(cmd, "node"))
 	for i, seg := range segments(denyTokens(cmd)) {
 		k, sig, prog, target, wide := picSegment(seg.toks)
+		if wrote && k == "read" && picInline(seg.toks) {
+			k, placed = "edit", true
+		}
 		if k != "read" && (len(kinds) == 0 || kinds[len(kinds)-1] != k) {
 			kinds = append(kinds, k)
 		}
@@ -340,8 +344,7 @@ func picBash(cmd string) (kinds []string, call picCall) {
 			call.Kind, call.Sig = k, sig
 		}
 	}
-	wrote := picWriteRE.MatchString(cmd) && (strings.Contains(cmd, "python") || strings.Contains(cmd, "node"))
-	if wrote {
+	if wrote = wrote && !placed; wrote {
 		if call.Kind == "read" {
 			call.Kind = "edit"
 		}
@@ -357,12 +360,26 @@ func picBash(cmd string) (kinds []string, call picCall) {
 		call.Sig = testSig
 		call.Mid = n > 1 && (between || wrote)
 		call.Late = !wrote && firstEdit > lastTest
-		call.Undo = picUndoRE.MatchString(cmd)
+		call.Undo = picUndoRE.MatchString(stripHeredocs(cmd))
 	}
 	if len(kinds) == 0 {
 		kinds = []string{"read"}
 	}
 	return kinds, call
+}
+
+// picInline is an interpreter given its program on the command line or on stdin.
+func picInline(seg []string) bool {
+	w := picWords(seg)
+	if len(w) == 0 || !picPythonRE.MatchString(cmdBase(w[0])) && cmdBase(w[0]) != "node" {
+		return false
+	}
+	for _, t := range w[1:] {
+		if t == "-c" || t == "-e" || strings.HasPrefix(t, "<<") {
+			return true
+		}
+	}
+	return false
 }
 
 func bashKind(cmd string) string {
