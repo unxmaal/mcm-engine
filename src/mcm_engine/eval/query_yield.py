@@ -146,7 +146,7 @@ def _spread(values: list) -> Optional[dict]:
 class _Tally:
     def __init__(self):
         self.names, self.listed, self.sent, self.measured, self.returned = set(), 0, 0, 0, 0
-        self.empty, self.capped, self.entries, self.sources = 0, 0, set(), {}
+        self.empty, self.capped, self.entries, self.sources, self.new = 0, 0, set(), {}, None
         self.paid = {k: set() for k in PAYOFFS}
 
     def row(self, name: str, total_sent: int, payoffs: tuple, group: bool) -> dict:
@@ -158,6 +158,8 @@ class _Tally:
                     "share": round(self.sent / total_sent, 4) if total_sent else None, "measured": self.measured,
                     "returned": self.returned if known else None, "distinct": len(self.entries) if known else None,
                     "empty": self.empty if known else None, "capped": self.capped if known else None})
+        if self.new is not None:
+            out["new"] = self.new if known else None
         for k in payoffs:
             out[k] = len(self.paid[k]) if known else None
         return out
@@ -184,7 +186,7 @@ def measure(rows: list[dict], stats: Optional[dict] = None, facts: Optional[list
     stream = sorted([(lk["ts"], 0, lk["order"], lk) for lk in lookups]
                     + [(e[1], 1, json.dumps(e), e) for e in events], key=lambda t: t[:3])
 
-    by_query, by_class, by_source = {}, {c: _Tally() for c in CLASSES}, {}
+    by_query, by_class, by_source, by_place = {}, {c: _Tally() for c in CLASSES}, {}, {}
     live: dict[str, dict] = {}
     paid = {k: {"events": 0, "credited": 0, "lookups": set(), "unlinked": {}} for k in payoffs}
     worked_out = unknown = with_results = 0
@@ -202,7 +204,7 @@ def measure(rows: list[dict], stats: Optional[dict] = None, facts: Optional[list
                     tally["credited"] += 1
                     tally["lookups"].add(state["n"])
                     for q, h in held:
-                        for t in (by_query[q], by_class[classify(q)], by_source[h["src"]]):
+                        for t in (by_query[q], by_class[classify(q)], by_source[h["src"]], by_place[h["at"]]):
                             t.paid[what].add((session, entry))
                     continue
                 why = ("results not in the log" if any(h is None for h in state["have"].values())
@@ -223,7 +225,9 @@ def measure(rows: list[dict], stats: Optional[dict] = None, facts: Optional[list
         have = {}
         for i, q in enumerate(lk["queries"]):
             src = NOT_LOGGED if lk["src"] is None else lk["src"][i] if lk["src"][i] in SOURCES else "other"
-            tallies = (by_query.setdefault(q, _Tally()), by_class[classify(q)], by_source.setdefault(src, _Tally()))
+            tallies = (by_query.setdefault(q, _Tally()), by_class[classify(q)], by_source.setdefault(src, _Tally()),
+                       by_place.setdefault(i, _Tally()))
+            by_place[i].new = by_place[i].new or 0
             for t in tallies:
                 t.names.add(q)
                 t.listed += 1
@@ -238,11 +242,16 @@ def measure(rows: list[dict], stats: Optional[dict] = None, facts: Optional[list
                     t.empty += count == 0
                     t.capped += count > len(ids)
                     t.entries.update(ids)
-                have[q] = {"ids": set(ids), "capped": count > len(ids), "src": src}
+                have[q] = {"ids": set(ids), "capped": count > len(ids), "src": src, "at": i, "now": True}
             elif lk["fresh"] is not None and state and q in state["have"] and state["have"][q] is not None:
-                have[q] = {**state["have"][q], "src": src}
+                have[q] = {**state["have"][q], "src": src, "at": i, "now": False}
             else:
                 have[q] = None
+        before: set = set()
+        for h in filter(None, have.values()):
+            if h["now"]:
+                by_place[h["at"]].new += len(h["ids"] - before)
+            before |= h["ids"]
         if lk["status"] == "ok":
             live[lk["session"]] = {"ts": lk["ts"], "queries": lk["queries"], "have": have, "n": lk["order"]}
 
@@ -272,6 +281,7 @@ def measure(rows: list[dict], stats: Optional[dict] = None, facts: Optional[list
                  for k, v in paid.items()},
         "classes": [by_class[c].row(c, total, payoffs, group=True) for c in CLASSES],
         "sources": [by_source[s].row(s, total, payoffs, group=True) for s in order if s in by_source],
+        "positions": [by_place[i].row(str(i + 1), total, payoffs, group=True) for i in sorted(by_place)],
         "queries": queries,
     })
     return rep
@@ -311,11 +321,12 @@ def format_report(rep: dict, *, top: int = 20) -> str:
                      f"{p['lookups']} lookups" + (f"; not traced: {why}" if why else ""))
     if not rep["transcripts"]:
         lines.append("transcripts not given: shown, opened and fetched are not counted; admitted is from the log alone")
-    tail = ["measured", "returned", "distinct", "empty", "capped", *payoffs]
-    for title, key in (("class", "classes"), ("source", "sources")):
+    for title, key in (("class", "classes"), ("source", "sources"), ("place", "positions")):
+        tail = ["measured", "returned", *(["new"] if key == "positions" else []), "distinct", "empty", "capped", *payoffs]
         rows = [[r["name"], r["queries"], r["listed"], r["sent"],
                  "-" if r["share"] is None else f"{r['share']:.0%}", *[r[c] for c in tail]] for r in rep[key]]
-        lines += ["", *_table([title, "queries", "listed", "sent", "share", *tail], rows)]
+        if rows:
+            lines += ["", *_table([title, "queries", "listed", "sent", "share", *tail], rows)]
     shown = rep["queries"][:top] if top >= 0 else rep["queries"]
     tail = ["measured", "returned", "distinct", "empty", *payoffs]
     rows = [[r["name"], r["class"], max(r["sources"], key=lambda k: (r["sources"][k], k)), r["listed"], r["sent"],
