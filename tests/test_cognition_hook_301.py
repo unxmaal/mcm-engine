@@ -202,7 +202,7 @@ def test_a_decision_whose_rule_was_replaced_is_observed_once_at_a_quiet_prompt(b
     tool("supersede_rule", old_id=old, new_id=new)
 
     root = _project(tmp_path, "live")
-    live = {"MCM_MCP_URL": store, "MCM_COGNITION": "live", "MCM_KB_RULES": "0", "HOME": str(root), "USERPROFILE": str(root)}
+    live = {"MCM_MCP_URL": store, "MCM_COGNITION_PROJECT": "t", "MCM_COGNITION": "live", "MCM_KB_RULES": "0", "HOME": str(root), "USERPROFILE": str(root)}
     dead = {**live, "MCM_MCP_URL": "http://127.0.0.1:1/mcp"}
     base = {"session_id": "s", "cwd": str(root)}
     _run(binary, ["prepare"], {**base, "hook_event_name": "PostToolUse", "tool_name": "mcp__mcm-engine__get_entry",
@@ -215,6 +215,7 @@ def test_a_decision_whose_rule_was_replaced_is_observed_once_at_a_quiet_prompt(b
     assert p.returncode == 0 and p.stdout == b""
     (scan,) = _events(root, "cognition_scan")
     assert scan["status"] == "ok" and scan["producers"]["changed_basis"] >= 1 and scan["watched"] == 1, scan
+    assert scan["project"] == "t"
     found = json.loads((root / SCAN).read_text(encoding="utf-8"))
     assert found["cursor"] and any(c["fact_type"] == "basis_replaced" for c in found["candidates"])
 
@@ -252,7 +253,7 @@ def test_the_wake_command_exits_2_with_the_line_on_stderr_against_a_real_store(b
     shown = tool("get_entry", entity_type="knowledge", entry_id=decision)
     tool("supersede_rule", old_id=old, new_id=new)
     root = _project(tmp_path, "wake")
-    live = {"MCM_MCP_URL": store, "MCM_COGNITION": "live", "MCM_KB_RULES": "0", "HOME": str(root), "USERPROFILE": str(root)}
+    live = {"MCM_MCP_URL": store, "MCM_COGNITION_PROJECT": "t", "MCM_COGNITION": "live", "MCM_KB_RULES": "0", "HOME": str(root), "USERPROFILE": str(root)}
     base = {"session_id": "s", "cwd": str(root)}
     _run(binary, ["prepare"], {**base, "hook_event_name": "PostToolUse", "tool_name": "mcp__mcm-engine__get_entry",
                                "tool_input": {"entity_type": "knowledge", "entry_id": decision}, "tool_response": shown}, live)

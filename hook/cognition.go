@@ -31,6 +31,7 @@ const (
 	cogLockWait    = 50 * time.Millisecond
 	cogScanLock    = 300 * time.Millisecond
 	cogStampAhead  = 3600.0
+	cogProjectMax  = 128
 )
 
 var (
@@ -289,8 +290,29 @@ func (c *cogCandidate) expired(now float64) bool {
 }
 
 type cogStat struct {
-	Candidates int  `json:"candidates"`
-	Truncated  bool `json:"truncated"`
+	Status     string `json:"status"`
+	Reason     string `json:"reason"`
+	Candidates int    `json:"candidates"`
+	Truncated  bool   `json:"truncated"`
+}
+
+// cogProject is the project the scan is for: MCM_COGNITION_PROJECT, else the name of the project root.
+func cogProject(cwd string) string {
+	name := pyStrip(os.Getenv("MCM_COGNITION_PROJECT"))
+	if name == "" {
+		name = filepath.Base(findProjectRoot(cwd))
+	}
+	return cutBytes(name, cogProjectMax)
+}
+
+// noProject: the server ran no producer because it had no project to scan.
+func (a *cogAnswer) noProject() bool {
+	for _, name := range cogNames {
+		if st := a.Producers[name]; st.Status != "suppressed" || st.Reason != "no_project" {
+			return false
+		}
+	}
+	return true
 }
 
 type cogAnswer struct {
@@ -542,10 +564,10 @@ func cognitionScan(event map[string]any, cwd, cid string) *cogScanned {
 	if f == nil {
 		return nil
 	}
-	watched := cogWatched(event, cwd, now)
+	watched, project := cogWatched(event, cwd, now), cogProject(cwd)
 	t0 := time.Now()
 	got, err := callResults(url, headers, []toolCall{{"cognition_candidates", map[string]any{
-		"watched": watched, "cursor": f.Cursor, "seed": f.Scans, "limit": cogLimit}}}, cogBudget)
+		"project": project, "watched": watched, "cursor": f.Cursor, "seed": f.Scans, "limit": cogLimit}}}, cogBudget)
 	status, text := "", ""
 	var answer *cogAnswer
 	switch {
@@ -568,7 +590,7 @@ func cognitionScan(event map[string]any, cwd, cid string) *cogScanned {
 		}
 	}
 	record := map[string]any{"ts": nowEpoch(), "session_id": sessionIDOf(event), "action": "cognition_scan", "v": cogVersion, "cid": cid,
-		"ms": time.Since(t0).Milliseconds(), "seed": f.Scans, "watched": len(watched), "candidates": 0}
+		"ms": time.Since(t0).Milliseconds(), "seed": f.Scans, "watched": len(watched), "candidates": 0, "project": project}
 	path := cogScanPath(cwd)
 	unlock, locked := cogLock(cwd, cogScanLock)
 	if g, _ := cogLoadScan(path); g != nil {
@@ -581,6 +603,9 @@ func cognitionScan(event map[string]any, cwd, cid string) *cogScanned {
 		status = "ok"
 		if len(*answer.Candidates) == 0 {
 			status = "empty"
+			if answer.noProject() {
+				status = "no_project"
+			}
 		}
 		f.Fails, f.Cursor, f.At, f.Scan, f.Status = 0, answer.Cursor, now, cid, status
 		f.Candidates = cogMerge(kept, *answer.Candidates, now)
