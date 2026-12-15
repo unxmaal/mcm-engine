@@ -95,6 +95,13 @@ versioning.
   into count and risk.
 
 ### Added
+- **Measuring unprompted observations** (#301, part C). `mcm-engine cognition
+  status` (wiring, mode, last scan, budget, latest reason for silence; no
+  secrets, read only), `report` (reach, silence by reason, scan reliability
+  and time, notices per 100 prompts, feedback), `feedback` (a label per notice;
+  `dismissed` stops the repeat) and `clean` (preview, then remove the local
+  files and events). `hook-outcomes` labels each observation `opened`,
+  `not_opened` or `unknown`.
 - **The Go hook can deliver an unprompted observation** (#301, part B). Off
   unless `MCM_COGNITION=live`, prepared mode only. The background `prepare`
   scans `cognition_candidates` at most every 15 minutes per project and sends
