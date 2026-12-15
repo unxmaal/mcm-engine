@@ -302,3 +302,32 @@ func TestARedProofScriptOrACheckoutRestoreOpensNothing(t *testing.T) {
 		}
 	}
 }
+
+const pyEdit = "python3 - <<'EOF'\np='src/a.py'; s=open(p).read()\nopen(p,'w').write(s.replace('a','b'))\nEOF\n"
+
+func TestAHeredocEditCountsWhereItStandsInTheCommand(t *testing.T) {
+	ahead := pyEdit + "uv run ruff check --fix -q . ; uv run ruff format -q . && uv run ruff check . && uv run mypy 2>&1 | tail -1"
+	out := "E501 Line too long (104 > 100)\n  --> src/a.py:76:101\nAll checks passed!\nSuccess: no issues found in 3 source files"
+	if p := feed(tAsk("x"), bash("a", ahead)+res("a", out)); len(p.Fixes) != 0 {
+		t.Errorf("an edit ahead of both checks: %+v", p.Fixes)
+	}
+	run := "uv run pytest -q tests/test_a.py 2>&1 | tail -1\n"
+	if p := feed(tAsk("x"), bash("a", run+pyEdit+run)+res("a", "1 failed in 0.10s\n1 passed in 0.10s")); len(p.Fixes) != 1 {
+		t.Errorf("an edit between the checks: %+v", p.Fixes)
+	}
+	if p := feed(tAsk("x"), redA, bash("k", run+pyEdit)+res("k", "1 passed in 0.10s")); len(p.Fixes) != 0 {
+		t.Errorf("an edit after the pass: %+v", p.Fixes)
+	}
+	prose := run + "cat > src/a.py <<'EOF'\n# a mutation of state is restored here, see a.bak\nEOF\n" + run
+	if p := feed(tAsk("x"), bash("a", prose)+res("a", "1 failed in 0.10s\n1 passed in 0.10s")); len(p.Fixes) != 1 {
+		t.Errorf("restore words inside a heredoc body: %+v", p.Fixes)
+	}
+}
+
+func TestABreakAndRestoreRunIsNotAFix(t *testing.T) {
+	cmd := "cd ~/p && sed -i '' 's/0xe0b03a/0xe0b03b/' Theme.swift && uv run pytest -q scripts/test_theme.py > tmp/py.log 2>&1; echo \"broken rc=$?\"; " +
+		"sed -i '' 's/0xe0b03b/0xe0b03a/' Theme.swift && uv run pytest -q scripts/test_theme.py > tmp/py.log 2>&1; echo \"restored rc=$?\""
+	if p := feed(tAsk("x"), bash("a", cmd)+res("a", "broken rc=1\nrestored rc=0")); len(p.Fixes) != 0 || len(p.Open) != 0 {
+		t.Errorf("fixes = %+v open = %+v", p.Fixes, p.Open)
+	}
+}
