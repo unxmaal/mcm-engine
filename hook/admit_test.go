@@ -306,3 +306,15 @@ func TestTheTextACommandFeedsToAProgramIsNotTheCommand(t *testing.T) {
 		t.Errorf("a here-string is one word of the command: admitted %q", got)
 	}
 }
+
+func TestAShiftInArithmeticIsNotAHereDocument(t *testing.T) {
+	c := cands(append(filler(14), importRule)...)
+	for _, cmd := range []string{
+		"n=3; echo $((1<<n))\nrm -rf build && import retry ledger.csv",
+		"echo $(( size << shift ))\nrm -rf build && import retry ledger.csv",
+	} {
+		if got := keysOf(admit(c, "Bash", map[string]any{"command": cmd}, nil)); got != "rule:91" {
+			t.Errorf("%q: admitted %q; the lines after a shift are still the command", cmd, got)
+		}
+	}
+}

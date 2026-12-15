@@ -322,3 +322,21 @@ func TestFitBuildsItsQueriesFromTheCallThatCameLast(t *testing.T) {
 		t.Errorf("queries without and with a last call: %v / %v", got[0].Queries, got[1].Queries)
 	}
 }
+
+func TestFitListsTheTermsAdmissionScoredNotTheHereDocumentBody(t *testing.T) {
+	texts := strings.Join(append(filler(14), importRule), "\n\n")
+	fakeKB(t, func(q string) string { return texts })
+	ask := tAsk("tidy the notes")
+	root, path := fitWrite(t, ask)
+	got := runFit(t, map[string]any{"cwd": root, "transcript_path": path, "search": true, "points": []any{map[string]any{
+		"upto": len(ask), "tool_name": "Bash", "entry": fitEntry("rule", "91", "Import jobs retry with backoff, never in a tight loop (ops)", ""),
+		"tool_input": map[string]any{"command": "rm -f notes.txt && cat > notes.txt <<'EOF'\nimport retry the ledger\nEOF"}}}})
+	if !got[0].Admissible || got[0].Admitted || got[0].Open.Admitted {
+		t.Errorf("words the command only writes: %+v", got[0])
+	}
+	for _, term := range append(got[0].Terms, got[0].Open.Terms...) {
+		if term.Term == "import" || term.Term == "retry" {
+			t.Errorf("a term admission never scored is listed: %+v", term)
+		}
+	}
+}
