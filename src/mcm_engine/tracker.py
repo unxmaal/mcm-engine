@@ -78,7 +78,7 @@ class SessionTracker:
         "consolidation_report", "list_rules", "get_related", "scroll_entries",
         "get_entry", "recall_events", "trace_chain",
         "find_duplicate_entries", "find_conflicting_entries",
-        "session_metrics_report",
+        "session_metrics_report", "list_triggers",
     })
 
     # Tools that change nothing in the store. They are never refused (#245):
