@@ -446,7 +446,7 @@ func TestCommandsThatOnlyLookLikeEdits(t *testing.T) {
 
 func TestStoringWhatWasLearnedIsWrapUpAndACommitOutranksAnOldFailure(t *testing.T) {
 	edit := tUse("c", "Edit", map[string]any{"file_path": "/p/a.py"}) + tRes("c", "ok", false)
-	for tool, want := range map[string]string{"add_rule": "edit", "add_knowledge": "edit", "add_negative": "edit", "session_handoff": "wrap-up"} {
+	for tool, want := range map[string]string{"add_rule": "wrap-up", "add_knowledge": "wrap-up", "add_negative": "wrap-up", "session_handoff": "wrap-up"} {
 		if got := phaseOf(tAsk("x"), edit, tUse("k", "mcp__mcm-engine__"+tool, map[string]any{}), tRes("k", "ok", false)); got != want {
 			t.Errorf("%s: %q", tool, got)
 		}
