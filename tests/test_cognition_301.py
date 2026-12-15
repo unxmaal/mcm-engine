@@ -905,3 +905,66 @@ def test_a_store_that_cannot_be_read_is_an_error_not_an_empty_answer(tools, ctx,
     out = tools["cognition_candidates"]()
     assert json.loads(out) == {"version": cognition.PROTOCOL_VERSION, "policy": cognition.POLICY.version,
                                "error": "store_unavailable"}
+
+
+# ---- manual scan of the whole store -------------------------------------------------
+
+def _two_pages_of_facts(s) -> tuple:
+    for i in range(32):
+        k(s, f"filler {i}")
+    d, old, new = _decision_on_replaced_rule(s)
+    a, b = neg(s, "never do x"), neg(s, "x is fine")
+    link(s, a, b, "contradicts")
+    return (d, old, new), (a, b)
+
+
+def test_scan_all_follows_the_cursor_to_the_wrap_and_counts_distinct_candidates(ctx, tools, monkeypatch, capsys):
+    (d, old, new), (a, b) = _two_pages_of_facts(ctx.storage)
+    before = _everything(ctx, tools["_tracker"])
+    rc, out, _ = _cli(monkeypatch, capsys, ["--store", ctx.store, "--project", P, "--all", "--seed", "3", "--json"])
+    doc = json.loads(out)
+    assert rc == 0 and (doc["scans"], doc["wrapped"], doc["truncated"]) == (5, True, False)
+    assert doc["distinct"] == 2 and doc["seed"] == 3
+    assert doc["by_fact"] == {"changed_basis/basis_replaced": 1, "exploration/sources_disagree": 1}
+    assert doc["producers"]["exploration"]["status"] == {"ok": 5}
+    assert doc["producers"]["exploration"]["rejected"]["duplicate"] == 1
+    assert doc["producers"]["pending_intention"]["status"] == (
+        {"ok": 5} if ctx.backend == "sqlite" else {"suppressed": 5})
+    assert sorted(tuple(e["references"]) for e in doc["examples"]) == sorted(
+        [tuple(sorted([r(d), r(old), r(new)])), tuple(sorted([r(a), r(b)]))])
+    assert all(set(e) == {"producer", "fact_type", "references", "urgency", "fingerprint"} for e in doc["examples"])
+    rc, out, _ = _cli(monkeypatch, capsys, ["--store", ctx.store, "--project", P, "--all"])
+    assert rc == 0 and SENTINEL not in out
+    for piece in ("scans=5", "distinct=2", "wrapped=yes", "changed_basis/basis_replaced", r(new), "duplicate=1"):
+        assert piece in out, piece
+    assert _everything(ctx, tools["_tracker"]) == before
+
+
+def test_scan_all_on_an_empty_store_gives_zeros(ctx, monkeypatch, capsys):
+    rc, out, _ = _cli(monkeypatch, capsys, ["--store", ctx.store, "--project", P, "--all", "--json"])
+    doc = json.loads(out)
+    assert rc == 0 and (doc["scans"], doc["distinct"], doc["by_fact"], doc["examples"]) == (len(EntityType), 0, {}, [])
+    assert doc["wrapped"] is True and doc["truncated"] is False
+
+
+def test_scan_all_stops_at_its_cap_and_at_a_cursor_it_has_seen(ctx, monkeypatch, capsys):
+    s = ctx.storage
+    for i in range(70):
+        k(s, f"filler {i}")
+    rc, out, _ = _cli(monkeypatch, capsys, ["--store", ctx.store, "--project", P, "--all", "--max-scans", "2", "--json"])
+    doc = json.loads(out)
+    assert rc == 0 and (doc["scans"], doc["wrapped"], doc["truncated"]) == (2, False, True)
+    calls = []
+
+    def one(cursor, seed):
+        calls.append((cursor, seed))
+        return scan(ctx, cursor=cursor, seed=seed, producers=["pending_intention"])
+
+    doc = cognition.scan_all(one, seed=9)
+    assert calls == [("", 9)] and (doc["scans"], doc["wrapped"], doc["truncated"]) == (1, False, False)
+    seeds = []
+    cognition.scan_all(lambda cursor, seed: seeds.append(seed) or scan(ctx, cursor=cursor, seed=seed), seed=9)
+    assert seeds == [9, 10, 11, 12, 13, 14]
+    refused = cognition.scan_all(lambda cursor, seed: scan(ctx, producers=["telepathy"]), seed=0)
+    assert refused["error"] == "unknown_producer"
+    assert len(cognition.scan_all(lambda c, sd: scan(ctx, cursor=c, seed=sd), max_scans=10 ** 9)["examples"]) == 0
