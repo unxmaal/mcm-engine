@@ -90,6 +90,7 @@ type lessonOutcome struct {
 	query, status, text string
 	ids                 []string
 	ms                  int64
+	feedback            map[string]any
 }
 
 func lessonsEnabled() bool {
@@ -491,21 +492,47 @@ func rankLessons(at *actionTerms, texts []string) []lesson {
 	return out
 }
 
+// weighLessons is the ranked lessons under the learned weight: suppressed ones gone, the rest in their new order.
+func weighLessons(ranked []lesson, fb *fbFile, now float64) ([]lesson, map[string]fbItem) {
+	var out []lesson
+	items := map[string]fbItem{}
+	for _, l := range ranked {
+		w, sup := fb.judge(l.key(), titleHash(l.kind, l.title), now)
+		items[l.key()] = fbItem{l.key(), l.score, w, sup}
+		if l.score *= w; !sup && l.score >= lessonMinScore {
+			out = append(out, l)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].score != out[j].score {
+			return out[i].score > out[j].score
+		}
+		return out[i].order < out[j].order
+	})
+	return out, items
+}
+
 func renderLessons(lessons []lesson) string {
 	return strings.Join(append([]string{"[mcm-engine] Lessons matching this action (verify relevance):"}, lessonLines(lessons)...), "\n")
+}
+
+// lessonTitle is an entry's title as a lesson line shows it.
+func lessonTitle(kind, title string) string {
+	if kind == "RULE" {
+		title = trailParenRE.ReplaceAllString(title, "")
+	}
+	if runeLen(title) > 200 {
+		title = rsplitSpace(runePrefix(title, 200)) + " ..."
+	}
+	return title
 }
 
 func lessonLines(lessons []lesson) []string {
 	var lines []string
 	for _, l := range lessons {
-		title, entry := l.title, "rule"
-		if l.kind == "RULE" {
-			title = trailParenRE.ReplaceAllString(title, "")
-		} else {
+		title, entry := lessonTitle(l.kind, l.title), "rule"
+		if l.kind != "RULE" {
 			entry = "negative"
-		}
-		if runeLen(title) > 200 {
-			title = rsplitSpace(runePrefix(title, 200)) + " ..."
 		}
 		line := "- " + l.kind + " #" + l.id + ": " + title
 		if l.fix != "" {
@@ -585,13 +612,22 @@ func lessonsLookup(tool string, event, s map[string]any, cwd string) *lessonOutc
 		}
 		return out
 	}
-	return finishLessons(at, got.texts, s, out)
+	return finishLessons(at, got.texts, s, out, cwd)
 }
 
 // finishLessons ranks the texts against the action and picks what this session has not been shown.
-func finishLessons(at *actionTerms, texts []string, s map[string]any, out *lessonOutcome) *lessonOutcome {
+func finishLessons(at *actionTerms, texts []string, s map[string]any, out *lessonOutcome, cwd string) *lessonOutcome {
 	calls := getInt(s, "lesson_calls")
 	ranked := rankLessons(at, texts)
+	if mode := feedbackMode(); mode != "off" && len(ranked) > 0 {
+		if fb := fbLoad(fbPath(cwd)); fb != nil {
+			learned, items := weighLessons(ranked, fb, float64(nowEpoch()))
+			out.feedback = fbAudit(mode, lessonKeys(ranked), lessonKeys(learned), items)
+			if mode == "live" {
+				ranked = learned
+			}
+		}
+	}
 	if len(ranked) == 0 {
 		out.status = "none"
 		return out

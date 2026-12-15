@@ -132,7 +132,7 @@ func briefLessons(p *picture, c *candFile) []lesson {
 		}
 	}
 	var out []lesson
-	for _, a := range scoreWith(c, &actionTerms{}, extras, ask) {
+	for _, a := range scoreWith(c, &actionTerms{}, extras, ask, nil, 0) {
 		if len(out) < briefEntries && a.score >= briefMinScore && a.why["ask_title"]+a.why["ask_body"] > 0 {
 			out = append(out, lesson{kind: a.kind, id: a.id, title: a.title, score: a.score})
 		}

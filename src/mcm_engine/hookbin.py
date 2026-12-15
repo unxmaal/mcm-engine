@@ -149,6 +149,8 @@ def _bench_events(cwd: Path) -> dict[str, tuple[dict, str]]:
                                   "error": "Exit code 1\nbash: frobnicate_widget: command not found"}, state),
         "prepared hook": ({**base, "tool_name": "Write", "tool_input": {
             "file_path": str(cwd / "Dockerfile"), "content": "FROM python:3.12-slim\n"}}, state),
+        "prepared hook feedback": ({**base, "session_id": FEEDBACK, "tool_name": "Write", "tool_input": {
+            "file_path": str(cwd / "Dockerfile"), "content": "FROM python:3.12-slim\n"}}, state),
         "prepare": ({**base, "hook_event_name": "UserPromptSubmit", "prompt": "Write a Dockerfile for the uploader",
                      "transcript_path": str(cwd / "transcript.jsonl")}, ".claude/mcm-picture/bench.json"),
         "prepared stop": ({**base, "hook_event_name": "Stop", "transcript_path": str(cwd / "transcript.jsonl")},
@@ -159,9 +161,12 @@ def _bench_events(cwd: Path) -> dict[str, tuple[dict, str]]:
     }
 
 
-GO_ONLY = ("prepared hook", "prepare", "prepared stop", "prepared subagent-start", "prepared session-start")
-SAYS = {"prepared subagent-start": b"From the parent session", "prepared session-start": b"Still failing"}
+GO_ONLY = ("prepared hook", "prepared hook feedback", "prepare", "prepared stop", "prepared subagent-start", "prepared session-start")
+SAYS = {"prepared subagent-start": b"From the parent session", "prepared session-start": b"Still failing",
+        "prepared hook feedback": b"Lessons matching this action"}
 PARENT = "bench-parent"
+FEEDBACK = "bench-feedback"
+USEFULNESS_MAX = 2000
 BENCH_EVENTS = tuple(EVENTS.values()) + GO_ONLY
 
 
@@ -174,6 +179,24 @@ def _full_candidates(cwd: Path, session: str = "bench", ask: str = "") -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({"version": 1, "at": time.time(), "ask": ask, "ms": 0, "entries": [],
                                 "queries": [f"q{q}" for q in range(8)], "texts": texts}), encoding="utf-8")
+
+
+def full_usefulness(now: float = 0.0) -> dict:
+    """A usefulness file as large as the hook keeps: the bench candidates with a history, the rest filler."""
+    entries = {f"rule:{n}": {"s": 5 + n % 7, "e": n % 3, "t": now - 60.0, "h": f"{n:08x}"} for n in range(64)}
+    entries.update({f"negative:{100000 + n}": {"s": 12, "e": 3, "t": now - 3600.0, "h": f"{n:08x}"}
+                    for n in range(USEFULNESS_MAX - len(entries))})
+    return {"version": 1, "at": now, "entries": entries}
+
+
+def _forget_sessions(cwd: Path) -> None:
+    """No session has been shown anything yet, so the admission runs in full on every timed call."""
+    state = cwd / ".claude" / "mcp-enforcement-state.json"
+    if state.exists():
+        os.remove(state)
+
+
+BENCH_AS = {"prepared hook feedback": (["prepared", "hook"], {"MCM_FEEDBACK": "live"}, _forget_sessions)}
 
 
 def _parent_session(cwd: Path, hook_cmd: Sequence[str], env: dict) -> None:
@@ -234,11 +257,16 @@ def bench(hook_cmd: Sequence[str], *, runs: int = 40, warmup: int = 5, cognition
         (cwd / "transcript.jsonl").write_text((usage + "\n") * 500, encoding="utf-8", newline="\n")
         env.update(HOME=str(cwd), USERPROFILE=str(cwd))
         _full_candidates(cwd)
+        _full_candidates(cwd, FEEDBACK)
+        (cwd / ".claude" / "mcm-usefulness.json").write_text(json.dumps(full_usefulness(time.time())), encoding="utf-8")
         is_go = subprocess.run([*hook_cmd, "version"], input=b"", capture_output=True,
                                env=env).stdout.startswith(b"mcm-hook")
         if is_go:
             _parent_session(cwd, hook_cmd, env)
-        cases = {name: (name.split(), event, leaves, {}, None) for name, (event, leaves) in _bench_events(cwd).items()}
+        cases = {}
+        for name, (event, leaves) in _bench_events(cwd).items():
+            args, extra, before = BENCH_AS.get(name, (name.split(), {}, None))
+            cases[name] = (args, event, leaves, extra, before)
         if cognition and is_go:
             prompt = {"session_id": "bench-quiet", "cwd": str(cwd), "hook_event_name": "UserPromptSubmit",
                       "prompt": "tidy the changelog"}
@@ -256,7 +284,7 @@ def bench(hook_cmd: Sequence[str], *, runs: int = 40, warmup: int = 5, cognition
                 t0 = time.perf_counter()
                 p = subprocess.run([*hook_cmd, *args], input=raw, capture_output=True, env={**env, **extra})
                 elapsed = (time.perf_counter() - t0) * 1000.0
-                says = b"MCM observation" if before else SAYS.get(command, b"")
+                says = SAYS.get(command, b"MCM observation" if before else b"")
                 if p.returncode != 0 or not (cwd / leaves).exists() or says not in p.stdout:
                     raise HookBinaryError(f"{command}: the hook did not do its work (exit {p.returncode})")
                 if i >= warmup:

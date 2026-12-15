@@ -472,7 +472,12 @@ def cmd_lessons_report(args):
     path = Path(args.events) if args.events else _events_path(Path.cwd())
     since = time.time() - args.since * 86400 if args.since else 0.0
     rep = summarize_events(path, since)
-    print(_json.dumps(rep, indent=2) if args.json else f"{path}\n{format_summary(rep)}")
+    from .eval import feedback
+
+    rep["usefulness"] = feedback.usefulness_report(path.parent / "mcm-usefulness.json", path, now=time.time(),
+                                                   since_ts=since)
+    print(_json.dumps(rep, indent=2) if args.json
+          else f"{path}\n{format_summary(rep)}\n{feedback.format_usefulness(rep['usefulness'])}")
 
 
 def cmd_terms_report(args):
@@ -538,6 +543,26 @@ def cmd_hook_outcomes(args):
     print(json.dumps(rep) if args.json else ho.format_report(rep))
     short = args.min_coverage is not None and (rep["coverage"] or 0.0) < args.min_coverage
     sys.exit(1 if short else 0)
+
+
+def cmd_hook_feedback(args):
+    """The gate for the learned usefulness weight: train on the early sessions, replay the late ones (#303)."""
+    from .eval import feedback
+
+    try:
+        sessions = feedback.load_sessions([Path(p) for p in args.transcript], window=args.window)
+    except OSError as e:
+        print(f"hook-feedback: cannot read {e.filename}: {e.strerror}", file=sys.stderr)
+        sys.exit(2)
+    rep = feedback.gate(sessions, share=args.split, seed=args.seed)
+    ledger = rep.pop("ledger")
+    if args.out:
+        out = Path(args.out)
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "usefulness.json").write_text(json.dumps(ledger), encoding="utf-8", newline="\n")
+        (out / "report.json").write_text(json.dumps(rep, indent=2), encoding="utf-8", newline="\n")
+    print(json.dumps(rep) if args.json else feedback.format_report(rep))
+    sys.exit(0 if rep["verdict"] == "passes" else 1)
 
 
 def cmd_hook_fixes(args: argparse.Namespace) -> None:
@@ -1891,6 +1916,20 @@ def main():
                            help="exit 1 when the labelled share is below this (0 to 1)")
     hq_parser.add_argument("--json", action="store_true")
     hq_parser.set_defaults(func=cmd_hook_outcomes)
+
+    hf_parser = subparsers.add_parser(
+        "hook-feedback",
+        help="Decide whether the hook's learned usefulness weight beats the fixed one (#303): usefulness is "
+             "counted on the earliest sessions and replayed on the latest. Exit 0 only when it passes.",
+    )
+    hf_parser.add_argument("transcript", nargs="+", help="transcript .jsonl files or directories of them")
+    hf_parser.add_argument("--split", type=float, default=0.6, help="share of sessions, earliest first, to learn from")
+    hf_parser.add_argument("--window", type=int, default=5,
+                           help="tool calls after a lesson in which a get_entry counts as an effect")
+    hf_parser.add_argument("--seed", type=int, default=0, help="seed of the bootstrap")
+    hf_parser.add_argument("--out", default="", help="directory for usefulness.json (train half) and report.json")
+    hf_parser.add_argument("--json", action="store_true")
+    hf_parser.set_defaults(func=cmd_hook_feedback)
 
     hp_parser = subparsers.add_parser(
         "hook-picture",

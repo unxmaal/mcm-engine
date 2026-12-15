@@ -632,6 +632,7 @@ re-indexes on every query (O(N)), so it is not suitable for production query loa
 | `MCM_KB_RULES` | Go hook only. `0` turns off hook rows from the knowledge base: `list_triggers` is not fetched and `<project>/.claude/mcm-rules.cache.json` is not read. Default on. |
 | `MCM_COGNITION` | Go hook only, prepared mode only. `live` turns on unprompted observations (#301): the background `mcm-hook prepare` asks `cognition_candidates` at most once per 15 minutes per project, and `mcm-hook prepared user-prompt-submit` may add one `[MCM observation ...]` line at a quiet prompt. Unset or `off` is off; any other value is off and logged once per session. Default off. |
 | `MCM_COGNITION_PROJECT` | Go hook only. The project name sent with a `cognition_candidates` scan. Default: the name of the project root directory (the one holding `.git` or `.claude`), cut to 128 bytes. Set it when entries are stored under another project name. |
+| `MCM_FEEDBACK` | Go hook only. `shadow` or `live` turns on per-entry usefulness (#303): the background `mcm-hook prepare` counts in `<project>/.claude/mcm-usefulness.json` how often each lesson entry was shown and how often it was then fetched; `live` weighs lesson ranking by it and holds back an entry shown 5 times with no fetch, `shadow` only logs what would change. Default off. |
 | `MCM_FIXATION_THRESHOLD` | same-file edits before the hook's fixation advisory |
 | `MCM_INJECT_MAX_BYTES` | cap on what the prompt hook injects (default 2048, `0` = no cap) |
 | `MCM_SNIPPET_MAX` / `MCM_INLINE_FIELD_MAX` / `MCM_HEADLINE_MAX` | search output caps in characters: match snippet (160), inline Why/Fix field (320), summary headline (300); `0` = no cap |
@@ -714,6 +715,15 @@ adds the hook's own record of the session (the ask, the phase, open failures, un
 in play) to what it prints today. Both read local files only. On one delegated task where the fact
 was only in the parent's failure output, the subagent got it right 3 times of 3 with the brief and
 0 of 3 without (`examples/paired-eval/subagent/`).
+
+The hook can learn which entries are worth showing (#303), and this is off: `MCM_FEEDBACK=shadow`
+counts, per entry, how often it was shown and how often the agent then opened it, in
+`<project>/.claude/mcm-usefulness.json`; `live` also weighs the ranking by that and stops showing
+an entry after five showings with no effect, for 30 days or until its title changes. It stays off
+because the gate could not be decided: in 317 recorded showings no lesson was ever followed by a
+fetch, so there is nothing to learn from yet (#336). `mcm-engine hook-feedback PATH...` reruns the
+gate on a time split of your own sessions and exits 0 only when the learned weight beats the fixed
+one; `lessons-report` shows the counts.
 
 ### The daemon and container
 

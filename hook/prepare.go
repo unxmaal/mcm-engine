@@ -342,6 +342,7 @@ func prepare(event map[string]any) {
 	var p *picture
 	if transcript, _ := event["transcript_path"].(string); transcript != "" {
 		p = updatePicture(transcript, picturePath(cwd, session))
+		feedbackFlush(cwd, session, picturePath(cwd, session), p)
 	}
 	path := candPath(cwd, session)
 	prev := loadCandidates(path)

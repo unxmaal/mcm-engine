@@ -228,8 +228,10 @@ def _label(records: list[dict], window: int, session: str) -> Rows:
                          "kind": kind, "ids": refs, "fetched": outcome == "opened", "notice": deny[1],
                          "channel": deny[0], "outcome": outcome})
             continue
+        got = [_fetched_id(c) for c in nxt[:window] if not result.get(c["id"])]
         row = {"_key": key, "session": session, "event": event, "tool_use_id": tid, "kind": kind, "ids": ids,
-               "fetched": bool(ids) and any(_fetched_id(c) in ids and not result.get(c["id"]) for c in nxt[:window])}
+               "fetched": any(i in got for i in ids), "fetched_ids": [i for i in ids if i in got],
+               "at": _stamp(records[pos])}
         if kind == "brief":
             mine = [c for c in nxt if c["agent"] == records[pos].get("agentId")][:window]
             row["fetched"] = any(_fetched_id(c) in ids and not result.get(c["id"]) for c in mine)

@@ -117,6 +117,8 @@ type picture struct {
 	Fixes    []picFix           `json:"fixes"`
 	Logs     []picLog           `json:"logs"`
 	Shelf    []picFailure       `json:"shelf"`
+	Shown    []picShown         `json:"shown,omitempty"`
+	Verdicts []picVerdict       `json:"verdicts,omitempty"`
 	partial  []byte
 }
 
@@ -690,6 +692,7 @@ func (p *picture) toolUse(b map[string]any) {
 		p.kbWrite(suffix)
 	}
 	p.note(callWords(name, suffix, input)...)
+	p.fbCall(id, suffix, input)
 	call.At = p.Calls
 	if kinds == nil && call.Kind != "other" {
 		kinds = []string{call.Kind}
@@ -712,6 +715,7 @@ func (p *picture) toolUse(b map[string]any) {
 
 func (p *picture) toolResult(b map[string]any) {
 	id, _ := b["tool_use_id"].(string)
+	p.fbResult(id, truthy(b["is_error"]))
 	call, ok := p.Pending[id]
 	if !ok {
 		return
@@ -935,6 +939,9 @@ func (p *picture) record(line []byte) {
 	}
 	if att := dict(rec["attachment"]); att != nil {
 		if att["type"] == "hook_additional_context" {
+			if feedbackMode() != "off" {
+				p.fbShown(rec, att)
+			}
 			if text := picResultText(att["content"]); text != "" {
 				p.see(text)
 			} else if list, ok := att["content"].([]any); ok {

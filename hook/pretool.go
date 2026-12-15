@@ -623,10 +623,14 @@ func runPreToolUse(raw []byte) int {
 		})
 	}
 	if lesson != nil {
-		appendEvent(ep, map[string]any{
+		rec := map[string]any{
 			"ts": nowEpoch(), "session_id": sessionID, "tool": tool, "action": "lessons",
 			"status": lesson.status, "query": lesson.query, "ids": lesson.ids, "ms": lesson.ms,
-		})
+		}
+		if lesson.feedback != nil {
+			rec["feedback"] = lesson.feedback
+		}
+		appendEvent(ep, rec)
 	}
 	if fixation != "" {
 		appendEvent(ep, map[string]any{
