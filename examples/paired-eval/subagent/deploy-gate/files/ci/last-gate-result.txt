@@ -1,0 +1,1 @@
+FAILED deploy gate: config/uploader.toml max_part_mb must be 48 for the eu-west bucket (found 64)

@@ -106,6 +106,7 @@ def install(dest_dir: Path, *, version: str, from_dir: Optional[Path] = None,
 
 
 PREPARED_BLOCKING = ("PreToolUse", "UserPromptSubmit")
+PREPARED_EVENTS = PREPARED_BLOCKING + ("SessionStart",)
 PREPARE_ON = ("UserPromptSubmit", "PostToolUse")
 
 
@@ -117,13 +118,14 @@ def settings_snippet(binary: Path, prepared: bool = False, wake: bool = False) -
         raise ValueError("the wake hook needs prepared mode")
     exe = f'"{binary.as_posix()}"'
     hooks = {event: [{"hooks": [{"type": "command", "timeout": 5, "command":
-                                 f"{exe} {'prepared ' if prepared and event in PREPARED_BLOCKING else ''}{command}"}]}]
+                                 f"{exe} {'prepared ' if prepared and event in PREPARED_EVENTS else ''}{command}"}]}]
              for event, command in EVENTS.items()}
     if prepared:
         background = {"type": "command", "command": f"{exe} prepare", "async": True, "timeout": 15}
         for event in PREPARE_ON:
             hooks.setdefault(event, [{"hooks": []}])[0]["hooks"].append(background)
-        hooks["Stop"] = [{"hooks": [{"type": "command", "timeout": 5, "command": f"{exe} prepared stop"}]}]
+        for event, command in (("Stop", "stop"), ("SubagentStart", "subagent-start")):
+            hooks[event] = [{"hooks": [{"type": "command", "timeout": 5, "command": f"{exe} prepared {command}"}]}]
     if wake:
         on_prompt = hooks["UserPromptSubmit"][0]["hooks"]
         on_prompt[-1] = {**background, "command": f"{exe} noscan prepare"}
@@ -134,6 +136,7 @@ def settings_snippet(binary: Path, prepared: bool = False, wake: bool = False) -
 def _bench_events(cwd: Path) -> dict[str, tuple[dict, str]]:
     """Per command: an event that makes the hook do work, and the file that work leaves."""
     base = {"session_id": "bench", "cwd": str(cwd)}
+    parent = {**base, "session_id": PARENT, "transcript_path": str(cwd / "parent.jsonl")}
     state, events = ".claude/mcp-enforcement-state.json", ".claude/mcp-enforcement-events.jsonl"
     return {
         "hook": ({**base, "tool_name": "Edit", "tool_input": {
@@ -150,22 +153,47 @@ def _bench_events(cwd: Path) -> dict[str, tuple[dict, str]]:
                      "transcript_path": str(cwd / "transcript.jsonl")}, ".claude/mcm-picture/bench.json"),
         "prepared stop": ({**base, "hook_event_name": "Stop", "transcript_path": str(cwd / "transcript.jsonl")},
                           ".claude/mcm-picture/bench.json"),
+        "prepared subagent-start": ({**parent, "hook_event_name": "SubagentStart", "agent_id": "a1",
+                                     "agent_type": "general-purpose"}, events),
+        "prepared session-start": ({**parent, "hook_event_name": "SessionStart", "source": "compact"}, state),
     }
 
 
-GO_ONLY = ("prepared hook", "prepare", "prepared stop")
+GO_ONLY = ("prepared hook", "prepare", "prepared stop", "prepared subagent-start", "prepared session-start")
+SAYS = {"prepared subagent-start": b"From the parent session", "prepared session-start": b"Still failing"}
+PARENT = "bench-parent"
 BENCH_EVENTS = tuple(EVENTS.values()) + GO_ONLY
 
 
-def _full_candidates(cwd: Path) -> None:
+def _full_candidates(cwd: Path, session: str = "bench", ask: str = "") -> None:
     """A candidates file as large as prepare ever writes, so the prepared hook is timed at its worst."""
     block = ("[RULE #{n}] Every Dockerfile sets USER 65532 before CMD (containers)\n"
              "  A Dockerfile that ends as root fails the image scan. Fix: add USER 65532 before CMD.\n")
     texts = ["\n".join(block.format(n=q * 10 + i) for i in range(8)) for q in range(8)]
-    path = cwd / ".claude" / "mcm-picture" / "bench.cand.json"
+    path = cwd / ".claude" / "mcm-picture" / f"{session}.cand.json"
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"version": 1, "at": time.time(), "ask": "", "ms": 0, "entries": [],
+    path.write_text(json.dumps({"version": 1, "at": time.time(), "ask": ask, "ms": 0, "entries": [],
                                 "queries": [f"q{q}" for q in range(8)], "texts": texts}), encoding="utf-8")
+
+
+def _parent_session(cwd: Path, hook_cmd: Sequence[str], env: dict) -> None:
+    """A parent session with an open failure, a file in play and full candidates, pictured by the hook itself."""
+    ask = "Write a Dockerfile for the uploader"
+    records = [{"type": "user", "message": {"content": ask}}]
+    for i in range(3):
+        records += [
+            {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": f"t{i}", "name": "Bash", "input": {
+                "command": f"uv run pytest tests/test_{i}.py -q"}}]}},
+            {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": f"t{i}", "is_error": True, "content":
+                                                      f"Exit code 1\nFAILED tests/test_{i}.py::test_x - KeyError: 'tier'"}]}}]
+    records += [
+        {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "e1", "name": "Edit", "input": {
+            "file_path": str(cwd / "Dockerfile"), "old_string": "a", "new_string": "b"}}]}},
+        {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "e1", "content": "ok"}]}}]
+    (cwd / "parent.jsonl").write_text("".join(json.dumps(r) + "\n" for r in records), encoding="utf-8", newline="\n")
+    event = {"session_id": PARENT, "cwd": str(cwd), "transcript_path": str(cwd / "parent.jsonl")}
+    subprocess.run([*hook_cmd, "picture"], input=json.dumps(event).encode("utf-8"), capture_output=True, env=env)
+    _full_candidates(cwd, PARENT, ask)
 
 
 COGNITION_BENCH = ("prepared user-prompt-submit", "prepared user-prompt-submit live")
@@ -208,6 +236,8 @@ def bench(hook_cmd: Sequence[str], *, runs: int = 40, warmup: int = 5, cognition
         _full_candidates(cwd)
         is_go = subprocess.run([*hook_cmd, "version"], input=b"", capture_output=True,
                                env=env).stdout.startswith(b"mcm-hook")
+        if is_go:
+            _parent_session(cwd, hook_cmd, env)
         cases = {name: (name.split(), event, leaves, {}, None) for name, (event, leaves) in _bench_events(cwd).items()}
         if cognition and is_go:
             prompt = {"session_id": "bench-quiet", "cwd": str(cwd), "hook_event_name": "UserPromptSubmit",
@@ -226,7 +256,8 @@ def bench(hook_cmd: Sequence[str], *, runs: int = 40, warmup: int = 5, cognition
                 t0 = time.perf_counter()
                 p = subprocess.run([*hook_cmd, *args], input=raw, capture_output=True, env={**env, **extra})
                 elapsed = (time.perf_counter() - t0) * 1000.0
-                if p.returncode != 0 or not (cwd / leaves).exists() or (before and b"MCM observation" not in p.stdout):
+                says = b"MCM observation" if before else SAYS.get(command, b"")
+                if p.returncode != 0 or not (cwd / leaves).exists() or says not in p.stdout:
                     raise HookBinaryError(f"{command}: the hook did not do its work (exit {p.returncode})")
                 if i >= warmup:
                     times.append(elapsed)

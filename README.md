@@ -706,6 +706,15 @@ says so once, with a draft to store: on a later tool call, or at the end of the 
 break-and-restore run made to prove a test is not counted. `mcm-engine hook-fixes` measures it
 against a reader's labels.
 
+The prepared settings also brief subagents and restore the picture after a compaction (#302). When
+a subagent starts, `mcm-hook prepared subagent-start` hands it what the parent session learned:
+failures still open, fixes found and not stored, and up to three prepared entries, in at most
+1,500 bytes, and nothing when there is nothing to say. After a compaction, `prepared session-start`
+adds the hook's own record of the session (the ask, the phase, open failures, unstored fixes, files
+in play) to what it prints today. Both read local files only. On one delegated task where the fact
+was only in the parent's failure output, the subagent got it right 3 times of 3 with the brief and
+0 of 3 without (`examples/paired-eval/subagent/`).
+
 ### The daemon and container
 
 Rebuild and redeploy the image, or restart `serve` from the updated code. Schema

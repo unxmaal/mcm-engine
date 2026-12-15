@@ -16,6 +16,7 @@ var commands = map[string]func([]byte) int{
 	"picture":               runPicture,
 	"prepare":               runPrepare,
 	"stop":                  runStop,
+	"subagent-start":        runSubagentStart,
 	"cognition-wake":        runCognitionWake,
 	"version":               printVersion,
 	"x-picture":             debugPicture,

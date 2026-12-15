@@ -39,6 +39,7 @@ type picFailure struct {
 	Targets []string `json:"targets,omitempty"`
 	Wide    bool     `json:"wide,omitempty"`
 	Text    string   `json:"text"`
+	Cmd     string   `json:"cmd,omitempty"`
 	Term    string   `json:"term,omitempty"`
 	Tests   bool     `json:"tests,omitempty"`
 	Lint    bool     `json:"lint,omitempty"`
@@ -849,7 +850,7 @@ func (p *picture) toolResult(b map[string]any) {
 	}
 	if failed {
 		term, _ := failureTerm(scan, "Bash")
-		p.Open = append(p.Open, picFailure{Sig: call.Sig, Progs: call.Progs, Targets: call.Targets, Wide: call.Wide,
+		p.Open = append(p.Open, picFailure{Sig: call.Sig, Progs: call.Progs, Targets: call.Targets, Wide: call.Wide, Cmd: call.Cmd,
 			Text: cutRunes(shown, picTextBytes), Term: term, Tests: failTests, Lint: failLint && !failTests && !(carried && !closed), At: call.At, picTrail: trail})
 	} else if call.Kind == "wrap" && !isErr {
 		if p.Shelf = append(p.Shelf, p.Open...); len(p.Shelf) > shelfMax {

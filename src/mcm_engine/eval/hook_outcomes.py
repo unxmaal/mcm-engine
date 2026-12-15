@@ -21,6 +21,8 @@ KINDS = (
     ("voice", ("House voice:",)),
     ("resume_context", ("Resume context for",)),
     ("deny", ("DENIED (",)),
+    ("brief", ("From the parent session:",)),
+    ("picture", ("Where this session stood before the compaction",)),
 )
 UNJUDGED = ("no_followup", "unmeasurable", "unknown")
 GATE_SUBS = (("count", ("STOP.", "reminder: still no look-first")), ("risk", ("consequential op on",)),
@@ -34,6 +36,7 @@ NOTICE = "observation"
 NOTICE_SECONDS = 30 * 60.0
 _NOTICE_RE = re.compile(r"^\[MCM observation ([0-9A-Z]{4})\] (.+)$", re.M)
 _REF_RE = re.compile(r"\b(rule|knowledge|negative|error|session|snapshot)#(\d+)")
+_BRIEF_CMD_RE = re.compile(r"Still failing: `([^`]+)`")
 _WAKE_TYPES = ("async_hook_response", "hook_blocking_error", "hook_system_message", "hook_stopped_continuation")
 
 
@@ -157,6 +160,7 @@ def _label(records: list[dict], window: int, session: str) -> Rows:
                     repeated += 1
                     continue
                 call = {"id": b["id"], "name": str(b.get("name") or ""), "pos": pos, "main": _is_main(rec),
+                        "agent": rec.get("agentId"),
                         "input": b.get("input") if isinstance(b.get("input"), dict) else {}}
                 call_at[b["id"]] = call
                 calls.append(call)
@@ -226,6 +230,12 @@ def _label(records: list[dict], window: int, session: str) -> Rows:
             continue
         row = {"_key": key, "session": session, "event": event, "tool_use_id": tid, "kind": kind, "ids": ids,
                "fetched": bool(ids) and any(_fetched_id(c) in ids and not result.get(c["id"]) for c in nxt[:window])}
+        if kind == "brief":
+            mine = [c for c in nxt if c["agent"] == records[pos].get("agentId")][:window]
+            row["fetched"] = any(_fetched_id(c) in ids and not result.get(c["id"]) for c in mine)
+            row["outcome"] = "used" if row["fetched"] or _reran(mine, message) else "not_used" if mine else "unknown"
+            rows.append(row)
+            continue
         if kind == "gate":
             row["sub"] = next(sub for sub, heads in GATE_SUBS if message[len(TAG):].startswith(heads))
         if kind == "deny":
@@ -235,6 +245,12 @@ def _label(records: list[dict], window: int, session: str) -> Rows:
                                   "No results for" in message)
         rows.append(row)
     return rows
+
+
+def _reran(calls: list[dict], message: str) -> bool:
+    """One of the calls runs a command the brief listed as still failing."""
+    listed = _BRIEF_CMD_RE.findall(message)
+    return any(c["name"] == "Bash" and cmd in str(c["input"].get("command") or "") for c in calls for cmd in listed)
 
 
 def label_records(records: list[dict], *, window: int = 5, session: str = "") -> list[dict]:
@@ -248,7 +264,7 @@ def label_records(records: list[dict], *, window: int = 5, session: str = "") ->
 def _outcome(kind, row, hooked, hooked_failed, first, near, result, denied, empty) -> str:
     if kind in ("timeout", "crash"):
         return "lost"
-    if kind in ("voice", "resume_context"):
+    if kind in ("voice", "resume_context", "picture"):
         return "unmeasurable"
     if kind == "unknown":
         return "unknown"
@@ -300,16 +316,24 @@ def load_records(path: Path) -> list[dict]:
 
 
 def label_paths(paths: Iterable[Path], *, window: int = 5) -> list[dict]:
-    """Rows for every transcript file named, or found in a named directory, oldest name first."""
-    files = []
+    """Rows for every transcript file named, or found in a named directory, oldest name first. A directory
+    also gives the subagent briefs in its sessions' subagent files, and nothing else from those (#302)."""
+    files, briefs = [], set()
     for p in map(Path, paths):
         files.extend(sorted(p.glob("*.jsonl")) if p.is_dir() else [p])
+        if p.is_dir():
+            inner = sorted(p.glob("*/subagents/*.jsonl"))
+            files.extend(inner)
+            briefs.update(inner)
     seen, rows = set(), Rows()
     for f in files:
         labelled = _label(load_records(f), window, f.stem)
-        rows.repeated += labelled.repeated
+        if f not in briefs:
+            rows.repeated += labelled.repeated
         for row in labelled:
             key = row.pop("_key")
+            if f in briefs and row["kind"] != "brief":
+                continue
             if key is not None and key in seen:
                 continue
             seen.add(key)

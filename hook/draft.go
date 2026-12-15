@@ -18,15 +18,19 @@ const (
 
 func fixKey(f picFix) string { return strconv.FormatInt(f.At, 10) + " " + f.Sig }
 
-func fixDraft(f picFix) string {
+func fixEdits(f picFix) string {
 	var names []string
 	for _, path := range f.Files {
 		names = append(names, filepath.Base(slashed(path)))
 	}
-	edits := "an edit"
 	if len(names) > 0 {
-		edits = "edits to " + strings.Join(names, ", ")
+		return "edits to " + strings.Join(names, ", ")
 	}
+	return "an edit"
+}
+
+func fixDraft(f picFix) string {
+	edits := fixEdits(f)
 	lines := pySplitLines(pyStrip(f.Text))
 	if len(lines) > 2 {
 		lines = lines[:2]
