@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -25,6 +26,57 @@ const (
 	candTextMax    = 8000
 	prepFoundMax   = 24
 )
+
+// Files the tools made (#353): under one of these directories below the project, under tasks outside one, or named by an id.
+var (
+	generatedDirs = set("tmp", "temp", "scratch", "scratchpad", "tool-results")
+	uuidStemRE    = regexp.MustCompile(`^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
+	hexStemRE     = regexp.MustCompile(`^[0-9a-f]{8,}$`)
+	mixedStemRE   = regexp.MustCompile(`^[a-z][a-z0-9]*[0-9][a-z]+[0-9][a-z0-9]*$`)
+)
+
+func generatedPath(path string) bool {
+	if path == "" {
+		return false
+	}
+	p, abs, inProject := slashed(path), filepath.IsAbs(path), false
+	if real, ok := resolve(path); abs && ok {
+		if root, found := markedRoot(filepath.Dir(real)); found {
+			if rel, err := filepath.Rel(root, real); err == nil && !strings.HasPrefix(rel, "..") {
+				p, inProject = slashed(rel), true
+			}
+		}
+	}
+	dirs := strings.Split(strings.ToLower(p), "/")
+	for _, d := range dirs[:len(dirs)-1] {
+		if generatedDirs[d] || (d == "tasks" && abs && !inProject) {
+			return true
+		}
+	}
+	stem, digits := fileTopic(path), 0
+	for _, r := range stem {
+		if r >= '0' && r <= '9' {
+			digits++
+		}
+	}
+	return uuidStemRE.MatchString(stem) || (digits >= 3 && hexStemRE.MatchString(stem)) ||
+		(len(stem) >= 9 && mixedStemRE.MatchString(stem))
+}
+
+// lookupTerms are the call's terms for a lookup: path arguments stay, files the tools made do not (#353).
+func lookupTerms(tool string, ti map[string]any) []string {
+	if cmd, ok := ti["command"].(string); ok && strings.EqualFold(tool, "bash") {
+		ti = map[string]any{"command": argRE.ReplaceAllStringFunc(cmd, func(a string) string {
+			if pathishRE.MatchString(a) && generatedPath(strings.Trim(a, `'"`)) {
+				return "''"
+			}
+			return a
+		})}
+	} else if generatedPath(truthyStr(firstTruthy(ti, "file_path", "path"))) {
+		return nil
+	}
+	return actionTermsFor(tool, ti).terms
+}
 
 var prepSources = []string{"failure", "call", "words", "file", "said", "ask", "loose"}
 
@@ -237,7 +289,7 @@ func buildQueriesFrom(p *picture, prompt string, call map[string]any) ([]string,
 	from = "call"
 	if call != nil {
 		n := 0
-		for _, t := range actionTermsFor(truthyStr(call["tool_name"]), dict(call["tool_input"])).terms {
+		for _, t := range lookupTerms(truthyStr(call["tool_name"]), dict(call["tool_input"])) {
 			if n < prepCallTerms && !genericTerm(t) && add(t) {
 				n++
 			}
@@ -256,7 +308,7 @@ func buildQueriesFrom(p *picture, prompt string, call map[string]any) ([]string,
 	if p != nil {
 		n := 0
 		for _, f := range p.Files {
-			if n < prepFileTerms && add(fileTopic(f.Path)) {
+			if n < prepFileTerms && !generatedPath(f.Path) && add(fileTopic(f.Path)) {
 				n++
 			}
 		}
