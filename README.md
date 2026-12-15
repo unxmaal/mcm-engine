@@ -406,6 +406,23 @@ Add to `~/.claude/settings.json` or a project's `.claude/settings.local.json`:
   under `rules/`, ask before a new `.md` file, ask before branching with no fetch, and a note on
   the first code edit with no issue touched.
 
+  A stored rule can carry a row (#300), so a lesson stored today is enforced in the next session
+  with no release. Put a fenced block in the rule's `content`:
+
+  ````
+  ```mcm-trigger
+  {"tool": "Bash", "action": "deny", "reason": "...", "instead": "...",
+   "when": {"program": ["docker"], "sub": [["system"], ["prune"]]}}
+  ```
+  ````
+
+  `list_triggers` returns the rows of every live rule in one call. The Go hook fetches them in
+  the background (`prepare`, or `session-start` outside prepared mode), at most every ten
+  minutes, into `<project>/.claude/mcm-rules.cache.json`; the blocking path reads only that
+  file. Rows from the KB can only add: one that names a built-in row's id, or sets `off`, is
+  dropped. A cache older than seven days is ignored. Recall the rule and the row goes at the
+  next fetch. `MCM_KB_RULES=0` turns the fetch and the cache off.
+
 #### Wire the compaction hooks (optional)
 
 Long sessions compact often, and each summary drops detail. Two hooks make the save
