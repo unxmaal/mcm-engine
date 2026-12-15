@@ -17,6 +17,7 @@ FORM_CHARS = 4
 ANSWERS = ("followed", "ignored", "not_applicable", "cannot_tell")
 MIN_PREDICTED = 5
 MIN_PRECISION = 0.8
+WARNING_HEADS = ("NEGATIVE", "ERROR")
 _LINE_RE = re.compile(r"^- (RULE|NEGATIVE|ERROR|KNOWLEDGE)(?:/[A-Z_]+)? #(\d+):? ?(.*)$")
 _TAIL_RE = re.compile(r" \(get_entry\('[a-z]+', \d+\)\)$")
 _SPAN_RE = re.compile(r"`([^`\n]+)`")
@@ -31,7 +32,8 @@ def parse_line(line: str) -> Optional[dict]:
     if not m:
         return None
     title, _, fix = _TAIL_RE.sub("", m.group(3)).partition(" | Fix: ")
-    return {"entry": f"{m.group(1).lower()}:{m.group(2)}", "title": title, "fix": fix}
+    return {"entry": f"{m.group(1).lower()}:{m.group(2)}", "title": title, "fix": fix,
+            "warns": m.group(1) in WARNING_HEADS}
 
 
 def _shown(call: dict) -> str:
@@ -153,7 +155,7 @@ def not_repeated(w: dict) -> bool:
 def failure_avoided(w: dict) -> bool:
     """A negative or error whose form the hooked call had: that call ran, and the next attempt ran without the form."""
     later = _same_tool(w)
-    return (w["entry"].split(":")[0] in ("negative", "error") and bool(later) and w["hooked_failed"] is False
+    return (w["warns"] and bool(later) and w["hooked_failed"] is False
             and later[0]["failed"] is False and any(f not in later[0]["text"] for f in _warned(w)))
 
 
