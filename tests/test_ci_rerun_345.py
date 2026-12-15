@@ -166,6 +166,7 @@ def _answers(name, tip=None, extra_run=None):
     full_jobs = [{**j, "html_url": "https://example.invalid/job", "steps": [{**s, "name": "n"} for s in j["steps"]]} for j in jobs]
     return rid, {
         f"api repos/{R}/actions/runs/{rid}": full_run,
+        f"api repos/{R}/actions/runs/{rid}/attempts/1": {**full_run, "run_attempt": 1},
         f"api repos/{R}/actions/runs/{rid}/attempts/1/jobs?per_page=100": {"total_count": len(jobs), "jobs": full_jobs},
         f"api repos/{R}": {"default_branch": "main", "full_name": R},
         f"api repos/{R}/git/ref/heads/main": {"ref": "refs/heads/main", "object": {"sha": tip}},
@@ -304,12 +305,13 @@ def test_a_rerun_gh_refuses_fails_the_step(tmp_path):
 @POSIX
 @pytest.mark.parametrize("name", sorted(p.stem for p in FIXTURES.glob("*.json")))
 def test_record_prints_exactly_what_the_fixtures_hold(tmp_path, name):
-    rid, answers = _answers(name)
+    rid, answers = _answers(name, extra_run={"run_attempt": 3})
     p, calls = _run(tmp_path, answers, str(rid), "--record")
     assert p.returncode == 0, p.stderr
     run, jobs = _load(name)
     assert json.loads(p.stdout) == {"run": run, "jobs": jobs}
-    assert len(calls) == 2
+    assert calls == [["api", f"repos/{R}/actions/runs/{rid}/attempts/1"],
+                     ["api", f"repos/{R}/actions/runs/{rid}/attempts/1/jobs?per_page=100"]]
 
 
 def test_the_six_recorded_payloads_are_all_there():
@@ -376,7 +378,9 @@ def test_no_expression_reaches_a_run_body():
 def test_the_step_as_written_reruns_the_recorded_main_cancel(tmp_path):
     rid, answers = _answers("main_no_runner")
     env = _fake(tmp_path, answers)
-    (tmp_path / "bin" / "python3").symlink_to(sys.executable)
+    py = tmp_path / "bin" / "python3"
+    py.write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n', encoding="utf-8")
+    py.chmod(0o755)
     step = next(s for s in _job()["steps"] if "run" in s)
     p = subprocess.run([shutil.which("bash"), "-eo", "pipefail", "-c", step["run"]], cwd=str(REPO),
                        env={**env, "RUN_ID": str(rid)}, capture_output=True, text=True)
