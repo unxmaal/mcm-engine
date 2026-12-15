@@ -23,7 +23,7 @@ const (
 	prepBudget     = 8 * time.Second
 	candMaxAge     = 30 * 60.0
 	candTextMax    = 8000
-	prepFoundMax   = 16
+	prepFoundMax   = 24
 )
 
 var prepSources = []string{"failure", "call", "words", "file", "said", "ask", "loose"}

@@ -134,6 +134,13 @@ func TestPrepareCapsTheIdsItLogsAndSaysHowManyThereWere(t *testing.T) {
 	}
 }
 
+func TestAKindWithNoLetterIsLoggedWhole(t *testing.T) {
+	ids, n := foundIDs("[RULE #007] a\n[PLUGIN #3] b\n[ERROR #12] c\n[RULE #7] again", 8)
+	if n != 3 || strings.Join(ids, " ") != "r7 plugin:3 e12" {
+		t.Errorf("ids %v of %d", ids, n)
+	}
+}
+
 func TestAFailedRoundLogsWhatItAskedAndNoResults(t *testing.T) {
 	root := project(t)
 	t.Setenv("MCM_MCP_URL", "http://127.0.0.1:1/mcp")
