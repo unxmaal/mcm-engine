@@ -153,6 +153,7 @@ var (
 	picSpanRE   = regexp.MustCompile(`^[\d.]+[smhd]?$`)
 	picAssignRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
 	picSidRE    = regexp.MustCompile(`[^A-Za-z0-9._-]`)
+	picLinkRE   = regexp.MustCompile(`(?m)^\s*https?://\S+/(?:issues|pull|pulls|merge_requests)/\d+(?:#\S+)?\s*$`)
 
 	picRefusals = []string{"Permission for this action", "PreToolUse:", "The user doesn't want to",
 		"The server-side auto mode", "<tool_use_error>Blocked", "[Request interrupted"}
@@ -731,6 +732,11 @@ func (p *picture) toolResult(b map[string]any) {
 	text := picResultText(b["content"])
 	if call.KB {
 		p.see(text)
+	}
+	if call.Sig != "" && call.Kind != "wrap" && !truthy(b["is_error"]) && picLinkRE.MatchString(text) {
+		if p.Recent = append(p.Recent, "wrap"); len(p.Recent) > recentMax {
+			p.Recent = p.Recent[len(p.Recent)-recentMax:]
+		}
 	}
 	if call.Sig == "" {
 		return
