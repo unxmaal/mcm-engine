@@ -88,3 +88,72 @@ func debugTerm(raw []byte) int {
 	json.NewEncoder(os.Stdout).Encode(results)
 	return 0
 }
+
+// debugPrepare prints the queries for the first upto bytes of a transcript, and with "search" the candidates.
+// With "uptos" it reads the transcript once and answers for each cut, in order.
+func debugPrepare(raw []byte) int {
+	event, ok := readEvent(raw)
+	if !ok {
+		return 0
+	}
+	cwd, _ := eventCwd(event)
+	answer := func(queries []string) *candFile {
+		out := &candFile{Version: candVersion, Queries: queries, Texts: []string{}, Entries: []candEntry{}}
+		if truthy(event["search"]) && len(queries) > 0 {
+			if url, headers := mcpEndpoint(cwd); url != "" {
+				if texts, err := prepSearch(url, headers, queries); err == nil {
+					out.Texts = texts
+					out.index()
+				}
+			}
+		}
+		out.Texts = nil
+		return out
+	}
+	if given, ok := event["queries"].([]any); ok {
+		queries := []string{}
+		for _, q := range given {
+			if s, ok := q.(string); ok {
+				queries = append(queries, s)
+			}
+		}
+		json.NewEncoder(os.Stdout).Encode(answer(queries))
+		return 0
+	}
+	var data []byte
+	if transcript, _ := event["transcript_path"].(string); transcript != "" {
+		var err error
+		if data, err = os.ReadFile(transcript); err != nil {
+			return 0
+		}
+	}
+	prompt, _ := event["prompt"].(string)
+	var call map[string]any
+	if truthy(event["tool_name"]) {
+		call = event
+	}
+	if cuts, ok := event["uptos"].([]any); ok {
+		p, at := newPicture(), 0
+		results := []*candFile{}
+		for _, c := range cuts {
+			f, _ := asFloat(c)
+			if upto := int(f); upto > at && upto <= len(data) {
+				p.feed(data[at:upto])
+				at = upto
+			}
+			results = append(results, answer(buildQueries(p, prompt, call)))
+		}
+		json.NewEncoder(os.Stdout).Encode(map[string]any{"results": results})
+		return 0
+	}
+	var p *picture
+	if data != nil {
+		if upto, ok := asFloat(event["upto"]); ok && int(upto) < len(data) {
+			data = data[:int(upto)]
+		}
+		p = newPicture()
+		p.feed(data)
+	}
+	json.NewEncoder(os.Stdout).Encode(answer(buildQueries(p, prompt, call)))
+	return 0
+}

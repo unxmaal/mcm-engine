@@ -14,9 +14,11 @@ var commands = map[string]func([]byte) int{
 	"user-prompt-submit":    runUserPromptSubmit,
 	"post-tool-use-failure": runPostToolUseFailure,
 	"picture":               runPicture,
+	"prepare":               runPrepare,
 	"version":               printVersion,
 	"x-picture":             debugPicture,
 	"x-kind":                debugKind,
+	"x-prepare":             debugPrepare,
 	"x-terms":               debugTerms,
 	"x-rank":                debugRank,
 	"x-term":                debugTerm,
@@ -42,6 +44,9 @@ func run(args []string) (code int) {
 	}()
 	if len(args) == 0 {
 		return 0
+	}
+	for _, a := range args[:len(args)-1] {
+		preparedArg = preparedArg || a == "prepared"
 	}
 	cmd, ok := commands[args[len(args)-1]]
 	if !ok {

@@ -137,8 +137,8 @@ def test_tools_are_allowed_on_the_command_line_not_in_project_settings(tmp_path,
     task = paired.load_battery(battery)[0]
     for arm in paired.ARMS:
         paired.run_one(task, arm, rep=0, out=tmp_path / "out", claude_bin=str(claude),
-                       engine_bin="e", model="sonnet", kb_url="u")
-        assert "permissions" not in paired.arm_settings(arm, "e", "u")
+                       engine_bin="e", model="sonnet", kb_url="u", hook_bin="h")
+        assert "permissions" not in paired.arm_settings(arm, "e", "u", hook_bin="h")
     for line in log.read_text().splitlines():
         argv = json.loads(line)["argv"]
         at = argv.index("--allowedTools")

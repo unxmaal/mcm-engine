@@ -13,7 +13,8 @@ import (
 )
 
 const (
-	picVersion      = 1
+	picVersion      = 3
+	wordsMax        = 24
 	askMaxBytes     = 300
 	filesMax        = 16
 	commandsMax     = 8
@@ -33,6 +34,7 @@ type picFailure struct {
 	Targets []string `json:"targets,omitempty"`
 	Wide    bool     `json:"wide,omitempty"`
 	Text    string   `json:"text"`
+	Term    string   `json:"term,omitempty"`
 	At      int64    `json:"at"`
 }
 
@@ -56,6 +58,8 @@ type picture struct {
 	Version  int                `json:"version"`
 	Offset   int64              `json:"offset"`
 	Ask      string             `json:"ask"`
+	Said     string             `json:"said"`
+	Words    []string           `json:"words"`
 	Broken   bool               `json:"ask_broken"`
 	Phase    string             `json:"phase"`
 	Calls    int64              `json:"calls"`
@@ -372,6 +376,64 @@ func (p *picture) see(text string) {
 	}
 }
 
+// note keeps the words of recent calls, newest first.
+func (p *picture) note(words ...string) {
+	for i := len(words) - 1; i >= 0; i-- {
+		w := pyStrip(words[i])
+		if w == "" {
+			continue
+		}
+		kept := []string{w}
+		for _, old := range p.Words {
+			if !strings.EqualFold(old, w) {
+				kept = append(kept, old)
+			}
+		}
+		p.Words = kept
+	}
+	if len(p.Words) > wordsMax {
+		p.Words = p.Words[:wordsMax]
+	}
+}
+
+func nameLike(w string) bool {
+	return runeLen(w) >= 4 && (strings.Contains(strings.Trim(w, "_"), "_") || camelRE.MatchString(w)) && usable(w)
+}
+
+// callWords are what a call was about: a store query whole, the names in a pattern or an edit.
+func callWords(name, suffix string, input map[string]any) []string {
+	var out []string
+	names := func(text string, max int) {
+		n := 0
+		for _, w := range wordRE.FindAllString(text, -1) {
+			if n < max && nameLike(w) && !contains(out, w) {
+				out = append(out, w)
+				n++
+			}
+		}
+	}
+	switch {
+	case suffix != name && suffix == "search":
+		if q := strings.Fields(truthyStr(input["query"])); len(q) > 0 && len(q) <= 3 {
+			out = append(out, strings.Join(q, " "))
+		}
+	case name == "Grep":
+		pattern := truthyStr(input["pattern"])
+		if names(pattern, 3); len(out) == 0 && lessonWordRE.MatchString(pattern) && runeLen(pattern) >= 4 {
+			out = append(out, pattern)
+		}
+	case picEditTools[name]:
+		names(truthyStr(input["old_string"])+" "+truthyStr(input["new_string"]), 4)
+	case name == "Bash":
+		for _, w := range wordRE.FindAllString(truthyStr(input["command"]), -1) {
+			if len(out) < 3 && nameLike(w) && w != strings.ToUpper(w) && !contains(out, w) {
+				out = append(out, w)
+			}
+		}
+	}
+	return out
+}
+
 func (p *picture) toolUse(b map[string]any) {
 	id, _ := b["id"].(string)
 	if id == "" {
@@ -419,6 +481,7 @@ func (p *picture) toolUse(b map[string]any) {
 	case suffix != name:
 		call.KB = picKBReads[suffix]
 	}
+	p.note(callWords(name, suffix, input)...)
 	call.At = p.Calls
 	if kinds == nil && call.Kind != "other" {
 		kinds = []string{call.Kind}
@@ -492,7 +555,9 @@ func (p *picture) toolResult(b map[string]any) {
 	}
 	p.Open = kept
 	if failed {
-		p.Open = append(p.Open, picFailure{Sig: call.Sig, Progs: call.Progs, Targets: call.Targets, Wide: call.Wide, Text: cutRunes(shown, picTextBytes), At: call.At})
+		term, _ := failureTerm(scan, "Bash")
+		p.Open = append(p.Open, picFailure{Sig: call.Sig, Progs: call.Progs, Targets: call.Targets, Wide: call.Wide,
+			Text: cutRunes(shown, picTextBytes), Term: term, At: call.At})
 	}
 }
 
@@ -560,6 +625,10 @@ func (p *picture) record(line []byte) {
 	for _, item := range list {
 		b := dict(item)
 		switch b["type"] {
+		case "text":
+			if text, _ := b["text"].(string); rec["type"] == "assistant" && pyStrip(text) != "" {
+				p.Said = cutRunes(pyStrip(text), askMaxBytes)
+			}
 		case "tool_use":
 			if rec["type"] == "assistant" {
 				p.toolUse(b)
