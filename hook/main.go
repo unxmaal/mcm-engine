@@ -16,6 +16,7 @@ var commands = map[string]func([]byte) int{
 	"picture":               runPicture,
 	"prepare":               runPrepare,
 	"stop":                  runStop,
+	"cognition-wake":        runCognitionWake,
 	"version":               printVersion,
 	"x-picture":             debugPicture,
 	"x-kind":                debugKind,
@@ -50,6 +51,7 @@ func run(args []string) (code int) {
 	}
 	for _, a := range args[:len(args)-1] {
 		preparedArg = preparedArg || a == "prepared"
+		noscanArg = noscanArg || a == "noscan"
 	}
 	cmd, ok := commands[args[len(args)-1]]
 	if !ok {

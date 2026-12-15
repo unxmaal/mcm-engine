@@ -454,7 +454,14 @@ func runUserPromptSubmit(raw []byte) int {
 		return 0
 	}
 	cwd, ok := eventCwd(event)
-	if !ok || prepared() || !historyRE.MatchString(strings.ReplaceAll(fold(prompt), "\x02", "\x01")) {
+	if !ok {
+		return 0
+	}
+	if prepared() {
+		cognitionPrompt(event, cwd, prompt)
+		return 0
+	}
+	if !historyRE.MatchString(strings.ReplaceAll(fold(prompt), "\x02", "\x01")) {
 		return 0
 	}
 	log := func(status, query string) {

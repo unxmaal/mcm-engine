@@ -548,6 +548,7 @@ func TestABrokenScanFileAStaleReservationAndAClockGoingBackAreSurvived(t *testin
 	kb := cogKB(t, func(map[string]any) (string, bool) {
 		return cogDoc("1:knowledge:9:0", basisCand("aaaaaaaaaaaaaaaa")), false
 	})
+	os.MkdirAll(filepath.Dir(cogScanPath(root)), 0o755)
 	writeFile(t, cogScanPath(root), `{"version": 1, "tried": "soon", [`)
 	prepare(promptEvent(root, "tidy the changelog"))
 	if n := len(kb.calls()); n != 1 {
