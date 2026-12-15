@@ -424,6 +424,12 @@ func callWords(name, suffix string, input map[string]any) []string {
 		}
 	case picEditTools[name]:
 		names(truthyStr(input["old_string"])+" "+truthyStr(input["new_string"]), 4)
+	case name == "Bash":
+		for _, w := range wordRE.FindAllString(truthyStr(input["command"]), -1) {
+			if len(out) < 3 && nameLike(w) && w != strings.ToUpper(w) && !contains(out, w) {
+				out = append(out, w)
+			}
+		}
 	}
 	return out
 }

@@ -15,6 +15,8 @@ const (
 	candVersion    = 1
 	prepMaxQueries = 10
 	prepWordTerms  = 4
+	looseMinWords  = 4
+	looseMaxWords  = 6
 	prepLimit      = 8
 	prepCallTerms  = 2
 	prepFileTerms  = 2
@@ -267,10 +269,32 @@ func buildQueries(p *picture, prompt string, call map[string]any) []string {
 			add(t)
 		}
 	}
-	for _, t := range prepTerms(ask, prepMaxQueries) {
+	context := loose(out)
+	askTerms := prepTerms(ask, prepMaxQueries)
+	for _, t := range askTerms {
 		add(t)
 	}
+	for _, q := range []string{context, loose(askTerms)} {
+		if q != "" && !seen[strings.ToLower(q)] {
+			seen[strings.ToLower(q)] = true
+			out = append(out, q)
+		}
+	}
 	return out
+}
+
+// loose joins one-word terms into a query the store ranks by how many of them an entry holds.
+func loose(terms []string) string {
+	var words []string
+	for _, t := range terms {
+		if len(words) < looseMaxWords && !strings.ContainsAny(t, " \t") {
+			words = append(words, t)
+		}
+	}
+	if len(words) < looseMinWords {
+		return ""
+	}
+	return strings.Join(words, " ")
 }
 
 func sameStrings(a, b []string) bool {
@@ -287,16 +311,30 @@ func sameStrings(a, b []string) bool {
 
 // search runs one query per call and returns each answer, "" for a miss.
 func prepSearch(url string, headers map[string]string, queries []string) ([]string, error) {
-	calls := make([]toolCall, len(queries))
+	var calls []toolCall
+	var owner []int
 	for i, q := range queries {
-		calls[i] = toolCall{"search", map[string]any{"query": q, "scope": "all", "limit": prepLimit, "detail": "summary"}}
+		scopes := []string{"all"}
+		if len(strings.Fields(q)) >= looseMinWords {
+			scopes = []string{"rules", "negative", "knowledge"}
+		}
+		for _, scope := range scopes {
+			calls = append(calls, toolCall{"search", map[string]any{"query": q, "scope": scope, "limit": prepLimit, "detail": "summary"}})
+			owner = append(owner, i)
+		}
 	}
-	texts, err := callTools(url, headers, calls, prepBudget)
+	got, err := callTools(url, headers, calls, prepBudget)
 	if err != nil {
 		return nil, err
 	}
+	texts := make([]string, len(queries))
+	for i, t := range got {
+		if hit := searchHits(t); hit != "" {
+			texts[owner[i]] = join(texts[owner[i]], hit)
+		}
+	}
 	for i, t := range texts {
-		texts[i] = cutBytes(searchHits(t), candTextMax)
+		texts[i] = cutBytes(t, candTextMax)
 	}
 	return texts, nil
 }
