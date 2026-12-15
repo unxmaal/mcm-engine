@@ -1165,6 +1165,7 @@ func cogDeliver(r *cogRun, load func() ([]cogCandidate, string, string), write f
 	defer f.Close()
 	if !write(won.line) {
 		cogWrite(path, before)
+		counts["output_failed"]++
 		f.Write(cogLines(details(opportunity("skipped", "output_failed")), tally(0)))
 		return false
 	}
@@ -1172,6 +1173,7 @@ func cogDeliver(r *cogRun, load func() ([]cogCandidate, string, string), write f
 	picked["producer"], picked["fact_type"], picked["notice"] = won.c.Producer, won.c.FactType, id
 	notice := record("cognition_notice")
 	notice["notice"], notice["producer"], notice["fact_type"] = id, won.c.Producer, won.c.FactType
+	notice["fingerprint"] = won.c.Fingerprint
 	notice["references"], notice["bytes"], notice["channel"], notice["status"] = won.c.References, len(won.line), r.channel, "emitted"
 	f.Write(cogLines(details(opportunity("eligible", "")), picked, notice))
 	return true
