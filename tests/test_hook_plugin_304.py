@@ -1,0 +1,205 @@
+"""The Go hook packaged as one Claude Code plugin per platform, generated (#304)."""
+from __future__ import annotations
+
+import hashlib
+import json
+import shutil
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+
+import pytest
+
+from mcm_engine import hookbin
+
+REPO = Path(__file__).resolve().parents[1]
+pytestmark = pytest.mark.skipif(shutil.which("go") is None, reason="no Go toolchain")
+BASE = "https://example.invalid/releases/download/v9.9.9"
+ROOT = "${CLAUDE_PLUGIN_ROOT}"
+SETTINGS_TODAY = {
+    "plain": "bd01cdb2cc3ea3387629024ec2c2a17f00ff7f0a1b6170514ee591a35b7321cf",
+    "prepared": "21687011596badf111543b18a38b8cdcca5bd0d9d9b0869dc49c0243b02c04e6",
+    "wake": "7b55bdc5c59c590e3c979b0229e8feda29c92a6dba81758d93d98b2608d6f7ee",
+}
+
+
+@pytest.fixture(scope="module")
+def dist(tmp_path_factory):
+    out = tmp_path_factory.mktemp("dist")
+    hookbin.build(REPO / "hook", out, version="9.9.9-test")
+    return out
+
+
+@pytest.fixture(scope="module")
+def plugins(dist, tmp_path_factory):
+    out = tmp_path_factory.mktemp("plugins")
+    hookbin.plugin_build(REPO / "hook", out, version="9.9.9-test", dist=dist)
+    return out
+
+
+@pytest.fixture(scope="module")
+def released(dist, tmp_path_factory):
+    out = tmp_path_factory.mktemp("released")
+    hookbin.plugin_build(REPO / "hook", out, version="9.9.9-test", dist=dist, base_url=BASE)
+    return out
+
+
+def _name(goos, goarch):
+    return f"mcm-hook-{goos}-{goarch}"
+
+
+def _exe(goos):
+    return "mcm-hook.exe" if goos == "windows" else "mcm-hook"
+
+
+def _handlers(hooks):
+    return {event: [h for group in groups for h in group["hooks"]] for event, groups in hooks.items()}
+
+
+def _sums(out):
+    lines = (out / hookbin.PLUGIN_SUMS).read_text(encoding="utf-8").splitlines()
+    return {name: digest for digest, name in (line.split("  ", 1) for line in lines)}
+
+
+def test_install_hook_settings_are_what_they_were_before_the_plugin():
+    binary = Path("/opt/x y/mcm-hook")
+    got = {"plain": hookbin.settings_snippet(binary), "prepared": hookbin.settings_snippet(binary, prepared=True),
+           "wake": hookbin.settings_snippet(binary, prepared=True, wake=True)}
+    assert {k: hashlib.sha256(json.dumps(v, indent=2).encode()).hexdigest() for k, v in got.items()} == SETTINGS_TODAY
+
+
+def test_one_directory_and_one_zip_per_target_each_with_its_own_binary(plugins, dist):
+    for goos, goarch in hookbin.TARGETS:
+        root = plugins / _name(goos, goarch)
+        files = sorted(p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file())
+        assert files == [".claude-plugin/plugin.json", f"bin/{_exe(goos)}", "hooks/hooks.json"], root.name
+        assert (root / "bin" / _exe(goos)).read_bytes() == (dist / hookbin.asset_name(goos, goarch)).read_bytes()
+        with zipfile.ZipFile(plugins / f"{root.name}.zip") as z:
+            assert z.namelist() == files
+            for info in z.infolist():
+                assert info.date_time == (1980, 1, 1, 0, 0, 0)
+                assert info.external_attr >> 16 == (0o100755 if info.filename.startswith("bin/") else 0o100644)
+                assert z.read(info) == (root / info.filename).read_bytes()
+    assert sorted(p.name for p in plugins.iterdir() if p.suffix == ".zip") == sorted(
+        _name(*t) + ".zip" for t in hookbin.TARGETS)
+
+
+def test_the_manifest_names_the_plugin_and_the_version(plugins):
+    for goos, goarch in hookbin.TARGETS:
+        manifest = json.loads((plugins / _name(goos, goarch) / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
+        assert manifest["name"] == _name(goos, goarch)
+        assert manifest["version"] == "9.9.9-test"
+        assert manifest["description"] and manifest["author"]["name"]
+
+
+def test_the_hooks_file_wires_what_the_prepared_settings_wire_in_exec_form(plugins):
+    settings = _handlers(hookbin.settings_snippet(Path("/opt/mcm-hook"), prepared=True)["hooks"])
+    for goos, goarch in hookbin.TARGETS:
+        doc = json.loads((plugins / _name(goos, goarch) / "hooks" / "hooks.json").read_text(encoding="utf-8"))
+        assert set(doc) >= {"hooks"} and set(doc) <= {"hooks", "description"}
+        plugin = _handlers(doc["hooks"])
+        assert list(plugin) == list(settings)
+        binary = f"{ROOT}/bin/{_exe(goos)}"
+        for event, handlers in plugin.items():
+            assert len(handlers) == len(settings[event]), event
+            for mine, theirs in zip(handlers, settings[event]):
+                assert mine["command"] == binary and isinstance(mine["args"], list) and mine["args"]
+                assert "shell" not in mine
+                assert f'"/opt/mcm-hook" {" ".join(mine["args"])}' == theirs["command"]
+                rest = {k: v for k, v in mine.items() if k not in ("command", "args")}
+                assert rest == {k: v for k, v in theirs.items() if k != "command"}
+        assert any(h.get("async") for h in plugin["PostToolUse"])
+        assert not any("cognition-wake" in h["args"] or h.get("asyncRewake") for hs in plugin.values() for h in hs)
+
+
+def test_the_settings_and_the_plugin_are_two_renderings_of_one_plan():
+    plan = hookbin.hook_plan(prepared=True)
+    assert hookbin.settings_snippet(Path("/opt/mcm-hook"), prepared=True) == hookbin.render_shell(plan, Path("/opt/mcm-hook"))
+    assert hookbin.plugin_hooks("linux")["hooks"] == hookbin.render_exec(plan, f"{ROOT}/bin/mcm-hook")["hooks"]
+    assert set(plan) == {"PreToolUse", "SessionStart", "SessionEnd", "PreCompact", "UserPromptSubmit",
+                         "PostToolUseFailure", "PostToolUse", "Stop", "SubagentStart"}
+
+
+def test_the_wake_hook_is_added_only_when_asked(dist, tmp_path):
+    hookbin.plugin_build(REPO / "hook", tmp_path, version="9.9.9-test", dist=dist, wake=True,
+                         targets=[("linux", "amd64")])
+    doc = json.loads((tmp_path / "mcm-hook-linux-amd64" / "hooks" / "hooks.json").read_text(encoding="utf-8"))
+    on_prompt = _handlers(doc["hooks"])["UserPromptSubmit"]
+    assert [h["args"] for h in on_prompt] == [["prepared", "user-prompt-submit"], ["noscan", "prepare"],
+                                              ["prepared", "cognition-wake"]]
+    assert on_prompt[2]["asyncRewake"] is True
+    assert sorted(p.name for p in tmp_path.iterdir() if p.suffix == ".zip") == ["mcm-hook-linux-amd64.zip"]
+
+
+def test_nothing_in_the_output_names_the_machine_that_built_it(plugins, released, dist):
+    places = [str(REPO), str(Path.home()), str(plugins), str(released), str(dist)]
+    needles = {s.encode() for p in places for s in (p, p.replace("\\", "/"), p.replace("\\", "\\\\"))}
+    for out in (plugins, released):
+        for path in out.rglob("*"):
+            if path.is_file() and path.suffix != ".zip":
+                data = path.read_bytes()
+                assert not [n for n in needles if n in data], path
+
+
+def test_two_builds_give_the_same_checksums(plugins, dist, tmp_path):
+    hookbin.plugin_build(REPO / "hook", tmp_path, version="9.9.9-test", dist=dist)
+    assert (tmp_path / hookbin.PLUGIN_SUMS).read_bytes() == (plugins / hookbin.PLUGIN_SUMS).read_bytes()
+    sums = _sums(plugins)
+    assert sorted(sums) == sorted(_name(*t) + ".zip" for t in hookbin.TARGETS)
+    for name, digest in sums.items():
+        assert hashlib.sha256((plugins / name).read_bytes()).hexdigest() == digest
+
+
+def test_a_build_without_a_dist_compiles_the_binaries_itself(dist, tmp_path):
+    hookbin.plugin_build(REPO / "hook", tmp_path, version="9.9.9-test", targets=[hookbin.host_target()])
+    name = _name(*hookbin.host_target())
+    binary = tmp_path / name / "bin" / _exe(hookbin.host_target()[0])
+    assert binary.read_bytes() == (dist / hookbin.asset_name(*hookbin.host_target())).read_bytes()
+    p = subprocess.run([str(binary), "version"], input=b"", capture_output=True)
+    assert p.stdout.decode().strip() == "mcm-hook 9.9.9-test"
+
+
+def test_a_local_marketplace_lists_the_six_by_relative_path(plugins):
+    assert not (plugins / "marketplace.json").exists()
+    market = json.loads((plugins / ".claude-plugin" / "marketplace.json").read_text(encoding="utf-8"))
+    assert market["name"] == "mcm-engine" and market["owner"]["name"] and market["description"]
+    assert [(e["name"], e["source"]) for e in market["plugins"]] == [
+        (_name(*t), "./" + _name(*t)) for t in hookbin.TARGETS]
+    assert all(e["version"] == "9.9.9-test" and e["description"] for e in market["plugins"])
+
+
+def test_a_release_marketplace_pins_each_zip_by_its_checksum(released):
+    assert not (released / ".claude-plugin").exists()
+    market = json.loads((released / "marketplace.json").read_text(encoding="utf-8"))
+    sums = _sums(released)
+    assert len(market["plugins"]) == len(hookbin.TARGETS)
+    for entry in market["plugins"]:
+        zipname = entry["name"] + ".zip"
+        assert entry["source"] == {"source": "archive", "url": f"{BASE}/{zipname}", "sha256": sums[zipname]}
+        assert hashlib.sha256((released / zipname).read_bytes()).hexdigest() == sums[zipname]
+
+
+def test_a_missing_binary_in_the_dist_is_refused_by_name(tmp_path):
+    with pytest.raises(hookbin.HookBinaryError, match="mcm-hook-linux-amd64"):
+        hookbin.plugin_build(REPO / "hook", tmp_path / "out", version="1", dist=tmp_path, targets=[("linux", "amd64")])
+
+
+def _cli(*args):
+    return subprocess.run([sys.executable, "-m", "mcm_engine.cli", *args], capture_output=True, text=True,
+                          encoding="utf-8", cwd=str(REPO))
+
+
+def test_cli_hook_plugin_builds_the_named_targets(dist, tmp_path):
+    out = tmp_path / "o"
+    p = _cli("hook-plugin", "--out", str(out), "--dist", str(dist), "--version", "1.2.3",
+             "--targets", "linux/arm64,windows/amd64", "--base-url", BASE + "/", "--wake")
+    assert p.returncode == 0, p.stderr
+    assert sorted(x.name for x in out.iterdir()) == sorted([
+        hookbin.PLUGIN_SUMS, "marketplace.json", "mcm-hook-linux-arm64", "mcm-hook-linux-arm64.zip",
+        "mcm-hook-windows-amd64", "mcm-hook-windows-amd64.zip"])
+    market = json.loads((out / "marketplace.json").read_text(encoding="utf-8"))
+    assert market["plugins"][0]["source"]["url"] == f"{BASE}/mcm-hook-linux-arm64.zip"
+    assert "cognition-wake" in (out / "mcm-hook-linux-arm64" / "hooks" / "hooks.json").read_text(encoding="utf-8")
+    p = _cli("hook-plugin", "--out", str(tmp_path / "bad"), "--dist", str(dist), "--targets", "plan9/mips")
+    assert p.returncode == 1 and "Traceback" not in p.stderr and "plan9/mips" in p.stderr
