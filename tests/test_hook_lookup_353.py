@@ -107,6 +107,9 @@ def test_the_cli_takes_rounds_and_the_cap_to_replay(tmp_path, rounds_hook):
     rep = json.loads(p.stdout)
     assert rep["rounds"]["per_cut"] == 2 and rep["rounds"]["ask_max"] == 0 and rep["hits"] == 1
     assert _seen(rounds_hook)[-1]["ask_max"] == 0
+    for bad in (["--ask-max", "0"], ["--rounds", "-1"], ["--rounds", "2", "--ask-max", "-3"]):
+        p = _cli("hook-prepared", str(t), "--hook-cmd", cmd, "--kb-url", "http://unused/mcp", *bad)
+        assert p.returncode == 2 and "--rounds" in p.stderr, f"{bad} is taken and does nothing: {p.stdout}{p.stderr}"
 
 
 def test_the_replay_and_the_go_hook_agree_on_the_scopes_of_a_loose_query():
