@@ -90,10 +90,12 @@ func extraTerms(tool string, ti map[string]any, at *actionTerms) []extraTerm {
 	}
 	path := truthyStr(firstTruthy(ti, "file_path", "path", "notebook_path"))
 	for _, w := range kindWords(path) {
-		if !seen[w] {
-			seen[w] = true
-			out = append(out, extraTerm{w, 1.5, "kind"})
+		weight := 1.5
+		if seen[w] {
+			weight = 0
 		}
+		seen[w] = true
+		out = append(out, extraTerm{w, weight, "kind"})
 	}
 	for _, part := range namePartRE.FindAllString(fileTopic(path), -1) {
 		add(part, 1.0, "part")
