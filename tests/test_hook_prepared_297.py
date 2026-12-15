@@ -348,7 +348,7 @@ def test_prepare_then_a_prepared_hook_shows_the_seed_with_a_real_store(binary, s
 @needs_go
 def test_the_bench_times_the_prepared_hook_with_a_full_candidates_file(binary):
     rep = hookbin.bench([str(binary)], runs=6, warmup=1)
-    assert "prepared hook" in rep and "prepare" in rep
+    assert "prepared hook" in rep and "prepare" in rep and "prepared stop" in rep
     assert set(rep) == set(hookbin.BENCH_EVENTS)
 
 
