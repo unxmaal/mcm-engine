@@ -420,8 +420,8 @@ func TestCommonRunnersAreChecks(t *testing.T) {
 	for name, c := range map[string][3]string{
 		"cargo":  {"cargo test 2>&1 | tail -2", "test result: FAILED. 3 passed; 1 failed; 0 ignored", "test result: ok. 4 passed; 0 failed; 0 ignored"},
 		"go":     {"cd hook && go test ./... 2>&1 | tail -3", "--- FAIL: TestX (0.00s)\nFAIL\tgithub.com/o/r/hook\t0.3s", "ok  \tgithub.com/o/r/hook\t0.3s"},
-		"tsc":    {"npx tsc --noEmit 2>&1 | head -5", "src/a.ts(3,1): error TS2304: Cannot find name 'x'.", ""},
-		"eslint": {"npx eslint src 2>&1 | tail -2", "✖ 2 problems (2 errors, 0 warnings)", ""},
+		"tsc":    {"npx tsc --noEmit > tmp/tsc.log 2>&1; echo rc=$?; head -5 tmp/tsc.log", "rc=2\nsrc/a.ts(3,1): error TS2304: Cannot find name 'x'.", "rc=0"},
+		"eslint": {"npx eslint src > tmp/es.log 2>&1; echo rc=$?; tail -2 tmp/es.log", "rc=1\n✖ 2 problems (2 errors, 0 warnings)", "rc=0"},
 		"jest":   {"npx jest src/a.test.ts 2>&1 | tail -4", "Tests:       1 failed, 2 passed, 3 total", "Tests:       3 passed, 3 total"},
 		"vitest": {"pnpm exec vitest run test/a.test.ts 2>&1 | tail -4", " Test Files  1 failed (1)\n      Tests  1 failed | 2 passed (3)", " Test Files  1 passed (1)\n      Tests  3 passed (3)"},
 		"pnpm":   {"pnpm test 2>&1 | tail -3", "Tests  2 failed | 5 passed (7)", "Tests  7 passed (7)"},
@@ -535,5 +535,20 @@ func TestAnRcEchoClosesAFailureThatFollowedACountedOne(t *testing.T) {
 	p := feed(tAsk("x"), first, second, again, green, bash("g", "cd /p && sed -i '' '27d' tests/test_c.py && "+checkToLog))
 	if len(p.Fixes) != 1 || len(p.Open) != 0 {
 		t.Errorf("fixes = %+v open = %+v", p.Fixes, p.Open)
+	}
+}
+
+func TestAnEmptyResultBehindAFilterIsNotAPass(t *testing.T) {
+	dup := func(id, cmd string) string { return bash(id, "cd /p && "+cmd) }
+	c1 := pyEdit + "npx tsc --noEmit && npx eslint . && npx vitest run > tmp/v.log 2>&1; echo rc=$?; grep -E \"×|Tests \" tmp/v.log | head -5"
+	c2 := pyEdit + "grep -n \"length\" tests/b.test.ts; npx vitest run tests/a.test.ts 2>&1 | grep -E \"Expected|Received|expected\" | head -4"
+	c4 := "grep -E \"×|✓|Tests|Error|expected\" tmp/va.log | head"
+	p := feed(tAsk("x"),
+		bash("a", c1), res("a", "tests/b.test.ts\n  64:69  error  Expected an assignment  no-unused-expressions\n\n✖ 1 problem (1 error, 0 warnings)\n\nrc=1\n   × wall hits land 178ms\n      Tests  1 failed | 67 passed (68)"), dup("a", c1),
+		bash("b", c2), res("b", picNoOut), dup("b", c2),
+		bash("c", vitestLog), res("c", picNoOut), dup("c", vitestLog),
+		bash("d", c4), res("d", "      Tests  6 passed (6)"), dup("d", c4))
+	if len(p.Fixes) != 1 || p.Fixes[0].At != 4 || p.Fixes[0].Opened != 1 {
+		t.Errorf("fixes = %+v", p.Fixes)
 	}
 }
