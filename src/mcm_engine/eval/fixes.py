@@ -7,6 +7,7 @@ import subprocess
 from pathlib import Path
 from typing import Iterable, Optional, Sequence
 
+from mcm_engine import jsonl
 from mcm_engine.eval.picture import _call_line, _cut, _result_line, _text
 
 HOOK_TIMEOUT_S = 120.0
@@ -97,7 +98,7 @@ def sample(paths: Iterable[Path], hook_cmd: Sequence[str], out: Path, *, fixes_n
 
 def load_labels(path: Path) -> list[dict]:
     rows = []
-    for line in Path(path).read_text(encoding="utf-8").splitlines():
+    for line in jsonl.lines(Path(path).read_text(encoding="utf-8")):
         if line.strip():
             row = json.loads(line)
             row.pop("view", None)
