@@ -189,6 +189,19 @@ def cmd_cognition_scan(args):
         sys.exit(2)
 
 
+def cmd_cognition_report(args):
+    """What the hook logged about unprompted observations in this project (#301)."""
+    from . import cognition_ops as ops
+
+    events = ops.root_of(Path(args.cwd) if args.cwd else Path.cwd()) / ops.EVENTS
+    try:
+        rep = ops.report(events, since=args.since, now=time.time(), producer=args.producer)
+    except OSError as e:
+        print(f"cognition report: cannot read {events}: {e.strerror or e}", file=sys.stderr)
+        sys.exit(2)
+    print(json.dumps(rep) if args.json else ops.format_report(rep))
+
+
 def _exit_fail_open(hook_main) -> None:
     """Run a hook entry point; an unexpected fault allows the call and says nothing (#305)."""
     try:
@@ -2003,6 +2016,23 @@ def main():
     scan_parser.add_argument("--config", help="Path to mcm-engine.yaml")
     scan_parser.add_argument("--project-root", help="Project root directory")
     scan_parser.set_defaults(func=cmd_cognition_scan)
+
+    from . import cognition_ops as _cog
+
+    def _since(text: str) -> float:
+        try:
+            return _cog.parse_since(text)
+        except ValueError as e:
+            raise argparse.ArgumentTypeError(str(e)) from e
+
+    crep_parser = cog_sub.add_parser(
+        "report", help="Count what the hook logged in this project: reach, notices, scan reliability, cost, feedback.")
+    crep_parser.add_argument("--since", type=_since, default="7d", help="How far back to count: 90m, 36h, 7d, 2w (default 7d).")
+    crep_parser.add_argument("--cwd", default="", help="A directory inside the project (default: here).")
+    crep_parser.add_argument("--producer", default="", choices=_cog.PRODUCERS,
+                             help="Only this producer's notices, selections and feedback.")
+    crep_parser.add_argument("--json", action="store_true")
+    crep_parser.set_defaults(func=cmd_cognition_report)
 
     # ingest (polymorphic bulk import)
     ingest_parser = subparsers.add_parser(
