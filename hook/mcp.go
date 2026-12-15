@@ -286,6 +286,21 @@ func mcpText(result map[string]any) (string, error) {
 // callTools runs the calls in one MCP session, concurrently, and returns each
 // one's text in order. A zero timeout means no limit.
 func callTools(url string, headers map[string]string, calls []toolCall, timeout time.Duration) ([]string, error) {
+	results, err := callResults(url, headers, calls, timeout)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, len(results))
+	for i, r := range results {
+		if out[i], err = mcpText(r); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// callResults is callTools with each call's whole result.
+func callResults(url string, headers map[string]string, calls []toolCall, timeout time.Duration) ([]map[string]any, error) {
 	ctx := context.Background()
 	if timeout > 0 {
 		var cancel context.CancelFunc
@@ -329,7 +344,7 @@ func callTools(url string, headers map[string]string, calls []toolCall, timeout 
 		"jsonrpc": "2.0", "method": "notifications/initialized"}, nil); err != nil {
 		return nil, err
 	}
-	out := make([]string, len(calls))
+	out := make([]map[string]any, len(calls))
 	errs := make([]error, len(calls))
 	var wg sync.WaitGroup
 	for i := range calls {
@@ -342,10 +357,7 @@ func callTools(url string, headers map[string]string, calls []toolCall, timeout 
 				"params": map[string]any{"name": calls[i].name, "arguments": calls[i].args},
 			}, &id)
 			if err == nil {
-				var r map[string]any
-				if r, err = mcpResult(msg); err == nil {
-					out[i], err = mcpText(r)
-				}
+				out[i], err = mcpResult(msg)
 			}
 			errs[i] = err
 		}(i)

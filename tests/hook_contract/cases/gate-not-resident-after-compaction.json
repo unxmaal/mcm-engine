@@ -17,7 +17,8 @@
   }
  ],
  "env": {
-  "MCM_LESSONS": "0"
+  "MCM_LESSONS": "0",
+  "MCM_KB_RULES": "0"
  },
  "steps": [
   {

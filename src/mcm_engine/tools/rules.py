@@ -15,11 +15,13 @@ from ..hierarchy import KindLiteral, ScopeLiteral
 from ..db import log
 from ..entries import same_text
 from ..hashing import compute_content_hash
-from ..policies import promote_body, read_entry
+from .. import triggers
+from ..policies import hidden, promote_body, read_entry
 from ..principal import resolve_actor
 from ..sanitize import TRIMMED_NOTE, clean_entry, scan_injection, wrap_untrusted
 from ..tracker import SessionTracker
 from ..wiring import coerce_context
+from .search import _project_match
 
 __all__ = ["register_rules_tools"]
 
@@ -789,6 +791,19 @@ def register_rules_tools(
         # Raw JSON, NOT _with_nudge: the client json.loads() this, and a nudge
         # appended to the string would make the page unparseable.
         return json.dumps(payload)
+
+    @mcp.tool()
+    def list_triggers(project: str = "") -> str:
+        """Hook rows carried by live rules as `mcm-trigger` blocks, for the hook to fetch. Read-only, JSON: {"version", "rows", "programs", "define"}."""
+        tracker.record_call("list_triggers")
+        newest: dict[str, tuple[int, str]] = {}
+        for e in storage.iter_entries_unified(EntityType.RULE.value):
+            if hidden(e, include_archived=False) or (project and not _project_match(e.project, project)):
+                continue
+            if e.title not in newest or e.id > newest[e.title][0]:
+                newest[e.title] = (e.id, e.body or "")
+        # Raw JSON, as export_rules: the hook parses it.
+        return json.dumps(triggers.document(newest.values()), ensure_ascii=False)
 
     @mcp.tool()
     def find_conflicting_rules(topic_threshold: float = 0.5,

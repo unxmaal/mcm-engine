@@ -4,7 +4,8 @@
   ".claude/mcp-enforcement-state.json": "{\"s1\": {\"metrics\": 3, \"edited_files\": [], \"covered_topics\": 1, \"lessons_shown\": [], \"lesson_calls\": \"a\", \"ambient_suggested\": {}}}"
  },
  "env": {
-  "MCM_LESSONS": "0"
+  "MCM_LESSONS": "0",
+  "MCM_KB_RULES": "0"
  },
  "kb": [
   {

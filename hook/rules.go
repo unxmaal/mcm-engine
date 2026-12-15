@@ -80,14 +80,19 @@ type rule struct {
 	Off     bool     `json:"off"`
 	When    *cond    `json:"when"`
 
-	tools map[string]bool
+	tools  map[string]bool
+	fromKB bool
 }
 
 func (r *rule) label() string {
-	if r.KB == "" {
+	kb := r.KB
+	if kb == "" && r.fromKB {
+		kb = "knowledge base"
+	}
+	if kb == "" {
 		return r.ID
 	}
-	return r.ID + ", " + r.KB
+	return r.ID + ", " + kb
 }
 
 func (r *rule) advice() string {
@@ -101,7 +106,12 @@ func (r *rule) message() string { return "[mcm-engine] DENIED (" + r.label() + "
 
 func (r *rule) askMessage() string { return "[mcm-engine] ASK (" + r.label() + "): " + r.advice() }
 
-func (r *rule) injectMessage() string { return "[mcm-engine] " + r.advice() }
+func (r *rule) injectMessage() string {
+	if r.fromKB {
+		return "[mcm-engine] (" + r.label() + ") " + r.advice()
+	}
+	return "[mcm-engine] " + r.advice()
+}
 
 type ruleTable struct {
 	rules, deny []*rule
@@ -262,8 +272,15 @@ func (c *cond) commandNames(into map[string]bool, seen map[*cond]bool) {
 
 func loadRules(data []byte) *ruleTable { return loadRuleDocs(data) }
 
-// loadRuleDocs reads the tables in order: a later row replaces the row with its id, "off" removes it.
-func loadRuleDocs(docs ...[]byte) (table *ruleTable) {
+func loadRuleDocs(docs ...[]byte) *ruleTable { return loadTables(-1, docs) }
+
+type rowSource struct {
+	raw json.RawMessage
+	kb  bool
+}
+
+// loadTables reads the tables in order: a later row replaces the row with its id, "off" removes it; the one at kbAt can only add.
+func loadTables(kbAt int, docs [][]byte) (table *ruleTable) {
 	empty := func() *ruleTable {
 		return &ruleTable{programs: map[string]*program{}, checked: map[string]bool{}}
 	}
@@ -275,22 +292,30 @@ func loadRuleDocs(docs ...[]byte) (table *ruleTable) {
 	}()
 	programs, defines := map[string]json.RawMessage{}, map[string]json.RawMessage{}
 	var order []string
-	rows := map[string][]json.RawMessage{}
-	for _, data := range docs {
+	rows := map[string][]rowSource{}
+	for at, data := range docs {
+		kb := at == kbAt
 		var doc struct {
+			Version  int                        `json:"version"`
+			At       json.RawMessage            `json:"at"`
 			Programs map[string]json.RawMessage `json:"programs"`
 			Define   map[string]json.RawMessage `json:"define"`
 			Rules    []json.RawMessage          `json:"rules"`
 		}
-		if json.Unmarshal(data, &doc) != nil {
+		if json.Unmarshal(data, &doc) != nil || kb && (doc.Version != triggerVersion || !cacheUsable(doc.At)) {
 			continue
 		}
 		for name, raw := range doc.Programs {
-			programs[name] = raw
+			if _, has := programs[name]; !kb || !has {
+				programs[name] = raw
+			}
 		}
 		for name, raw := range doc.Define {
-			defines[name] = raw
+			if _, has := defines[name]; !kb || !has {
+				defines[name] = raw
+			}
 		}
+		own := map[string]bool{}
 		for _, raw := range doc.Rules {
 			var head struct {
 				ID  string `json:"id"`
@@ -299,13 +324,18 @@ func loadRuleDocs(docs ...[]byte) (table *ruleTable) {
 			if json.Unmarshal(raw, &head) != nil || head.ID == "" {
 				continue
 			}
-			if _, known := rows[head.ID]; !known {
+			_, known := rows[head.ID]
+			if kb && (head.Off || known && !own[head.ID]) {
+				continue
+			}
+			if !known {
 				order = append(order, head.ID)
+				own[head.ID] = true
 			}
 			if head.Off {
 				rows[head.ID] = nil
 			} else {
-				rows[head.ID] = append(rows[head.ID], raw)
+				rows[head.ID] = append(rows[head.ID], rowSource{raw, kb})
 			}
 		}
 	}
@@ -326,7 +356,9 @@ func loadRuleDocs(docs ...[]byte) (table *ruleTable) {
 		var r *rule
 		// The newest version that is a valid row wins.
 		for k := len(rows[id]) - 1; k >= 0 && r == nil; k-- {
-			r = rc.row(rows[id][k])
+			if r = rc.row(rows[id][k].raw); r != nil {
+				r.fromKB = rows[id][k].kb
+			}
 		}
 		if r == nil {
 			continue

@@ -95,6 +95,14 @@ versioning.
   into count and risk.
 
 ### Added
+- **A stored rule can carry a hook row** (#300, part 3). A fenced
+  `mcm-trigger` block in a rule's content holds a row in the hook's own
+  schema. The new `list_triggers` tool returns the rows of every live rule; the
+  Go hook fetches them in the background into
+  `<project>/.claude/mcm-rules.cache.json` and the blocking path reads only that
+  file. Rows from the KB can add but cannot switch off or replace a built-in
+  row. `MCM_KB_RULES=0` turns it off. Needs a server with the tool; an older
+  server is ignored silently.
 - **The prepared Go hook notices a fix that was not stored** (#299). The
   session picture now tracks checks by what their result shows, and records a
   fix when a failing check passes after a change. If nothing is stored soon

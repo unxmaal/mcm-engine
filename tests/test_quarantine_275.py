@@ -66,6 +66,11 @@ def env(request, tmp_path):
     return ctx, _tools(ctx)
 
 
+def _row(m: str) -> str:
+    row = {"tool": "Bash", "action": "deny", "reason": f"{m} row", "when": {"program": ["x"]}}
+    return f"```mcm-trigger\n{json.dumps(row)}\n```\n"
+
+
 def _marked(s, kind: str) -> tuple[int, int]:
     """One entry of ``kind`` with the marker in every text field, pinned, plus
     a plain neighbour it is related to. Returns (marked id, neighbour id)."""
@@ -87,7 +92,7 @@ def _marked(s, kind: str) -> tuple[int, int]:
         other = s.insert_error(ErrorRow(id=0, pattern="plain"))
     else:
         eid = s.insert_rule(RuleRow(
-            id=0, title=f"{m} title", keywords=m, content=f"# {m} body", description=f"{m} desc",
+            id=0, title=f"{m} title", keywords=m, content=f"# {m} body\n{_row(m)}", description=f"{m} desc",
             category=m, file_path=f"rules/{m}.md", content_hash="h", importance=2))
         other = s.insert_rule(RuleRow(id=0, title="plain", keywords="plain", content="plain"))
     et = EntityType(kind)
@@ -106,6 +111,7 @@ def _reads(kind: str, eid: int, other: int) -> dict:
         "scroll_entries": dict(entity_type=kind),
         "list_rules": dict(include_archived=True),
         "export_rules": {},
+        "list_triggers": {},
         "read_rule": dict(file_path=f"rules/{MARK}.md"),
         "get_related": dict(entry_type=kind, entry_id=other),
         "trace_chain": dict(entry_type=kind, entry_id=other, direction="both"),
@@ -145,6 +151,7 @@ def test_no_read_tool_serves_a_recalled_entry(env, kind):
     ctx, tools = env
     eid, other = _marked(ctx.storage, kind)
     assert LEAK in tools["search"](query=MARK, detail="full")
+    assert (LEAK in tools["list_triggers"]()) == (kind == "rule")
     out = tools["recall_entry"](entity_type=kind, entry_id=eid, reason="held a secret",
                                 principal="sweeper")
     assert "quarantine" in out.lower(), out
