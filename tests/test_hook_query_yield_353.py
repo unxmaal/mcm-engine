@@ -117,7 +117,7 @@ def test_a_query_is_put_in_one_of_a_closed_set_of_shapes(query, want):
     assert qy.classify(query) == want and want in qy.CLASSES
 
 
-@pytest.mark.gauntlet("a-closed-table-fronting-an-open-set", site="src/mcm_engine/eval/query_yield.py:classify")
+@pytest.mark.gauntlet("a-closed-table-fronting-an-open-set", site="src/mcm_engine/eval/query_yield.py:KINDS")
 def test_a_shape_nobody_listed_is_reported_as_other_and_never_dropped(tmp_path):
     rows = [prep("s1", 0, ["a=b", "→", "dockerfile"], found={"a=b": ["r1"], "→": ["r2", "x9", "plugin:3"]},
                  src=["ask", "telepathy", "ask"])]
@@ -235,8 +235,6 @@ def test_cost_is_the_spread_of_time_and_query_count_per_lookup(tmp_path):
     assert slow["sent"] == 1 and slow["measured"] == 0 and slow["returned"] is None, "a failed round returned nothing to count"
 
 
-@pytest.mark.gauntlet("silent-truncation-or-a-partial-read-assumed-complete",
-                      site="src/mcm_engine/eval/query_yield.py:measure")
 def test_an_admitted_entry_past_the_id_cap_is_reported_and_not_read_as_no_pay_off(tmp_path):
     rows = [prep("s1", 0, ["dockerfile", "json"], found={"dockerfile": ["r1", "r2"], "json": ["r3"]}, counts=[40, 1]),
             lesson("s1", 5, ["rule:39"]), lesson("s1", 6, ["rule:2"])]
@@ -296,7 +294,6 @@ def test_with_a_transcript_shown_opened_and_fetched_are_counted(tmp_path):
     assert "transcripts not given" in qy.format_report(measure(events))
 
 
-@pytest.mark.gauntlet("one-question-two-answers", site="src/mcm_engine/eval/query_yield.py:SOURCES")
 def test_the_reader_and_the_go_hook_agree_on_sources_kind_letters_and_candidate_age():
     go = (REPO / "hook" / "prepare.go").read_text(encoding="utf-8")
     sources = re.search(r"prepSources = \[\]string\{([^}]*)\}", go).group(1)
@@ -345,8 +342,6 @@ def test_with_no_path_the_command_reads_the_projects_own_log(tmp_path):
 
 
 @needs_go
-@pytest.mark.gauntlet("each-half-verified-against-its-own-spec-the-seam-against-nothing",
-                      site="src/mcm_engine/eval/query_yield.py:_lookup")
 def test_the_real_hook_writes_rows_the_command_can_trace_to_an_admission(binary, store, tmp_path):  # noqa: F811
     from mcm_engine.hooks.mcp_http import call_tools
 
