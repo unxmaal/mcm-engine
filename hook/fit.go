@@ -111,14 +111,13 @@ func (s *fitStore) block(kind, title string) fitBlock {
 	return found
 }
 
-func fitTerms(tool string, ti map[string]any, ask, title, body string) []map[string]any {
+func fitTerms(at *actionTerms, tool string, ti map[string]any, ask, title, body string) []map[string]any {
 	out := []map[string]any{}
 	add := func(term, from, where string) {
 		if where != "" {
 			out = append(out, map[string]any{"term": term, "from": from, "where": where, "generic": genericTerm(term)})
 		}
 	}
-	at := admitTerms(tool, ti)
 	snippet := scoringText(body)
 	for _, t := range at.terms {
 		switch {
@@ -184,12 +183,12 @@ func fitPoint(p *picture, store *fitStore, point map[string]any) map[string]any 
 	}
 	out := map[string]any{"admissible": admissible(tool, ti), "queries": queries, "candidates": len(c.Entries),
 		"source": source, "set": len(offered.Entries), "lookup_failed": store.failed, "lookup_full": full}
-	at := admitTerms(tool, ti)
+	at := admitTerms(tool, ti, truthyStr(point["cwd"]))
 	extras := extraTerms(tool, ti, at)
-	open := fitAnswer(scoreWith(offered, at, extras, c.Ask, nil, 0), scoreWith(c, at, extras, c.Ask, nil, 0), kind, title, tool, ti, c.Ask)
+	open := fitAnswer(scoreWith(offered, at, extras, c.Ask, nil, 0), scoreWith(c, at, extras, c.Ask, nil, 0), kind, title, at, tool, ti, c.Ask)
 	gated := open
 	if !admissible(tool, ti) {
-		gated = fitAnswer(nil, nil, kind, title, tool, ti, c.Ask)
+		gated = fitAnswer(nil, nil, kind, title, at, tool, ti, c.Ask)
 	}
 	for k, v := range gated {
 		out[k] = v
@@ -199,7 +198,7 @@ func fitPoint(p *picture, store *fitStore, point map[string]any) map[string]any 
 }
 
 // fitAnswer is what pick does with the entry among the offered candidates, and what it shows from the hook's own.
-func fitAnswer(offered, own []admitted, kind, title, tool string, ti map[string]any, ask string) map[string]any {
+func fitAnswer(offered, own []admitted, kind, title string, at *actionTerms, tool string, ti map[string]any, ask string) map[string]any {
 	shown := []map[string]string{}
 	for _, a := range pick(own, nil) {
 		shown = append(shown, map[string]string{"key": a.key(), "title": a.title})
@@ -212,7 +211,7 @@ func fitAnswer(offered, own []admitted, kind, title, tool string, ti map[string]
 			continue
 		}
 		out["score"], out["rank"], out["why"], out["stands"], out["by_kind"] = a.score, i+1, a.why, a.stands, a.byKind
-		out["terms"] = fitTerms(tool, ti, ask, a.title, a.body)
+		out["terms"] = fitTerms(at, tool, ti, ask, a.title, a.body)
 		for j, got := range picked {
 			if got.key() == a.key() {
 				out["admitted"], out["path"] = true, "kind"

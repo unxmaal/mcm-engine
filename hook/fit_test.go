@@ -358,3 +358,23 @@ func TestFitListsNoTermFromInsideAQuotedArgument(t *testing.T) {
 		}
 	}
 }
+
+func TestFitScopesByTheWorkingDirectoryOfThePoint(t *testing.T) {
+	texts := strings.Join(append(filler(14), scopeRule), "\n\n")
+	fakeKB(t, func(q string) string { return texts })
+	ask := tAsk("tidy the notes")
+	root, path := fitWrite(t, ask)
+	point := func(cwd string) map[string]any {
+		return map[string]any{"upto": len(ask), "tool_name": "Bash", "cwd": cwd,
+			"entry":      fitEntry("rule", "92", "ledger-kit: release tags are cut from main only (release)", ""),
+			"tool_input": map[string]any{"command": "rm -rf build; ls -la /work/acme/ledger-kit"}}
+	}
+	got := runFit(t, map[string]any{"cwd": root, "transcript_path": path, "search": true,
+		"points": []any{point(""), point("/work/acme/ledger-kit")}})
+	if !got[0].Open.Admitted {
+		t.Fatalf("the control: with no working directory the entry is admitted: %+v", got[0])
+	}
+	if got[1].Open.Admitted || len(got[1].Open.Terms) != 0 {
+		t.Errorf("the project's own name still counted: %+v", got[1])
+	}
+}

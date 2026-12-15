@@ -244,7 +244,7 @@ func bareWords(cmd string) string {
 }
 
 // admitTerms are the call's terms for admission.
-func admitTerms(tool string, ti map[string]any) *actionTerms {
+func admitTerms(tool string, ti map[string]any, cwd string) *actionTerms {
 	if cmd, ok := ti["command"].(string); ok && strings.EqualFold(tool, "bash") {
 		if line := bareWords(commandLine(cmd)); line != cmd {
 			return actionTermsFor(tool, map[string]any{"command": line})
@@ -253,11 +253,11 @@ func admitTerms(tool string, ti map[string]any) *actionTerms {
 	return actionTermsFor(tool, ti)
 }
 
-func scoreCandidates(c *candFile, tool string, ti map[string]any, fb *fbFile, now float64) []admitted {
+func scoreCandidates(c *candFile, tool string, ti map[string]any, cwd string, fb *fbFile, now float64) []admitted {
 	if c == nil || !admissible(tool, ti) {
 		return nil
 	}
-	at := admitTerms(tool, ti)
+	at := admitTerms(tool, ti, cwd)
 	return scoreWith(c, at, extraTerms(tool, ti, at), c.Ask, fb, now)
 }
 
@@ -353,8 +353,8 @@ func rarity(out []admitted, titles, bodies []string, terms []string, name string
 func (a admitted) key() string { return strings.ToLower(a.kind) + ":" + a.id }
 
 // admit picks the one candidate that stands out from the set, then entries that name the kind of file, unseen only.
-func admit(c *candFile, tool string, ti map[string]any, seen map[string]bool) []admitted {
-	return pick(scoreCandidates(c, tool, ti, nil, 0), seen)
+func admit(c *candFile, tool string, ti map[string]any, cwd string, seen map[string]bool) []admitted {
+	return pick(scoreCandidates(c, tool, ti, cwd, nil, 0), seen)
 }
 
 func pick(scored []admitted, seen map[string]bool) []admitted {
@@ -411,10 +411,10 @@ func preparedLessons(tool string, event, s map[string]any, cwd string) *lessonOu
 	for k := range shown {
 		seen[k] = true
 	}
-	got := admit(c, tool, ti, seen)
+	got := admit(c, tool, ti, cwd, seen)
 	if mode := feedbackMode(); mode != "off" {
 		if fb := fbLoad(fbPath(cwd)); fb != nil {
-			scored := scoreCandidates(c, tool, ti, fb, float64(nowEpoch()))
+			scored := scoreCandidates(c, tool, ti, cwd, fb, float64(nowEpoch()))
 			learned := pick(scored, seen)
 			items := map[string]fbItem{}
 			for _, a := range scored {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -37,11 +38,11 @@ func keysOf(got []admitted) string {
 func TestAnEntryThatNamesTheKindOfFileBeingWrittenIsAdmitted(t *testing.T) {
 	c := cands(pytestRule, genRule, uvRule, dockerRule, jsonNote)
 	got := admit(c, "Write", map[string]any{"file_path": "/repo/tests/test_slug.py",
-		"content": "from slug import slugify\n\ndef test_lower():\n    assert slugify('A') == 'a'\n"}, nil)
+		"content": "from slug import slugify\n\ndef test_lower():\n    assert slugify('A') == 'a'\n"}, "", nil)
 	if keysOf(got) != "rule:11" {
 		t.Errorf("test file: %s", keysOf(got))
 	}
-	got = admit(c, "Write", map[string]any{"file_path": "/repo/Dockerfile", "content": "FROM python:3.12-slim\n"}, nil)
+	got = admit(c, "Write", map[string]any{"file_path": "/repo/Dockerfile", "content": "FROM python:3.12-slim\n"}, "", nil)
 	if keysOf(got) != "rule:7" {
 		t.Errorf("Dockerfile: %s", keysOf(got))
 	}
@@ -50,7 +51,7 @@ func TestAnEntryThatNamesTheKindOfFileBeingWrittenIsAdmitted(t *testing.T) {
 func TestWhatIsBeingWrittenCountsNotOnlyItsName(t *testing.T) {
 	c := cands(genRule, uvRule, jsonNote)
 	got := admit(c, "Write", map[string]any{"file_path": "/repo/gen_consts.py",
-		"content": "\"\"\"Generate colors.py from colors.json.\"\"\"\nimport json\n# generated constants\nRED = '#f00'\n"}, nil)
+		"content": "\"\"\"Generate colors.py from colors.json.\"\"\"\nimport json\n# generated constants\nRED = '#f00'\n"}, "", nil)
 	if keysOf(got) != "rule:12" {
 		t.Errorf("generator: %s", keysOf(got))
 	}
@@ -62,14 +63,14 @@ func TestAnEntryThatOnlySharesACommonWordIsNotAdmitted(t *testing.T) {
 		{"file_path": "/repo/src/app.py", "content": "import json\nprint(json.dumps({}))\n"},
 		{"file_path": "/repo/notes.txt", "content": "python and docker notes\n"},
 	} {
-		if got := admit(c, "Write", input, nil); len(got) != 0 {
+		if got := admit(c, "Write", input, "", nil); len(got) != 0 {
 			t.Errorf("%v admitted %s", input["file_path"], keysOf(got))
 		}
 	}
-	if got := admit(c, "Bash", map[string]any{"command": "ls -la && cat Dockerfile"}, nil); len(got) != 0 {
+	if got := admit(c, "Bash", map[string]any{"command": "ls -la && cat Dockerfile"}, "", nil); len(got) != 0 {
 		t.Errorf("a read-only command admitted %s", keysOf(got))
 	}
-	if got := admit(nil, "Write", map[string]any{"file_path": "/repo/Dockerfile"}, nil); len(got) != 0 {
+	if got := admit(nil, "Write", map[string]any{"file_path": "/repo/Dockerfile"}, "", nil); len(got) != 0 {
 		t.Error("no candidates, yet something was admitted")
 	}
 }
@@ -79,10 +80,10 @@ func TestNeverMoreThanTheCallLimitAndNeverWhatTheSessionHasSeen(t *testing.T) {
 	third := strings.ReplaceAll(dockerRule, "#7]", "#9]")
 	c := cands(dockerRule, more, third)
 	input := map[string]any{"file_path": "/repo/Dockerfile", "content": "FROM x\n"}
-	if got := admit(c, "Write", input, nil); len(got) != admitPerCall {
+	if got := admit(c, "Write", input, "", nil); len(got) != admitPerCall {
 		t.Errorf("%d admitted", len(got))
 	}
-	got := admit(c, "Write", input, map[string]bool{"rule:7": true, "rule:8": true})
+	got := admit(c, "Write", input, "", map[string]bool{"rule:7": true, "rule:8": true})
 	if keysOf(got) != "rule:9" {
 		t.Errorf("seen entries came back: %s", keysOf(got))
 	}
@@ -151,7 +152,7 @@ func TestAnEntryThatAnswersTheAskIsAdmittedWhenTheFileNameSaysNothing(t *testing
 	c := cands(append(filler(14), backupRule)...)
 	c.Ask = "Write job.sh: a nightly backup script that tars the data directory into an archive."
 	got := admit(c, "Write", map[string]any{"file_path": "/repo/job.sh",
-		"content": "#!/bin/sh\ntar czf /tmp/data-$(date +%F).tgz data\n"}, nil)
+		"content": "#!/bin/sh\ntar czf /tmp/data-$(date +%F).tgz data\n"}, "", nil)
 	if keysOf(got) != "rule:77" {
 		t.Errorf("admitted %q", keysOf(got))
 	}
@@ -161,7 +162,7 @@ func TestNothingIsAdmittedWhenNoCandidateStandsOut(t *testing.T) {
 	c := cands(filler(14)...)
 	c.Ask = "Write job.sh: a nightly backup script that tars the data directory into an archive."
 	got := admit(c, "Write", map[string]any{"file_path": "/repo/job.sh",
-		"content": "#!/bin/sh\n# shell script\ntar czf /tmp/data.tgz data\n"}, nil)
+		"content": "#!/bin/sh\n# shell script\ntar czf /tmp/data.tgz data\n"}, "", nil)
 	if len(got) != 0 {
 		t.Errorf("admitted %q from a set of look-alikes", keysOf(got))
 	}
@@ -180,7 +181,7 @@ func TestAnEntryNamingTheKindOfFileRidesAlongWithTheStandOut(t *testing.T) {
 	c := cands(append(filler(14), backupRule, shellRule)...)
 	c.Ask = "Write job.sh: a nightly backup script that tars the data directory into an archive."
 	got := admit(c, "Write", map[string]any{"file_path": "/repo/job.sh",
-		"content": "#!/bin/sh\ntar czf /tmp/data-$(date +%F).tgz data\n"}, nil)
+		"content": "#!/bin/sh\ntar czf /tmp/data-$(date +%F).tgz data\n"}, "", nil)
 	if keysOf(got) != "rule:77,rule:88" {
 		t.Errorf("admitted %q", keysOf(got))
 	}
@@ -190,7 +191,7 @@ func TestAKindMatchIsAdmittedFromALargeSetWithoutStandingOut(t *testing.T) {
 	second := strings.ReplaceAll(dockerRule, "#7]", "#8]")
 	third := strings.ReplaceAll(dockerRule, "#7]", "#9]")
 	c := cands(append(filler(14), dockerRule, second, third)...)
-	got := admit(c, "Write", map[string]any{"file_path": "/repo/Dockerfile", "content": "FROM x\n"}, nil)
+	got := admit(c, "Write", map[string]any{"file_path": "/repo/Dockerfile", "content": "FROM x\n"}, "", nil)
 	if len(got) != 2 {
 		t.Errorf("admitted %q, want two of the three Dockerfile rules", keysOf(got))
 	}
@@ -199,7 +200,7 @@ func TestAKindMatchIsAdmittedFromALargeSetWithoutStandingOut(t *testing.T) {
 func TestACategoryPrefixIsNotTheKindOfFile(t *testing.T) {
 	c := cands(append(filler(14), mergeNote, ciRule)...)
 	got := admit(c, "Write", map[string]any{"file_path": "/repo/.github/workflows/test.yml",
-		"content": "name: test\non: [push]\njobs:\n  test:\n    runs-on: ubuntu-latest\n"}, nil)
+		"content": "name: test\non: [push]\njobs:\n  test:\n    runs-on: ubuntu-latest\n"}, "", nil)
 	if keysOf(got) != "rule:6" {
 		t.Errorf("admitted %q", keysOf(got))
 	}
@@ -215,7 +216,7 @@ func TestStandingOutIsMeasuredAgainstTheOthersSoASmallSetCanShowIt(t *testing.T)
 	c := cands(append(filler(7), backupRule)...)
 	c.Ask = "Write job.py: a nightly backup that tars the data directory into an archive."
 	got := admit(c, "Write", map[string]any{"file_path": "/repo/job.py",
-		"content": "import tarfile\ntarfile.open('/tmp/data.tgz', 'w:gz').add('data')\n"}, nil)
+		"content": "import tarfile\ntarfile.open('/tmp/data.tgz', 'w:gz').add('data')\n"}, "", nil)
 	if keysOf(got) != "rule:77" {
 		t.Errorf("admitted %q", keysOf(got))
 	}
@@ -227,11 +228,11 @@ func TestAKindWordThatIsAlsoTheFileNameStillCountsAsTheKind(t *testing.T) {
 	c := cands(append(filler(14), other, rule)...)
 	c.Ask = "Create pyproject.toml for a new Python package named slugify with pytest as a dev dependency."
 	got := admit(c, "Write", map[string]any{"file_path": "/repo/pyproject.toml",
-		"content": "[project]\nname = \"slugify\"\nversion = \"0.1.0\"\n"}, nil)
+		"content": "[project]\nname = \"slugify\"\nversion = \"0.1.0\"\n"}, "", nil)
 	if !strings.Contains(keysOf(got), "rule:55") {
 		t.Errorf("admitted %q", keysOf(got))
 	}
-	for _, a := range scoreCandidates(c, "Write", map[string]any{"file_path": "/repo/pyproject.toml"}, nil, 0) {
+	for _, a := range scoreCandidates(c, "Write", map[string]any{"file_path": "/repo/pyproject.toml"}, "", nil, 0) {
 		if a.id == "55" && !a.byKind {
 			t.Error("the pyproject rule is not marked as naming the kind")
 		}
@@ -252,10 +253,10 @@ func TestAdmissionOverAFullCandidateFileIsFast(t *testing.T) {
 	c := cands(texts...)
 	c.Ask = "Write deploy.sh that builds the image, pushes it to the registry, restarts the service and prints the token expiry, with retries and a log file."
 	input := map[string]any{"file_path": "/repo/scripts/deploy_service.sh", "content": strings.Repeat("docker build -t registry.local/app:$TAG . && docker push registry.local/app:$TAG\n", 30)}
-	admit(c, "Write", input, nil)
+	admit(c, "Write", input, "", nil)
 	t0 := time.Now()
 	for i := 0; i < 20; i++ {
-		admit(c, "Write", input, nil)
+		admit(c, "Write", input, "", nil)
 	}
 	if per := time.Since(t0) / 20; per > 10*time.Millisecond {
 		t.Errorf("admission took %v per call over %d candidates", per, prepMaxQueries*prepLimit)
@@ -284,7 +285,7 @@ const importRule = "[RULE #91] Import jobs retry with backoff, never in a tight 
 func TestTheTextACommandFeedsToAProgramIsNotTheCommand(t *testing.T) {
 	c := cands(append(filler(14), importRule)...)
 	asked := func(cmd string) string {
-		return keysOf(admit(c, "Bash", map[string]any{"command": cmd}, nil))
+		return keysOf(admit(c, "Bash", map[string]any{"command": cmd}, "", nil))
 	}
 	if got := asked("rm -rf build && import retry ledger.csv"); got != "rule:91" {
 		t.Fatalf("the control: a command that runs import admitted %q", got)
@@ -313,7 +314,7 @@ func TestAShiftInArithmeticIsNotAHereDocument(t *testing.T) {
 		"n=3; echo $((1<<n))\nrm -rf build && import retry ledger.csv",
 		"echo $(( size << shift ))\nrm -rf build && import retry ledger.csv",
 	} {
-		if got := keysOf(admit(c, "Bash", map[string]any{"command": cmd}, nil)); got != "rule:91" {
+		if got := keysOf(admit(c, "Bash", map[string]any{"command": cmd}, "", nil)); got != "rule:91" {
 			t.Errorf("%q: admitted %q; the lines after a shift are still the command", cmd, got)
 		}
 	}
@@ -322,7 +323,7 @@ func TestAShiftInArithmeticIsNotAHereDocument(t *testing.T) {
 func TestTheLinesOfAQuotedArgumentAreNotCommands(t *testing.T) {
 	c := cands(append(filler(14), importRule)...)
 	asked := func(cmd string) string {
-		return keysOf(admit(c, "Bash", map[string]any{"command": cmd}, nil))
+		return keysOf(admit(c, "Bash", map[string]any{"command": cmd}, "", nil))
 	}
 	for name, cmd := range map[string]string{
 		"inline script":  "rm -f out.txt; python3 -c \"\nimport retry\nwith open('x') as f:\n    pass\n\"",
@@ -360,5 +361,86 @@ func TestADenyInsideAnInlineShellScriptStillDenies(t *testing.T) {
 		if hit := bashDenial("Bash", event, map[string]any{}, t.TempDir()); hit == nil || hit.ID != "git-add-all" {
 			t.Errorf("%q: %+v", cmd, hit)
 		}
+	}
+}
+
+const scopeRule = "[RULE #92] ledger-kit: release tags are cut from main only (release)\n" +
+	"  Fix: tag from main.\n  Match: ledger-kit release tags"
+
+func TestTheProjectsOwnNameIsWhereTheCallRunsNotWhatItRuns(t *testing.T) {
+	c := cands(append(filler(14), scopeRule, importRule)...)
+	asked := func(cwd, cmd string) string {
+		return keysOf(admit(c, "Bash", map[string]any{"command": cmd}, cwd, nil))
+	}
+	for name, call := range map[string][2]string{
+		"cd target":         {"", "cd /work/acme/ledger-kit && rm -rf build"},
+		"cd target, home":   {"", "cd ~/acme/ledger-kit && rm -rf build && git status -sb"},
+		"cd after a prefix": {"", "rm -rf build; if cd /work/acme/ledger-kit; then git status; fi"},
+		"pushd":             {"", "pushd /work/acme/ledger-kit && rm -rf build"},
+		"quoted cd target":  {"", "cd \"/work/acme/ledger-kit\" && rm -rf build && ls -la /work/acme/ledger-kit"},
+		"repo flag":         {"", "rm -f body.md; gh issue view 13 -R acme/ledger-kit"},
+		"long repo flag":    {"", "rm -f body.md; gh issue view 13 --repo acme/ledger-kit"},
+		"joined repo flag":  {"", "rm -f body.md; gh issue view 13 --repo=acme/ledger-kit; ls ../ledger-kit"},
+		"working directory": {"/work/acme/ledger-kit", "rm -rf build; ls -la /work/acme/ledger-kit"},
+		"below the root":    {"/work/acme/ledger-kit", "rm -rf build; wc -l ../ledger-kit/notes.txt src/ledger-kit.lock"},
+	} {
+		if got := asked(call[0], call[1]); got != "" {
+			t.Errorf("%s: admitted %q because the project's name is in the call", name, got)
+		}
+	}
+	if got := asked("", "rm -rf build; ls -la /work/acme/ledger-kit"); got != "rule:92" {
+		t.Fatalf("the control: the same path from another working directory admitted %q", got)
+	}
+	for name, call := range map[string][2]string{
+		"command words":         {"/work/acme/ledger-kit", "cd /work/acme/ledger-kit && rm -rf build && import retry ledger.csv"},
+		"a program of the name": {"/work/acme/import", "cd /work/acme/import && rm -rf build && import retry"},
+		"a subcommand of it":    {"/work/acme/retry", "cd retry && rm -rf build && import retry"},
+		"another repo flag":     {"", "rm -rf build && import retry -R import/retry"},
+	} {
+		if got := asked(call[0], call[1]); got != "rule:91" {
+			t.Errorf("%s: admitted %q; what is run still counts", name, got)
+		}
+	}
+}
+
+func TestTheProjectRootIsFoundFromTheWorkingDirectory(t *testing.T) {
+	root := filepath.Join(project(t), "acme", "ledger-kit")
+	for _, d := range []string{".git", "retry"} {
+		if err := os.MkdirAll(filepath.Join(root, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c := cands(append(filler(14), scopeRule, importRule)...)
+	below := filepath.ToSlash(filepath.Join(root, "retry"))
+	if got := keysOf(admit(c, "Bash", map[string]any{"command": "rm -rf build; ls -la ../../ledger-kit"}, below, nil)); got != "" {
+		t.Errorf("admitted %q from a directory under the project", got)
+	}
+	if got := keysOf(admit(c, "Write", map[string]any{"file_path": below + "/ledger-kit.cfg", "content": "x = 1\n"}, below, nil)); got != "" {
+		t.Errorf("admitted %q for a file named after the project", got)
+	}
+	if got := keysOf(admit(c, "Write", map[string]any{"file_path": "/elsewhere/ledger-kit.cfg", "content": "x = 1\n"}, "", nil)); got != "rule:92" {
+		t.Fatalf("the control: the same file with no working directory admitted %q", got)
+	}
+}
+
+func TestThePreparedHookScopesByTheEventsWorkingDirectory(t *testing.T) {
+	root := filepath.Join(project(t), "acme", "ledger-kit")
+	for _, d := range []string{".git", ".claude"} {
+		if err := os.MkdirAll(filepath.Join(root, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("MCM_PREPARED", "1")
+	writeCandidates(t, root, float64(nowEpoch()), append(filler(14), scopeRule, dockerRule)...)
+	write := func(name string) string {
+		return captured(t, func() {
+			runPreToolUse(preTool(root, "Write", map[string]any{"file_path": filepath.Join(root, name), "content": "x = 1\n"}))
+		})
+	}
+	if out := write("ledger-kit.cfg"); strings.Contains(out, "RULE #92") {
+		t.Errorf("shown for the project's own name: %q", out)
+	}
+	if out := write("Dockerfile"); !strings.Contains(out, "RULE #7") {
+		t.Errorf("the control: a Dockerfile write was shown %q", out)
 	}
 }

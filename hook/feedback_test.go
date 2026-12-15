@@ -272,12 +272,12 @@ func TestTheWeightMultipliesTheFixedScoreSoAnEffectiveEntryRanksUp(t *testing.T)
 	second := strings.ReplaceAll(dockerRule, "#7]", "#8]")
 	c := cands(dockerRule, second)
 	input := map[string]any{"file_path": "/repo/Dockerfile", "content": "FROM x\n"}
-	fixed := pick(scoreCandidates(c, "Write", input, nil, 0), nil)
+	fixed := pick(scoreCandidates(c, "Write", input, "", nil, 0), nil)
 	if keysOf(fixed) != "rule:7,rule:8" {
 		t.Fatalf("fixed order: %s", keysOf(fixed))
 	}
 	fb := &fbFile{Version: fbVersion, Entries: map[string]fbEntry{"rule:8": {Shown: 4, Effects: 4, Last: 10}}}
-	scored := scoreCandidates(c, "Write", input, fb, 20)
+	scored := scoreCandidates(c, "Write", input, "", fb, 20)
 	if got := pick(scored, nil); keysOf(got) != "rule:8,rule:7" {
 		t.Errorf("learned order: %s", keysOf(got))
 	}
