@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	picVersion      = 7
+	picVersion      = 8
 	fixesMax        = 5
 	shelfMax        = 6
 	fixFilesMax     = 6
