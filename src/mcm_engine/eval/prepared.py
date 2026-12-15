@@ -211,9 +211,13 @@ def battery_admission(tasks, answers: dict, hook_cmd: Sequence[str], *, kb_url: 
             scored = got.get("scored") or []
             shown = set(got.get("admitted") or [])
             seeds = [e for e in scored if any(w in e["title"] for w in wanted)]
-            seed_keys = {f"{e['kind']}:{e['id']}" for e in seeds}
+            held = [e for e in got.get("entries") or scored if any(w in e["title"] for w in wanted)]
+            seed_keys = {f"{e['kind']}:{e['id']}" for e in held}
+            titles = {f"{e['kind']}:{e['id']}": e["title"] for e in scored}
             rows.append({"task": t.id, "file": name, "candidates": got.get("candidates", 0),
-                         "seed_in_candidates": bool(seeds), "seed_score": max((e["score"] for e in seeds), default=None),
+                         "shown_titles": [titles.get(k, k) for k in sorted(shown - seed_keys)],
+                         "scored": [{**e, "seed": f"{e['kind']}:{e['id']}" in seed_keys} for e in scored],
+                         "seed_in_candidates": bool(held), "seed_score": max((e["score"] for e in seeds), default=None),
                          "seed_shown": bool(seed_keys & shown), "others_shown": len(shown - seed_keys),
                          "best_other": max((e["score"] for e in scored if f"{e['kind']}:{e['id']}" not in seed_keys),
                                            default=None)})

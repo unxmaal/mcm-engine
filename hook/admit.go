@@ -20,11 +20,13 @@ type admitted struct {
 	kind, id, title, fix string
 	score                float64
 	order                int
+	why                  map[string]float64
 }
 
 type extraTerm struct {
 	term   string
 	weight float64
+	from   string
 }
 
 // kindWords are the words an entry would use for the kind of file at path.
@@ -62,7 +64,7 @@ func extraTerms(tool string, ti map[string]any, at *actionTerms) []extraTerm {
 	for _, t := range at.terms {
 		seen[t] = true
 	}
-	add := func(term string, weight float64) {
+	add := func(term string, weight float64, from string) {
 		t := strings.ToLower(pyStrip(term))
 		if runeLen(t) < 3 || stopWords[t] || askStop[t] {
 			return
@@ -73,21 +75,21 @@ func extraTerms(tool string, ti map[string]any, at *actionTerms) []extraTerm {
 			}
 		}
 		seen[t] = true
-		out = append(out, extraTerm{t, weight})
+		out = append(out, extraTerm{t, weight, from})
 	}
 	path := truthyStr(firstTruthy(ti, "file_path", "path", "notebook_path"))
 	for _, w := range kindWords(path) {
 		if !seen[w] {
 			seen[w] = true
-			out = append(out, extraTerm{w, 1.5})
+			out = append(out, extraTerm{w, 1.5, "kind"})
 		}
 	}
 	for _, part := range namePartRE.FindAllString(fileTopic(path), -1) {
-		add(part, 1.0)
+		add(part, 1.0, "part")
 	}
 	content := truthyStr(firstTruthy(ti, "content", "new_string", "new_source"))
 	for _, w := range prepTerms(cutBytes(content, admitContentBytes), admitContentTerms) {
-		add(w, 1.0)
+		add(w, 1.0, "content")
 	}
 	return out
 }
@@ -103,16 +105,19 @@ func admissible(tool string, ti map[string]any) bool {
 }
 
 // score is how well one entry fits the call, and whether a word that is not generic ties them together.
-func admitScore(at *actionTerms, extras []extraTerm, title, body string, found int) (float64, bool) {
+func admitScore(at *actionTerms, extras []extraTerm, title, body string, found int) (float64, bool, map[string]float64) {
 	score := scoreHit(at, title, body)
+	why := map[string]float64{"action": score, "found": float64(found)}
 	anchored := score > 0
 	extra := 0.0
 	for _, e := range extras {
 		if termHit(e.term, title) {
 			extra += e.weight
 			anchored = anchored || !genericTerm(e.term)
+			why[e.from+"_title"]++
 		} else if termHit(e.term, body) {
 			extra += e.weight / 2
+			why[e.from+"_body"]++
 		}
 	}
 	if extra > admitExtraMax {
@@ -121,7 +126,7 @@ func admitScore(at *actionTerms, extras []extraTerm, title, body string, found i
 	if found >= 2 {
 		extra += 0.5
 	}
-	return score + extra, anchored
+	return score + extra, anchored, why
 }
 
 func scoreCandidates(c *candFile, tool string, ti map[string]any) []admitted {
@@ -145,9 +150,9 @@ func scoreCandidates(c *candFile, tool string, ti map[string]any) []admitted {
 				continue
 			}
 			done[a.key()] = true
-			score, anchored := admitScore(at, extras, h.title, h.body, found[a.key()])
+			score, anchored, why := admitScore(at, extras, h.title, h.body, found[a.key()])
 			if anchored {
-				a.score, a.fix = score, oneLineFix(h.kind, h.body)
+				a.score, a.fix, a.why = score, oneLineFix(h.kind, h.body), why
 				out = append(out, a)
 			}
 		}

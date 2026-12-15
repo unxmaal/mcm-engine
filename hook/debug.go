@@ -182,13 +182,17 @@ func debugAdmit(raw []byte) int {
 	}
 	scored := []map[string]any{}
 	for _, a := range scoreCandidates(c, tool, ti) {
-		scored = append(scored, map[string]any{"kind": strings.ToLower(a.kind), "id": a.id, "title": a.title, "score": a.score})
+		scored = append(scored, map[string]any{"kind": strings.ToLower(a.kind), "id": a.id, "title": a.title, "score": a.score, "why": a.why})
 	}
 	shown := []string{}
 	for _, a := range admit(c, tool, ti, nil) {
 		shown = append(shown, a.key())
 	}
+	entries := []map[string]any{}
+	for _, e := range c.Entries {
+		entries = append(entries, map[string]any{"kind": e.Kind, "id": e.ID, "title": e.Title})
+	}
 	json.NewEncoder(os.Stdout).Encode(map[string]any{"queries": c.Queries, "candidates": len(c.Entries),
-		"scored": scored, "admitted": shown})
+		"entries": entries, "scored": scored, "admitted": shown})
 	return 0
 }
