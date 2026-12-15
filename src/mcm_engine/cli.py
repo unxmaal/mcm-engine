@@ -2146,7 +2146,7 @@ def main():
                            help="run this many hook firings before each cut as one lookup each, so a cap on what a "
                                 "lookup asks is seen; with --battery, score the first lookup alone")
     hr_parser.add_argument("--ask-max", type=int, default=None,
-                           help="with --rounds: replace the hook's cap on one-term queries per lookup (0 lifts it)")
+                           help="with --rounds: replace the hook's cap on one-term queries per lookup after a call (0 lifts it)")
     hr_parser.add_argument("--min-recall", type=float, default=None, help="exit 1 under this share (0 to 1)")
     hr_parser.add_argument("--json", action="store_true")
     hr_parser.set_defaults(func=cmd_hook_prepared)

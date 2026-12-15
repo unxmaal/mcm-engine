@@ -27,7 +27,7 @@ const (
 	prepFoundMax   = 24
 )
 
-// One lookup asks at most prepAskMax one-term queries, taken in this order of source; the rest wait (#353).
+// A lookup after a call asks at most prepAskMax one-term queries, taken in this order of source; the rest wait (#353).
 const prepAskMax = 4
 
 var prepAskOrder = []string{"failure", "call", "ask", "said", "words", "file"}
@@ -379,6 +379,14 @@ func loose(terms []string) string {
 	return strings.Join(words, " ")
 }
 
+// roundCap is max for a lookup a call set off and none for a prompt's, which the first call is judged on.
+func roundCap(call map[string]any, max int) int {
+	if call == nil {
+		return 0
+	}
+	return max
+}
+
 // looseKey names a loose query by its words, whatever their order; "" for a one-term query.
 func looseKey(q string) string {
 	words := strings.Fields(strings.ToLower(q))
@@ -521,7 +529,7 @@ func prepare(event map[string]any) {
 	if len(queries) == 0 {
 		return
 	}
-	known, freshAt, deferred := planRound(queries, src, prev, prepAskMax)
+	known, freshAt, deferred := planRound(queries, src, prev, roundCap(call, prepAskMax))
 	if had, _ := answered(queries, known); prev != nil && len(freshAt) == 0 && sameStrings(prev.Queries, had) {
 		return
 	}

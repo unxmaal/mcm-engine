@@ -191,7 +191,7 @@ func replayRounds(event map[string]any, data []byte, rounds []any, prompt, cwd s
 			call = in
 		}
 		queries, src := buildQueriesFrom(p, prompt, call)
-		known, ask, deferred := planRound(queries, src, prev, max)
+		known, ask, deferred := planRound(queries, src, prev, roundCap(call, max))
 		var need []string
 		for _, i := range ask {
 			if _, was := memo[queries[i]]; !was {

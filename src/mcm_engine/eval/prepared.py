@@ -149,10 +149,8 @@ def score(points: list[dict], hook_cmd: Sequence[str], *, kb_url: str, top: int 
           ask_max: Optional[int] = None) -> dict:
     """A point is scorable when the store finds something for the agent's own query; it is a hit when one of
     the first ``top`` of those entries is among the candidates the hook prepared before the search. The
-    chance figure scores each point against another point's candidates.
-
-    Without ``rounds`` every listed query is answered at the cut. With it the last ``rounds`` firings up to each
-    cut are run as one lookup each, so the candidates are what the lookups had asked by then (#353)."""
+    chance figure scores each point against another point's candidates. With ``rounds`` the last that many
+    firings up to each cut are run as one lookup each, so the candidates are what the lookups had asked (#353)."""
     env = {k: v for k, v in os.environ.items() if not k.startswith(("MCM_", "CLAUDE"))}
     env["MCM_MCP_URL"] = kb_url
     rows, refs, cands, costs = [], {}, {}, []
@@ -226,7 +224,7 @@ def _round_costs(costs: list, per_cut: int, ask_max: Optional[int]) -> dict:
 def battery_recall(tasks, hook_cmd: Sequence[str], *, kb_url: str, first_lookup: bool = False,
                    ask_max: Optional[int] = None) -> dict:
     """For each task with a seed: do the candidates prepared from its prompt alone hold that seed.
-    ``first_lookup`` counts only what the first lookup asks, which the cap bounds (#353)."""
+    ``first_lookup`` counts only what the lookup the prompt sets off asks (#353)."""
     env = {k: v for k, v in os.environ.items() if not k.startswith(("MCM_", "CLAUDE"))}
     env["MCM_MCP_URL"] = kb_url
     held, missed = [], []
