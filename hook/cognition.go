@@ -1178,6 +1178,32 @@ func cognitionPrompt(event map[string]any, cwd, prompt string) {
 	}
 }
 
-func runCognitionWake(raw []byte) int {
+// runCognitionWake is for an asyncRewake hook: it scans when due and exits 2 with the line on stderr
+// only when that scan found a decision whose basis was replaced or expired. Anything else is exit 0 and silence.
+func runCognitionWake(raw []byte) (code int) {
+	defer func() {
+		if recover() != nil {
+			code = 0
+		}
+	}()
+	event, ok := readEvent(raw)
+	cwd, _ := event["cwd"].(string)
+	if !ok || cwd == "" || !prepared() || cognitionMode() != "live" || !cogIsPrompt(event) || cogSubagent(event) {
+		return 0
+	}
+	cid := newCid()
+	got := cognitionScan(event, cwd, cid)
+	if got == nil || len(got.fresh) == 0 {
+		return 0
+	}
+	session, _ := event["session_id"].(string)
+	r := &cogRun{event: event, cwd: cwd, session: session, cid: cid, channel: "wake", now: cogClock(), wake: true}
+	spoke := cogDeliver(r, func() ([]cogCandidate, string, string) { return got.fresh, got.id, "" }, func(line string) bool {
+		_, err := os.Stderr.WriteString(line + "\n")
+		return err == nil
+	})
+	if spoke {
+		return 2
+	}
 	return 0
 }
