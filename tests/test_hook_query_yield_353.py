@@ -90,6 +90,17 @@ def test_sent_returned_and_paid_off_are_counted_per_query(tmp_path):
     assert "shown" not in d and rep["transcripts"] is False
 
 
+def test_each_place_in_the_query_list_is_counted_with_the_entries_it_alone_added(tmp_path):
+    rep = measure(log(tmp_path / "e.jsonl", SESSION))
+    cols = ("name", "queries", "listed", "sent", "measured", "returned", "new", "admitted")
+    assert [tuple(r[c] for c in cols) for r in rep["positions"]] == [
+        ("1", 1, 2, 1, 1, 2, 2, 1), ("2", 2, 2, 2, 2, 2, 1, 0), ("3", 1, 1, 1, 1, 0, 0, 0)]
+    text = qy.format_report(rep)
+    assert re.search(r"^place\s+queries\s+listed\s+sent\s+share\s+measured\s+returned\s+new\b", text, re.M), text
+    assert re.search(r"^2\s+2\s+2\s+2\s+50%\s+2\s+2\s+1\b", text, re.M), text
+    assert all("new" not in r for r in rep["classes"] + rep["queries"])
+
+
 def test_an_admission_is_credited_only_to_candidates_that_were_live_in_its_session(tmp_path):
     rows = [
         lesson("s1", -5, ["rule:7"]),
