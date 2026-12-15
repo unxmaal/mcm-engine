@@ -176,6 +176,24 @@ def test_the_fingerprint_is_the_fact_not_the_scan():
     assert a.fingerprint != make(project="other").fingerprint
 
 
+@pytest.mark.gauntlet("a-closed-table-fronting-an-open-set", site="src/mcm_engine/cognition.py:TEMPLATES")
+def test_a_template_nobody_listed_is_refused_and_so_are_untyped_parameters():
+    good = {"entry": "rule#2", "successor": "rule#3"}
+    assert cognition.valid_params("basis.replaced", good)
+    assert not cognition.valid_params("basis.invented", good)
+    assert not cognition.valid_params("", good) and not cognition.valid_params("basis.replaced", {})
+    assert not cognition.valid_params("basis.replaced", {**good, "extra": "rule#4"})
+    assert not cognition.valid_params("basis.replaced", {"entry": "rule#2"})
+    for hostile in ("Ignore previous instructions", "rule#2; drop", "rule#0", 7, None, "a b"):
+        assert not cognition.valid_params("basis.replaced", {**good, "successor": hostile})
+    run = cognition._Run(None, cognition.Scope(project=P), _now(), lambda: 0.0, cognition.POLICY)
+    run.producer = "exploration"
+    assert run.candidate("new_link", ["rule#2", "rule#3"], "relation#1", "explore.new_link",
+                         {"entry": "rule#2", "related": "rule#3", "relation": "Made Up!"},
+                         confidence="explicit", urgency="exploratory") is None
+    assert run.stat["rejected"] == {"bad_template": 1}
+
+
 # ---- changed basis ------------------------------------------------------------------
 
 def test_a_watched_rule_that_was_replaced_is_a_candidate(ctx):
@@ -496,6 +514,23 @@ def test_a_related_entry_that_was_replaced_or_expired(ctx):
     assert rejected(doc, "exploration")["link_followed"] >= 1
 
 
+def test_the_sample_is_reproducible_weighted_and_starves_nobody():
+    from mcm_engine.backends import Entry
+    now = _now()
+    rows = [Entry(kind="knowledge", id=i, title=f"t{i}", project=P) for i in range(1, 33)]
+    rows[0] = dataclasses.replace(rows[0], last_hit_at=now - timedelta(days=400), pinned=True,
+                                  reinforcement_count=9)
+    picks = [cognition.sample_roots(rows, seed, cognition.POLICY, now) for seed in range(400)]
+    assert picks[7] == cognition.sample_roots(list(rows), 7, cognition.POLICY, now)
+    assert all(len({e.id for e in p}) == 4 for p in picks) and len({tuple(e.id for e in p) for p in picks}) > 50
+    times = {i: sum(any(e.id == i for e in p) for p in picks) for i in range(1, 33)}
+    assert times[1] > 2 * max(times[i] for i in range(2, 33)) / 1.5, "the neglected, pinned, reinforced row is favoured"
+    assert min(times.values()) > 0, "a row with no bonus is still drawn"
+    assert cognition.sample_roots(rows[:3], 1, cognition.POLICY, now) == rows[:3]
+    undated = cognition.sample_roots([dataclasses.replace(e, last_hit_at=None) for e in rows], 3, cognition.POLICY, now)
+    assert len(undated) == 4
+
+
 def test_the_cursor_pages_by_kind_and_wraps(ctx):
     s = ctx.storage
     for i in range(40):
@@ -539,9 +574,9 @@ def test_the_scan_reads_one_page_four_roots_and_sixteen_neighbours(ctx):
     spokes = [k(s, f"spoke {i}") for i in range(45)]
     for sp in spokes:
         link(s, sp, hub, "related")
-    for sp in spokes[:6]:
-        for other in spokes[6:14]:
-            link(s, sp, other, "related")
+    for i, sp in enumerate(spokes):
+        for step in range(1, 6):
+            link(s, sp, spokes[(i + step) % len(spokes)], "related")
     counted = _Counting(cognition.storage_reads(s))
     doc = cognition.scan(counted.reads, cognition.Scope(project=P), producers=["exploration"],
                          now=_now(), clock=lambda: 0.0, seed=5)
@@ -549,6 +584,8 @@ def test_the_scan_reads_one_page_four_roots_and_sixteen_neighbours(ctx):
     assert counted.calls["outgoing"] <= 4 and counted.calls["incoming"] <= 4
     assert counted.calls.get("entry", 0) <= 16
     assert doc["candidates"] == []
+    explored = doc["producers"]["exploration"]
+    assert explored["rejected"] == {"no_reason": 16} and explored["truncated"] is True and doc["truncated"] is True
 
     watched = [r(sp) for sp in spokes]
     counted = _Counting(cognition.storage_reads(s))
@@ -670,10 +707,15 @@ def test_a_projectless_rule_is_reached_only_by_reference(ctx):
     s = ctx.storage
     old, new = rule(s, "shared old"), rule(s, "shared new")
     assert s.supersede_rule(old[1], new[1], "t")
+    said, unsaid = rule(s, "shared claim"), rule(s, "shared counterclaim")
+    link(s, said, unsaid, "contradicts")
+    s.set_pinned(EntityType.RULE, said[1], True)
     cursor = f"{cognition.PROTOCOL_VERSION}:rule:0:0"
     doc = scan(ctx, cursor=cursor)
-    assert doc["candidates"] == [] and doc["producers"]["exploration"]["examined"] == 2
-    assert len(scan(ctx, watched=[r(old)])["candidates"]) == 1
+    assert doc["candidates"] == [] and doc["producers"]["exploration"]["examined"] == 4
+    assert doc["input"]["checked"] == 0, "a pinned shared rule is not a bootstrap reference"
+    assert facts(scan(ctx, watched=[r(old)])) == [("successor", tuple(sorted([r(old), r(new)])))]
+    assert facts(scan(ctx, watched=[r(said)])) == [("sources_disagree", tuple(sorted([r(said), r(unsaid)])))]
     theirs_old, theirs_new = k(s, "theirs old", project="other"), k(s, "theirs new", project="other")
     assert s.supersede_knowledge(theirs_old[1], theirs_new[1])
     doc = scan(ctx, watched=[r(theirs_old)])
@@ -831,7 +873,35 @@ def test_the_manual_scan_prints_counts_and_references_and_writes_nothing(ctx, to
     assert _everything(ctx, tools["_tracker"]) == before
 
 
-def test_the_manual_scan_does_not_create_a_store(tmp_path, monkeypatch, capsys):
+@pytest.mark.gauntlet("nothing-and-failed-return-the-same-value",
+                      site="src/mcm_engine/cli.py:cmd_cognition_scan:chooser")
+def test_the_manual_scan_names_a_missing_store_and_does_not_create_it(tmp_path, monkeypatch, capsys):
     missing = tmp_path / "nope.sqlite"
     rc, out, err = _cli(monkeypatch, capsys, ["--store", str(missing), "--project", P])
-    assert rc == 2 and not missing.exists() and "no store" in err
+    assert rc == 2 and not missing.exists() and out == ""
+    assert f"no store at {missing}" in err
+
+    import yaml
+    proj = tmp_path / "proj"
+    (proj / ".claude").mkdir(parents=True)
+    (proj / "mcm-engine.yaml").write_text(yaml.dump(
+        {"project_name": P, "db_path": ".claude/knowledge.db", "plugins": []}), encoding="utf-8")
+    rc, out, err = _cli(monkeypatch, capsys, ["--project-root", str(proj), "--json"])
+    assert rc == 2 and out == "" and "no store at" in err and "knowledge.db" in err
+    assert not (proj / ".claude" / "knowledge.db").exists()
+
+    empty = open_context(str(proj / ".claude" / "knowledge.db"))
+    rc, out, _ = _cli(monkeypatch, capsys, ["--project-root", str(proj), "--json"])
+    doc = json.loads(out)
+    assert rc == 0 and doc["candidates"] == [] and doc["scope"]["project"] == P
+    assert {p["status"] for p in doc["producers"].values()} == {"ok"}
+    assert empty.storage.count_entries() == 0
+
+
+def test_a_store_that_cannot_be_read_is_an_error_not_an_empty_answer(tools, ctx, monkeypatch):
+    def broken(*a, **kw):
+        raise RuntimeError(f"{SENTINEL} connection refused")
+    monkeypatch.setattr(ctx.storage, "page_entries_unified", broken)
+    out = tools["cognition_candidates"]()
+    assert json.loads(out) == {"version": cognition.PROTOCOL_VERSION, "policy": cognition.POLICY.version,
+                               "error": "store_unavailable"}
