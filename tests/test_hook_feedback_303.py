@@ -379,3 +379,26 @@ def test_the_bench_times_the_prepared_hook_with_a_full_usefulness_file(binary):
 def test_every_command_with_words_to_prove_is_a_bench_command():
     assert set(hookbin.SAYS) <= set(hookbin.BENCH_EVENTS)
     assert hookbin.SAYS["prepared hook feedback"] == b"Lessons matching this action"
+
+
+def go_verdicts(binary, transcript: Path) -> list[tuple[str, bool]]:
+    p = subprocess.run([str(binary), "x-picture"], input=json.dumps({"transcript_path": str(transcript)}),
+                       capture_output=True, text=True, encoding="utf-8", env={**os.environ, "MCM_FEEDBACK": "shadow"})
+    return [(v["ref"], bool(v.get("effect"))) for v in json.loads(p.stdout).get("verdicts", [])]
+
+
+def test_the_go_hook_and_the_labeller_agree_on_what_was_shown_and_what_had_an_effect(binary, tmp_path):
+    recs = (shown(1, ["rule:7", "negative:44"], 1, fetched=["negative:44"]) + shown(2, ["rule:7"], 1)
+            + shown(3, ["rule:8", "rule:9"], 1, fetched=["rule:8"], failed=True)
+            + shown(4, ["rule:9"], 2, fetched=["rule:9", "rule:7"])
+            + [use("end", "Write", file_path="/x"), lesson("end", ["rule:1"], 2)])
+    f = write(tmp_path / "s.jsonl", recs)
+    (s,) = fb.load_sessions([f])
+    want = [e for m in s["messages"] if m["judged"] for e in m["entries"]]
+    assert go_verdicts(binary, f) == want
+    assert want == [("rule:7", False), ("negative:44", True), ("rule:7", False), ("rule:8", False), ("rule:9", False),
+                    ("rule:9", True)]
+    d = planted(tmp_path, misleading=True)
+    for f in sorted(d.glob("*.jsonl")):
+        (s,) = fb.load_sessions([f])
+        assert go_verdicts(binary, f)[-256:] == [e for m in s["messages"] for e in m["entries"]][-256:]
