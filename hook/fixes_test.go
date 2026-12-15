@@ -438,3 +438,15 @@ func TestCommonRunnersAreChecks(t *testing.T) {
 		}
 	}
 }
+
+func TestAnErrorWithNoCheckMarksIsNotClosedByAnUnknownProgramsPass(t *testing.T) {
+	red := bash("a", "grep -c INT script.txt; kubrick breakdown script.txt | head -3") + tRes("a", "Exit code 2\ngrep: script.txt: No such file or directory", true)
+	green := bash("g", "kubrick breakdown script.fountain > tmp/b.log 2>&1; echo rc=$?; tail -1 tmp/b.log") + res("g", "rc=0\n3 passed")
+	if n := fixesOf(red, editA, green); n != 0 {
+		t.Errorf("%d fixes", n)
+	}
+	db := bash("a", "sqlite3 tmp/x.db 'select count(*) from runs'; echo rc=$?") + res("a", "Error: no such table: runs\nrc=1")
+	if p := feed(tAsk("x"), db); len(p.Open) != 0 {
+		t.Errorf("a database client was read as a failing check: %+v", p.Open)
+	}
+}
