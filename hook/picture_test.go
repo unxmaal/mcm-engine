@@ -481,3 +481,77 @@ func TestAPassingRunOfOneFileClosesAWholeSuiteFailure(t *testing.T) {
 		t.Fatalf("another program passing closed it: %+v", q.Open)
 	}
 }
+
+func TestAProbeThatReportsAnErrorIsAFailureButANoMatchIsNot(t *testing.T) {
+	p := feed(tAsk("x"), bash("a", "ping -c 2 10.0.0.6; nc -z -v 10.0.0.6 1883"), tRes("a", "Exit code 1\nnc: connectx to 10.0.0.6 port 1883 (tcp) failed: Connection refused", true))
+	if len(p.Open) != 1 || p.Phase != "debug" || !strings.Contains(p.Open[0].Text, "Connection refused") {
+		t.Fatalf("probe: %s %+v", p.Phase, p.Open)
+	}
+	for _, text := range []string{"Exit code 1", "Exit code 1\n", "Exit code 2\n0"} {
+		if q := feed(tAsk("x"), bash("a", "grep -c foo a.py"), tRes("a", text, true)); len(q.Open) != 0 {
+			t.Errorf("no match %q: %+v", text, q.Open)
+		}
+	}
+	if q := feed(tAsk("x"), bash("a", "cat missing.txt"), tRes("a", "Exit code 1\ncat: missing.txt: No such file or directory", true)); len(q.Open) != 1 {
+		t.Errorf("a missing file: %+v", q.Open)
+	}
+}
+
+func TestRunningAScriptIsVerifying(t *testing.T) {
+	for cmd, kind := range map[string]string{
+		"uv run fb_local_access.py --help":                        "test",
+		"timeout 30 uv run --with paho-mqtt python mqtt_check.py": "test",
+		"python3 tools/render.py out.png":                         "test",
+		"./scripts/smoke.sh":                                      "test",
+		"bash run_all.sh":                                         "test",
+		"node build.js":                                           "test",
+		"python3 -c 'print(1)'":                                   "read",
+		"python3 - <<'PY'\nprint(1)\nPY":                          "read",
+		"uv run mcm-engine stats":                                 "read",
+	} {
+		if got := bashKind(cmd); got != kind {
+			t.Errorf("bashKind(%q) = %q, want %q", cmd, got, kind)
+		}
+	}
+	got := strings.Join(feed(tAsk("x"), bash("a", "cat > check.py <<'EOF'\nprint(1)\nEOF\nuv run python check.py"), tRes("a", "1", false)).Recent, " ")
+	if got != "edit test" {
+		t.Errorf("write then run: %q", got)
+	}
+}
+
+func TestATestFailureClosesWhenAnyRunnerOfTheCommandPassesOnTheSameFile(t *testing.T) {
+	fail := bash("a", "uv run ruff format -q tests/test_tour.py; uv run pytest tests/test_tour.py -q 2>&1 | tail -4") +
+		tRes("a", "FAILED tests/test_tour.py::test_x\n1 failed", false)
+	p := feed(tAsk("x"), fail)
+	if len(p.Open) != 1 {
+		t.Fatalf("open = %+v", p.Open)
+	}
+	p.feed([]byte(bash("b", "uv run pytest tests/test_other.py -q") + tRes("b", "2 passed", false)))
+	if len(p.Open) != 1 {
+		t.Fatalf("another file closed it: %+v", p.Open)
+	}
+	p.feed([]byte(bash("c", "uv run pytest tests/test_tour.py -q") + tRes("c", "2 passed", false)))
+	if len(p.Open) != 0 {
+		t.Fatalf("the same file passing under one of its runners: %+v", p.Open)
+	}
+}
+
+func TestAnAskAboutSomethingBrokenMakesLookingAroundDebugging(t *testing.T) {
+	look := tUse("a", "Read", map[string]any{"file_path": "/p/a.py"}) + tRes("a", "x", false)
+	for ask, want := range map[string]string{
+		"the controller will not connect over mqtt, why?": "debug",
+		"CI is failing on main, fix it":                   "debug",
+		"there's a bug in the parser":                     "debug",
+		"getting an error when I run the importer":        "debug",
+		"add a dark mode to the settings page":            "explore",
+		"write a prefix tree":                             "explore",
+	} {
+		if got := phaseOf(tAsk(ask), look); got != want {
+			t.Errorf("%q: %q, want %q", ask, got, want)
+		}
+	}
+	edit := tUse("c", "Edit", map[string]any{"file_path": "/p/a.py"}) + tRes("c", "ok", false)
+	if got := phaseOf(tAsk("CI is failing on main, fix it"), look, edit); got != "edit" {
+		t.Errorf("editing is editing whatever was asked: %q", got)
+	}
+}
