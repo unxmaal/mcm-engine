@@ -6,6 +6,8 @@ versioning.
 
 ## [Unreleased]
 
+## [5.1.0] — 2026-12-15
+
 ### Added
 - **The Go hook can show work state at session start** (#356). With
   `MCM_WORK_STATE=1`, session start and the start after a compaction list what
