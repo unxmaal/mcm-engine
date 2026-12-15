@@ -95,6 +95,14 @@ versioning.
   into count and risk.
 
 ### Added
+- **Unprompted candidates, server side** (#301, part A). Four producers find
+  facts worth a line with no prompt, command or query as input: a decision
+  whose basis was replaced or expired, an open item still open, two live
+  entries that contradict each other, and a rotating walk of the store. They
+  are pure functions with a clock and a seed, read without bumping any
+  counter, and return nothing recalled, superseded away, quarantined or out of
+  scope. `cognition_candidates` is the read-only tool; `mcm-engine cognition
+  scan` is the manual look. Nothing delivers them to an agent yet.
 - **A stored rule can carry a hook row** (#300, part 3). A fenced
   `mcm-trigger` block in a rule's content holds a row in the hook's own
   schema. The new `list_triggers` tool returns the rows of every live rule; the
