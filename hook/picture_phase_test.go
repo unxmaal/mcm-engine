@@ -89,3 +89,35 @@ func TestClearingScratchAfterWrapUpIsStillWrapUp(t *testing.T) {
 		t.Errorf("the removal still counts as a change to an open failure: %+v", p.Open)
 	}
 }
+
+func TestARedTestInTheCallThatWroteItIsEditing(t *testing.T) {
+	red := bash("a", "mkdir -p tmp/map && cat > tests/test_map.py <<'EOF'\nimport pytest\n\n\ndef test_a():\n    assert False\nEOF\n"+
+		"uv run ruff format -q tests/test_map.py; DB_PORT=55432 uv run pytest -q tests/test_map.py > tmp/map/red.log 2>&1; tail -10 tmp/map/red.log | cut -c1-150") +
+		tRes("a", "=========================== short test summary info ============================\nFAILED tests/test_map.py::test_a\n8 failed in 0.09s", false)
+	p := feed(tAsk("proceed"), red)
+	if p.Phase != "edit" || len(p.Open) != 1 {
+		t.Fatalf("a test written and run red in one call: %s %+v", p.Phase, p.Open)
+	}
+	edit := tUse("c", "Edit", map[string]any{"file_path": "/p/src/map.py"}) + tRes("c", "ok", false)
+	if p.feed([]byte(edit)); p.Phase != "edit" {
+		t.Fatalf("writing the code for it: %s", p.Phase)
+	}
+	again := bash("b", "uv run pytest -q tests/test_map.py 2>&1 | tail -3") + tRes("b", "FAILED tests/test_map.py::test_a\n1 failed, 7 passed in 0.10s", false)
+	if p.feed([]byte(again)); p.Phase != "debug" || len(p.Open) != 1 {
+		t.Fatalf("still red after the code was written: %s %+v", p.Phase, p.Open)
+	}
+	q := feed(tAsk("proceed"), red, tUse("r", "Read", map[string]any{"file_path": "/p/src/map.py"}), tRes("r", "x", false))
+	if q.Phase != "debug" {
+		t.Fatalf("reading with the red test open: %s", q.Phase)
+	}
+	for name, cmd := range map[string]string{
+		"code patched by a script, then a red run": "python3 - <<'PYEOF'\nimport pathlib\np = pathlib.Path('pkg/report.py')\np.write_text(p.read_text().replace('a', 'b'))\nPYEOF\nuv run pytest tests/ -q -k \"report_carries\" 2>&1 | tail -6",
+		"a test file edited in place, then red":    "cd /p && sed -i '' 's/^from pkg.app import app$/from pkg import kinds\\nfrom pkg.app import app/' tests/test_map.py && uv run pytest tests/test_map.py -x -q 2>&1 | tail -3",
+		"another file written, then red":           "cat > tmp/notes.txt <<'EOF'\nx\nEOF\nuv run pytest -q tests/test_map.py 2>&1 | tail -3",
+		"a red run with nothing written":           "uv run pytest -q tests/test_map.py 2>&1 | tail -3",
+	} {
+		if got := phaseOf(tAsk("proceed"), bash("a", cmd), tRes("a", "FAILED tests/test_map.py::test_a\n1 failed, 151 deselected in 0.31s", false)); got != "debug" {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+}
