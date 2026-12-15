@@ -331,3 +331,11 @@ func TestABreakAndRestoreRunIsNotAFix(t *testing.T) {
 		t.Errorf("fixes = %+v open = %+v", p.Fixes, p.Open)
 	}
 }
+
+func TestAReadOnlyInlineScriptAfterThePassIsNotALateEdit(t *testing.T) {
+	green := bash("k", "cd /p && uv run "+pyEdit+"uv run pytest tests/test_a.py -q 2>&1 | tail -1; uv run python -c \"\nfrom k import scenarios\nprint(scenarios.check())\"") +
+		res("k", "1 passed in 2.33s\n{'missing': [], 'ok': True}")
+	if p := feed(tAsk("x"), redA, green); len(p.Fixes) != 1 {
+		t.Errorf("fixes = %+v", p.Fixes)
+	}
+}
