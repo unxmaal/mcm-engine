@@ -447,3 +447,15 @@ def test_scratch_kb_cleans_up_when_the_run_inside_it_dies(tmp_path, empty_templa
     assert names() == before
     with socket.socket() as s:
         assert s.connect_ex(("127.0.0.1", port)) != 0
+
+
+def test_keep_sessions_leaves_the_transcript_on_325(tmp_path, claude, battery, monkeypatch):
+    log = tmp_path / "fake.log"
+    monkeypatch.setenv("FAKE_LOG", str(log))
+    task = paired.load_battery(battery)[0]
+    kw = dict(rep=0, out=tmp_path / "out", claude_bin=str(claude), engine_bin="e", model="sonnet", kb_url="u")
+    paired.run_one(task, "A", **kw)
+    paired.run_one(task, "A", keep_sessions=True, **kw)
+    plain, kept = (json.loads(line)["argv"] for line in log.read_text().splitlines())
+    assert "--no-session-persistence" in plain and "--no-session-persistence" not in kept
+    assert [a for a in plain if a != "--no-session-persistence"] == kept

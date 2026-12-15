@@ -83,6 +83,15 @@ versioning.
   into count and risk.
 
 ### Added
+- **The prepared Go hook notices a fix that was not stored** (#299). The
+  session picture now tracks checks by what their result shows, and records a
+  fix when a failing check passes after a change. If nothing is stored soon
+  after, the hook hands the agent a draft once: on a later tool call, or at the
+  end of the turn through a new `Stop` hook in the `install-hook --prepared`
+  settings. `mcm-engine hook-fixes` replays transcripts, writes samples for a
+  reader to label, and scores the hook against the labels. `hook-bench` times
+  the stop command. `paired-eval --keep-sessions` lets Claude write the
+  transcript, which the picture needs (#325); arm P runs the stop hook.
 - **Admission for the prepared hook** (#298). One function, `admit` in
   `hook/admit.go`, decides what `PreToolUse` shows from the prepared
   candidates. Each candidate is scored against the call (file name, kind of

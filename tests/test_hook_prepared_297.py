@@ -184,7 +184,7 @@ def test_the_eval_has_an_arm_for_the_prepared_go_hook():
     with pytest.raises(ValueError, match="hook-bin"):
         paired.arm_settings("P", "/x/mcm-engine", "http://kb/mcp")
     hooks = paired.arm_settings("P", "/x/mcm-engine", "http://kb/mcp", hook_bin="/x/mcm-hook")["hooks"]
-    assert set(hooks) == {"PreToolUse", "UserPromptSubmit", "PostToolUse"}
+    assert set(hooks) == {"PreToolUse", "UserPromptSubmit", "PostToolUse", "Stop"}
     pre = hooks["PreToolUse"][0]
     assert pre["hooks"][0]["command"].endswith("/x/mcm-hook prepared hook") and pre["matcher"]
     assert "MCM_MCP_URL=http://kb/mcp" in pre["hooks"][0]["command"]
@@ -348,7 +348,7 @@ def test_prepare_then_a_prepared_hook_shows_the_seed_with_a_real_store(binary, s
 @needs_go
 def test_the_bench_times_the_prepared_hook_with_a_full_candidates_file(binary):
     rep = hookbin.bench([str(binary)], runs=6, warmup=1)
-    assert "prepared hook" in rep and "prepare" in rep
+    assert "prepared hook" in rep and "prepare" in rep and "prepared stop" in rep
     assert set(rep) == set(hookbin.BENCH_EVENTS)
 
 

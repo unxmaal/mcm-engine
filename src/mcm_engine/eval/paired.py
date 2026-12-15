@@ -35,7 +35,8 @@ _HOOKS = {
     "C": {"PreToolUse": ("hook", {}), "UserPromptSubmit": ("user-prompt-submit", {})},
     "D": {"PreToolUse": ("hook", {}), "UserPromptSubmit": ("user-prompt-submit", {}),
           "PostToolUseFailure": ("post-tool-use-failure", {})},
-    "P": {"PreToolUse": ("prepared hook", {}), "UserPromptSubmit": ("prepare", {}), "PostToolUse": ("prepare", {})},
+    "P": {"PreToolUse": ("prepared hook", {}), "UserPromptSubmit": ("prepare", {}), "PostToolUse": ("prepare", {}),
+          "Stop": ("prepared stop", {})},
 }
 _MATCHER = "Edit|Write|NotebookEdit|Bash|mcp__.+?__(search|report_error|sync_rules|session_start|get_resume_context|read_rule)"
 
@@ -188,7 +189,8 @@ def _hook_events(work: Path) -> dict:
 
 def run_one(task: Task, arm: str, *, rep: int, out: Path, claude_bin: str, engine_bin: str,
             model: str, kb_url: str, timeout: float = 1200, max_budget_usd: float = 0.0,
-            work_root: Optional[Path] = None, clean_control: bool = False, hook_bin: str = "") -> dict:
+            work_root: Optional[Path] = None, clean_control: bool = False, hook_bin: str = "",
+            keep_sessions: bool = False) -> dict:
     name = f"{task.id}-{arm}-{rep}"
     cell = Path(out).resolve() / "runs" / name
     home = Path(work_root).resolve() / name if work_root else cell
@@ -214,7 +216,7 @@ def run_one(task: Task, arm: str, *, rep: int, out: Path, claude_bin: str, engin
     argv = [claude_bin, "-p", "--model", model, "--output-format", "stream-json", "--verbose",
             "--include-hook-events",
             "--setting-sources", "project", "--strict-mcp-config", "--mcp-config", str(mcp),
-            "--permission-mode", "dontAsk", "--no-session-persistence",
+            "--permission-mode", "dontAsk", *([] if keep_sessions else ["--no-session-persistence"]),
             "--allowedTools", *ALLOW]
     if max_budget_usd:
         argv += ["--max-budget-usd", str(max_budget_usd)]

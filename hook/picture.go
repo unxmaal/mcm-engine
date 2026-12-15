@@ -13,7 +13,12 @@ import (
 )
 
 const (
-	picVersion      = 3
+	picVersion      = 7
+	fixesMax        = 5
+	shelfMax        = 6
+	fixFilesMax     = 6
+	fixStoreWindow  = 15
+	fixCmdRunes     = 200
 	wordsMax        = 24
 	askMaxBytes     = 300
 	filesMax        = 16
@@ -35,7 +40,31 @@ type picFailure struct {
 	Wide    bool     `json:"wide,omitempty"`
 	Text    string   `json:"text"`
 	Term    string   `json:"term,omitempty"`
+	Tests   bool     `json:"tests,omitempty"`
+	Lint    bool     `json:"lint,omitempty"`
 	At      int64    `json:"at"`
+	picTrail
+}
+
+// picTrail is what happened to a failure while it was open.
+type picTrail struct {
+	Opened   int64    `json:"opened,omitempty"`
+	Edits    []string `json:"edits,omitempty"`
+	Edited   bool     `json:"edited,omitempty"`
+	Reported bool     `json:"reported,omitempty"`
+}
+
+// picFix is a command that failed and then passed with an edit between (#299).
+type picFix struct {
+	Sig      string   `json:"sig"`
+	Cmd      string   `json:"cmd"`
+	Text     string   `json:"text"`
+	Term     string   `json:"term,omitempty"`
+	Files    []string `json:"files"`
+	Opened   int64    `json:"opened"`
+	At       int64    `json:"at"`
+	Reported bool     `json:"reported,omitempty"`
+	Stored   bool     `json:"stored,omitempty"`
 }
 
 type picFile struct {
@@ -50,7 +79,21 @@ type picCall struct {
 	Targets []string `json:"targets,omitempty"`
 	Wide    bool     `json:"wide,omitempty"`
 	KB      bool     `json:"kb,omitempty"`
+	Mid     bool     `json:"mid,omitempty"`
+	Late    bool     `json:"late,omitempty"`
+	Bare    bool     `json:"bare,omitempty"`
+	Undo    bool     `json:"undo,omitempty"`
+	Leads   []string `json:"leads,omitempty"`
+	Log     string   `json:"log,omitempty"`
+	Reads   []string `json:"reads,omitempty"`
+	Cmd     string   `json:"cmd,omitempty"`
 	At      int64    `json:"at"`
+}
+
+// picLog is a check whose output went to a file and whose own result showed nothing.
+type picLog struct {
+	Path string  `json:"path"`
+	Call picCall `json:"call"`
 }
 
 // picture is what the session looks like right now, read from the transcript (#296).
@@ -70,18 +113,35 @@ type picture struct {
 	Seen     []string           `json:"seen"`
 	Pending  map[string]picCall `json:"pending"`
 	Done     []string           `json:"done"`
+	Fixes    []picFix           `json:"fixes"`
+	Logs     []picLog           `json:"logs"`
+	Shelf    []picFailure       `json:"shelf"`
 	partial  []byte
 }
 
 func newPicture() *picture {
 	return &picture{Version: picVersion, Phase: "explore", Recent: []string{}, Open: []picFailure{},
-		Files: []picFile{}, Commands: []string{}, Seen: []string{}, Pending: map[string]picCall{}, Done: []string{}}
+		Files: []picFile{}, Commands: []string{}, Seen: []string{}, Pending: map[string]picCall{}, Done: []string{}, Fixes: []picFix{}, Logs: []picLog{}, Shelf: []picFailure{}}
 }
 
 var (
 	picIDRE     = regexp.MustCompile(`(RULE|NEGATIVE|KNOWLEDGE|ERROR)(?:/[A-Z]+)? #(\d+)`)
-	picFailRE   = regexp.MustCompile(`(?m)(?:^|[^\d.])[1-9]\d* (?:failed|errors?)\b|^--- FAIL|^FAIL\b|^FAILED `)
-	picWriteRE  = regexp.MustCompile(`write_(?:text|bytes)\(|open\([^)\n]*['"][wa]b?['"]`)
+	picFailRE   = regexp.MustCompile(`(?m)(?:^|[^\d.])[1-9]\d* (?:failed|errors?)\b|^--- FAIL|^\s*FAIL\b|^FAILED |^Failure!|BUILD FAILED|error TS\d+|^Error: |(?:^|[^\d.])[1-9]\d* failures?\b|\b(?:Failures|Errors): [1-9]|\b(?:rc|RC|exit|EXIT|exit code|exit status)[=:] ?[1-9]|^\s*✖|ℹ fail [1-9]|^not ok\b|^make(?:\[\d+\])?: \*\*\*|^Traceback \(most recent|\bAssertionError\b|^E {2,}\S|^[A-Z]{1,4}\d{3,4} (?:\[\*\] )?[A-Z\x60]|^\s*--> \S+:\d+:\d+|^\S+:\d+:(?:\d+:)? (?:error|[A-Z]+\d{3,4})\b|^error(?:\[\w+\])?:`)
+	picPassRE   = regexp.MustCompile(`(?:^|[^\d.])[1-9]\d* (?:passed|passing)\b|\b(?:rc|RC|exit|EXIT|exit code|exit status)[=:] ?0\b|(?i:\bfail(?:ed|ures)?[ :=]+0\b)|(?:^|[^\d.])0 (?:failed|failures|errors)\b|(?:^|[^\d.])[1-9]\d* tests? passed\b|\bAll tests passed|^Success!|BUILD SUCCESSFUL|^ok\s+\S+\s+(?:\(cached\)|[\d.]+s)|^\s*PASS\b|^All checks passed|^Success: no issues|^OK(?: \(.*\))?$`)
+	picTestsRE  = regexp.MustCompile(`\d+ (?:passed|passing|failed|failures?)\b|tests? passed\b|Failures: \d|(?:^|\] )FAILED |^--- FAIL|^\s*FAIL\b|✖|ℹ (?:pass|fail) \d|^not ok|^ok\s+\S+\s|^\s*PASS\b|\bpass(?:ed)?[ :=]+\d`)
+	picStrongRE = regexp.MustCompile(`\b(?:rc|RC|exit|EXIT|exit code|exit status)[=:] ?\d|^Success!|^Failure!|BUILD (?:SUCCESSFUL|FAILED)`)
+	picLeadRE   = regexp.MustCompile(`^[A-Za-z][\w:.-]*$`)
+	picLintRE   = regexp.MustCompile(`^[A-Z]{1,4}\d{3,4} (?:\[\*\] )?[A-Z\x60]|^\s*--> \S+:\d+|^\S+:\d+:(?:\d+:)? (?:error|[A-Z]+\d{3,4})\b|Found \d+ errors?|\[lint\]|error TS\d+`)
+	picLinterRE = regexp.MustCompile(`ruff|mypy|flake8|pylint|eslint|tsc|lint|check|clippy|vet|^make |^run |\bci$`)
+	picNpx      = set("npx", "bunx", "pnpx")
+	picUtils    = set("cd", "echo", "printf", "cat", "grep", "egrep", "fgrep", "rg", "tail", "head", "sed", "awk", "cut", "sort", "uniq", "tr", "wc", "ls", "cp", "mv", "rm",
+		"mkdir", "touch", "find", "git", "gh", "test", "true", "false", "sleep", "export", "set", "source", "jq", "tee", "diff", "date", "pwd", "which", "for", "done", "fi",
+		"case", "esac", "read", "kill", "pkill", "pgrep", "ps", "chmod", "ln", "open", "curl", "wget", "perl", "python", "python3", "node", "sh", "bash", "zsh", "stat", "du", "df",
+		"basename", "dirname", "local", "return", "exit", "wait", "trap", "unset", "eval", "type", "less", "file", "xxd", "tar", "ssh", "scp", "rsync", "lsof", "launchctl", "defaults", "sqlite3", "psql", "mysql", "redis-cli")
+	picUndoRE   = regexp.MustCompile(`\.bak\b|\.orig\b|\bgit stash\b|\bgit (?:checkout|restore) (?:-q )?(?:-- |\S*[/.]\S)|\b(?:red|mut)\.py\b|(?i:mutat|red.?proof|\b(?:broken|restored|reverted)\b)`)
+	picSigpipe  = "Exit code 141"
+	picKeywords = set("do", "then", "else", "elif", "if", "while", "until", "{")
+	picWriteRE  = regexp.MustCompile(`write_(?:text|bytes)\(|writeFileSync\(|open\([^)\n]*['"][wa]b?['"]`)
 	picErrRE    = regexp.MustCompile(`(?i)\b(?:error|failed|refused|denied|not found|no such file|traceback|cannot|fatal|timed out|unreachable)\b`)
 	picExitRE   = regexp.MustCompile(`(?m)^Exit code \d+$`)
 	picBrokenRE = regexp.MustCompile(`(?i)\b(?:bug|broken|fail(?:s|ed|ing|ure)?|errors?|crash(?:es|ed|ing)?|not working|doesn'?t work|won'?t|will not|can'?t|cannot|could ?n[o']t|unable to|why (?:is|does|did|are|do)|debug|regression)\b`)
@@ -108,7 +168,7 @@ var (
 	picAuthors   = set("cat", "echo", "printf")
 	picGitEdits  = set("apply", "rebase", "restore", "stash", "reset", "cherry-pick", "mv", "rm", "revert")
 	picGitWraps  = set("commit", "push", "tag", "merge")
-	picSubbed    = set("git", "gh", "docker", "kubectl", "npm", "yarn", "pnpm", "uv", "make", "go", "cargo")
+	picSubbed    = set("git", "gh", "docker", "kubectl", "npm", "yarn", "pnpm", "uv", "make", "go", "cargo", "terraform", "tofu")
 	picRunFlags  = set("run", "tool", "exec", "x")
 	picPythonRE  = regexp.MustCompile(`^(python[\d.]*|py)$`)
 	picRank      = map[string]int{"read": 0, "edit": 1, "test": 2, "wrap": 3}
@@ -131,8 +191,15 @@ func picWords(seg []string) []string {
 		t := seg[i]
 		base := cmdBase(t)
 		switch {
-		case picAssignRE.MatchString(t), wrappers[base]:
+		case picAssignRE.MatchString(t), wrappers[base], picKeywords[t]:
 			i++
+		case picNpx[base], (base == "pnpm" || base == "yarn" || base == "npm") && i+1 < len(seg) && (seg[i+1] == "exec" || seg[i+1] == "dlx"):
+			if i++; !picNpx[base] {
+				i++
+			}
+			for i < len(seg) && strings.HasPrefix(seg[i], "-") {
+				i++
+			}
 		case runners[base]:
 			i++
 			for i < len(seg) && (picRunFlags[seg[i]] || strings.HasPrefix(seg[i], "-") || base == "timeout" && picSpanRE.MatchString(seg[i])) {
@@ -202,8 +269,20 @@ func picSegment(seg []string) (kind, sig, prog, target string, wide bool) {
 		kind = "test"
 	case base == "npm" || base == "yarn" || base == "pnpm":
 		for _, t := range w[1:] {
-			if picBuildSubs[t] {
+			if picBuildSubs[t] || t == sub && (t == "run" || t == "run-script") {
 				kind = "test"
+			}
+		}
+	case base == "terraform" || base == "tofu":
+		if sub == "test" || sub == "validate" || sub == "plan" {
+			kind = "test"
+		} else if sub == "fmt" && !contains(w, "-check") {
+			kind = "edit"
+		}
+	case base == "gradlew" || base == "gradle" || base == "mvn" || base == "mvnw":
+		for _, t := range w[1:] {
+			if picBuildSubs[t] || t == "verify" {
+				kind, name = "test", base+" "+t
 			}
 		}
 	case base == "make" || base == "gmake":
@@ -212,8 +291,19 @@ func picSegment(seg []string) (kind, sig, prog, target string, wide bool) {
 				kind, name = "test", "make "+t
 			}
 		}
+	case base == "node" && contains(w[1:], "--test"):
+		kind, name = "test", "node --test"
 	case picFileCmds[base], base == "git" && picGitEdits[sub]:
 		kind = "edit"
+	case base == "perl":
+		for _, t := range w[1:] {
+			if !strings.HasPrefix(t, "-") || t == "-e" {
+				break
+			}
+			if strings.Contains(t, "i") {
+				kind = "edit"
+			}
+		}
 	case base == "sed":
 		for _, t := range w[1:] {
 			if strings.HasPrefix(t, "-i") {
@@ -244,7 +334,8 @@ func picSegment(seg []string) (kind, sig, prog, target string, wide bool) {
 			i++
 			continue
 		}
-		if strings.HasPrefix(t, "-") || strings.HasPrefix(t, ">") || t == sub && picSubbed[base] {
+		if strings.HasPrefix(t, "-") || strings.HasPrefix(t, ">") || t == sub && picSubbed[base] || t == "run" && base == "vitest" ||
+			name == base+" "+t {
 			continue
 		}
 		if i > 0 && strings.HasPrefix(w[i-1], ">") {
@@ -261,24 +352,87 @@ func picSegment(seg []string) (kind, sig, prog, target string, wide bool) {
 
 // picBash sorts a command line: each thing it does in order, and the strongest of them with its name.
 func picBash(cmd string) (kinds []string, call picCall) {
-	call.Kind = "read"
-	for _, seg := range segments(denyTokens(cmd)) {
+	call.Kind, call.Bare = "read", true
+	testSig, firstEdit, lastEdit, firstTest, lastTest, between, n, placed := "", -1, -1, -1, -1, false, 0, false
+	wrote := picWriteRE.MatchString(cmd) && (strings.Contains(cmd, "python") || strings.Contains(cmd, "node"))
+	var early []string
+	back, firstLead, nLead, betweenL := false, -1, 0, false
+	for i, seg := range segments(denyTokens(cmd)) {
 		k, sig, prog, target, wide := picSegment(seg.toks)
+		if wrote && k == "read" && picInline(seg.toks) {
+			k, placed = "edit", true
+		}
 		if k != "read" && (len(kinds) == 0 || kinds[len(kinds)-1] != k) {
 			kinds = append(kinds, k)
 		}
-		if k == "test" {
+		call.Bare = call.Bare && (seg.op == "&&" || seg.op == "")
+		switch k {
+		case "test":
 			call.Progs = append(call.Progs, prog)
 			if target != "" {
 				call.Targets = append(call.Targets, target)
 			}
 			call.Wide = call.Wide || wide
+			if n++; firstTest < 0 {
+				firstTest, testSig = i, sig
+			}
+			for j, t := range seg.toks {
+				if !strings.HasPrefix(t, ">") || strings.HasPrefix(t, ">&") || call.Log != "" {
+					continue
+				}
+				if call.Log = strings.TrimLeft(t, ">"); call.Log == "" && j+1 < len(seg.toks) {
+					call.Log = seg.toks[j+1]
+				}
+				if call.Log == "/dev/null" {
+					call.Log = ""
+				}
+			}
+			if lastTest = i; lastEdit > firstTest {
+				between = true
+			}
+		case "edit":
+			if lastEdit = i; firstEdit < 0 {
+				firstEdit = i
+			}
+			if w := picWords(seg.toks); len(w) > 2 && picInPlace[cmdBase(w[0])] {
+				files := w[len(w)-1:]
+				if cmdBase(w[0]) == "cp" || cmdBase(w[0]) == "mv" {
+					files = w[1:]
+				}
+				for _, file := range files {
+					if strings.HasPrefix(file, "-") {
+						continue
+					}
+					if firstTest < 0 && firstLead < 0 {
+						early = append(early, file)
+					} else {
+						back = back || contains(early, file)
+					}
+				}
+			}
+		case "read":
+			if w := picWords(seg.toks); len(w) > 1 && picReaders[cmdBase(w[0])] {
+				for _, t := range w[1:] {
+					if !strings.HasPrefix(t, "-") && strings.ContainsAny(t, "/.") && len(call.Reads) < 4 {
+						call.Reads = append(call.Reads, t)
+					}
+				}
+			}
+			if lead := picLead(seg.toks); lead != "" {
+				if nLead++; firstLead < 0 {
+					firstLead = i
+				}
+				betweenL = betweenL || lastEdit > firstLead
+				if len(call.Leads) < 4 && !contains(call.Leads, lead) {
+					call.Leads = append(call.Leads, lead)
+				}
+			}
 		}
 		if picRank[k] > picRank[call.Kind] || call.Sig == "" && picRank[k] == picRank[call.Kind] {
 			call.Kind, call.Sig = k, sig
 		}
 	}
-	if picWriteRE.MatchString(cmd) && strings.Contains(cmd, "python") {
+	if wrote = wrote && !placed; wrote {
 		if call.Kind == "read" {
 			call.Kind = "edit"
 		}
@@ -290,10 +444,55 @@ func picBash(cmd string) (kinds []string, call picCall) {
 			kinds = append([]string{"edit"}, kinds...)
 		}
 	}
+	if n > 0 {
+		call.Sig = testSig
+		call.Mid = n > 1 && (between || wrote)
+		call.Late = !wrote && firstEdit > lastTest
+		call.Undo = back || picUndoRE.MatchString(stripHeredocs(cmd))
+	} else if nLead > 0 {
+		call.Mid = nLead > 1 && betweenL
+		call.Undo = back || picUndoRE.MatchString(stripHeredocs(cmd))
+	}
 	if len(kinds) == 0 {
 		kinds = []string{"read"}
 	}
 	return kinds, call
+}
+
+// picInline is an interpreter given its program on the command line or on stdin.
+func picInline(seg []string) bool {
+	w := picWords(seg)
+	if len(w) == 0 || !picPythonRE.MatchString(cmdBase(w[0])) && cmdBase(w[0]) != "node" {
+		return false
+	}
+	for i, t := range w[1:] {
+		if strings.HasPrefix(t, "<<") || (t == "-c" || t == "-e") && i+2 < len(w) && picWriteRE.MatchString(w[i+2]) {
+			return true
+		}
+	}
+	return false
+}
+
+var (
+	picInPlace = set("sed", "perl", "cp", "mv")
+	picReaders = set("grep", "egrep", "rg", "tail", "head", "cat", "sed", "awk", "less")
+	picNoOut   = "(Bash completed with no output)"
+)
+
+// picLead names a command the picture does not know, for matching if its result turns out to be a check's.
+func picLead(seg []string) string {
+	w := picWords(seg)
+	if len(w) == 0 {
+		return ""
+	}
+	base := cmdBase(w[0])
+	if picUtils[base] || !picLeadRE.MatchString(base) {
+		return ""
+	}
+	if sub := picSub(w); picLeadRE.MatchString(sub) {
+		return base + " " + sub
+	}
+	return base
 }
 
 func bashKind(cmd string) string {
@@ -461,6 +660,12 @@ func (p *picture) toolUse(b map[string]any) {
 	case name == "Bash":
 		cmd, _ := input["command"].(string)
 		kinds, call = picBash(cmd)
+		call.Cmd = cutRunes(pyStrip(cmd), fixCmdRunes)
+		for _, k := range kinds {
+			if k == "edit" && !call.Late {
+				p.edited("")
+			}
+		}
 		if head := picCommandHead(cmd); head != "" && (len(p.Commands) == 0 || p.Commands[0] != head) {
 			p.Commands = append([]string{head}, p.Commands...)
 			if len(p.Commands) > commandsMax {
@@ -473,6 +678,7 @@ func (p *picture) toolUse(b map[string]any) {
 		}
 		call.Kind, call.Sig = "edit", "edit:"+path
 		p.touch(path, true)
+		p.edited(path)
 	case picReadTools[name]:
 		call.Kind = "read"
 		p.touch(path, false)
@@ -480,6 +686,7 @@ func (p *picture) toolUse(b map[string]any) {
 		call.Kind = "wrap"
 	case suffix != name:
 		call.KB = picKBReads[suffix]
+		p.kbWrite(suffix)
 	}
 	p.note(callWords(name, suffix, input)...)
 	call.At = p.Calls
@@ -520,45 +727,169 @@ func (p *picture) toolResult(b map[string]any) {
 	if call.Sig == "" {
 		return
 	}
-	if call.Kind == "wrap" && !truthy(b["is_error"]) {
-		p.Open = p.Open[:0]
-		return
-	}
-	scan := text
-	if len(scan) > picHeadCut+picTrailCut {
-		scan = scan[:picHeadCut] + "\n" + scan[len(scan)-picTrailCut:]
-	}
-	failed := false
-	if truthy(b["is_error"]) {
-		failed = call.Kind != "read" || picErrRE.MatchString(picExitRE.ReplaceAllString(scan, ""))
+	isErr, check := truthy(b["is_error"]), len(call.Progs) > 0
+	if isErr {
 		for _, r := range picRefusals {
 			if strings.HasPrefix(pyLstrip(text), r) {
 				return
 			}
 		}
 	}
+	scan := text
+	if len(scan) > picHeadCut+picTrailCut {
+		scan = scan[:picHeadCut] + "\n" + scan[len(scan)-picTrailCut:]
+	}
 	shown := pyStrip(scan)
-	if call.Kind == "test" {
-		if m := picFailRE.FindStringIndex(scan); m != nil {
-			failed = true
-			start := strings.LastIndexByte(scan[:m[1]], '\n') + 1
-			shown = pyStrip(scan[start:])
+	failed, passed, known, inCall, tests, passTests, failTests, clean, marked := false, false, true, false, false, false, false, false, false
+	unshown, failLint, linter, rcPass := false, false, false, false
+	var marks []picMark
+	if !check && len(call.Reads) > 0 {
+		for i, l := range p.Logs {
+			if contains(call.Reads, l.Path) && len(picMarks(scan)) > 0 {
+				at := call.At
+				call, check = l.Call, true
+				call.At, call.Mid, call.Late, call.Bare, call.Log = at, false, false, false, ""
+				p.Logs = append(p.Logs[:i], p.Logs[i+1:]...)
+				break
+			}
 		}
 	}
-	kept := p.Open[:0]
-	for _, f := range p.Open {
-		same := f.Sig == call.Sig || call.Kind == "test" && overlap(f.Progs, call.Progs) &&
-			(call.Wide || f.Wide || overlap(f.Targets, call.Targets))
-		if !same {
-			kept = append(kept, f)
+	if check {
+		marks = picMarks(scan)
+	} else if len(call.Leads) > 0 {
+		for _, m := range picMarks(scan) {
+			if m.strong {
+				marks = append(marks, m)
+			}
+		}
+		if check = len(marks) > 0; check {
+			call.Progs, call.Sig = call.Leads, "test:"+call.Leads[0]
 		}
 	}
-	p.Open = kept
+	if !check {
+		failed = isErr && (call.Kind != "read" || picErrRE.MatchString(picExitRE.ReplaceAllString(scan, "")))
+	} else if len(marks) == 0 {
+		failed = isErr
+		empty := shown == "" || shown == picNoOut
+		passed = !isErr && !call.Undo && call.Bare && (empty || !picErrRE.MatchString(scan))
+		unshown = passed && !empty
+		known = failed || passed
+	} else {
+		first, last := -1, marks[len(marks)-1]
+		for i, m := range marks {
+			if tests = tests || m.tests; m.fail && first < 0 {
+				first = i
+			}
+			passTests = passTests || first < 0 && m.tests
+			failTests, failLint = failTests || m.fail && m.tests, failLint || m.lint
+			rcPass = rcPass || !m.fail && m.strong && !m.tests
+		}
+		clean, marked = first < 0, true
+		failed = last.fail || isErr && !strings.HasPrefix(pyLstrip(text), picSigpipe)
+		passed = !call.Undo && (first != 0 || !failed)
+		inCall = first >= 0 && !failed && call.Mid && !call.Undo
+		if first >= 0 {
+			shown = pyStrip(scan[marks[first].at:])
+		}
+		if call.Undo {
+			failed, passed, inCall = false, false, false
+		}
+		known = failed || passed
+	}
+	if check && call.Log != "" {
+		for i, l := range p.Logs {
+			if l.Path == call.Log {
+				p.Logs = append(p.Logs[:i], p.Logs[i+1:]...)
+				break
+			}
+		}
+		if !known {
+			if p.Logs = append(p.Logs, picLog{call.Log, call}); len(p.Logs) > 4 {
+				p.Logs = p.Logs[1:]
+			}
+		}
+	}
+	for _, prog := range call.Progs {
+		linter = linter || picLinterRE.MatchString(prog)
+	}
+	trail, closed, carried := picTrail{Opened: call.At}, false, false
+	sift := func(list []picFailure, shelved bool) []picFailure {
+		kept := list[:0]
+		for _, f := range list {
+			same := f.Sig == call.Sig || check && len(f.Progs) > 0 && (call.Wide && f.Tests && tests ||
+				overlap(f.Progs, call.Progs) && (call.Wide || f.Wide || overlap(f.Targets, call.Targets) || len(f.Targets)+len(call.Targets) == 0))
+			ok := passed && (!marked || f.Tests && passTests && !failTests || clean && (!f.Tests || rcPass && f.Sig == call.Sig)) && (linter || !f.Lint || f.Sig == call.Sig)
+			if !same || !known || !ok && !failed && (check || shelved) {
+				kept = append(kept, f)
+				continue
+			}
+			if f.Opened < trail.Opened {
+				trail.Opened = f.Opened
+			}
+			trail.Edited, trail.Reported, carried = trail.Edited || f.Edited, trail.Reported || f.Reported, carried || f.Tests
+			for _, e := range f.Edits {
+				trail.Edits = addFile(trail.Edits, e)
+			}
+			if closed = closed || ok; ok && f.Edited && !unshown {
+				inCall = false
+				p.fixed(picFix{Sig: f.Sig, Cmd: call.Cmd, Text: f.Text, Term: f.Term, Files: f.Edits,
+					Opened: f.Opened, At: call.At, Reported: f.Reported})
+			}
+		}
+		return kept
+	}
+	p.Open, p.Shelf = sift(p.Open, false), sift(p.Shelf, true)
+	if inCall {
+		term, _ := failureTerm(scan, "Bash")
+		p.fixed(picFix{Sig: call.Sig, Cmd: call.Cmd, Text: cutRunes(shown, picTextBytes), Term: term, Files: []string{},
+			Opened: call.At, At: call.At})
+	}
+	if closed {
+		trail = picTrail{Opened: call.At}
+	}
 	if failed {
 		term, _ := failureTerm(scan, "Bash")
 		p.Open = append(p.Open, picFailure{Sig: call.Sig, Progs: call.Progs, Targets: call.Targets, Wide: call.Wide,
-			Text: cutRunes(shown, picTextBytes), Term: term, At: call.At})
+			Text: cutRunes(shown, picTextBytes), Term: term, Tests: failTests, Lint: failLint && !failTests && !(carried && !closed), At: call.At, picTrail: trail})
+	} else if call.Kind == "wrap" && !isErr {
+		if p.Shelf = append(p.Shelf, p.Open...); len(p.Shelf) > shelfMax {
+			p.Shelf = p.Shelf[len(p.Shelf)-shelfMax:]
+		}
+		p.Open = p.Open[:0]
 	}
+	if call.Late {
+		p.edited("")
+	}
+}
+
+func (p *picture) fixed(f picFix) {
+	if p.Fixes = append(p.Fixes, f); len(p.Fixes) > fixesMax {
+		p.Fixes = p.Fixes[len(p.Fixes)-fixesMax:]
+	}
+}
+
+type picMark struct {
+	fail, tests, strong, lint bool
+	at                        int
+}
+
+// picMarks are the lines of a result that show a check failing or passing, in order.
+func picMarks(scan string) []picMark {
+	var out []picMark
+	for pos := 0; pos < len(scan); {
+		end := strings.IndexByte(scan[pos:], '\n')
+		if end < 0 {
+			end = len(scan) - pos
+		}
+		if line := scan[pos : pos+end]; line != "" {
+			if fail := picFailRE.MatchString(line); fail || picPassRE.MatchString(line) {
+				tests := picTestsRE.MatchString(line)
+				out = append(out, picMark{fail, tests, tests || picStrongRE.MatchString(line), fail && picLintRE.MatchString(line), pos})
+			}
+		}
+		pos += end + 1
+	}
+	return out
 }
 
 func picAsk(rec map[string]any, content any) (string, bool) {
@@ -650,6 +981,48 @@ func overlap(a, b []string) bool {
 	return false
 }
 
+func addFile(list []string, path string) []string {
+	for _, x := range list {
+		if x == path {
+			return list
+		}
+	}
+	if path == "" || len(list) >= fixFilesMax {
+		return list
+	}
+	return append(list, path)
+}
+
+// edited marks every open command failure as having had an edit since it opened.
+func (p *picture) edited(path string) {
+	for _, list := range [][]picFailure{p.Open, p.Shelf} {
+		for i := range list {
+			if !strings.HasPrefix(list[i].Sig, "edit:") {
+				list[i].Edited = true
+				list[i].Edits = addFile(list[i].Edits, path)
+			}
+		}
+	}
+}
+
+var picKBStores = set("add_rule", "add_knowledge", "add_negative", "promote_to_rule", "record_decision")
+
+// kbWrite credits a store call to the fixes just made, and an error report to the failures still open.
+func (p *picture) kbWrite(tool string) {
+	if tool == "report_error" {
+		for i := range p.Open {
+			p.Open[i].Reported = true
+		}
+	}
+	if picKBStores[tool] {
+		for i := range p.Fixes {
+			if p.Calls-p.Fixes[i].At <= fixStoreWindow {
+				p.Fixes[i].Stored = true
+			}
+		}
+	}
+}
+
 func (p *picture) settle() {
 	kept := p.Open[:0]
 	recent := false
@@ -663,6 +1036,12 @@ func (p *picture) settle() {
 		}
 	}
 	p.Open = kept
+	for len(p.Shelf) > 0 && p.Calls-p.Shelf[0].At >= failureMaxAge {
+		p.Shelf = p.Shelf[1:]
+	}
+	for len(p.Logs) > 0 && p.Calls-p.Logs[0].Call.At >= failureMaxAge {
+		p.Logs = p.Logs[1:]
+	}
 	p.Phase = "explore"
 	if len(p.Recent) == 0 {
 		return
