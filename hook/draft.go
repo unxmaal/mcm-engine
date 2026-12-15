@@ -112,6 +112,11 @@ func runStop(raw []byte) int {
 		s = map[string]any{"builtin_calls": int64(0), "last_reset_at": nowEpoch(), "first_seen_at": nowISO()}
 		state[key] = s
 	}
+	if transcript, _ := event["transcript_path"].(string); transcript != "" {
+		if session, _ := event["session_id"].(string); session != "" {
+			updatePicture(transcript, picturePath(cwd, session))
+		}
+	}
 	f := pendingFix(event, s, cwd, 0)
 	if f == nil {
 		return 0

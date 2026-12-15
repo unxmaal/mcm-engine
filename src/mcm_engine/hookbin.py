@@ -120,6 +120,7 @@ def settings_snippet(binary: Path, prepared: bool = False) -> dict:
         background = {"type": "command", "command": f"{exe} prepare", "async": True, "timeout": 15}
         for event in PREPARE_ON:
             hooks.setdefault(event, [{"hooks": []}])[0]["hooks"].append(background)
+        hooks["Stop"] = [{"hooks": [{"type": "command", "timeout": 5, "command": f"{exe} prepared stop"}]}]
     return {"hooks": hooks}
 
 
