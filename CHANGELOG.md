@@ -83,6 +83,19 @@ versioning.
   into count and risk.
 
 ### Added
+- **Admission for the prepared hook** (#298). One function, `admit` in
+  `hook/admit.go`, decides what `PreToolUse` shows from the prepared
+  candidates. Each candidate is scored against the call (file name, kind of
+  file, what is being written), the ask, how many searches found it, and words
+  few other candidates share. The entry that stands clear of the rest is shown,
+  with entries whose title names the kind of file being written; two per call,
+  eight per session, none twice. `hook-prepared --battery FILE --answers FILE`
+  measures it with `examples/paired-eval/traps/natural-answers.json`. Measured:
+  in the 42-seed trap store the seed is shown on 35 of 42 tasks with 16 other
+  entries; in a 2,188-entry store 27 of 42 with 28 others, and there something
+  is shown on 41 of 42 writes when the seed is held back. Live, arm P passed
+  33 of 39 runs on the 13 measured traps; the Python hook (arm C) passed 23.
+  Admission takes 1.3 ms over 80 candidates; the prepared hook's p95 is 8.8 ms.
 - **Prepared candidates for the Go hook** (#297). `mcm-hook prepare` runs in
   the background after each prompt and tool call, asks the store up to twelve
   questions built from the session (open failure, the call at hand, words of
