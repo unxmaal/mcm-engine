@@ -385,6 +385,12 @@ Add to `~/.claude/settings.json` or a project's `.claude/settings.local.json`:
   such as `add_rule` do not.
 - State: `<project>/.claude/mcp-enforcement-state.json`, keyed by session UUID, pruned
   after 30 days. Thresholds are constants in `src/mcm_engine/hooks/mcp_enforcement.py`.
+- Where `<project>` is: the Go hook keeps a session's files (state, events, picture,
+  caches, ledger) under the project the session started in, which Claude Code gives as
+  `CLAUDE_PROJECT_DIR`, so a `cd` into a worktree or another repository neither splits
+  them nor leaves files there (#349). Local rule rows (`.claude/mcm-rules.json`) and the
+  deny table's git checks still follow the directory of the call. Without that variable,
+  and in the Python hook, files follow the event's `cwd`.
 - **Risk-based coverage gate** (the trigger): before a
   *consequential* op — a file mutation, or a deploy/destructive shell command — whose topic
   has no resident coverage this session, the hook searches on that topic and injects the
