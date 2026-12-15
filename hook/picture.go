@@ -313,6 +313,8 @@ func picBash(cmd string) (kinds []string, call picCall) {
 	call.Kind, call.Bare = "read", true
 	testSig, firstEdit, lastEdit, firstTest, lastTest, between, n, placed := "", -1, -1, -1, -1, false, 0, false
 	wrote := picWriteRE.MatchString(cmd) && (strings.Contains(cmd, "python") || strings.Contains(cmd, "node"))
+	var early []string
+	back := false
 	for i, seg := range segments(denyTokens(cmd)) {
 		k, sig, prog, target, wide := picSegment(seg.toks)
 		if wrote && k == "read" && picInline(seg.toks) {
@@ -339,6 +341,13 @@ func picBash(cmd string) (kinds []string, call picCall) {
 			if lastEdit = i; firstEdit < 0 {
 				firstEdit = i
 			}
+			if w := picWords(seg.toks); len(w) > 2 && (cmdBase(w[0]) == "sed" || cmdBase(w[0]) == "perl") {
+				if file := w[len(w)-1]; firstTest < 0 {
+					early = append(early, file)
+				} else {
+					back = back || contains(early, file)
+				}
+			}
 		}
 		if picRank[k] > picRank[call.Kind] || call.Sig == "" && picRank[k] == picRank[call.Kind] {
 			call.Kind, call.Sig = k, sig
@@ -360,7 +369,7 @@ func picBash(cmd string) (kinds []string, call picCall) {
 		call.Sig = testSig
 		call.Mid = n > 1 && (between || wrote)
 		call.Late = !wrote && firstEdit > lastTest
-		call.Undo = picUndoRE.MatchString(stripHeredocs(cmd))
+		call.Undo = back || picUndoRE.MatchString(stripHeredocs(cmd))
 	}
 	if len(kinds) == 0 {
 		kinds = []string{"read"}
