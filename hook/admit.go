@@ -177,10 +177,76 @@ func commandLine(cmd string) string {
 	return strings.Join(out, "\n")
 }
 
+// quoteEnd is the index just past the quoted run that opens at cmd[i]; escapes says a backslash hides the next byte.
+func quoteEnd(cmd string, i int, escapes bool) int {
+	q := cmd[i]
+	for j := i + 1; j < len(cmd); j++ {
+		switch c := cmd[j]; {
+		case c == q:
+			return j + 1
+		case c == '\\' && escapes:
+			j++
+		case q == '"' && c == '$' && j+1 < len(cmd) && cmd[j+1] == '(':
+			j = substEnd(cmd, j+2) - 1
+		}
+	}
+	return len(cmd)
+}
+
+// substEnd is the index just past the ")" that closes a "$(" whose body starts at i.
+func substEnd(cmd string, i int) int {
+	for depth := 1; i < len(cmd); i++ {
+		switch cmd[i] {
+		case '\\':
+			i++
+		case '\'', '"':
+			i = quoteEnd(cmd, i, cmd[i] == '"') - 1
+		case '(':
+			depth++
+		case ')':
+			if depth--; depth == 0 {
+				return i + 1
+			}
+		}
+	}
+	return len(cmd)
+}
+
+// bareWords is a command with every quoted run emptied: what a quoted argument holds is given to a program, not run (#342).
+func bareWords(cmd string) string {
+	if !strings.ContainsAny(cmd, `'"`) {
+		return cmd
+	}
+	var b strings.Builder
+	wordStart := true
+	for i := 0; i < len(cmd); i++ {
+		switch c := cmd[i]; {
+		case c == '\\' && i+1 < len(cmd):
+			b.WriteString(cmd[i : i+2])
+			i++
+		case c == '#' && wordStart:
+			end := strings.IndexByte(cmd[i:], '\n')
+			if end < 0 {
+				end = len(cmd) - i
+			}
+			b.WriteString(cmd[i : i+end])
+			i += end - 1
+		case c == '\'' || c == '"':
+			end := quoteEnd(cmd, i, c == '"' || (i > 0 && cmd[i-1] == '$'))
+			b.WriteString("''")
+			i = end - 1
+		default:
+			b.WriteByte(c)
+		}
+		wordStart = strings.IndexByte(" \t\n;&|(", cmd[i]) >= 0
+	}
+	return b.String()
+}
+
 // admitTerms are the call's terms for admission.
 func admitTerms(tool string, ti map[string]any) *actionTerms {
 	if cmd, ok := ti["command"].(string); ok && strings.EqualFold(tool, "bash") {
-		if line := commandLine(cmd); line != cmd {
+		if line := bareWords(commandLine(cmd)); line != cmd {
 			return actionTermsFor(tool, map[string]any{"command": line})
 		}
 	}
