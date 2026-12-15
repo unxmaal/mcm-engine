@@ -369,3 +369,55 @@ func TestAPreparedPreToolUseIsFast(t *testing.T) {
 		t.Errorf("%v per call with a full candidates file", per)
 	}
 }
+
+func TestWordsOfRecentCallsBecomeQueries(t *testing.T) {
+	p := feed(
+		tAsk("yes please"),
+		tUse("g1", "Grep", map[string]any{"pattern": "follow_type", "path": "/repo/src"}),
+		tRes("g1", "src/graph.py:12: follow_type = 1", false),
+		tUse("e1", "Edit", map[string]any{"file_path": "/repo/src/graph.py",
+			"old_string": "retry_backoff = 1", "new_string": "retry_backoff = minItems"}),
+		tRes("e1", "ok", false),
+		tUse("s1", "mcp__mcm-engine__search", map[string]any{"query": "session cookie"}),
+		tRes("s1", "No results for 'session cookie'.", false),
+	)
+	q := buildQueries(p, "", nil)
+	for _, want := range []string{"follow_type", "retry_backoff", "minItems", "session cookie", "graph"} {
+		if !has(q, want) {
+			t.Errorf("%q is missing from %v", want, q)
+		}
+	}
+	if len(p.Words) > wordsMax {
+		t.Errorf("%d words kept", len(p.Words))
+	}
+}
+
+func TestNoiseIsNotAQuery(t *testing.T) {
+	got := prepTerms("Checking b2vl201dv and patch59 now. Starting the run, proceed through table1440 actually.", 12)
+	for _, not := range []string{"Checking", "b2vl201dv", "patch59", "Starting", "proceed", "through", "table1440", "actually"} {
+		if has(got, not) {
+			t.Errorf("%q should not be a term: %v", not, got)
+		}
+	}
+}
+
+func TestOnePassGivesTheQueriesAtEachCut(t *testing.T) {
+	lines := []string{tAsk("fix the uploader retries"),
+		tUse("e1", "Edit", map[string]any{"file_path": "/repo/src/ledger.py", "old_string": "a", "new_string": "b"}),
+		tRes("e1", "ok", false)}
+	path := filepath.Join(t.TempDir(), "s.jsonl")
+	writeFile(t, path, strings.Join(lines, "\n")+"\n")
+	first := len(lines[0]) + 1
+	out := captured(t, func() {
+		debugPrepare(event(map[string]any{"transcript_path": path, "uptos": []any{first, first + len(lines[1]) + len(lines[2]) + 2}}))
+	})
+	var got struct {
+		Results []struct{ Queries []string } `json:"results"`
+	}
+	if json.Unmarshal([]byte(out), &got) != nil || len(got.Results) != 2 {
+		t.Fatalf("output %q", out)
+	}
+	if has(got.Results[0].Queries, "ledger") || !has(got.Results[1].Queries, "ledger") || !has(got.Results[0].Queries, "uploader") {
+		t.Errorf("queries per cut: %+v", got.Results)
+	}
+}

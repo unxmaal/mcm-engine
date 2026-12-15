@@ -87,12 +87,13 @@ ev = json.loads(sys.stdin.read())
 REF = {"alpha": [["rule", "1"], ["rule", "2"], ["rule", "3"], ["rule", "4"]], "beta": [["rule", "9"]],
        "gamma": [], "delta": [["knowledge", "5"]]}
 CAND = {10: [["rule", "2"]], 20: [["rule", "8"]], 30: [["rule", "1"]], 40: []}
+def answer(pairs, queries):
+    return {"queries": queries, "entries": [{"kind": k, "id": i, "title": "t"} for k, i in pairs]}
 if ev.get("queries"):
-    pairs = REF[ev["queries"][0]]
+    print(json.dumps(answer(REF[ev["queries"][0]], ev["queries"])))
 else:
-    pairs = CAND[ev["upto"]]
-print(json.dumps({"queries": ev.get("queries") or ["q1", "q2"],
-                  "entries": [{"kind": k, "id": i, "title": "t"} for k, i in pairs]}))
+    assert ev["uptos"] == sorted(set(ev["uptos"])), "one pass needs the cuts in order"
+    print(json.dumps({"results": [answer(CAND[u], ["q1", "q2"]) for u in ev["uptos"]]}))
 '''
 
 
@@ -117,12 +118,13 @@ def test_score_counts_a_hit_a_miss_and_what_cannot_be_scored(fake_hook):
     assert rep["hits"] == 1 and rep["recall"] == pytest.approx(1 / 3)
     assert rep["top1_hits"] == 0
     assert rep["no_candidates"] == 1
+    assert rep["chance_hits"] == 0, "another point's candidates are the floor a real hit rate must clear"
     assert rep["mean_queries"] == 2 and rep["mean_candidates"] == pytest.approx(2 / 3)
     assert [m["query"] for m in rep["misses"]] == ["beta", "delta"]
     wide = prep.score(POINTS[:1], fake_hook, kb_url="http://unused/mcp", top=1)
     assert wide["hits"] == 0, "rule 2 is the second thing the search found; top 1 does not count it"
     text = prep.format_report(rep)
-    assert "1 of 3" in text and "1 could not be scored" in text
+    assert "1 of 3" in text and "1 could not be scored" in text and "another point" in text
 
 
 def test_score_with_nothing_scorable_reports_no_rate(fake_hook):
