@@ -62,3 +62,30 @@ func TestAResultThatIsATrackerLinkIsWrapUp(t *testing.T) {
 		t.Errorf("a comment closes no failure: %+v", p.Open)
 	}
 }
+
+func TestClearingScratchAfterWrapUpIsStillWrapUp(t *testing.T) {
+	commit := bash("w", "git add a.py && git commit -q -m done") + tRes("w", "ok", false)
+	rm := bash("d", "rm -rf tmp/bs-prod.KqRzEz") + tRes("d", "(Bash completed with no output)", false)
+	if got := phaseOf(tAsk("x"), commit, rm); got != "wrap-up" {
+		t.Errorf("a removal after a commit: %q", got)
+	}
+	issue := bash("i", "gh issue create --title t --body b") + tRes("i", "https://github.com/o/r/issues/225\n", false)
+	if got := phaseOf(tAsk("x"), issue, bash("d", "cd /p && rm -f tmp/a.md tmp/b.md; rmdir tmp/split"), tRes("d", "", false)); got != "wrap-up" {
+		t.Errorf("removals after a ticket: %q", got)
+	}
+	edit := tUse("c", "Edit", map[string]any{"file_path": "/p/a.py"}) + tRes("c", "ok", false)
+	for name, parts := range map[string][]string{
+		"a removal in the middle of work":   {edit, bash("l", "ls"), tRes("l", "x", false), rm},
+		"a removal with a write after wrap": {commit, bash("d", "rm -f a.txt && cat > b.txt <<'EOF'\nx\nEOF"), tRes("d", "", false)},
+		"a move after wrap":                 {commit, bash("d", "mv a.py b.py"), tRes("d", "", false)},
+	} {
+		if got := phaseOf(append([]string{tAsk("x")}, parts...)...); got != "edit" {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+	fail := bash("f", "uv run pytest tests/test_a.py -q") + tRes("f", "Exit code 1\n1 failed", true)
+	p := feed(tAsk("x"), fail, tUse("k", "mcp__kb__add_rule", map[string]any{}), tRes("k", "ok", false), bash("d", "rm tests/test_b.py"), tRes("d", "", false))
+	if len(p.Open) != 1 || !p.Open[0].Edited {
+		t.Errorf("the removal still counts as a change to an open failure: %+v", p.Open)
+	}
+}
