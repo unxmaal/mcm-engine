@@ -902,14 +902,19 @@ func (p *picture) toolResult(b map[string]any) {
 		p.Open = append(p.Open, picFailure{Sig: call.Sig, Progs: call.Progs, Targets: call.Targets, Wide: call.Wide, Cmd: call.Cmd,
 			Text: cutRunes(shown, picTextBytes), Term: term, Tests: failTests, Lint: failLint && !failTests && !(carried && !closed), Fresh: check && call.Fresh && !again, At: call.At, picTrail: trail})
 	} else if call.Kind == "wrap" && !isErr {
-		if p.Shelf = append(p.Shelf, p.Open...); len(p.Shelf) > shelfMax {
-			p.Shelf = p.Shelf[len(p.Shelf)-shelfMax:]
-		}
-		p.Open = p.Open[:0]
+		p.shelve()
 	}
 	if call.Late {
 		p.edited("")
 	}
+}
+
+// shelve puts the open failures aside, where a later pass can still close them.
+func (p *picture) shelve() {
+	if p.Shelf = append(p.Shelf, p.Open...); len(p.Shelf) > shelfMax {
+		p.Shelf = p.Shelf[len(p.Shelf)-shelfMax:]
+	}
+	p.Open = p.Open[:0]
 }
 
 func (p *picture) fixed(f picFix) {
@@ -1003,6 +1008,7 @@ func (p *picture) record(line []byte) {
 	if rec["type"] == "user" {
 		if ask, ok := picAsk(rec, content); ok {
 			p.Ask, p.Recent, p.Broken = ask, []string{}, picBrokenRE.MatchString(ask)
+			p.shelve()
 		}
 	}
 	list, _ := content.([]any)
