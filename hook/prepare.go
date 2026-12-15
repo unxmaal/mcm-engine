@@ -63,10 +63,10 @@ func generatedPath(path string) bool {
 		(len(stem) >= 9 && mixedStemRE.MatchString(stem))
 }
 
-// lookupTerms are the call's terms for a lookup: path arguments stay, files the tools made do not (#353).
+// lookupTerms are the call's terms for a lookup: what is run, path arguments too, but no file the tools made (#353).
 func lookupTerms(tool string, ti map[string]any) []string {
 	if cmd, ok := ti["command"].(string); ok && strings.EqualFold(tool, "bash") {
-		ti = map[string]any{"command": argRE.ReplaceAllStringFunc(cmd, func(a string) string {
+		ti = map[string]any{"command": argRE.ReplaceAllStringFunc(runLine(cmd), func(a string) string {
 			if pathishRE.MatchString(a) && generatedPath(strings.Trim(a, `'"`)) {
 				return "''"
 			}

@@ -161,8 +161,8 @@ func TestWhatACommandQuotesOrFeedsAProgramIsNotALookupWord(t *testing.T) {
 	if !has(words, "follow_type") || !has(p.Words, "follow_type") || !has(fromBoth, "follow_type") {
 		t.Errorf("a bare word of the command is lost: %v, %v, %v", words, p.Words, fromBoth)
 	}
-	if !holdsWord(fromCall, "pytest") || !holdsWord(fromCall, "gh") {
-		t.Errorf("the programs run are lost: %v", fromCall)
+	if !holdsWord(fromCall, "curl") {
+		t.Errorf("a program that is run is lost: %v", fromCall)
 	}
 }
 
