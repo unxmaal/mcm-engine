@@ -340,3 +340,21 @@ func TestFitListsTheTermsAdmissionScoredNotTheHereDocumentBody(t *testing.T) {
 		}
 	}
 }
+
+func TestFitListsNoTermFromInsideAQuotedArgument(t *testing.T) {
+	texts := strings.Join(append(filler(14), importRule), "\n\n")
+	fakeKB(t, func(q string) string { return texts })
+	ask := tAsk("tidy the notes")
+	root, path := fitWrite(t, ask)
+	got := runFit(t, map[string]any{"cwd": root, "transcript_path": path, "search": true, "points": []any{map[string]any{
+		"upto": len(ask), "tool_name": "Bash", "entry": fitEntry("rule", "91", "Import jobs retry with backoff, never in a tight loop (ops)", ""),
+		"tool_input": map[string]any{"command": "rm -f out.txt; python3 -c \"\nimport retry\nprint(1)\n\""}}}})
+	if !got[0].Admissible || got[0].Admitted || got[0].Open.Admitted {
+		t.Errorf("words of an inline script: %+v", got[0])
+	}
+	for _, term := range append(got[0].Terms, got[0].Open.Terms...) {
+		if term.Term == "import" || term.Term == "retry" {
+			t.Errorf("a term admission never scored is listed: %+v", term)
+		}
+	}
+}

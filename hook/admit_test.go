@@ -318,3 +318,47 @@ func TestAShiftInArithmeticIsNotAHereDocument(t *testing.T) {
 		}
 	}
 }
+
+func TestTheLinesOfAQuotedArgumentAreNotCommands(t *testing.T) {
+	c := cands(append(filler(14), importRule)...)
+	asked := func(cmd string) string {
+		return keysOf(admit(c, "Bash", map[string]any{"command": cmd}, nil))
+	}
+	for name, cmd := range map[string]string{
+		"inline script":  "rm -f out.txt; python3 -c \"\nimport retry\nwith open('x') as f:\n    pass\n\"",
+		"message body":   "rm -f draft.md; gh issue comment 5 --body \"Decided today:\nimport retry the ledger; done\"",
+		"pattern":        "rm -f hits.txt; grep -E 'ledger|import retry|backoff' notes.log",
+		"remote script":  "rm -f hits.txt; ssh build.example 'ls /srv; import retry now'",
+		"shell script":   "rm -f hits.txt; sh -c 'cd /srv && import retry'",
+		"ansi quoting":   "rm -f hits.txt; printf $'it\\'s\\n; import retry\\n'",
+		"substitution":   "rm -f hits.txt; echo \"left $(basename \"a b\") ; import retry\"",
+		"never closed":   "rm -f hits.txt; echo 'ledger\nimport retry",
+		"assigned value": "rm -f hits.txt; NOTE='x; import retry' true",
+	} {
+		if got := asked(cmd); got != "" {
+			t.Errorf("%s: admitted %q for words inside a quoted argument", name, got)
+		}
+	}
+	for name, cmd := range map[string]string{
+		"bare":               "rm -rf build && import retry ledger.csv",
+		"after a quoted":     "echo \"note; text\" && rm -rf build && import retry ledger.csv",
+		"escaped quote":      "echo it\\'s late; rm -rf build && import retry ledger.csv",
+		"comment":            "# don't stop\nrm -rf build && import retry ledger.csv",
+		"quote in a word":    "rm -rf build && import retry --into='the ledger'",
+		"after a here-doc":   "cat > notes.txt <<EOF\nit's text\nEOF\nrm -rf build && import retry ledger.csv",
+		"hash inside a word": "rm -rf build#1 && import retry 'a b'",
+	} {
+		if got := asked(cmd); got != "rule:91" {
+			t.Errorf("%s: admitted %q; the command words outside quotes still count", name, got)
+		}
+	}
+}
+
+func TestADenyInsideAnInlineShellScriptStillDenies(t *testing.T) {
+	for _, cmd := range []string{"sh -c 'git add -A'", "bash -c \"cd x && git add .\""} {
+		event := map[string]any{"tool_input": map[string]any{"command": cmd}}
+		if hit := bashDenial("Bash", event, map[string]any{}, t.TempDir()); hit == nil || hit.ID != "git-add-all" {
+			t.Errorf("%q: %+v", cmd, hit)
+		}
+	}
+}
