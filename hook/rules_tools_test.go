@@ -426,3 +426,33 @@ func TestRulePathsAreSlashedAndComparedTheSameOnEveryOS(t *testing.T) {
 		}
 	}
 }
+
+func TestTheTableIsNotParsedForAToolNoRowNames(t *testing.T) {
+	quietHook(t)
+	root := project(t)
+	embedded := [][]byte{embeddedRules}
+	for tool, want := range map[string]bool{"bash": true, "write": false, "read": false, "edit": false} {
+		if got := docsName(embedded, tool); got != want {
+			t.Errorf("embedded table names %s: %v", tool, got)
+		}
+	}
+	local := [][]byte{[]byte(`{"rules": [{"id": "a", "tool": ["WRITE", "shell"], "action": "deny", "when": {"flag": {"set": "f"}}}]}`)}
+	for tool, want := range map[string]bool{"bash": true, "write": true, "edit": false, "apply_patch": false} {
+		if got := docsName(local, tool); got != want {
+			t.Errorf("local table names %s: %v", tool, got)
+		}
+	}
+	if tableFor("Read", root) != nil || tableFor("Write", root) != nil {
+		t.Error("a table was built for a tool the embedded rows do not name")
+	}
+	if tableFor("Bash", root) != defaultRules() || tableFor("shell", root) != defaultRules() {
+		t.Error("Bash does not get the embedded table")
+	}
+	t.Setenv("MCM_RULES_FILE", rulesFile(t, actionRows))
+	if tableFor("Read", root) != nil {
+		t.Error("a table was built for Read, which no row names")
+	}
+	if table := tableFor("MultiEdit", root); table == nil || len(table.rules) != len(rowCommands)+10 {
+		t.Error("no table for a tool a local row names")
+	}
+}
