@@ -101,28 +101,28 @@ def test_the_adapter_listens_to_the_prompt_and_to_both_ends_of_a_tool_call(tmp_p
     assert out["registered"] == ["session.prompt", "tool.execute.after", "tool.execute.before"]
 
 
-def test_a_tool_call_goes_to_the_go_hook_in_prepared_mode(tmp_path):
-    answers = {"prepared hook": {"permissionDecision": "deny", "permissionDecisionReason": "stage the named files"}}
+def test_a_tool_call_goes_to_the_go_hook_in_the_form_the_switch_decides(tmp_path):
+    answers = {"plugin hook": {"permissionDecision": "deny", "permissionDecisionReason": "stage the named files"}}
     out, sent = _drive(tmp_path, [["tool.execute.before", BEFORE]], answers)
     assert out["results"] == ["blocked: stage the named files"]
-    assert sent == [{"argv": ["prepared", "hook"], "event": {
+    assert sent == [{"argv": ["plugin", "hook"], "event": {
         "hook_event_name": "PreToolUse", "tool_name": "shell", "session_id": "ses_1", "cwd": str(tmp_path),
         "tool_input": {"command": "ls"}}}]
 
 
 def test_the_first_prompt_starts_the_session_then_every_prompt_is_submitted_and_prepared(tmp_path):
-    answers = {"prepared session-start": {"additionalContext": "Still failing: test_x"},
-               "prepared user-prompt-submit": {"additionalContext": "MCM observation: basis changed"}}
+    answers = {"plugin session-start": {"additionalContext": "Still failing: test_x"},
+               "plugin user-prompt-submit": {"additionalContext": "MCM observation: basis changed"}}
     out, sent = _drive(tmp_path, [["session.prompt", PROMPT], ["session.prompt", PROMPT]], answers)
     assert out["results"] == ["ran", "ran"]
     order = [" ".join(s["argv"]) for s in sent]
-    assert order.count("prepared session-start") == 1 and order[0] == "prepared session-start"
-    assert order.count("prepared user-prompt-submit") == 2 and order.count("prepare") == 2
+    assert order.count("plugin session-start") == 1 and order[0] == "plugin session-start"
+    assert order.count("plugin user-prompt-submit") == 2 and order.count("plugin prepare") == 2
     by = _by(sent)
-    assert by["prepared session-start"] == {"hook_event_name": "SessionStart", "source": "startup",
+    assert by["plugin session-start"] == {"hook_event_name": "SessionStart", "source": "startup",
                                             "session_id": "ses_1", "cwd": str(tmp_path)}
     want = {"hook_event_name": "UserPromptSubmit", "prompt": "Write a Dockerfile", "session_id": "ses_1", "cwd": str(tmp_path)}
-    assert by["prepared user-prompt-submit"] == want and by["prepare"] == want
+    assert by["plugin user-prompt-submit"] == want and by["plugin prepare"] == want
     puts = [c[1] for c in out["calls"] if c[0] == "put"]
     assert {"sessionID": "ses_1", "key": "mcm-engine.session", "value": "Still failing: test_x"} in puts
     assert {"sessionID": "ses_1", "key": "mcm-engine.prompt", "value": "MCM observation: basis changed"} in puts
@@ -132,18 +132,18 @@ def test_the_first_prompt_starts_the_session_then_every_prompt_is_submitted_and_
 def test_a_finished_tool_call_is_prepared_in_the_background(tmp_path):
     out, sent = _drive(tmp_path, [["tool.execute.after", AFTER_OK]])
     assert out["results"] == ["ran"]
-    assert [s["argv"] for s in sent] == [["prepare"]]
+    assert [s["argv"] for s in sent] == [["plugin", "prepare"]]
     assert sent[0]["event"] == {"hook_event_name": "PostToolUse", "tool_name": "shell", "session_id": "ses_1",
                                 "cwd": str(tmp_path), "tool_input": {"command": "ls"},
                                 "tool_response": "a\n"}
 
 
 def test_a_failed_tool_call_is_reported_with_its_error_and_the_answer_reaches_the_session(tmp_path):
-    answers = {"post-tool-use-failure": {"additionalContext": "Seen before: install frob first"}}
+    answers = {"plugin post-tool-use-failure": {"additionalContext": "Seen before: install frob first"}}
     out, sent = _drive(tmp_path, [["tool.execute.after", AFTER_BAD]], answers)
     by = _by(sent)
-    assert set(by) == {"post-tool-use-failure", "prepare"}
-    assert by["post-tool-use-failure"] == {
+    assert set(by) == {"plugin post-tool-use-failure", "plugin prepare"}
+    assert by["plugin post-tool-use-failure"] == {
         "hook_event_name": "PostToolUseFailure", "tool_name": "shell", "session_id": "ses_1", "cwd": str(tmp_path),
         "tool_input": {"command": "frob"}, "error": "Exit code 127\nsh: frob: command not found\nExited with code 127"}
     assert ["put", {"sessionID": "ses_1", "key": "mcm-engine.failure", "value": "Seen before: install frob first"}] in out["calls"]
@@ -152,7 +152,7 @@ def test_a_failed_tool_call_is_reported_with_its_error_and_the_answer_reaches_th
 def test_a_tool_that_threw_is_a_failure_too(tmp_path):
     event = {**BEFORE, "status": "error", "error": "permission denied"}
     _, sent = _drive(tmp_path, [["tool.execute.after", event]])
-    assert _by(sent)["post-tool-use-failure"]["error"] == "permission denied"
+    assert _by(sent)["plugin post-tool-use-failure"]["error"] == "permission denied"
 
 
 def test_a_hook_that_is_not_the_go_binary_gets_only_the_tool_call_as_before(tmp_path):
@@ -166,7 +166,7 @@ def test_a_hook_that_is_not_the_go_binary_gets_only_the_tool_call_as_before(tmp_
 def test_with_no_setting_the_go_binary_on_the_path_is_used(tmp_path):
     env = {"PATH": f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}"}
     _, sent = _drive(tmp_path, [["tool.execute.before", BEFORE]], env=env)
-    assert [s["argv"] for s in sent] == [["prepared", "hook"]]
+    assert [s["argv"] for s in sent] == [["plugin", "hook"]]
 
 
 def test_with_no_go_binary_anywhere_mcm_engine_is_run_as_before(tmp_path):

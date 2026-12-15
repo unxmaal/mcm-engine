@@ -74,13 +74,13 @@ def test_one_directory_and_one_zip_per_target_each_with_its_own_binary(plugins, 
     for goos, goarch in hookbin.TARGETS:
         root = plugins / _name(goos, goarch)
         files = sorted(p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file())
-        assert files == [".claude-plugin/plugin.json", f"bin/{_exe(goos)}", "hooks/hooks.json"], root.name
-        assert (root / "bin" / _exe(goos)).read_bytes() == (dist / hookbin.asset_name(goos, goarch)).read_bytes()
+        assert files == [".claude-plugin/plugin.json", "hooks/hooks.json", f"libexec/{_exe(goos)}"], root.name
+        assert (root / "libexec" / _exe(goos)).read_bytes() == (dist / hookbin.asset_name(goos, goarch)).read_bytes()
         with zipfile.ZipFile(plugins / f"{root.name}.zip") as z:
             assert z.namelist() == files
             for info in z.infolist():
                 assert info.date_time == (1980, 1, 1, 0, 0, 0)
-                assert info.external_attr >> 16 == (0o100755 if info.filename.startswith("bin/") else 0o100644)
+                assert info.external_attr >> 16 == (0o100755 if info.filename.startswith("libexec/") else 0o100644)
                 assert z.read(info) == (root / info.filename).read_bytes()
     assert sorted(p.name for p in plugins.iterdir() if p.suffix == ".zip") == sorted(
         _name(*t) + ".zip" for t in hookbin.TARGETS)
@@ -101,23 +101,27 @@ def test_the_hooks_file_wires_what_the_prepared_settings_wire_in_exec_form(plugi
         assert set(doc) >= {"hooks"} and set(doc) <= {"hooks", "description"}
         plugin = _handlers(doc["hooks"])
         assert list(plugin) == list(settings)
-        binary = f"{ROOT}/bin/{_exe(goos)}"
+        binary = f"{ROOT}/libexec/{_exe(goos)}"
         for event, handlers in plugin.items():
             assert len(handlers) == len(settings[event]), event
             for mine, theirs in zip(handlers, settings[event]):
                 assert mine["command"] == binary and isinstance(mine["args"], list) and mine["args"]
                 assert "shell" not in mine
-                assert f'"/opt/mcm-hook" {" ".join(mine["args"])}' == theirs["command"]
+                assert mine["args"][0] == "plugin" and "prepared" not in mine["args"]
+                assert [a for a in theirs["command"].split()[1:] if a != "prepared"] == mine["args"][1:]
                 rest = {k: v for k, v in mine.items() if k not in ("command", "args")}
                 assert rest == {k: v for k, v in theirs.items() if k != "command"}
         assert any(h.get("async") for h in plugin["PostToolUse"])
         assert not any("cognition-wake" in h["args"] or h.get("asyncRewake") for hs in plugin.values() for h in hs)
+        assert not (plugins / _name(goos, goarch) / "bin").exists()
 
 
 def test_the_settings_and_the_plugin_are_two_renderings_of_one_plan():
     plan = hookbin.hook_plan(prepared=True)
     assert hookbin.settings_snippet(Path("/opt/mcm-hook"), prepared=True) == hookbin.render_shell(plan, Path("/opt/mcm-hook"))
-    assert hookbin.plugin_hooks("linux")["hooks"] == hookbin.render_exec(plan, f"{ROOT}/bin/mcm-hook")["hooks"]
+    assert hookbin.plugin_hooks("linux")["hooks"] == hookbin.render_exec(hookbin.plugin_plan(plan), f"{ROOT}/libexec/mcm-hook")["hooks"]
+    assert hookbin.plugin_plan({"E": [{"type": "command", "args": ["prepared", "noscan", "x"], "timeout": 5}]}) == {
+        "E": [{"type": "command", "args": ["plugin", "noscan", "x"], "timeout": 5}]}
     assert set(plan) == {"PreToolUse", "SessionStart", "SessionEnd", "PreCompact", "UserPromptSubmit",
                          "PostToolUseFailure", "PostToolUse", "Stop", "SubagentStart"}
 
@@ -127,8 +131,8 @@ def test_the_wake_hook_is_added_only_when_asked(dist, tmp_path):
                          targets=[("linux", "amd64")])
     doc = json.loads((tmp_path / "mcm-hook-linux-amd64" / "hooks" / "hooks.json").read_text(encoding="utf-8"))
     on_prompt = _handlers(doc["hooks"])["UserPromptSubmit"]
-    assert [h["args"] for h in on_prompt] == [["prepared", "user-prompt-submit"], ["noscan", "prepare"],
-                                              ["prepared", "cognition-wake"]]
+    assert [h["args"] for h in on_prompt] == [["plugin", "user-prompt-submit"], ["plugin", "noscan", "prepare"],
+                                              ["plugin", "cognition-wake"]]
     assert on_prompt[2]["asyncRewake"] is True
     assert sorted(p.name for p in tmp_path.iterdir() if p.suffix == ".zip") == ["mcm-hook-linux-amd64.zip"]
 
@@ -155,7 +159,7 @@ def test_two_builds_give_the_same_checksums(plugins, dist, tmp_path):
 def test_a_build_without_a_dist_compiles_the_binaries_itself(dist, tmp_path):
     hookbin.plugin_build(REPO / "hook", tmp_path, version="9.9.9-test", targets=[hookbin.host_target()])
     name = _name(*hookbin.host_target())
-    binary = tmp_path / name / "bin" / _exe(hookbin.host_target()[0])
+    binary = tmp_path / name / "libexec" / _exe(hookbin.host_target()[0])
     assert binary.read_bytes() == (dist / hookbin.asset_name(*hookbin.host_target())).read_bytes()
     p = subprocess.run([str(binary), "version"], input=b"", capture_output=True)
     assert p.stdout.decode().strip() == "mcm-hook 9.9.9-test"
@@ -284,7 +288,7 @@ def test_the_tag_build_attaches_six_zips_and_a_marketplace_that_points_at_the_re
         digest = hashlib.sha256((tmp_path / "plugins" / zipname).read_bytes()).hexdigest()
         assert entry["source"] == {"source": "archive", "url": f"{base}/{zipname}", "sha256": digest}
         with zipfile.ZipFile(tmp_path / "plugins" / zipname) as z:
-            assert z.read(f"bin/{_exe(target[0])}") == (tmp_path / "dist" / hookbin.asset_name(*target)).read_bytes()
+            assert z.read(f"libexec/{_exe(target[0])}") == (tmp_path / "dist" / hookbin.asset_name(*target)).read_bytes()
     upload = next(s for s in steps if "gh release upload" in s.get("run", ""))
     assert upload["if"] == "github.ref_type == 'tag'"
     (line,) = [l for l in upload["run"].splitlines() if "gh release upload" in l]
@@ -310,3 +314,110 @@ def test_a_pull_request_build_packages_twice_and_compares(tmp_path):
     assert manifest["version"].endswith("+0123456")
     artifact = next(s for s in steps if "upload-artifact" in str(s.get("uses", "")))
     assert "dist/" in artifact["with"]["path"] and "plugins/" in artifact["with"]["path"]
+
+
+PLAIN_ONLY = {"hook", "session-start", "session-end", "pre-compact", "user-prompt-submit", "post-tool-use-failure"}
+
+
+class _Counter:
+    """A local server that counts what reaches it and answers nothing useful."""
+
+    def __enter__(self):
+        import http.server
+        import threading
+        hits = self.hits = []
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                hits.append(self.path)
+                self.send_response(500)
+                self.end_headers()
+
+            def log_message(self, *a):
+                pass
+
+        self.server = http.server.HTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}/mcp"
+        return self
+
+    def __exit__(self, *a):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+def _events(cwd):
+    bench = hookbin._bench_events(cwd)
+    events = {name: bench[name][0] for name in PLAIN_ONLY | {"prepare"}}
+    events["stop"] = bench["prepared stop"][0]
+    events["subagent-start"] = bench["prepared subagent-start"][0]
+    events["cognition-wake"] = {"session_id": "bench", "cwd": str(cwd), "hook_event_name": "UserPromptSubmit", "prompt": "tidy"}
+    return events
+
+
+def _run_in_fresh_project(host, root, args, extra):
+    """One hook call in a project seeded the same way every time: stdout and the files it left."""
+    if root.exists():
+        shutil.rmtree(root)
+    (root / ".git").mkdir(parents=True)
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("MCM_", "CLAUDE"))}
+    env.update(HOME=str(root), USERPROFILE=str(root))
+    (root / "transcript.jsonl").write_text(json.dumps({"type": "user", "message": {"content": "Write a Dockerfile"}}) + "\n",
+                                           encoding="utf-8", newline="\n")
+    hookbin._full_candidates(root)
+    hookbin._parent_session(root, [str(host)], env)
+    before = {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()}
+    event = _events(root)[args[-1]]
+    p = subprocess.run([str(host), *args], input=json.dumps(event).encode("utf-8"), capture_output=True, env={**env, **extra})
+    assert p.returncode == 0 and p.stderr == b""
+    after = {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file() and not p.name.endswith(".lock")}
+    return p.stdout, after - before
+
+
+def _plugin_calls(wake):
+    plan = hookbin.hook_plan(True, wake)
+    return [(mine["args"], theirs["args"]) for event in plan
+            for mine, theirs in zip(hookbin.plugin_plan(plan)[event], plan[event])]
+
+
+@pytest.mark.parametrize("wake", [False, True])
+def test_with_the_switch_off_the_plugin_form_is_the_plain_hook_and_the_rest_do_nothing(dist, tmp_path, wake):
+    host = dist / hookbin.asset_name(*hookbin.host_target())
+    said = 0
+    with _Counter() as server:
+        for mine, theirs in _plugin_calls(wake):
+            off = {"MCM_MCP_URL": server.url}
+            server.hits.clear()
+            out, files = _run_in_fresh_project(host, tmp_path / "p", mine, off)
+            if mine[-1] in PLAIN_ONLY:
+                asked = len(server.hits)
+                server.hits.clear()
+                want = _run_in_fresh_project(host, tmp_path / "p", [mine[-1]], off)
+                assert (out, files, asked) == (*want, len(server.hits)), mine
+                assert files, mine
+                said += bool(out)
+            else:
+                assert (out, files, server.hits) == (b"", set(), []), mine
+            for word in ("0", "off", ""):
+                assert _run_in_fresh_project(host, tmp_path / "p", mine, {**off, "MCM_PREPARED": word}) == (out, files), (mine, word)
+    assert said >= 1
+
+
+@pytest.mark.parametrize("wake", [False, True])
+@pytest.mark.parametrize("switch", ["MCM_PREPARED", "CLAUDE_PLUGIN_OPTION_PREPARED"])
+def test_with_the_switch_on_the_plugin_form_is_the_prepared_hook(dist, tmp_path, wake, switch):
+    host = dist / hookbin.asset_name(*hookbin.host_target())
+    differs = 0
+    for mine, theirs in _plugin_calls(wake):
+        got = _run_in_fresh_project(host, tmp_path / "p", mine, {switch: "1"})
+        assert got == _run_in_fresh_project(host, tmp_path / "p", theirs, {}), (mine, theirs)
+        differs += got != _run_in_fresh_project(host, tmp_path / "p", mine, {})
+    assert differs >= 4
+
+
+def test_the_prepared_option_says_what_it_turns_on():
+    doc = _switches()
+    (option,) = [o for o in doc["options"] if o["name"] == "PREPARED"]
+    assert "already" not in option["description"] and option["description"].startswith("1 ")
+    assert all("plugin" in s["values"] for s in doc["stages"] if s["switch"] == "PREPARED")
