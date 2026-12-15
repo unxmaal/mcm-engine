@@ -144,3 +144,12 @@ def test_stop_reads_the_transcript_itself_and_hands_over_the_fix(binary, tmp_pat
     assert run().stdout == b"", "asked twice"
     assert subprocess.run([str(binary), "stop"], input=json.dumps({**event, "session_id": "s2"}).encode(),
                           capture_output=True, env=env, cwd=str(root)).stdout == b"", "spoke without prepared mode"
+
+
+def test_the_paired_eval_prepared_arm_runs_the_stop_hook():
+    from mcm_engine.eval import paired
+
+    hooks = paired.arm_settings("P", "/x/mcm-engine", "http://kb/mcp", hook_bin="/x/mcm-hook")["hooks"]
+    (stop,) = hooks["Stop"][0]["hooks"]
+    assert stop["command"].endswith("/x/mcm-hook prepared stop") and "async" not in stop
+    assert "Stop" not in paired.arm_settings("C", "/x/mcm-engine", "http://kb/mcp")["hooks"]
