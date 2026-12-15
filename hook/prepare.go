@@ -28,6 +28,7 @@ const (
 var (
 	entryHeadRE = regexp.MustCompile(`^\[([A-Z]+)(?:/[A-Za-z_]+)? #([0-9]+)\][` + pyWS + `]*(.*)$`)
 	namePartRE  = regexp.MustCompile(`[A-Za-z]{3,}`)
+	taskIDRE    = regexp.MustCompile(`^[a-z0-9]*[0-9][a-z0-9]*[0-9][a-z0-9]*$`)
 	askStop     = set(strings.Fields(`write writes written read reads add adds fix fixes see create creates
 run runs running update updates change changes new also each every it should only just
 please thanks okay yes sure next first second them their does that these those
@@ -185,7 +186,7 @@ func prepTerms(text string, max int) []string {
 		}
 	}
 	for _, f := range fileScan.groups(noPaths, 2) {
-		if usable(f) {
+		if usable(f) && !taskIDRE.MatchString(f) {
 			add(f)
 			parts(f)
 		}

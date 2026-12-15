@@ -397,7 +397,7 @@ func (p *picture) note(words ...string) {
 }
 
 func nameLike(w string) bool {
-	return (strings.Contains(strings.Trim(w, "_"), "_") || camelRE.MatchString(w)) && usable(w)
+	return runeLen(w) >= 4 && (strings.Contains(strings.Trim(w, "_"), "_") || camelRE.MatchString(w)) && usable(w)
 }
 
 // callWords are what a call was about: a store query whole, the names in a pattern or an edit.
@@ -424,8 +424,6 @@ func callWords(name, suffix string, input map[string]any) []string {
 		}
 	case picEditTools[name]:
 		names(truthyStr(input["old_string"])+" "+truthyStr(input["new_string"]), 4)
-	case name == "Bash":
-		names(truthyStr(input["command"]), 3)
 	}
 	return out
 }

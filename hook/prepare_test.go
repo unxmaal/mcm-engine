@@ -393,8 +393,15 @@ func TestWordsOfRecentCallsBecomeQueries(t *testing.T) {
 }
 
 func TestNoiseIsNotAQuery(t *testing.T) {
-	got := prepTerms("Checking b2vl201dv and patch59 now. Starting the run, proceed through table1440 actually.", 12)
-	for _, not := range []string{"Checking", "b2vl201dv", "patch59", "Starting", "proceed", "through", "table1440", "actually"} {
+	got := prepTerms("Checking b2vl201dv and patch59 now. Starting the run, proceed through table1440 actually. "+
+		"See tool-results/b9gf1hxl4.txt and iE.", 12)
+	if !has(prepTerms("see csv2json.py", 5), "csv2json") {
+		t.Error("a file stem with one digit was dropped")
+	}
+	if w := callWords("Bash", "Bash", map[string]any{"command": "GIT_AUTHOR_NAME=x gh pr view --json headSha"}); len(w) != 0 {
+		t.Errorf("shell noise kept as words: %v", w)
+	}
+	for _, not := range []string{"Checking", "b2vl201dv", "patch59", "Starting", "proceed", "through", "table1440", "actually", "b9gf1hxl4", "iE"} {
 		if has(got, not) {
 			t.Errorf("%q should not be a term: %v", not, got)
 		}
