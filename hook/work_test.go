@@ -244,7 +244,7 @@ func beadsProject(t *testing.T, content string) (string, string) {
 }
 
 func workHeader(path, age string) string {
-	return "[mcm-engine] Work state from " + filepath.ToSlash(path) + ", as of " + age + " (the tracker's file; the tracker was not asked)"
+	return "[mcm-engine] Work state from " + workShownPath(path) + ", as of " + age + " (the tracker's file; the tracker was not asked)"
 }
 
 func claimedLines(n int, title, assignee string) string {
@@ -351,7 +351,7 @@ func TestAnOversizedFileIsRefusedAndSaidSo(t *testing.T) {
 	}
 	root, path = beadsProject(t, line+strings.Repeat(" ", workMaxFileBytes-len(line)+1))
 	text, rec := workBlock(root, workNow)
-	want := "[mcm-engine] Work state: " + filepath.ToSlash(path) + " is over 8 MB and was not read. Ask the tracker what is claimed and ready."
+	want := "[mcm-engine] Work state: " + workShownPath(path) + " is over 8 MB and was not read. Ask the tracker what is claimed and ready."
 	if text != want || strings.Contains(text, "big-1") {
 		t.Fatalf("%q", text)
 	}
@@ -367,7 +367,7 @@ func TestAFileThatCannotBeReadIsSaidSo(t *testing.T) {
 		t.Fatal(err)
 	}
 	text, rec := workBlock(root, workNow)
-	if text != "[mcm-engine] Work state: "+filepath.ToSlash(path)+" could not be read. Ask the tracker what is claimed and ready." || rec["status"] != "unreadable" {
+	if text != "[mcm-engine] Work state: "+workShownPath(path)+" could not be read. Ask the tracker what is claimed and ready." || rec["status"] != "unreadable" {
 		t.Fatalf("%q %v", text, rec)
 	}
 }
