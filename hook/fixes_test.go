@@ -502,7 +502,7 @@ func TestAResultThatStillCountsFailuresIsNotAPass(t *testing.T) {
 func TestAnUnmarkedResultWithTextIsNotAPass(t *testing.T) {
 	red := bash("a", "cd hook && go build ./...") + tRes("a", "Exit code 1\n./x.go:3:1: syntax error: unexpected }", true)
 	text := bash("k", "cd hook && go build ./... && grep -n \"func main\" main.go") + res("k", "12:func main() {")
-	if p := feed(tAsk("x"), red, editA, text); len(p.Fixes) != 0 || len(p.Open) != 1 {
+	if p := feed(tAsk("x"), red, editA, text); len(p.Fixes) != 0 || len(p.Open) != 0 {
 		t.Errorf("fixes = %+v open = %+v", p.Fixes, p.Open)
 	}
 }
