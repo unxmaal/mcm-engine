@@ -267,6 +267,10 @@ def measure(rows: list[dict], stats: Optional[dict] = None, facts: Optional[list
     for lk in lookups:
         status[lk["status"]] = status.get(lk["status"], 0) + 1
     not_ok = sum(n for s, n in status.items() if s != "ok")
+    timed: dict[int, list] = {}
+    for lk in lookups:
+        if lk["ms"] is not None and lk["asked"] is not None:
+            timed.setdefault(lk["asked"], []).append(lk["ms"])
     rep = dict(stats or {})
     rep.update({
         "bad_shape": bad, "lookups": len(lookups), "sessions": len(sessions), "with_results": with_results,
@@ -274,6 +278,7 @@ def measure(rows: list[dict], stats: Optional[dict] = None, facts: Optional[list
         "cost": {"ms": _spread([lk["ms"] for lk in lookups if lk["ms"] is not None]),
                  "queries": _spread([len(lk["queries"]) for lk in lookups]),
                  "asked": _spread([lk["asked"] for lk in lookups if lk["asked"] is not None]),
+                 "by_asked": [{"asked": k, "lookups": len(v), "ms": _spread(v)} for k, v in sorted(timed.items())],
                  "status": dict(sorted(status.items())), "not_ok": not_ok,
                  "not_ok_share": round(not_ok / len(lookups), 4) if lookups else None},
         "transcripts": facts is not None,
@@ -311,6 +316,9 @@ def format_report(rep: dict, *, top: int = 20) -> str:
     for key, label in (("ms", "ms per lookup"), ("queries", "queries per lookup"), ("asked", "asked per lookup")):
         if cost[key]:
             lines.append(f"{label}: median {cost[key]['median']}, p95 {cost[key]['p95']}, max {cost[key]['max']}")
+    if cost["by_asked"]:
+        lines.append("ms by queries asked (median, lookups): "
+                     + ", ".join(f"{b['asked']}: {b['ms']['median']} ({b['lookups']})" for b in cost["by_asked"]))
     if n:
         parts = ", ".join(f"{k or 'none'} {v}" for k, v in cost["status"].items())
         lines.append(f"not ok: {cost['not_ok']} of {n} ({cost['not_ok_share']:.0%}); {parts}")
