@@ -484,3 +484,20 @@ func TestManyWordsAlsoGoAsOneLooseQueryPerKind(t *testing.T) {
 		t.Errorf("candidates %+v", c)
 	}
 }
+
+func TestABackslashPathIsSplitWhereBackslashIsTheSeparator(t *testing.T) {
+	old := pathSep
+	pathSep = '\\'
+	defer func() { pathSep = old }()
+	if got := fileTopic(`C:\repo\deploy\Dockerfile`); got != "dockerfile" {
+		t.Errorf("topic %q", got)
+	}
+	at := actionTermsFor("Write", map[string]any{"file_path": `C:\repo\src\billing\ledger_sync.py`})
+	if !contains(at.terms, "ledger_sync") || !contains(at.terms, "billing") || !at.strong["ledger_sync"] {
+		t.Errorf("terms %v strong %v", at.terms, at.strong)
+	}
+	pathSep = '/'
+	if got := fileTopic(`odd\name.txt`); got != `odd\name` {
+		t.Errorf("a backslash in a POSIX name was split: %q", got)
+	}
+}
