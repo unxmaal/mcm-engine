@@ -95,45 +95,69 @@ def sample(points: list[dict], n: int, *, seed: int = 0) -> list[dict]:
     return [points[i] for i in keep]
 
 
-def _ask(hook_cmd: Sequence[str], event: dict, env: dict) -> dict:
+def _run(hook_cmd: Sequence[str], event: dict, env: dict) -> dict:
     p = subprocess.run([*hook_cmd, "x-prepare"], input=json.dumps(event).encode("utf-8"),
-                       capture_output=True, env=env, timeout=120)
+                       capture_output=True, env=env, timeout=1800)
     try:
         got = json.loads(p.stdout)
     except ValueError:
-        got = {}
+        return {}
+    return got if isinstance(got, dict) else {}
+
+
+def _answer(got: dict) -> dict:
     return {"queries": got.get("queries") or [], "entries": got.get("entries") or []}
+
+
+def _ask(hook_cmd: Sequence[str], event: dict, env: dict) -> dict:
+    return _answer(_run(hook_cmd, event, env))
 
 
 def score(points: list[dict], hook_cmd: Sequence[str], *, kb_url: str, top: int = 3) -> dict:
     """A point is scorable when the store finds something for the agent's own query; it is a hit when one of
-    the first ``top`` of those entries is among the candidates the hook prepared before the search."""
+    the first ``top`` of those entries is among the candidates the hook prepared before the search. The
+    chance figure scores each point against another point's candidates."""
     env = {k: v for k, v in os.environ.items() if not k.startswith(("MCM_", "CLAUDE"))}
     env["MCM_MCP_URL"] = kb_url
-    rows, refs = [], {}
+    rows, refs, cands = [], {}, {}
     with tempfile.TemporaryDirectory() as tmp:
         cwd = Path(tmp).resolve()
         (cwd / ".git").mkdir()
         for pt in points:
             if pt["query"] not in refs:
-                refs[pt["query"]] = _ask(hook_cmd, {"cwd": str(cwd), "queries": [pt["query"]], "search": True},
-                                         env)["entries"]
-            ref = [(e["kind"], e["id"]) for e in refs[pt["query"]]]
-            row = {"transcript": pt["transcript"], "offset": pt["offset"], "query": pt["query"],
-                   "reference": len(ref), "scorable": bool(ref)}
-            if ref:
-                got = _ask(hook_cmd, {"cwd": str(cwd), "transcript_path": pt["transcript"],
-                                      "upto": pt["offset"], "search": True}, env)
-                cand = {(e["kind"], e["id"]) for e in got["entries"]}
-                row.update(queries=got["queries"], candidates=len(cand),
-                           hit=any(k in cand for k in ref[:top]), top1=ref[0] in cand)
-            rows.append(row)
+                refs[pt["query"]] = [(e["kind"], e["id"]) for e in _ask(
+                    hook_cmd, {"cwd": str(cwd), "queries": [pt["query"]], "search": True}, env)["entries"]]
+        cuts: dict[str, set] = {}
+        for pt in points:
+            if refs[pt["query"]]:
+                cuts.setdefault(pt["transcript"], set()).add(pt["offset"])
+        for transcript, offsets in cuts.items():
+            uptos = sorted(offsets)
+            got = _run(hook_cmd, {"cwd": str(cwd), "transcript_path": transcript, "uptos": uptos,
+                                  "search": True}, env).get("results") or []
+            for upto, one in zip(uptos, got):
+                cands[(transcript, upto)] = _answer(one if isinstance(one, dict) else {})
+    for pt in points:
+        ref = refs[pt["query"]]
+        row = {"transcript": pt["transcript"], "offset": pt["offset"], "query": pt["query"],
+               "reference": len(ref), "scorable": bool(ref)}
+        if ref:
+            got = cands.get((pt["transcript"], pt["offset"]), _answer({}))
+            cand = {(e["kind"], e["id"]) for e in got["entries"]}
+            row.update(queries=got["queries"], candidates=len(cand), keys=sorted(cand), ref=ref[:top],
+                       hit=any(k in cand for k in ref[:top]), top1=ref[0] in cand)
+        rows.append(row)
     scored = [r for r in rows if r["scorable"]]
-    hits = sum(r["hit"] for r in scored)
     n = len(scored)
+    shift = n // 2
+    chance = sum(any(tuple(k) in {tuple(c) for c in scored[(i + shift) % n]["keys"]} for k in r["ref"])
+                 for i, r in enumerate(scored)) if n > 1 else 0
+    hits = sum(r["hit"] for r in scored)
+    for r in scored:
+        del r["keys"], r["ref"]
     return {
         "points": len(rows), "scorable": n, "unscorable": len(rows) - n, "top": top,
-        "hits": hits, "recall": hits / n if n else None,
+        "hits": hits, "recall": hits / n if n else None, "chance_hits": chance,
         "top1_hits": sum(r["top1"] for r in scored),
         "no_candidates": sum(1 for r in scored if not r["candidates"]),
         "mean_queries": sum(len(r["queries"]) for r in scored) / n if n else None,
@@ -175,6 +199,8 @@ def format_report(rep: dict) -> str:
         f"candidates held one of the first {rep['top']} entries the search finds: "
         f"{rep['hits']} of {n} ({rep['hits'] / n:.0%})",
         f"candidates held the first entry: {rep['top1_hits']} of {n} ({rep['top1_hits'] / n:.0%})",
+        f"with another point's candidates instead (chance): {rep['chance_hits']} of {n} "
+        f"({rep['chance_hits'] / n:.0%})",
         f"no candidates at all: {rep['no_candidates']} of {n}",
         f"per point: {rep['mean_queries']:.1f} queries, {rep['mean_candidates']:.1f} candidates",
     ]

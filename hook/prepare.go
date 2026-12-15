@@ -13,7 +13,8 @@ import (
 // Prepared candidates (#297): a background command asks the store, the blocking hooks read its file.
 const (
 	candVersion    = 1
-	prepMaxQueries = 8
+	prepMaxQueries = 10
+	prepWordTerms  = 4
 	prepLimit      = 8
 	prepCallTerms  = 2
 	prepFileTerms  = 2
@@ -31,7 +32,11 @@ var (
 run runs running update updates change changes new also each every it should only just
 please thanks okay yes sure next first second them their does that these those
 into onto here there holds hold takes take gives give named name names called
-prints print keeps keep starts start calls being`)...)
+prints print keeps keep starts start calls being
+proceed through actually anything checking starting reading continuing searching running waiting
+looking writing fixing adding testing building finished committed pushed agreed obviously
+currently whatever yeah sorry possible problem explain installed expected know open project
+something everything nothing already really maybe think going looks good great`)...)
 )
 
 type candEntry struct {
@@ -191,10 +196,10 @@ func prepTerms(text string, max int) []string {
 	words := filter(wordRE.FindAllString(noPaths, -1), usable)
 	var plain []string
 	for _, w := range words {
-		if isIdentifier(w) || camelRE.MatchString(w) {
+		if nameLike(w) {
 			add(w)
 			parts(w)
-		} else if runeLen(w) >= 4 {
+		} else if runeLen(w) >= 4 && !hasDigit(w) {
 			plain = append(plain, w)
 		}
 	}
@@ -232,6 +237,14 @@ func buildQueries(p *picture, prompt string, call map[string]any) []string {
 		n := 0
 		for _, t := range actionTermsFor(truthyStr(call["tool_name"]), dict(call["tool_input"])).terms {
 			if n < prepCallTerms && !genericTerm(t) && add(t) {
+				n++
+			}
+		}
+	}
+	if p != nil {
+		n := 0
+		for _, w := range p.Words {
+			if n < prepWordTerms && add(w) {
 				n++
 			}
 		}
