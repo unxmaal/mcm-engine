@@ -74,6 +74,13 @@ def tip_of(run, repo, default_branch):
     return ""
 
 
+def rerun_failed(run_id, repo, dry_run):
+    if dry_run or os.environ.get("GITHUB_ACTIONS") != "true":
+        return "would rerun"
+    gh("run", "rerun", str(run_id), "--repo", repo, "--failed")
+    return "rerun"
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("run_id", type=int)
@@ -92,9 +99,7 @@ def main(argv=None):
         rerun, reason = False, f"read {len(jobs)} of {listing['total_count']} jobs"
     else:
         rerun, reason = decide(run, jobs, tip_of(run, a.repo, default_branch), default_branch)
-    verdict = ("would rerun" if a.dry_run else "rerun") if rerun else "no rerun"
-    if rerun and not a.dry_run:
-        gh("run", "rerun", str(a.run_id), "--repo", a.repo, "--failed")
+    verdict = rerun_failed(a.run_id, a.repo, a.dry_run) if rerun else "no rerun"
     print(f"run {a.run_id}: {verdict}, {reason}")
     return 0
 
