@@ -27,3 +27,38 @@ func TestAStoreToTheKnowledgeBaseIsWrapUp(t *testing.T) {
 		t.Fatalf("reading after the store, with the failure still open: %s", p.Phase)
 	}
 }
+
+func TestAResultThatIsATrackerLinkIsWrapUp(t *testing.T) {
+	look := tUse("r", "Read", map[string]any{"file_path": "/p/a.py"}) + tRes("r", "x", false)
+	comment := bash("a", `gh issue comment 13 -R o/r --body "Decision: leave it as it is."`)
+	if got := phaseOf(tAsk("keep it as it is"), comment, tRes("a", "https://github.com/o/r/issues/13#issuecomment-7199019274", false)); got != "wrap-up" {
+		t.Errorf("an issue comment: %q", got)
+	}
+	split := bash("b", "cd /p && d=$(mktemp -d tmp/split.XXXXXX) && cat > \"$d/new.md\" <<'EOF'\nSplit from #198.\nEOF\n"+
+		"url=$(gh issue create --title \"move state\" --body-file \"$d/new.md\") && echo \"$url\" && gh issue edit 198 --body-file \"$d/old.md\"")
+	if got := phaseOf(tAsk("split it"), look, split, tRes("b", "https://github.com/o/r/issues/225\nhttps://github.com/o/r/issues/198\n", false)); got != "wrap-up" {
+		t.Errorf("an issue made from a body file: %q", got)
+	}
+	if got := phaseOf(tAsk("x"), look, bash("c", "glab mr create --fill"), tRes("c", "Creating merge request\n\nhttps://gitlab.com/o/r/-/merge_requests/7\n", false)); got != "wrap-up" {
+		t.Errorf("another tracker: %q", got)
+	}
+	for name, res := range map[string]string{
+		"a link inside a sentence": "see https://github.com/o/r/issues/13 for the history",
+		"a list of open requests":  "12\tFix the parser\thttps://github.com/o/r/pull/12\tOPEN",
+		"a page that is no ticket": "https://github.com/o/r/actions/runs/45707262796",
+	} {
+		if got := phaseOf(tAsk("x"), bash("d", "gh pr list"), tRes("d", res, false)); got != "explore" {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+	if got := phaseOf(tAsk("x"), comment, tRes("a", "Exit code 1\nhttps://github.com/o/r/issues/13\n", true)); got == "wrap-up" {
+		t.Errorf("a call that failed: %q", got)
+	}
+	if got := phaseOf(tAsk("x"), tUse("r", "Read", map[string]any{"file_path": "/p/notes.txt"}), tRes("r", "https://github.com/o/r/issues/13", false)); got != "explore" {
+		t.Errorf("a file that holds a link: %q", got)
+	}
+	fail := bash("f", "uv run pytest tests/test_a.py -q") + tRes("f", "Exit code 1\n1 failed", true)
+	if p := feed(tAsk("x"), fail, comment, tRes("a", "https://github.com/o/r/issues/13#issuecomment-1", false)); len(p.Open) != 1 {
+		t.Errorf("a comment closes no failure: %+v", p.Open)
+	}
+}
