@@ -93,7 +93,7 @@ import plugin, * as mod from %(adapter)s;
 const calls = [];
 const ctx = {
   location: { directory: %(cwd)s },
-  tool: { hook: async (name, fn) => { calls.push(["hook", name]); ctx._fn = fn; } },
+  tool: { hook: async (name, fn) => { calls.push(["hook", name]); if (name === "execute.before") ctx._fn = fn; } },
   session: { instructions: { entry: {
     put: async (a) => calls.push(["put", a]),
     remove: async (a) => calls.push(["remove", a]),
@@ -207,7 +207,7 @@ def test_a_missing_hook_binary_lets_the_tool_run(tmp_path):
     driver = tmp_path / "d.mjs"
     driver.write_text(
         f"import p from {json.dumps(str(adapter))};\n"
-        "const ctx={location:{directory:'/'},tool:{hook:async(n,f)=>{ctx.f=f}},"
+        "const ctx={location:{directory:'/'},tool:{hook:async(n,f)=>{if(n==='execute.before')ctx.f=f}},"
         "session:{instructions:{entry:{put:async()=>{},remove:async()=>{}}}},"
         "permission:{assert:async()=>{}}};\n"
         "await p.setup(ctx); await ctx.f({tool:'shell',sessionID:'s',input:{command:'ls'}});"

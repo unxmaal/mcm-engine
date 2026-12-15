@@ -1,37 +1,44 @@
-// opencode plugin: runs `mcm-engine hook` before every tool call.
+// opencode plugin: runs the mcm-engine hook around tool calls and prompts.
 // Install: copy to .opencode/plugins/ (project) or ~/.config/opencode/plugins/ (all projects).
-// `mcm-engine` must be on PATH, or set MCM_HOOK_BIN. Details: README, "opencode".
+// Uses MCM_HOOK_BIN, else `mcm-hook` on PATH, else `mcm-engine hook`. Details: README, "opencode".
 import { spawn } from "node:child_process";
 
 const KEY = "mcm-engine";
 
-function runHook(event) {
+function run(bin, args, input) {
   return new Promise((resolve) => {
     let out = "";
     let proc;
     try {
-      proc = spawn(process.env.MCM_HOOK_BIN || "mcm-engine", ["hook"], {
-        stdio: ["pipe", "pipe", "ignore"],
-      });
+      proc = spawn(bin, args, { stdio: ["pipe", "pipe", "ignore"] });
     } catch {
-      return resolve("");
+      return resolve(null);
     }
-    proc.on("error", () => resolve(""));
+    proc.on("error", () => resolve(null));
     proc.stdout.on("data", (d) => (out += d));
     proc.on("close", () => resolve(out));
     proc.stdin.on("error", () => {});
-    proc.stdin.end(JSON.stringify(event));
+    proc.stdin.end(input);
   });
 }
 
+// The Go binary answers `version`; anything else is driven as `mcm-engine hook` always was.
+let found;
+function hookBinary() {
+  found ??= (async () => {
+    const named = process.env.MCM_HOOK_BIN;
+    for (const bin of named ? [named] : ["mcm-hook"]) {
+      if (((await run(bin, ["version"], "")) || "").startsWith("mcm-hook")) return { bin, go: true };
+    }
+    return { bin: named || "mcm-engine", go: false };
+  })();
+  return found;
+}
+
 // The hook always exits 0 and answers in JSON on stdout. No answer means allow.
-async function decide(tool, sessionID, cwd, args) {
-  const out = await runHook({
-    tool_name: tool,
-    session_id: sessionID,
-    cwd,
-    tool_input: args && typeof args === "object" ? args : {},
-  });
+async function ask(args, event) {
+  const { bin } = await hookBinary();
+  const out = (await run(bin, args, JSON.stringify(event))) || "";
   try {
     const hso = JSON.parse(out.trim().split("\n").pop()).hookSpecificOutput || {};
     return {
@@ -44,6 +51,27 @@ async function decide(tool, sessionID, cwd, args) {
   }
 }
 
+async function decide(tool, sessionID, cwd, args) {
+  const { go } = await hookBinary();
+  const event = { tool_name: tool, session_id: sessionID, cwd, tool_input: args && typeof args === "object" ? args : {} };
+  return go ? ask(["prepared", "hook"], { hook_event_name: "PreToolUse", ...event }) : ask(["hook"], event);
+}
+
+function resultText(result) {
+  const parts = Array.isArray(result?.content) ? result.content.filter((c) => c?.type === "text").map((c) => c.text) : [];
+  if (parts.length) return parts.join("");
+  return typeof result?.output?.output === "string" ? result.output.output : "";
+}
+
+function failure(event) {
+  const exit = event.result?.metadata?.exit ?? event.result?.output?.exit;
+  if (typeof exit === "number" && exit !== 0) return `Exit code ${exit}\n${resultText(event.result)}`;
+  if (event.status && event.status !== "completed") {
+    return typeof event.error === "string" ? event.error : event.error?.message || resultText(event.result) || String(event.status);
+  }
+  return "";
+}
+
 export default {
   id: "mcm-engine.enforcement",
 
@@ -51,12 +79,14 @@ export default {
   async setup(ctx) {
     const cwd = ctx.location?.directory;
     const shown = new Map();
-    const note = async (sessionID, text) => {
-      if ((shown.get(sessionID) || "") === text) return;
+    const started = new Set();
+    const note = async (sessionID, text, key = KEY) => {
+      const slot = `${sessionID} ${key}`;
+      if ((shown.get(slot) || "") === text) return;
       try {
-        if (text) await ctx.session.instructions.entry.put({ sessionID, key: KEY, value: text });
-        else await ctx.session.instructions.entry.remove({ sessionID, key: KEY });
-        shown.set(sessionID, text);
+        if (text) await ctx.session.instructions.entry.put({ sessionID, key, value: text });
+        else await ctx.session.instructions.entry.remove({ sessionID, key });
+        shown.set(slot, text);
       } catch {}
     };
     await ctx.tool.hook("execute.before", async (event) => {
@@ -72,6 +102,36 @@ export default {
           resources: [event.tool],
         });
       }
+    });
+    // The rest is the Go hook's prepared mode: nothing is sent to any other hook.
+    await ctx.tool.hook("execute.after", async (event) => {
+      try {
+        if (!(await hookBinary()).go) return;
+        const base = { tool_name: event.tool, session_id: event.sessionID, cwd, tool_input: event.input ?? {} };
+        ask(["prepare"], { hook_event_name: "PostToolUse", ...base, tool_response: resultText(event.result) });
+        const error = failure(event);
+        if (error) {
+          const d = await ask(["post-tool-use-failure"], { hook_event_name: "PostToolUseFailure", ...base, error });
+          await note(event.sessionID, d.text, `${KEY}.failure`);
+        }
+      } catch {}
+    });
+    if (typeof ctx.session?.hook !== "function") return;
+    await ctx.session.hook("prompt", async (event) => {
+      try {
+        if (!(await hookBinary()).go) return;
+        const base = { session_id: event.sessionID, cwd };
+        if (!started.has(event.sessionID)) {
+          started.add(event.sessionID);
+          const d = await ask(["prepared", "session-start"], { hook_event_name: "SessionStart", source: "startup", ...base });
+          await note(event.sessionID, d.text, `${KEY}.session`);
+        }
+        const text = typeof event.prompt === "string" ? event.prompt : event.prompt?.text || "";
+        const submit = { hook_event_name: "UserPromptSubmit", prompt: text, ...base };
+        const d = await ask(["prepared", "user-prompt-submit"], submit);
+        await note(event.sessionID, d.text, `${KEY}.prompt`);
+        ask(["prepare"], submit);
+      } catch {}
     });
   },
 
