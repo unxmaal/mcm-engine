@@ -447,30 +447,42 @@ def _can_write(path: Path) -> bool:
     return parent.is_dir() and os.access(parent, os.W_OK | os.X_OK)
 
 
+def _prompt_commands(path: Path) -> Optional[list[str]]:
+    """The commands one settings file runs on UserPromptSubmit; None when the file is not there or not JSON."""
+    try:
+        doc = json.loads(path.read_bytes().decode("utf-8"))
+    except (OSError, ValueError):
+        return None
+    hooks = doc.get("hooks") if isinstance(doc, dict) else None
+    groups = hooks.get("UserPromptSubmit") if isinstance(hooks, dict) else None
+    return [h["command"] for g in (groups if isinstance(groups, list) else []) if isinstance(g, dict)
+            for h in (g.get("hooks") if isinstance(g.get("hooks"), list) else [])
+            if isinstance(h, dict) and isinstance(h.get("command"), str)]
+
+
 def _wiring(root: Path) -> dict:
-    """What the project's settings.json runs on a prompt; commands are read, never shown."""
+    """What the project, local and user settings run on a prompt; commands are read, never shown."""
     import shlex
 
-    path = root / ".claude" / "settings.json"
-    out = {"settings_file": str(path), "found": path.is_file(), "prompt_hook": False, "prepare": False, "wake": False,
-           "binary": "", "binary_exists": None}
-    try:
-        hooks = json.loads(path.read_bytes().decode("utf-8")).get("hooks")
-    except (OSError, ValueError, AttributeError):
-        return out
-    groups = hooks.get("UserPromptSubmit") if isinstance(hooks, dict) else None
-    commands = [h.get("command") for g in (groups if isinstance(groups, list) else []) if isinstance(g, dict)
-                for h in (g.get("hooks") if isinstance(g.get("hooks"), list) else []) if isinstance(h, dict)]
-    for command in (c for c in commands if isinstance(c, str)):
-        hit = {"prompt_hook": _PROMPT_HOOK_RE.search(command), "prepare": _PREPARE_RE.search(command),
-               "wake": _WAKE_RE.search(command)}
-        for name, found in hit.items():
-            out[name] = out[name] or bool(found)
-        if hit["prompt_hook"]:
+    project = root / ".claude" / "settings.json"
+    files = [project, root / ".claude" / "settings.local.json", Path.home() / ".claude" / "settings.json"]
+    out = {"settings_file": str(project), "found": project.is_file(), "prompt_hook": False, "prepare": False, "wake": False,
+           "binary": "", "binary_exists": None, "checked": []}
+    for path in dict.fromkeys(files):
+        commands = _prompt_commands(path)
+        if commands is None:
+            continue
+        out["checked"].append(str(path))
+        for command in commands:
+            out["prepare"] = out["prepare"] or bool(_PREPARE_RE.search(command))
+            out["wake"] = out["wake"] or bool(_WAKE_RE.search(command))
+            if out["prompt_hook"] or not _PROMPT_HOOK_RE.search(command):
+                continue
             try:
                 words = [w for w in shlex.split(command) if not _ASSIGN_RE.match(w)]
             except ValueError:
                 words = []
+            out.update(prompt_hook=True, settings_file=str(path), found=True)
             if words:
                 out["binary"], out["binary_exists"] = words[0], Path(words[0]).is_file()
     return out
@@ -566,7 +578,8 @@ def format_status(doc: dict) -> str:
         f"mode: {mode['effective']}" + ("" if mode["valid"] else " (MCM_COGNITION is set to a value that is not valid; only `live` turns it on)")
         + ("" if mode["set"] else " (MCM_COGNITION is not set)"),
         f"project name sent with a scan: {doc['project']['name']} (from {doc['project']['source']})",
-        f"settings: {wiring['settings_file']}" + ("" if wiring["found"] else " (no such file)"),
+        f"settings: {wiring['settings_file']}" + ("" if wiring["found"] else " (no such file)")
+        + f"; read: {', '.join(wiring['checked']) or 'none of the project, local or user settings files'}",
         "  prepared prompt hook: " + (yes[wiring["prompt_hook"]] if wiring["prompt_hook"] else "no: this project is not wired for observations")
         + f"; background prepare: {yes[wiring['prepare']]}; wake hook: {yes[wiring['wake']]}",
         "  hook binary: " + (f"{wiring['binary']} ({'found' if wiring['binary_exists'] else 'missing'})" if wiring["binary"] else "none named"),

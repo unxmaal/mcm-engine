@@ -1880,7 +1880,8 @@ def main():
     hq_parser = subparsers.add_parser(
         "hook-outcomes",
         help="Label what the agent did after each hook message, deny and ask in Claude Code "
-             "transcripts, and count hook timeouts (#293).",
+             "transcripts, and count hook timeouts (#293). An unprompted observation is `opened` when one "
+             "of its entries is fetched within the window or 30 minutes, else `not_opened`, or `unknown` (#301).",
     )
     hq_parser.add_argument("transcript", nargs="+", help="transcript .jsonl files or directories of them")
     hq_parser.add_argument("--out", default="", help="write one JSON row per message to this file")
