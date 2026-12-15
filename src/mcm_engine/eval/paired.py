@@ -35,7 +35,8 @@ _HOOKS = {
     "C": {"PreToolUse": ("hook", {}), "UserPromptSubmit": ("user-prompt-submit", {})},
     "D": {"PreToolUse": ("hook", {}), "UserPromptSubmit": ("user-prompt-submit", {}),
           "PostToolUseFailure": ("post-tool-use-failure", {})},
-    "P": {"PreToolUse": ("prepared hook", {}), "UserPromptSubmit": ("prepare", {}), "PostToolUse": ("prepare", {})},
+    "P": {"PreToolUse": ("prepared hook", {}), "UserPromptSubmit": ("prepare", {}), "PostToolUse": ("prepare", {}),
+          "Stop": ("prepared stop", {})},
 }
 _MATCHER = "Edit|Write|NotebookEdit|Bash|mcp__.+?__(search|report_error|sync_rules|session_start|get_resume_context|read_rule)"
 
