@@ -497,3 +497,42 @@ func TestAPathGivenToAProgramIsNotWhatIsRun(t *testing.T) {
 		t.Errorf("command words beside a path: admitted %q", got)
 	}
 }
+
+const (
+	worktreeNote = "[NEGATIVE #94] git status inside a linked worktree was blocked by the guard (tooling)\n" +
+		"  Why: the guard matched the path.\n  Fix: run git fetch first, then git -C <dir> status.\n  Match: worktree status fetch"
+	composeNote = "[NEGATIVE #95] docker compose down -v deleted the named volumes (ops)\n" +
+		"  Fix: drop -v.\n  Match: docker compose down volumes"
+	reindexRule = "[RULE #96] reindex_store.py drops the index before it rebuilds (ops)\n  Fix: pass --keep.\n  Match: reindex store"
+)
+
+func TestWithFewCandidatesOneSharedWordIsNotEnough(t *testing.T) {
+	asked := func(c *candFile, cmd string) string {
+		return keysOf(admit(c, "Bash", map[string]any{"command": cmd}, "", nil))
+	}
+	for n := 0; n < admitSetMin-1; n++ {
+		c := cands(append(filler(n), worktreeNote)...)
+		for name, cmd := range map[string]string{
+			"one word":             "rm -rf build && git worktree list",
+			"and common words too": "rm -rf build && git fetch origin -q && git status -sb && git worktree list",
+		} {
+			if got := asked(c, cmd); got != "" {
+				t.Errorf("%s, %d other candidates: admitted %q", name, n, got)
+			}
+		}
+	}
+	if got := asked(cands(append(filler(14), worktreeNote)...), "rm -rf build && git fetch origin -q && git status -sb && git worktree list"); got != "negative:94" {
+		t.Errorf("a full set is judged by standing out, as before: admitted %q", got)
+	}
+	if got := asked(cands(composeNote), "rm -rf build && docker compose down -v"); got != "negative:95" {
+		t.Errorf("two words of the failing form: admitted %q", got)
+	}
+	if got := asked(cands(reindexRule), "rm -rf build && python3 scripts/reindex_store.py"); got != "rule:96" {
+		t.Errorf("a script's own name: admitted %q", got)
+	}
+	c := cands(worktreeNote)
+	c.Ask = "Find out why the guard blocked the linked checkout."
+	if got := asked(c, "rm -rf build && git worktree list"); got != "negative:94" {
+		t.Errorf("one word of the call and words of the ask: admitted %q", got)
+	}
+}
