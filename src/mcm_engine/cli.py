@@ -445,6 +445,35 @@ def cmd_hook_outcomes(args):
     sys.exit(1 if short else 0)
 
 
+def cmd_hook_fixes(args: argparse.Namespace) -> None:
+    """Fixes the hook finds in transcripts, and how they hold against labels (#299)."""
+    import shlex
+    import subprocess
+
+    from .eval import fixes
+
+    hook = shlex.split(args.hook_cmd, posix=os.name != "nt")
+    try:
+        files = fixes.transcripts(args.transcript)
+        if args.sample or args.windows:
+            if not args.out:
+                print("hook-fixes: --sample and --windows need --out", file=sys.stderr)
+                sys.exit(2)
+            n = fixes.sample(files, hook, Path(args.out), fixes_n=args.sample, windows_n=args.windows,
+                             window_lines=args.window_lines, seed=args.seed)
+            print(f"{n} rows from {len(files)} transcripts written to {args.out}")
+            sys.exit(0)
+        labels = fixes.load_labels(Path(args.labels)) if args.labels else []
+        rep = fixes.score(fixes.detect(files, hook), labels, tolerance=args.tolerance)
+    except (OSError, ValueError, subprocess.SubprocessError) as e:
+        print(f"hook-fixes: {e}", file=sys.stderr)
+        sys.exit(2)
+    print(json.dumps(rep) if args.json else fixes.format_report(rep, len(files)))
+    low = args.min_recall is not None and (rep["recall"] is None or rep["recall"] < args.min_recall)
+    high = args.max_false is not None and (rep["false_rate"] is None or rep["false_rate"] > args.max_false)
+    sys.exit(1 if low or high else 0)
+
+
 def cmd_hook_picture(args):
     """Sample transcript points to label, or score the hook's session picture against labels (#296)."""
     import shlex
@@ -1776,6 +1805,25 @@ def main():
     hp_parser.add_argument("--min-failing", type=float, default=None, help="exit 1 under this failing agreement")
     hp_parser.add_argument("--json", action="store_true")
     hp_parser.set_defaults(func=cmd_hook_picture)
+
+    hf_parser = subparsers.add_parser(
+        "hook-fixes",
+        help="List the fixes (failed, edited, passed) the hook's session picture finds in transcripts and how "
+             "many were stored; --sample writes rows to label, --labels scores recall and false drafts (#299).",
+    )
+    hf_parser.add_argument("transcript", nargs="+", help="transcript .jsonl files or directories")
+    hf_parser.add_argument("--hook-cmd", required=True, help="the Go hook binary")
+    hf_parser.add_argument("--sample", type=int, default=0, help="detected fixes to write for judging")
+    hf_parser.add_argument("--windows", type=int, default=0, help="transcript windows to write for a reader to search")
+    hf_parser.add_argument("--window-lines", type=int, default=400)
+    hf_parser.add_argument("--seed", type=int, default=0)
+    hf_parser.add_argument("--out", default="", help="where --sample and --windows write their rows")
+    hf_parser.add_argument("--labels", default="", help="labelled rows: real filled in, found filled in")
+    hf_parser.add_argument("--tolerance", type=int, default=3, help="lines a found fix may sit from a detected one")
+    hf_parser.add_argument("--min-recall", type=float, default=None, help="exit 1 under this recall")
+    hf_parser.add_argument("--max-false", type=float, default=None, help="exit 1 over this false-draft rate")
+    hf_parser.add_argument("--json", action="store_true")
+    hf_parser.set_defaults(func=cmd_hook_fixes)
 
     hr_parser = subparsers.add_parser(
         "hook-prepared",

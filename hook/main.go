@@ -20,6 +20,7 @@ var commands = map[string]func([]byte) int{
 	"x-kind":                debugKind,
 	"x-prepare":             debugPrepare,
 	"x-admit":               debugAdmit,
+	"x-fixes":               debugFixes,
 	"x-terms":               debugTerms,
 	"x-rank":                debugRank,
 	"x-term":                debugTerm,

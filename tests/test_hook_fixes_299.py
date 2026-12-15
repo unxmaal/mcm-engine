@@ -102,17 +102,19 @@ def test_sample_writes_detected_fixes_and_windows_to_label(binary, transcript, t
     assert all("cmd" not in r and "text" not in r for r in rows), "the hook's reading is not shown to the labeller"
 
 
-def test_cli_prints_counts_and_fails_under_the_bars(binary, transcript, tmp_path, capsys):
+def test_cli_prints_counts_and_fails_under_the_bars(binary, transcript, tmp_path, capsys, monkeypatch):
     labels = tmp_path / "labels.jsonl"
     labels.write_text(json.dumps({"transcript": str(transcript), "line": 7, "real": True}) + "\n" +
                       json.dumps({"transcript": str(transcript), "found": [7, 18, 3000], "from": 1, "to": 4000}) + "\n",
                       encoding="utf-8")
     argv = ["hook-fixes", str(transcript), "--hook-cmd", str(binary), "--labels", str(labels)]
+    monkeypatch.setattr("sys.argv", ["mcm-engine"] + argv + ["--min-recall", "0.5", "--max-false", "0.2"])
     with pytest.raises(SystemExit) as e:
-        cli.main(argv + ["--min-recall", "0.5", "--max-false", "0.2"])
+        cli.main()
     assert e.value.code == 0
     out = capsys.readouterr().out
     assert "10 fixes" in out and "1 stored" in out and "2 of 3" in out
+    monkeypatch.setattr("sys.argv", ["mcm-engine"] + argv + ["--min-recall", "0.9"])
     with pytest.raises(SystemExit) as e:
-        cli.main(argv + ["--min-recall", "0.9"])
+        cli.main()
     assert e.value.code == 1

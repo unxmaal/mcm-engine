@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -231,4 +233,55 @@ func strList(v any) []string {
 		}
 	}
 	return out
+}
+
+// debugFixes replays a whole transcript and lists every fix with the lines it opened and passed on.
+func debugFixes(raw []byte) int {
+	event, ok := readEvent(raw)
+	if !ok {
+		return 0
+	}
+	transcript, _ := event["transcript_path"].(string)
+	data, err := os.ReadFile(transcript)
+	if err != nil {
+		return 0
+	}
+	type row struct {
+		picFix
+		Line       int `json:"line"`
+		OpenedLine int `json:"opened_line"`
+	}
+	p := newPicture()
+	callLine := map[int64]int{}
+	var rows []*row
+	byAt := map[string]*row{}
+	line := 0
+	for len(data) > 0 {
+		end := bytes.IndexByte(data, '\n')
+		if end < 0 {
+			end = len(data) - 1
+		}
+		line++
+		before := p.Calls
+		p.feed(data[:end+1])
+		data = data[end+1:]
+		for c := before + 1; c <= p.Calls; c++ {
+			callLine[c] = line
+		}
+		for _, f := range p.Fixes {
+			key := strconv.FormatInt(f.At, 10) + " " + f.Sig
+			if r := byAt[key]; r != nil {
+				r.Stored = f.Stored
+			} else {
+				r = &row{picFix: f, Line: line, OpenedLine: callLine[f.Opened]}
+				byAt[key] = r
+				rows = append(rows, r)
+			}
+		}
+	}
+	if rows == nil {
+		rows = []*row{}
+	}
+	json.NewEncoder(os.Stdout).Encode(map[string]any{"fixes": rows, "lines": line, "calls": p.Calls})
+	return 0
 }
