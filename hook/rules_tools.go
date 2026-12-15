@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path"
@@ -395,8 +396,8 @@ func readRules(path string) []byte {
 	return raw
 }
 
-// rulesFor is the embedded table, then the project's rows, then the rows MCM_RULES_FILE names.
-func rulesFor(cwd string) *ruleTable {
+// ruleDocs are the embedded table, then the project's rows, then the rows MCM_RULES_FILE names.
+func ruleDocs(cwd string) [][]byte {
 	docs := [][]byte{embeddedRules}
 	if raw := readRules(filepath.Join(findProjectRoot(cwd), ".claude", "mcm-rules.json")); raw != nil {
 		docs = append(docs, raw)
@@ -406,10 +407,44 @@ func rulesFor(cwd string) *ruleTable {
 			docs = append(docs, raw)
 		}
 	}
+	return docs
+}
+
+func tableOf(docs [][]byte) *ruleTable {
 	if len(docs) == 1 {
 		return defaultRules()
 	}
 	return loadRuleDocs(docs...)
+}
+
+func rulesFor(cwd string) *ruleTable { return tableOf(ruleDocs(cwd)) }
+
+// docsName: does any table spell the tool's name. Parsing is the cost, so it is skipped when none does.
+func docsName(docs [][]byte, tool string) bool {
+	names := [][]byte{[]byte(`"` + tool + `"`)}
+	for alias, canon := range toolAliases {
+		if canon == tool {
+			names = append(names, []byte(`"`+alias+`"`))
+		}
+	}
+	for _, doc := range docs {
+		low := bytes.ToLower(doc)
+		for _, name := range names {
+			if bytes.Contains(low, name) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// tableFor is the table for a call of this tool, or nil when no row can concern it.
+func tableFor(tool, cwd string) *ruleTable {
+	docs := ruleDocs(cwd)
+	if !docsName(docs, ruleTool(tool)) {
+		return nil
+	}
+	return tableOf(docs)
 }
 
 func rulesOutcome(tool string, event, s map[string]any, cwd string, now epoch) (o ruleOutcome) {
@@ -418,5 +453,9 @@ func rulesOutcome(tool string, event, s map[string]any, cwd string, now epoch) (
 			o = ruleOutcome{}
 		}
 	}()
-	return rulesFor(cwd).outcome(newCall(tool, toolInput(event), s, cwd), s, now)
+	table := tableFor(tool, cwd)
+	if table == nil {
+		return o
+	}
+	return table.outcome(newCall(tool, toolInput(event), s, cwd), s, now)
 }
