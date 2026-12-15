@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Callable, Iterator, Optional
 
 from ..hooks.mcp_enforcement import COMPLIANCE_TOOL_NAMES
+from ..jsonl import lines as jsonl_lines
 
 ARMS = ("A", "B", "C", "D")
 CONTROL = "A"
@@ -74,7 +75,7 @@ def read_stream(text: str) -> dict:
            "cache_read": 0, "output": 0, "kb_reads": 0, "tool_calls": 0, "denials": 0,
            "denied": [], "matched_calls": 0, "model_ran": "", "store": "", "hooks_ran": {},
            "hook_injects": 0, "error": "no result event"}
-    for line in text.splitlines():
+    for line in jsonl_lines(text):
         try:
             ev = json.loads(line)
         except ValueError:
@@ -117,7 +118,7 @@ def grade(task: Task, workdir: Path) -> dict:
     r = subprocess.run([sys.executable, "-I", str(task.check), str(workdir)],
                        capture_output=True, text=True, encoding="utf-8", timeout=120)
     try:
-        verdict = json.loads(r.stdout.strip().splitlines()[-1])
+        verdict = json.loads(jsonl_lines(r.stdout)[-1])
         if r.returncode or not isinstance(verdict, dict) or "success" not in verdict:
             raise ValueError
     except (ValueError, IndexError):
@@ -150,7 +151,7 @@ def _hook_events(work: Path) -> dict:
     if not log.exists():
         return {}
     actions = []
-    for line in log.read_text(encoding="utf-8").splitlines():
+    for line in jsonl_lines(log.read_text(encoding="utf-8")):
         try:
             actions.append(json.loads(line).get("action", ""))
         except ValueError:
@@ -216,7 +217,7 @@ def cells(tasks: list[Task], arms: list[str], *, repeats: int, seed: int) -> lis
 def _load_rows(path: Path) -> dict:
     rows = {}
     if path.exists():
-        for line in path.read_text(encoding="utf-8").splitlines():
+        for line in jsonl_lines(path.read_text(encoding="utf-8")):
             row = json.loads(line)
             rows[(row["task"], row["arm"], row["rep"])] = row
     return rows

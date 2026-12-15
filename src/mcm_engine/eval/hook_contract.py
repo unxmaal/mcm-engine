@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Optional
+from ..jsonl import lines as jsonl_lines
 
 STATE_FILE = ".claude/mcp-enforcement-state.json"
 EVENTS_FILE = ".claude/mcp-enforcement-events.jsonl"
@@ -328,7 +329,7 @@ def _observe(case: dict, hook_cmd: list[str], step_timeout: float) -> tuple[dict
         state = _parse_stdout(sp.read_text(encoding="utf-8")) if sp.exists() else None
         events = []
         if ep.exists():
-            events = [_parse_stdout(l) for l in ep.read_text(encoding="utf-8").splitlines() if l.strip()]
+            events = [_parse_stdout(l) for l in jsonl_lines(ep.read_text(encoding="utf-8"))]
         files = {}
         for prefix, base in (("cwd", cwd), ("home", home)):
             for rel, content in _snapshot(base, prefix, {STATE_FILE, EVENTS_FILE}).items():

@@ -36,6 +36,7 @@ from ..backends import EntityType, RuleRow
 from ..hashing import compute_content_hash
 from ..sanitize import scan_injection, wrap_untrusted
 from .rulesift import Band, RuleCandidate
+from ..jsonl import lines as jsonl_lines
 
 
 class Action(str, Enum):
@@ -432,8 +433,7 @@ def parse_verdicts(text: str) -> list[Verdict]:
 def _parse_jsonl(text: str) -> list[dict]:
     """Parse newline-delimited JSON objects, ignoring blank/non-object lines."""
     out: list[dict] = []
-    for line in text.splitlines():
-        line = line.strip()
+    for line in jsonl_lines(text):
         if not line.startswith("{"):
             continue
         try:

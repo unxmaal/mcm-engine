@@ -16,6 +16,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Optional
+from ..jsonl import lines as jsonl_lines
 
 ENABLE_ENV = "MCM_LESSONS"
 BUDGET_ENV = "MCM_LESSONS_BUDGET_S"
@@ -405,7 +406,7 @@ def summarize_events(path: Path, since_ts: float = 0.0) -> dict:
 
     by: dict[str, list[int]] = {}
     try:
-        lines = Path(path).read_text(encoding="utf-8", errors="replace").splitlines()
+        lines = jsonl_lines(Path(path).read_text(encoding="utf-8", errors="replace"))
     except OSError:
         lines = []
     for line in lines:

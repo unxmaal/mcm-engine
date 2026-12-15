@@ -24,6 +24,7 @@ from ..hooks.mcp_enforcement import (
     _normalize_builtin_tool,
 )
 from .replay import TraceEvent
+from ..jsonl import lines as jsonl_lines
 
 
 def _is_lookup(tool_name: str) -> bool:
@@ -50,7 +51,7 @@ def load_transcript(path: str | Path, seen_ids: set | None = None) -> list[Trace
     is counted once."""
     records: list[dict] = []
     text = Path(path).read_text(encoding="utf-8", errors="replace")
-    for line in text.splitlines():
+    for line in jsonl_lines(text):
         line = line.strip()
         if not line:
             continue

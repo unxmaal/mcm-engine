@@ -16,6 +16,14 @@ versioning.
   for under `type`/`id`, but `get_entry` takes `entity_type`/`entry_id`; both
   spellings and the other ones agents use are now read, and a fetch that
   errored is not counted.
+- **JSON-lines readers dropped records that hold a Unicode line separator**
+  (#311). Eleven readers split with `str.splitlines()`, which also breaks on
+  U+2028, U+2029 and U+0085. Claude Code writes those raw inside JSON strings,
+  so such a record was cut in two and lost: in `replay-eval`, `replay-queries`,
+  `click-labels`, `paired-eval` (stream, rows, hook log and the grader's
+  verdict), `lessons-report`, the hook event summaries, `hook-contract` and
+  the ingest adjudicator. All now split on `\n` only. The Go hook was not
+  affected.
 - **A state file of the wrong shape crashed the hook** (#305).
   `.claude/mcp-enforcement-state.json` holding valid JSON that was not a table
   of session entries (a list, `null`, a number for an entry, a string for a
