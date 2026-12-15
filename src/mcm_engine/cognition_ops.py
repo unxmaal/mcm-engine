@@ -447,12 +447,9 @@ def _can_write(path: Path) -> bool:
     return parent.is_dir() and os.access(parent, os.W_OK | os.X_OK)
 
 
-def _prompt_commands(path: Path) -> Optional[list[str]]:
-    """The commands one settings file runs on UserPromptSubmit; None when the file is not there or not JSON."""
-    try:
-        doc = json.loads(path.read_bytes().decode("utf-8"))
-    except (OSError, ValueError):
-        return None
+def _prompt_commands(path: Path) -> list[str]:
+    """The commands one settings file runs on UserPromptSubmit; a file that is not JSON raises."""
+    doc = json.loads(path.read_bytes().decode("utf-8"))
     hooks = doc.get("hooks") if isinstance(doc, dict) else None
     groups = hooks.get("UserPromptSubmit") if isinstance(hooks, dict) else None
     return [h["command"] for g in (groups if isinstance(groups, list) else []) if isinstance(g, dict)
@@ -467,10 +464,14 @@ def _wiring(root: Path) -> dict:
     project = root / ".claude" / "settings.json"
     files = [project, root / ".claude" / "settings.local.json", Path.home() / ".claude" / "settings.json"]
     out = {"settings_file": str(project), "found": project.is_file(), "prompt_hook": False, "prepare": False, "wake": False,
-           "binary": "", "binary_exists": None, "checked": []}
+           "binary": "", "binary_exists": None, "checked": [], "unreadable": []}
     for path in dict.fromkeys(files):
-        commands = _prompt_commands(path)
-        if commands is None:
+        if not path.is_file():
+            continue
+        try:
+            commands = _prompt_commands(path)
+        except (OSError, ValueError):
+            out["unreadable"].append(str(path))
             continue
         out["checked"].append(str(path))
         for command in commands:
@@ -579,7 +580,8 @@ def format_status(doc: dict) -> str:
         + ("" if mode["set"] else " (MCM_COGNITION is not set)"),
         f"project name sent with a scan: {doc['project']['name']} (from {doc['project']['source']})",
         f"settings: {wiring['settings_file']}" + ("" if wiring["found"] else " (no such file)")
-        + f"; read: {', '.join(wiring['checked']) or 'none of the project, local or user settings files'}",
+        + f"; read: {', '.join(wiring['checked']) or 'none of the project, local or user settings files'}"
+        + "".join(f"; {name} is not JSON this can read, so its hooks are unknown" for name in wiring["unreadable"]),
         "  prepared prompt hook: " + (yes[wiring["prompt_hook"]] if wiring["prompt_hook"] else "no: this project is not wired for observations")
         + f"; background prepare: {yes[wiring['prepare']]}; wake hook: {yes[wiring['wake']]}",
         "  hook binary: " + (f"{wiring['binary']} ({'found' if wiring['binary_exists'] else 'missing'})" if wiring["binary"] else "none named"),
