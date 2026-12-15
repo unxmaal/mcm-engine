@@ -34,12 +34,12 @@ func TestAFileTheToolsMadeIsToldFromOneTheWorkIsAbout(t *testing.T) {
 		filepath.Join(root, "tmp", "task-1", "deep", "replay.py"),
 		filepath.Join(root, "scratch", "notes.py"),
 		filepath.Join(root, "Temp", "probe.go"),
-		filepath.Join(bare, "claude", "session", "tasks", "bdwaopfxs.output"),
+		filepath.Join(bare, "claude", "session", "tasks", "bqzkwmvhx.output"),
 		filepath.Join(bare, "projects", "p", "tool-results", "listing.txt"),
 		filepath.Join(bare, "claude", "s", "scratchpad", "draft.py"),
 		filepath.Join(root, "out", "3f2a9c1e-77aa-4c1b-9d2e-0a1b2c3d4e5f.json"),
 		filepath.Join(root, "out", "9f86d081884c7d65.bin"),
-		filepath.Join(root, "logs", "b0pn02n7a.output"),
+		filepath.Join(root, "logs", "b7kq41x9m.output"),
 		"tmp/lookup/replay.sh",
 	} {
 		if !generatedPath(path) {
@@ -88,7 +88,7 @@ func TestAScratchFileGivesNoLookupWordAndAnOrdinaryFileStillDoes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	task := filepath.Join(bare, "claude", "s", "tasks", "bdwaopfxs.output")
+	task := filepath.Join(bare, "claude", "s", "tasks", "bqzkwmvhx.output")
 	p := feed(
 		tAsk("yes please"),
 		tUse("r1", "Read", map[string]any{"file_path": filepath.Join(root, "src", "ledger.py")}),
@@ -101,7 +101,7 @@ func TestAScratchFileGivesNoLookupWordAndAnOrdinaryFileStillDoes(t *testing.T) {
 		tRes("r4", "ok", false),
 	)
 	q, src := buildQueriesFrom(p, "", nil)
-	for _, junk := range []string{"bdwaopfxs", "digest"} {
+	for _, junk := range []string{"bqzkwmvhx", "digest"} {
 		if at(q, junk) >= 0 {
 			t.Errorf("%q from a scratch path is a query: %v", junk, q)
 		}
@@ -116,7 +116,7 @@ func TestAScratchFileGivesNoLookupWordAndAnOrdinaryFileStillDoes(t *testing.T) {
 		{"tool_name": "Bash", "tool_input": map[string]any{"command": "cat " + task + " " + filepath.Join(root, "tmp", "probe-353", "gatecheck.py")}},
 	} {
 		q, _ := buildQueriesFrom(nil, "", call)
-		for _, junk := range []string{"bdwaopfxs", "gatecheck", "probe-353", "tasks"} {
+		for _, junk := range []string{"bqzkwmvhx", "gatecheck", "probe-353", "tasks"} {
 			if at(q, junk) >= 0 {
 				t.Errorf("%q from a scratch path in a %v call is a query: %v", junk, call["tool_name"], q)
 			}
@@ -129,7 +129,7 @@ func TestAScratchFileGivesNoLookupWordAndAnOrdinaryFileStillDoes(t *testing.T) {
 	}
 }
 
-const junkCommand = `gh pr view 12 --jq '.headRefOid | select(.tool_input)' && curl -s -d '{"hook_event_name": "PreToolUse", "permission_mode": "x"}' http://localhost:1 ; python3 -c "import json; print(json.load(open('b0pn02n7a.output'))['session_id'])"
+const junkCommand = `gh pr view 12 --jq '.headRefOid | select(.tool_input)' && curl -s -d '{"hook_event_name": "PreToolUse", "permission_mode": "x"}' http://localhost:1 ; python3 -c "import json; print(json.load(open('b7kq41x9m.output'))['session_id'])"
 cat > notes.txt <<'EOF'
 {"transcript_path": "x", "stop_hook_active": true}
 jq '.additionalContext' | to_entries ; hookSpecificOutput
@@ -137,7 +137,7 @@ EOF
 uv run pytest -k follow_type`
 
 var junkWords = []string{"headRefOid", "tool_input", "hook_event_name", "permission_mode", "session_id",
-	"transcript_path", "stop_hook_active", "additionalContext", "to_entries", "hookSpecificOutput", "b0pn02n7a", "json", "select", "PreToolUse"}
+	"transcript_path", "stop_hook_active", "additionalContext", "to_entries", "hookSpecificOutput", "b7kq41x9m", "json", "select", "PreToolUse"}
 
 func holdsWord(queries []string, word string) bool {
 	for _, q := range queries {
@@ -173,7 +173,7 @@ func TestWhatACommandQuotesOrFeedsAProgramIsNotALookupWord(t *testing.T) {
 }
 
 func TestAJunkWordIsStillALookupWordWhenItIsWhatIsRun(t *testing.T) {
-	for _, cmd := range []string{"to_entries --all", "hook_event_name", "./bin/headRefOid --fast", "tool_input list && b0pn02n7a"} {
+	for _, cmd := range []string{"to_entries --all", "hook_event_name", "./bin/headRefOid --fast", "tool_input list && b7kq41x9m"} {
 		q, src := buildQueriesFrom(nil, "", map[string]any{"tool_name": "Bash", "tool_input": map[string]any{"command": cmd}})
 		prog := fileTopic(strings.Fields(cmd)[0])
 		if i := at(q, prog); i < 0 || src[i] != "call" {
