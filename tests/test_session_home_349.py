@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -134,13 +135,14 @@ def test_a_session_that_moves_between_two_repos_keeps_one_picture_one_state_and_
         said = [text_of(s.call(cwd)) for cwd in (visited, home, visited, home, visited, home)]
         stop = s.run(visited, "prepared", "stop", hook_event_name="Stop") + s.run(home, "prepared", "stop", hook_event_name="Stop")
         docker = [text_of(s.call(cwd, "Write", file_path=(cwd / "Dockerfile").as_posix(), content="FROM x\n"))
-                  for cwd in (home, visited)]
+                  for cwd in (visited, home)]
     finally:
         kb.close()
 
     assert sum(NOTE in t for t in said) == 1 and NOTE in said[0], said
     assert NOTE not in stop, "the note shown once before a tool call came again when the turn ended"
-    assert all("USER 65532" in t for t in docker), "prepared candidates are found from one directory only"
+    assert "USER 65532" in docker[0], "candidates prepared at home are not found by a call in the visited repo"
+    assert "USER 65532" not in docker[1], "an entry shown in the visited repo was shown again at home"
     pictures = sorted(p.name for p in (home / ".claude" / "mcm-picture").iterdir())
     assert pictures == [f"{SID}.cand.json", f"{SID}.json"]
     state = s.state(home)
@@ -203,3 +205,46 @@ def test_a_subagent_working_elsewhere_uses_the_parent_sessions_home(binary, dirs
     state = s.state(home)
     assert state[f"{SID}:a1"]["builtin_calls"] == 2 and state[SID]["builtin_calls"] == 1
     assert listing(visited) == before
+
+
+def test_files_an_older_hook_left_in_a_visited_repo_are_neither_read_nor_changed(binary, dirs, tmp_path):
+    home, visited = dirs
+    old = Session(binary, tmp_path, home, project_dir=False)
+    write(old.transcript, ASK + FAILED + FIXED + LATER)
+    old.run(visited, "prepared", "prepare", hook_event_name="PostToolUse")
+    assert NOTE in text_of(old.call(visited)), "the seed must be a session the old layout already spoke to"
+    left = {p: p.read_bytes() for p in (visited / ".claude").rglob("*") if p.is_file()}
+    assert len(left) >= 3
+    s = Session(binary, tmp_path, home)
+    s.run(visited, "prepared", "prepare", hook_event_name="PostToolUse")
+    for cwd in (visited, home, visited):
+        s.call(cwd)
+    s.run(visited, "prepared", "stop", hook_event_name="Stop")
+    assert {p: p.read_bytes() for p in (visited / ".claude").rglob("*") if p.is_file()} == left
+    assert s.state(home)[SID]["builtin_calls"] == 3
+    assert (home / ".claude" / "mcm-picture" / f"{SID}.json").exists()
+
+
+def scratch_project(tmp_path):
+    root = tmp_path / "live project"
+    (root / ".git").mkdir(parents=True)
+    return root
+
+
+def test_the_go_suite_does_not_write_into_a_project_dir_it_inherits(tmp_path):
+    live = scratch_project(tmp_path)
+    p = subprocess.run([GO, "test", "-count=1", "-run", "TestAPreparedPreToolUseHandsOver|TestStopHandsOver|TestWithoutAUsable",
+                        "."], cwd=str(REPO / "hook"), capture_output=True, text=True,
+                       env={**os.environ, "CGO_ENABLED": "0", "CLAUDE_PROJECT_DIR": live.as_posix()})
+    assert p.returncode == 0, p.stdout[-2000:]
+    assert listing(live) == [".git"]
+
+
+def test_the_python_suite_does_not_write_into_a_project_dir_it_inherits(tmp_path):
+    live = scratch_project(tmp_path)
+    p = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests/test_subagents_302.py", "-k",
+         "test_the_fact_only_the_parent_has_reaches_a_new_subagent_and_no_other_session"],
+        cwd=str(REPO), capture_output=True, text=True, env={**os.environ, "CLAUDE_PROJECT_DIR": live.as_posix()})
+    assert p.returncode == 0 and "1 passed" in p.stdout, p.stdout[-2000:]
+    assert listing(live) == [".git"]
