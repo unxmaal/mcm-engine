@@ -294,8 +294,14 @@ func scopeWords(cmd, cwd string) map[string]bool {
 	return scope
 }
 
-// withoutPaths empties the path arguments of each command in a line already through bareWords.
-func withoutPaths(line string) string {
+func interpreter(word string) bool {
+	base := strings.ToLower(pyPathName(word))
+	return shells[base] || strings.HasPrefix(base, "python")
+}
+
+// withoutPaths empties the path arguments of each command in a line already through bareWords. With scripts,
+// the first path after an interpreter and a -m module stay: they are what is run.
+func withoutPaths(line string, scripts bool) string {
 	var b strings.Builder
 	at := 0
 	for _, m := range append(segmentSplitRE.FindAllStringIndex(line, -1), []int{len(line), len(line)}) {
@@ -306,14 +312,26 @@ func withoutPaths(line string) string {
 		for i < len(words) && (shellPrefix[word(i)] || assignRE.MatchString(word(i))) {
 			i++
 		}
+		empty := func(i int) {
+			b.WriteString(seg[from:words[i][0]] + "''")
+			from = words[i][1]
+		}
+		script := scripts
+		runs := i < len(words) && interpreter(word(i))
 		for i++; i < len(words); i++ {
-			a := word(i)
-			if a == "-m" {
-				i++
-			}
-			if i < len(words) && (a == "-m" || pathishRE.MatchString(a) && !strings.HasPrefix(a, "-")) {
-				b.WriteString(seg[from:words[i][0]] + "''")
-				from = words[i][1]
+			switch a := word(i); {
+			case a == "-m" || a == "-c":
+				script = false
+				if i++; a == "-m" && !scripts && i < len(words) {
+					empty(i)
+				}
+			case strings.HasPrefix(a, "-"):
+			case !pathishRE.MatchString(a):
+				runs = runs || interpreter(a)
+			case runs && script:
+				script = false
+			default:
+				empty(i)
 			}
 		}
 		b.WriteString(seg[from:] + line[m[0]:m[1]])
@@ -322,35 +340,22 @@ func withoutPaths(line string) string {
 	return b.String()
 }
 
-// admitTerms are the call's terms for admission; a scope word stays only as a command word.
+// admitTerms are the call's terms for admission: its command words, a script or module it runs, the file it
+// writes. A scope word stays only as a command word.
 func admitTerms(tool string, ti map[string]any, cwd string) *actionTerms {
 	cmd, bash := ti["command"].(string)
-	bash = bash && strings.EqualFold(tool, "bash")
-	if !bash {
-		cmd = ""
-	}
-	line := bareWords(commandLine(cmd))
-	at := actionTermsFor(tool, ti)
-	if line != cmd {
-		at = actionTermsFor(tool, map[string]any{"command": line})
-	}
-	at.scope = scopeWords(commandLine(cmd), cwd)
-	if len(at.scope) == 0 {
+	if bash = bash && strings.EqualFold(tool, "bash"); !bash {
+		at := actionTermsFor(tool, ti)
+		at.scope = scopeWords("", cwd)
+		at.terms = filter(at.terms, func(t string) bool { return !at.scope[t] })
 		return at
 	}
-	run := map[string]bool{}
-	if bash {
-		for _, t := range actionTermsFor(tool, map[string]any{"command": withoutPaths(line)}).terms {
-			run[t] = true
-		}
+	line := bareWords(commandLine(cmd))
+	at := actionTermsFor(tool, map[string]any{"command": withoutPaths(line, true)})
+	if at.scope = scopeWords(commandLine(cmd), cwd); len(at.scope) > 0 {
+		words := actionTermsFor(tool, map[string]any{"command": withoutPaths(line, false)}).terms
+		at.terms = filter(at.terms, func(t string) bool { return !at.scope[t] || contains(words, t) })
 	}
-	kept := at.terms[:0]
-	for _, t := range at.terms {
-		if run[t] || !at.scope[t] {
-			kept = append(kept, t)
-		}
-	}
-	at.terms = kept
 	return at
 }
 

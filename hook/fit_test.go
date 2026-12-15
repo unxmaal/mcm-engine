@@ -367,7 +367,7 @@ func TestFitScopesByTheWorkingDirectoryOfThePoint(t *testing.T) {
 	point := func(cwd string) map[string]any {
 		return map[string]any{"upto": len(ask), "tool_name": "Bash", "cwd": cwd,
 			"entry":      fitEntry("rule", "92", "ledger-kit: release tags are cut from main only (release)", ""),
-			"tool_input": map[string]any{"command": "rm -rf build; ls -la /work/acme/ledger-kit"}}
+			"tool_input": map[string]any{"command": "rm -rf build; python3 /opt/tools/ledger-kit.py"}}
 	}
 	got := runFit(t, map[string]any{"cwd": root, "transcript_path": path, "search": true,
 		"points": []any{point(""), point("/work/acme/ledger-kit")}})

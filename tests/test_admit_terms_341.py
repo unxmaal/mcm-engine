@@ -11,7 +11,7 @@ from .test_hook_lesson_labels_336 import lesson, res, use
 from .test_hook_prepared_297 import binary, needs_go  # noqa: F401
 
 TITLE = "ledger-kit: release tags are cut from main only"
-COMMAND = "rm -rf build; ls -la /work/acme/ledger-kit"
+COMMAND = "rm -rf build; python3 /opt/tools/ledger-kit.py"
 
 RECORDING_HOOK = r'''
 import json, sys

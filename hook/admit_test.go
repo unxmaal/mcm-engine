@@ -388,8 +388,11 @@ func TestTheProjectsOwnNameIsWhereTheCallRunsNotWhatItRuns(t *testing.T) {
 			t.Errorf("%s: admitted %q because the project's name is in the call", name, got)
 		}
 	}
-	if got := asked("", "rm -rf build; ls -la /work/acme/ledger-kit"); got != "rule:92" {
-		t.Fatalf("the control: the same path from another working directory admitted %q", got)
+	if got := asked("/work/acme/ledger-kit", "rm -rf build; python3 /opt/tools/ledger-kit.py"); got != "" {
+		t.Errorf("a script named after the project: admitted %q", got)
+	}
+	if got := asked("", "rm -rf build; python3 /opt/tools/ledger-kit.py"); got != "rule:92" {
+		t.Fatalf("the control: the same script from another working directory admitted %q", got)
 	}
 	for name, call := range map[string][2]string{
 		"command words":         {"/work/acme/ledger-kit", "cd /work/acme/ledger-kit && rm -rf build && import retry ledger.csv"},
