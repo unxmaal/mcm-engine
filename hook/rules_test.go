@@ -135,6 +135,8 @@ func TestRowsReadFromDataKeepTheirEdges(t *testing.T) {
 		{"git add path/one path/two", ctx, ""},
 		{"make test 2>&1 | tee log | tail && echo ok; git -C . commit -m x", ctx, "piped-test-then-commit"},
 		{"set -o pipefail; pytest | tail && git commit -m x", ctx, ""},
+		{"sudo set git add -A", ctx, "git-add-all"},
+		{"sudo -u cd gh pr merge 3", ctx, "gh-pr-merge"},
 		{"pytest |& tail && git commit -m x", ctx, ""},
 		{"pytest | tail; git commit -m x", ctx, ""},
 		{"go test ./... | tail && git commit -m x", ctx, "piped-test-then-commit"},
