@@ -132,6 +132,7 @@ func TestHouseRuleTmpWorkingFileBash(t *testing.T) {
 		"ls | tee /tmp/list.txt", "ls | sudo tee -a /private/tmp/list.txt", "cat > /tmp/script.sh <<'EOF'\necho hi\nEOF",
 		"cp a /tmp/b", "cp -r build /private/tmp/", "mv out.log /tmp", "touch /tmp/x", "mkdir -p /tmp/work/a", "install -m 644 a /tmp/a",
 		"curl -s -o /tmp/x.json https://example.com/x", "dd if=a of=/tmp/b", "mktemp -p /tmp x.XXXX", "rsync -a build/ /tmp/build/",
+		"cp a /tmp/b 2>/dev/null", "make build && cp out/bin /tmp/bin && ls", "sudo cp a /tmp/b", "wget -q -O /tmp/x https://example.com/x",
 	} {
 		cases = append(cases, houseCase{"Bash", bashIn(cmd), "deny:tmp-working-file-bash"})
 	}
