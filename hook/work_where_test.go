@@ -146,3 +146,141 @@ func TestAFreshSessionAboveItsReposSaysNothing(t *testing.T) {
 		t.Errorf("row %v", hookEvent(t, parent, "work"))
 	}
 }
+
+func alsoUsed(path, age, counts string) string {
+	return "\nAlso used by this session: " + workShownPath(path) + ", " + age + ": " + counts
+}
+
+func TestTheLatestOfTwoReposIsShownInFullAndTheOtherInOneLine(t *testing.T) {
+	parent := workParent(t)
+	boat, boatPath := childRepo(t, parent, "boat", claimedLines(1, "Splice the line", "agent-one")+open("r-1"))
+	shed, shedPath := childRepo(t, parent, "shed", claimedLines(2, "Stack the planks", "agent-two")+open("s-1")+open("s-2")+open("s-3")+"{bad\n")
+	hookSays(t, slashDir(t, boat), "Bash", bashIn("ls"))
+	hookSays(t, slashDir(t, shed), "Bash", bashIn("ls"))
+	usedAgo(t, parent, "s1", boat, 12*time.Minute)
+	usedAgo(t, parent, "s1", shed, 4*time.Minute)
+	head := "\n\n[mcm-engine] Work state from "
+	want := head + workShownPath(shedPath) + ", as of 3 min ago" + workWhy + "4 min ago):\nClaimed (2):\n" +
+		"- c-000 Stack the planks (agent-two)\n- c-001 Stack the planks (agent-two)\n" +
+		"Ready (3):\n- s-1 T s-1 (P2)\n- s-2 T s-2 (P2)\n- s-3 T s-3 (P2)\nNot read: 1 line." +
+		alsoUsed(boatPath, "12 min ago", "1 claimed, 1 ready.")
+	if got := workAdded(t, parent, "compact"); got != want {
+		t.Fatalf("\n%s\nwant:\n%s", got, want)
+	}
+	if row := hookEvent(t, parent, "work"); row["claimed"] != 2.0 || row["others"] != 1.0 || row["others_cut"] != 0.0 || row["bytes"] != float64(len(want)-2) {
+		t.Errorf("row %v", row)
+	}
+	hookSays(t, slashDir(t, boat), "Bash", bashIn("ls"))
+	usedAgo(t, parent, "s1", boat, 2*time.Minute)
+	want = head + workShownPath(boatPath) + ", as of 3 min ago" + workWhy + "2 min ago)" + oneClaimOneReady +
+		alsoUsed(shedPath, "4 min ago", "2 claimed, 3 ready.")
+	if got := workAdded(t, parent, "compact"); got != want {
+		t.Fatalf("after going back:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestOnlyTheLatestThreeTrackersAreKept(t *testing.T) {
+	parent := workParent(t)
+	var roots []string
+	for i, name := range []string{"one", "two", "three", "four"} {
+		root, _ := childRepo(t, parent, name, open("r-1"))
+		roots = append(roots, root)
+		hookSays(t, slashDir(t, root), "Bash", bashIn("ls"))
+		usedAgo(t, parent, "s1", root, time.Duration(40-10*i)*time.Minute)
+	}
+	seen := seenIn(t, parent, "s1")
+	if len(seen) != 3 || seen[roots[0]] != nil || seen[roots[3]] == nil {
+		t.Fatalf("kept %v", seen)
+	}
+	got := workAdded(t, parent, "compact")
+	if strings.Count(got, "\nAlso used by this session: ") != 2 || strings.Contains(got, "/one/") || !strings.Contains(got, "/four/.beads/issues.jsonl, as of ") {
+		t.Fatalf("%s", got)
+	}
+}
+
+func TestATrackerThatCannotBeReadIsStillNamed(t *testing.T) {
+	parent := workParent(t)
+	boat, boatPath := childRepo(t, parent, "boat", open("r-1"))
+	shed, shedPath := childRepo(t, parent, "shed", open("s-1"))
+	for _, root := range []string{boat, shed} {
+		hookSays(t, slashDir(t, root), "Bash", bashIn("ls"))
+	}
+	usedAgo(t, parent, "s1", boat, 12*time.Minute)
+	usedAgo(t, parent, "s1", shed, 4*time.Minute)
+	if err := os.Remove(boatPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(boatPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := workAdded(t, parent, "compact"); !strings.HasSuffix(got, "\n- s-1 T s-1 (P2)"+alsoUsed(boatPath, "12 min ago", "not read.")) {
+		t.Fatalf("%s", got)
+	}
+	usedAgo(t, parent, "s1", boat, time.Minute)
+	want := "\n\n[mcm-engine] Work state: " + workShownPath(boatPath) + " could not be read. Ask the tracker what is claimed and ready." +
+		alsoUsed(shedPath, "4 min ago", "0 claimed, 1 ready.")
+	if got := workAdded(t, parent, "compact"); got != want {
+		t.Fatalf("\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestTheByteCapCoversTheOtherTrackersToo(t *testing.T) {
+	parent := workParent(t)
+	deep := strings.Repeat("d", 60)
+	big, _ := childRepo(t, parent, "big", claimedLines(500, strings.Repeat("é", 300), "agent-one")+open("r-1")+open("r-2")+open("r-3")+open("r-4"))
+	names := []string{deep + "/" + deep + "/a", deep + "/" + deep + "/b"}
+	hookSays(t, slashDir(t, big), "Bash", bashIn("ls"))
+	for _, name := range names {
+		root, _ := childRepo(t, parent, name, open("x-1"))
+		hookSays(t, slashDir(t, root), "Bash", bashIn("ls"))
+		usedAgo(t, parent, "s1", root, 400*24*time.Hour)
+	}
+	got := strings.TrimPrefix(workAdded(t, parent, "compact"), "\n\n")
+	if len(got) > workMaxBytes || len(got) < workMaxBytes*3/4 {
+		t.Fatalf("%d bytes:\n%s", len(got), got)
+	}
+	lines := strings.Split(got, "\n")
+	shown := 0
+	for _, line := range lines {
+		if strings.HasPrefix(line, "- c-") {
+			shown++
+		}
+		if !strings.HasSuffix(line, ")") && !strings.HasSuffix(line, ":") && !strings.HasSuffix(line, ".") {
+			t.Errorf("a line cut at its end: %q", line)
+		}
+	}
+	if shown == 0 || !strings.Contains(got, "\nClaimed ("+itoa(shown)+" of 500 shown):\n") || !strings.Contains(got, "\nReady (3 of 4 shown, by priority):\n") {
+		t.Errorf("%d claimed lines under:\n%s", shown, got)
+	}
+	for i, name := range names {
+		if want := "/" + name[len(name)-30:] + "/.beads/issues.jsonl, 400 days ago: 0 claimed, 1 ready."; !strings.HasSuffix(lines[len(lines)-1-i], want) {
+			t.Errorf("line %q does not end %q", lines[len(lines)-1-i], want)
+		}
+	}
+	if row := hookEvent(t, parent, "work"); row["left_out"] != float64(500-shown+1) || row["bytes"] != float64(len(got)) || row["others"] != 2.0 {
+		t.Errorf("row %v", row)
+	}
+}
+
+func TestOtherTrackersThatDoNotFitAreCounted(t *testing.T) {
+	var rest []workUsed
+	parent := project(t)
+	for i := 0; i < 9; i++ {
+		root, _ := childRepo(t, parent, "r"+itoa(i), open("x-1"))
+		rest = append(rest, workUsed{root, float64(workNow.Unix() - int64(60*(i+1)))})
+	}
+	lines, cut := workOthers(rest, workNow, 10000)
+	if len(lines) != workSeenKept || cut != 7 || lines[2] != "Not shown: 7 more trackers this session used." || !strings.HasSuffix(lines[1], "/r1/.beads/issues.jsonl, 2 min ago: 0 claimed, 1 ready.") {
+		t.Fatalf("%d cut: %q", cut, lines)
+	}
+	lines, cut = workOthers(rest[:2], workNow, len(lines[0])+60)
+	if len(lines) != 2 || cut != 1 || lines[1] != "Not shown: 1 more tracker this session used." {
+		t.Fatalf("a small budget: %d cut: %q", cut, lines)
+	}
+	if lines, cut = workOthers(rest[:2], workNow, 10000); len(lines) != 2 || cut != 0 {
+		t.Fatalf("two that fit: %d cut: %q", cut, lines)
+	}
+	if lines, cut = workOthers(nil, workNow, 10000); len(lines) != 0 || cut != 0 {
+		t.Fatalf("none: %q", lines)
+	}
+}

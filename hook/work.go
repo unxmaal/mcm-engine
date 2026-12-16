@@ -455,3 +455,8 @@ func workRecalled(event map[string]any, cwd string, now time.Time) (string, map[
 	}
 	return text, rec
 }
+
+// workOthers is one line for each further tracker within limit bytes, and how many were left out.
+func workOthers(rest []workUsed, now time.Time, limit int) ([]string, int) {
+	return nil, 0
+}
