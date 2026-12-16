@@ -6,6 +6,8 @@ versioning.
 
 ## [Unreleased]
 
+## [5.2.0] — 2026-12-16
+
 ### Fixed
 - **Three gaps in the example house rows** (#300). `mktemp -p tmp x.XXXX`
   and `mktemp --tmpdir=tmp` are no longer denied; a copy, move, `touch`,
