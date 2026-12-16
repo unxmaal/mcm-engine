@@ -26,6 +26,8 @@ const (
 	workWhoBytes     = 24
 	workPathBytes    = 100
 	workAsk          = " Ask the tracker what is claimed and ready."
+	workSeenKey      = "work_seen"
+	workSeenKept     = 3
 )
 
 type workItem struct {
@@ -238,6 +240,11 @@ func workBlock(cwd string, now time.Time) (string, map[string]any) {
 	if !ok {
 		return "", nil
 	}
+	return workBlockAt(path, root, "", now, workMaxBytes)
+}
+
+// workBlockAt is the block for the tracker at root in at most limit bytes; why says how it was chosen when not by place.
+func workBlockAt(path, root, why string, now time.Time, limit int) (string, map[string]any) {
 	f, err := workOpen(path)
 	if os.IsNotExist(err) {
 		return "", nil
@@ -285,7 +292,7 @@ func workBlock(cwd string, now time.Time) (string, map[string]any) {
 		tail = append(tail, "This is a git worktree: the tracker may keep its current file in the main checkout.")
 	}
 	head := "[mcm-engine] Work state from " + shown + ", as of " + workAge(now.Sub(st.ModTime())) +
-		" (the tracker's file; the tracker was not asked)"
+		" (the tracker's file; the tracker was not asked" + why + ")"
 	if len(state.Claimed)+len(state.Ready) == 0 {
 		text := strings.Join(append([]string{head + ": nothing is claimed and nothing is ready."}, tail...), " ")
 		rec["left_out"], rec["bytes"] = 0, len(text)
@@ -303,7 +310,7 @@ func workBlock(cwd string, now time.Time) (string, map[string]any) {
 		return n
 	}
 	fixed := len(head) + 1 + size(tail) + 1 + len(workHead("Claimed", len(state.Claimed), len(state.Claimed)+1, ""))
-	for len(ready) > 0 && fixed+1+len(workHead("Ready", len(ready), len(state.Ready), ", by priority"))+size(ready) > workMaxBytes {
+	for len(ready) > 0 && fixed+1+len(workHead("Ready", len(ready), len(state.Ready), ", by priority"))+size(ready) > limit {
 		ready = ready[:len(ready)-1]
 	}
 	used := fixed + 1 + len(workHead("Ready", len(ready), len(state.Ready), ", by priority")) + size(ready)
@@ -314,7 +321,7 @@ func workBlock(cwd string, now time.Time) (string, map[string]any) {
 			line += ", lease expired"
 		}
 		line += ")"
-		if used+len(line)+1 > workMaxBytes {
+		if used+len(line)+1 > limit {
 			break
 		}
 		claimed = append(claimed, line)
@@ -352,10 +359,99 @@ func workContext(event map[string]any) (out string) {
 	start := time.Now()
 	text, rec := workBlock(cwd, start)
 	if rec == nil {
-		return ""
+		if text, rec = workRecalled(event, cwd, start); rec == nil {
+			return ""
+		}
 	}
 	rec["ts"], rec["session_id"], rec["action"] = nowEpoch(), sessionIDOf(event), "work"
 	rec["ms"] = float64(time.Since(start).Microseconds()) / 1000
 	appendEvent(eventsPath(cwd), rec)
 	return text
+}
+
+var workStat = os.Stat
+
+// noteWork remembers the trackers of the directories this call names: its cwd and the file it reads or writes.
+func noteWork(event, s map[string]any, cwd string, now epoch) {
+	defer func() { recover() }()
+	if !workStateOn() {
+		return
+	}
+	dirs := []string{cwd}
+	ti := toolInput(event)
+	for _, k := range []string{"file_path", "notebook_path"} {
+		p, _ := ti[k].(string)
+		if p == "" {
+			continue
+		}
+		if !filepath.IsAbs(p) {
+			p = filepath.Join(cwd, p)
+		}
+		if dir := filepath.Dir(p); dir != filepath.Clean(cwd) {
+			dirs = append(dirs, dir)
+		}
+	}
+	for _, dir := range dirs {
+		root, ok := markedRoot(dir, []string{workDir})
+		if !ok {
+			continue
+		}
+		if st, err := workStat(filepath.Join(root, workDir, workName)); err != nil || st.IsDir() {
+			continue
+		}
+		seen := subMap(s, workSeenKey)
+		seen[root] = now
+		for len(seen) > workSeenKept {
+			oldest, least := "", 0.0
+			for k, v := range seen {
+				if at, _ := asFloat(v); oldest == "" || at < least || at == least && k < oldest {
+					oldest, least = k, at
+				}
+			}
+			delete(seen, oldest)
+		}
+	}
+}
+
+type workUsed struct {
+	root string
+	at   float64
+}
+
+// workRemembered are the trackers this session's calls ran in, the latest first.
+func workRemembered(event map[string]any, cwd string) []workUsed {
+	entry, _ := readState(statePath(cwd))[agentKey(event)].(map[string]any)
+	seen, _ := entry[workSeenKey].(map[string]any)
+	var used []workUsed
+	for root, v := range seen {
+		if at, ok := asFloat(v); ok && filepath.IsAbs(root) {
+			used = append(used, workUsed{root, at})
+		}
+	}
+	sort.Slice(used, func(a, b int) bool {
+		if used[a].at != used[b].at {
+			return used[a].at > used[b].at
+		}
+		return used[a].root < used[b].root
+	})
+	return used
+}
+
+func (u workUsed) why(now time.Time) string {
+	last := time.Unix(0, int64(u.at*1e9))
+	return "; none is above the session's directory, this one was last used by this session " + workAge(now.Sub(last))
+}
+
+// workRecalled is the block for the tracker this session last worked in, when none is above its directory.
+func workRecalled(event map[string]any, cwd string, now time.Time) (string, map[string]any) {
+	used := workRemembered(event, cwd)
+	if len(used) == 0 {
+		return "", nil
+	}
+	u := used[0]
+	text, rec := workBlockAt(filepath.Join(u.root, workDir, workName), u.root, u.why(now), now, workMaxBytes)
+	if rec != nil {
+		rec["from"] = "session"
+	}
+	return text, rec
 }

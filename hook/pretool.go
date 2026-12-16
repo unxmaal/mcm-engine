@@ -598,6 +598,7 @@ func runPreToolUse(raw []byte) int {
 	}
 	fixation := fixationCheck(tool, event, s)
 	accumulateMetrics(tool, event, s)
+	noteWork(event, s, cwd, now)
 	ambient := ambientRecall(tool, event, s, cwd)
 	lesson := lessonsFor(tool, event, s, cwd)
 	draft := fixNote(event, s, cwd)
