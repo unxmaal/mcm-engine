@@ -351,6 +351,75 @@ def test_a_completed_check_is_resolved_and_a_partial_checkpoint_is_inconclusive(
     assert doc["candidates"][0]["urgency"] == "invalidated"
 
 
+def test_an_open_check_in_two_handoffs_running_is_a_candidate(ctx):
+    s = ctx.storage
+    target = rule(s, "the flaky rule")
+    claim = f"{SENTINEL} the fix for RULE #{target[1]} holds on postgres"
+    first = _handoff(s, unverified=[claim])
+    assert pending(ctx)["candidates"] == [], "one handoff is one statement of it"
+    second = _handoff(s, unverified=[claim + ", reworded"])
+    doc = pending(ctx)
+    refs = tuple(sorted([r(target), f"session#{first}", f"session#{second}"]))
+    assert facts(doc) == [("open_item_repeated", refs)]
+    (c,) = doc["candidates"]
+    assert c["params"] == {"source": f"session#{first}", "seen_again": f"session#{second}",
+                           "item": "check", "about": r(target)}
+    assert c["urgency"] == "open" and c["evidence_at"] is not None
+
+
+def test_a_handoff_before_the_last_two_or_in_another_scope_is_not_a_repeat(ctx):
+    s = ctx.storage
+    target, other = rule(s, "target"), rule(s, "other")
+    claim = f"rule#{target[1]} holds"
+    _handoff(s, unverified=[claim])
+    _handoff(s, unverified=[f"rule#{other[1]} holds"])
+    _handoff(s, unverified=[claim])
+    doc = pending(ctx)
+    assert doc["candidates"] == [], "the item skipped a handoff, so it is not two running"
+    assert rejected(doc, "pending_intention") == {"not_repeated": 1}
+    for scope in (dict(principal="bob"), dict(workspace="x"), dict(principal=None, workspace=None)):
+        _handoff(s, unverified=[claim], **scope)
+    assert pending(ctx)["candidates"] == []
+    assert pending(ctx, principal="bob")["candidates"] == []
+    assert pending(ctx, workspace="x")["candidates"] == []
+
+
+def test_a_check_the_newest_handoff_verified_is_not_carried(ctx):
+    s = ctx.storage
+    target = rule(s, "target")
+    claim = f"rule#{target[1]} holds"
+    _handoff(s, unverified=[claim])
+    _handoff(s, unverified=[claim], verified=[claim])
+    doc = pending(ctx)
+    assert doc["candidates"] == [] and rejected(doc, "pending_intention") == {"resolved": 1}
+
+
+def test_handoff_history_is_one_bounded_read_and_an_adapter_without_it_is_not_asked(ctx):
+    s = ctx.storage
+    target = rule(s, "target")
+    for _ in range(5):
+        _handoff(s, unverified=[f"rule#{target[1]} holds"])
+    counted = _Counting(cognition.storage_reads(s))
+    limits = []
+    inner = counted.reads.handoffs
+    counted.reads = dataclasses.replace(
+        counted.reads, handoffs=lambda p, w, n: (limits.append(n), inner(p, w, n))[1])
+    scope = cognition.Scope(project=P, workspace="w", principal="alice", shared_store=True)
+    doc = cognition.scan(counted.reads, scope, producers=["pending_intention"], now=_now(), clock=lambda: 0.0)
+    assert limits == [2] and len(doc["candidates"]) == 1
+
+    class Older:
+        capabilities = set()
+
+        def __getattr__(self, name):
+            assert name != "list_sessions", "an adapter that does not declare the capability was asked"
+            return getattr(s, name)
+
+    doc = cognition.scan(cognition.storage_reads(Older()), scope, producers=["pending_intention"],
+                         now=_now(), clock=lambda: 0.0)
+    assert doc["candidates"] == [] and doc["producers"]["pending_intention"]["status"] == "ok"
+
+
 def test_prose_makes_no_item_and_no_deadline(ctx):
     s = ctx.storage
     sid = _handoff(s, unverified=["the deploy is due tomorrow by 5pm, see issue #301"],

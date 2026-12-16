@@ -73,13 +73,20 @@ def test_capability_values_are_lowercase_strings():
         assert cap.value == cap.name.lower()
 
 
-# ---- v1 adapters declare empty capability sets -----------------------------
+# ---- what each reference adapter declares ----------------------------------
+
+STORAGE_CAPABILITIES = {"session_history"}
 
 
-def test_sqlite_storage_declares_no_capabilities(tmp_path):
+def test_sqlite_storage_declares_exactly_what_it_implements(tmp_path):
     from mcm_engine.adapters.sqlite.storage import SqliteStorage
     s = SqliteStorage(db_path=str(tmp_path / "x.db"))
-    assert s.capabilities == set()
+    assert {str(c) for c in s.capabilities} == STORAGE_CAPABILITIES
+
+
+def test_postgres_storage_declares_what_sqlite_declares():
+    from mcm_engine.adapters.postgres.storage import PostgresStorage
+    assert {str(c) for c in PostgresStorage.capabilities} == STORAGE_CAPABILITIES
 
 
 def test_sqlite_search_declares_no_capabilities(tmp_path):

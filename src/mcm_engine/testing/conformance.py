@@ -33,6 +33,7 @@ import pytest
 
 from ..backends import (
     CONTRACT_VERSION,
+    Capability,
     CounterStore,
     EntityType,
     ErrorRow,
@@ -439,6 +440,24 @@ class StorageConformance(_TypedWriteConformance):
         storage.insert_session(SessionRow(id=0, status="wA", principal="dave", workspace="A"))
         storage.insert_session(SessionRow(id=0, status="wB", principal="dave", workspace="B"))
         assert storage.get_last_session(principal="dave", workspace="A").status == "wA"
+
+    def test_list_sessions_is_one_exact_scope_newest_first_and_bounded(self, storage):
+        assert Capability.SESSION_HISTORY in storage.capabilities
+        mine = [storage.insert_session(SessionRow(id=0, status=f"a{i}", principal="alice", workspace="w"))
+                for i in range(4)]
+        storage.insert_session(SessionRow(id=0, status="bob", principal="bob", workspace="w"))
+        storage.insert_session(SessionRow(id=0, status="elsewhere", principal="alice", workspace="x"))
+        legacy = storage.insert_session(SessionRow(id=0, status="legacy"))
+        got = storage.list_sessions(principal="alice", workspace="w", limit=3)
+        assert [s.id for s in got] == mine[:0:-1]
+        assert {(s.principal, s.workspace) for s in got} == {("alice", "w")}
+        assert [s.id for s in storage.list_sessions(principal="alice", workspace="w", limit=50)] == mine[::-1]
+        # None is the rows with no scope, never every row and never a fallback.
+        assert [s.id for s in storage.list_sessions(principal=None, workspace=None, limit=50)] == [legacy]
+        assert storage.list_sessions(principal="alice", workspace=None, limit=50) == []
+        assert storage.list_sessions(principal="carol", workspace="w", limit=50) == []
+        for none in (0, -1):
+            assert storage.list_sessions(principal="alice", workspace="w", limit=none) == []
 
     def test_snapshot_seq_increments_per_session(self, storage):
         s1 = storage.insert_session(SessionRow(id=0, status="s1"))

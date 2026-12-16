@@ -154,6 +154,7 @@ def test_storage_backend_is_a_protocol(StorageBackend):
     # Sessions + snapshots
     "insert_session",
     "get_last_session",
+    "list_sessions",
     "next_snapshot_seq",
     "insert_snapshot",
     "get_last_snapshot",
