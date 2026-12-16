@@ -28,7 +28,7 @@ __all__ = ["register_rules_tools"]
 
 def _revise_rule(storage, existing, *, keywords: str, content: str, category: str,
                  file_path: str, who: str, source_repo: str = "", source_ref: str = "",
-                 source_commit: str = ""):
+                 source_commit: str = "", project: str = ""):
     """A changed re-add of an existing title is a new rule that supersedes it
     (#231). Returns the new id, or None when nothing would change. No body
     given keeps the stored body."""
@@ -36,6 +36,7 @@ def _revise_rule(storage, existing, *, keywords: str, content: str, category: st
         existing, keywords=keywords,
         description=(content[:500] if content else existing.description),
         category=category or existing.category,
+        project=project or existing.project,
         file_path=file_path or existing.file_path,
         content=content or existing.content,
         content_hash=compute_content_hash(content) if content else existing.content_hash)
@@ -146,7 +147,8 @@ def _apply_import_batch(
             new_id = _revise_rule(
                 storage, existing, keywords=it["keywords"], content=content,
                 category=it["category"], file_path=it["file_path"], who=who,
-                source_repo=src_repo, source_ref=src_ref, source_commit=src_commit)
+                source_repo=src_repo, source_ref=src_ref, source_commit=src_commit,
+                project=it["project"])
             if new_id is None:
                 results.append({"title": title, "status": "skipped",
                                 "rule_id": existing.id})
@@ -166,6 +168,7 @@ def _apply_import_batch(
             content=content,
             created_by=who,
             updated_by=who,
+            project=it["project"] or None,
         ))
         storage.insert_rule_event(
             rule_id, "created", who,
@@ -274,11 +277,14 @@ def register_rules_tools(
         source_ref: str = "",
         source_commit: str = "",
         source_classification: str = "",
+        project: str = "",
     ) -> str:
         """Store a rule. The body goes in `content`; `file_path` is an optional
         label that `read_rule` accepts, never a file that is read. `actor` (falling back to MCM_ACTOR,
         then the transport principal, then 'nobody') is recorded as the
         author on the row and in the rule_events audit log (issue #10).
+
+        project: optional; empty means every project. Titles are global: the same title again supersedes the rule whatever its project.
 
         source_classification: optional source-assigned data-classification
         label on the row. Carried, not interpreted."""
@@ -298,7 +304,7 @@ def register_rules_tools(
             new_id = _revise_rule(
                 storage, existing, keywords=keywords, content=content, category=category,
                 file_path=file_path, who=who, source_repo=source_repo, source_ref=source_ref,
-                source_commit=source_commit)
+                source_commit=source_commit, project=project)
             if new_id is None:
                 return _with_nudge(
                     f"Unchanged rule: {title} (id=#{existing.id}){trimmed}", tracker, title)
@@ -328,6 +334,7 @@ def register_rules_tools(
                 created_by=who,
                 updated_by=who,
                 source_classification=source_classification or None,
+                project=project or None,
             ))
             storage.insert_rule_event(
                 rule_id, "created", who,
@@ -367,7 +374,7 @@ def register_rules_tools(
         transaction, so a mid-batch failure writes nothing.
 
         Args:
-            rules: list of {title, keywords, content, category?, file_path?} dicts;
+            rules: list of {title, keywords, content, category?, file_path?, project?} dicts;
                 title/keywords/content required and non-empty (file_path is
                 provenance-only). actor/source_repo/source_ref/source_commit are
                 shared across the batch and recorded on each rule_events row.
@@ -416,6 +423,7 @@ def register_rules_tools(
                 "content": content,
                 "category": (r.get("category") or "").strip(),
                 "file_path": (r.get("file_path") or "").strip(),
+                "project": (r.get("project") or "").strip(),
             })
 
         who = resolve_actor(actor)
@@ -607,6 +615,7 @@ def register_rules_tools(
             content=content,
             category=category,
             actor=who,
+            project=e.project or "",
         )
         # add_rule already emitted `created`; add the `promoted` event so
         # the audit trail records the DB origin.
@@ -754,7 +763,7 @@ def register_rules_tools(
         Read-only.
 
         Returns a JSON object:
-          {"rules": [{"id","title","keywords","category","content","status"}],
+          {"rules": [{"id","title","keywords","category","content","status","project"}],
            "offset", "limit", "returned", "total", "has_more"}
         ordered by id. Archived and superseded rules are skipped . `limit` is clamped to MCM_EXPORT_PAGE_MAX (default
         200), never refused — total transfer is O(rules), so the client MUST
@@ -779,6 +788,7 @@ def register_rules_tools(
                     "category": r.category or "",
                     "content": r.content or "",
                     "status": getattr(r, "status", "active"),
+                    "project": r.project or "",
                 }
                 for r in page
             ],

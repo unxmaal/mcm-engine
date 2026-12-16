@@ -150,7 +150,8 @@ def commit_verdicts(
                     old = storage.find_by_id(EntityType.RULE, v.target_rule_id)
                     if old is None:
                         raise ValueError(f"refine target rule {v.target_rule_id} not found")
-                    new_id = _insert_rule(storage, v, actor, source_repo, source_ref, source_commit)
+                    new_id = _insert_rule(storage, v, actor, source_repo, source_ref, source_commit,
+                                          project=old.project)
                     storage.supersede_rule(v.target_rule_id, new_id, actor)
                     report.created += 1
                     report.superseded += 1
@@ -172,7 +173,7 @@ def commit_verdicts(
     return report
 
 
-def _insert_rule(storage, v: Verdict, actor, src_repo, src_ref, src_commit) -> int:
+def _insert_rule(storage, v: Verdict, actor, src_repo, src_ref, src_commit, project=None) -> int:
     """Insert a rule row + its 'created' provenance event. Mirrors add_rule /
     _apply_import_batch so ingest-created rules are indistinguishable from
     hand-added ones."""
@@ -187,6 +188,7 @@ def _insert_rule(storage, v: Verdict, actor, src_repo, src_ref, src_commit) -> i
         content=v.content,
         created_by=actor,
         updated_by=actor,
+        project=project,
     ))
     storage.insert_rule_event(
         rid, "created", actor,

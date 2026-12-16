@@ -50,12 +50,20 @@ FULL = {
 }
 
 
+# Row fields added after 4.1: the old table has no such column (#330).
+AFTER_4_1 = {"rule": {"project"}}
+
+
 def _columns(kind: str) -> list[str]:
-    return [f.name for f in dataclasses.fields(FULL[kind]) if f.name != "id"]
+    return [f.name for f in dataclasses.fields(FULL[kind])
+            if f.name != "id" and f.name not in AFTER_4_1.get(kind, ())]
 
 
 def _raw(row) -> dict:
     d = dataclasses.asdict(row)
+    for kind, names in AFTER_4_1.items():
+        if FULL[kind] is row:
+            d = {k: v for k, v in d.items() if k not in names}
     if "references" in d:
         d["refs_json"] = json.dumps(d.pop("references"))
     return d
@@ -179,9 +187,12 @@ def _projection_that_changes(monkeypatch, kind: str, column: str) -> None:
 def test_every_field_of_a_row_is_set_and_survives_the_projection(kind):
     row = FULL[kind]
     for f in dataclasses.fields(row):
-        if f.default is not dataclasses.MISSING:
+        if f.default is not dataclasses.MISSING and f.name not in AFTER_4_1.get(kind, ()):
             assert getattr(row, f.name) != f.default, f.name
     assert from_entry(to_entry(EntityType(kind), row)) == row
+    for name in AFTER_4_1.get(kind, ()):
+        newer = dataclasses.replace(row, **{name: "set"})
+        assert from_entry(to_entry(EntityType(kind), newer)) == newer
 
 
 def test_a_full_row_of_every_kind_comes_back_after_the_drop(old):

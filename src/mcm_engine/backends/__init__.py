@@ -262,6 +262,7 @@ class RuleRow:
     kind: str = "fact"
     # Issue #105 (v13): optional source-assigned data-classification label.
     source_classification: Optional[str] = None
+    project: Optional[str] = None  # #330: none means every project
 
 
 @dataclass

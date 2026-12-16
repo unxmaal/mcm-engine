@@ -395,14 +395,7 @@ def register_knowledge_tools(
                 f"Knowledge #{knowledge_id} is not superseded (status={status}); "
                 f"nothing to do.", tracker,
             )
-        new_id = getattr(row, "superseded_by", None)
-        with storage.transaction():
-            moved = storage.unsupersede_knowledge(knowledge_id)
-            if moved and new_id:
-                storage.delete_relation(
-                    EntityType.KNOWLEDGE, new_id,
-                    EntityType.KNOWLEDGE, knowledge_id, "supersedes",
-                )
+        moved = storage.unsupersede_knowledge(knowledge_id)
         if not moved:
             return _with_nudge(
                 f"Knowledge #{knowledge_id} is not superseded; nothing to do.",

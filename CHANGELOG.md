@@ -7,6 +7,31 @@ versioning.
 ## [Unreleased]
 
 ### Added
+- **A replaced finding, negative or error has a date** (#330). A revision
+  (the same topic and kind stored again, a bulk ingest of an existing topic,
+  or `revise` on a negative or an error) writes a `supersedes` relation from
+  the new entry to the old one, and the unprompted producers date the
+  replacement from it; before, `evidence_at` was null for these kinds. A
+  revision no longer copies `supersedes` edges forward: each edge joins an
+  entry to the one it directly replaced, so `trace_chain` over `supersedes`
+  walks the lineage. `unsupersede_knowledge` removes the edge in storage,
+  in the same transaction as the status change. A rule is dated by its
+  event as before and gets no edge. Entries replaced before this change stay
+  undated. No migration, and `CONTRACT_VERSION` stays 2.
+- **A rule can have a project** (#330). `add_rule` takes an optional
+  `project`, `import_rules` takes one per rule, `promote_to_rule` gives the
+  rule the project of the entry it came from, an ingested refinement keeps
+  the project of the rule it replaces, and `export_rules` returns it. A rule
+  with a project is an exploration root and a bootstrap reference for the
+  unprompted producers in that project, and is refused in another one; a
+  rule without a project is reached only by reference, as before. Titles
+  stay global: the same title again supersedes the rule whatever its
+  project, and a re-add that names no project keeps the one the rule has.
+  `search` shows a rule whatever project the search names; `list_triggers`
+  with a project leaves out another project's rules. No migration: the value
+  goes in the existing `entries.project` column, and existing rules stay
+  without one. `CONTRACT_VERSION` stays 2: `RuleRow.project` is an optional
+  field with a default.
 - **An open item carried through two handoffs running is an unprompted
   candidate** (#330). The `pending_intention` producer compared a handoff
   only with its own later checkpoint. It now also reads the handoff stored
