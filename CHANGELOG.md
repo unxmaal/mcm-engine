@@ -6,6 +6,15 @@ versioning.
 
 ## [Unreleased]
 
+### Changed
+- **Work state follows the session into the repository it works in** (#356).
+  With `MCM_WORK_STATE=1` the Go hook now remembers the tracker of each
+  call's directory and file path. A session started in a directory that holds
+  many repositories, which has no tracker of its own, is shown the tracker it
+  last worked in at session start and after a compaction, with the reason in
+  the header and one line for each of up to two others. A tracker above the
+  session's directory still wins. With the switch off nothing is recorded.
+
 ### Fixed
 - The no-runner auto-rerun (#345) now also acts on a tag push, while the tag
   still points at the run's commit (#363). The `v5.1.0` run lost its macOS job

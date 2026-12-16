@@ -80,6 +80,81 @@ def test_off_is_the_default_and_a_tracker_then_changes_nothing(binary, tmp_path,
         "the fixture proves nothing unless the switch shows the block here"
 
 
+def _call(binary, home, cwd, env, *, tool="Bash", tool_input=None, session="s1"):
+    event = {"hook_event_name": "PreToolUse", "session_id": session, "cwd": str(cwd), "tool_name": tool,
+             "tool_input": tool_input or {"command": "ls"}}
+    clean = {k: v for k, v in os.environ.items() if not k.startswith(("MCM_", "CLAUDE_"))}
+    p = subprocess.run([str(binary), "hook"], input=json.dumps(event).encode(), capture_output=True,
+                       env={**clean, "MCM_MCP_URL": "", "MCM_LESSONS": "0", "MCM_COVERAGE_GATE": "0", "HOME": str(home),
+                            "USERPROFILE": str(home), **env})
+    assert p.returncode == 0 and p.stderr == b""
+
+
+def _shown(root):
+    path = (root / ".beads" / "issues.jsonl").resolve().as_posix()
+    return path if len(path.encode()) <= 100 else "..." + path[-97:]
+
+
+def _child(parent, name, tool="br"):
+    root = parent / "github" / name
+    (root / ".git").mkdir(parents=True)
+    (root / ".beads").mkdir()
+    shutil.copy(FIXTURES / tool / "issues.jsonl", root / ".beads" / "issues.jsonl")
+    return root
+
+
+@needs_go
+@pytest.mark.parametrize("words", [(), ("prepared",)])
+def test_after_a_compaction_a_session_started_above_its_repos_is_shown_the_one_it_worked_in(binary, tmp_path, words):
+    parent = _project(tmp_path, "parent")
+    env = {"MCM_WORK_STATE": "1", "CLAUDE_PROJECT_DIR": parent.as_posix()}
+    plain = _start(binary, parent, env, words=words, source="compact")
+    assert "Work state" not in plain, "nothing is remembered yet"
+    older, newer = _child(parent, "older", "bd"), _child(parent, "newer", "br")
+    _call(binary, tmp_path, older, env)
+    _call(binary, tmp_path, parent, env, tool="Edit",
+          tool_input={"file_path": (newer / "src" / "a.py").as_posix(), "old_string": "a", "new_string": "b"})
+    _call(binary, tmp_path, parent, env)
+    text = _start(binary, parent, env, words=words, source="compact")
+    assert text.startswith(plain + "\n\n[mcm-engine] Work state from "), "what a session start said before is kept"
+    block = text[len(plain) + 2:]
+    assert len(block.encode()) <= 1200
+    lines = block.split("\n")
+    assert lines[0].startswith(f"[mcm-engine] Work state from {_shown(newer)}, as of ")
+    assert "none is above the session's directory, this one was last used by this session " in lines[0]
+    claimed = _ids("br", "cmd-list-in_progress.json")
+    assert lines[1] == f"Claimed ({len(claimed)}):" and sorted(l.split()[1] for l in lines[2:2 + len(claimed)]) == claimed
+    n_claimed, n_ready = len(_ids("bd", "cmd-list-in_progress.json")), len(_ids("bd", "cmd-ready.json"))
+    assert lines[-1].startswith(f"Also used by this session: {_shown(older)}, ")
+    assert lines[-1].endswith(f": {n_claimed} claimed, {n_ready} ready.")
+    row = _rows(parent)[-1]
+    assert (row["status"], row["from"], row["claimed"], row["others"]) == ("shown", "session", len(claimed), 1)
+    assert "demo-" not in json.dumps(row) and "newer" not in json.dumps(row)
+    assert "Work state" not in _start(binary, parent, {**env, "MCM_WORK_STATE": "0"}, words=words, source="compact")
+    fresh = {"hook_event_name": "SessionStart", "session_id": "s2", "cwd": str(parent), "source": "startup"}
+    p = subprocess.run([str(binary), *words, "session-start"], input=json.dumps(fresh).encode(), capture_output=True,
+                       env={k: v for k, v in os.environ.items() if not k.startswith(("MCM_", "CLAUDE_"))} |
+                           {"MCM_MCP_URL": "", "HOME": str(tmp_path), "USERPROFILE": str(tmp_path), **env})
+    assert b"Work state" not in p.stdout, "a session that made no calls remembers nothing"
+
+
+def test_the_python_hook_keeps_what_the_go_hook_remembers(tmp_path, monkeypatch):
+    from mcm_engine.hooks import mcp_enforcement as hook
+
+    path = tmp_path / "state.json"
+    seen = {"/srv/repo": 1797370000.5}
+    path.write_text(json.dumps({"s1": {"builtin_calls": 2, "last_reset_at": 1797370000.0, "work_seen": seen},
+                                "s2": {"builtin_calls": 1, "last_reset_at": 1797370000.0, "work_seen": "odd"}}),
+                    encoding="utf-8")
+    state = hook._read_state(path)
+    assert state["s1"]["work_seen"] == seen and state["s2"]["builtin_calls"] == 1
+    state["s1"]["builtin_calls"] = 3
+    monkeypatch.setattr(hook.time, "time", lambda: 1797370001.0)
+    hook._write_state(path, state, "s1")
+    after = json.loads(path.read_text(encoding="utf-8"))
+    assert after["s1"]["work_seen"] == seen and after["s1"]["builtin_calls"] == 3
+
+
 def test_hook_switches_lists_the_switch_as_off():
     p = subprocess.run([sys.executable, "-m", "mcm_engine.cli", "hook-switches", "--json"], capture_output=True, text=True,
                        encoding="utf-8")
