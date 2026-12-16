@@ -108,6 +108,9 @@ class Capability(StrEnum):
     #: SessionStore would.
     DURABLE_SESSION = "durable_session"
 
+    #: Storage adapter implements list_sessions (#330).
+    SESSION_HISTORY = "session_history"
+
 
 # ---------------------------------------------------------------------------
 # Row dataclasses — the boundary shape between engine and adapter.
@@ -641,6 +644,12 @@ class StorageBackend(Protocol):
         self, *, caller: Optional[str] = None,
         principal: Optional[str] = None, workspace: Optional[str] = None,
     ) -> Optional[SessionRow]: ...
+    def list_sessions(
+        self, *, principal: Optional[str], workspace: Optional[str], limit: int,
+        caller: Optional[str] = None,
+    ) -> list[SessionRow]:
+        """Capability SESSION_HISTORY: newest first, exact scope only; None matches rows with no value, not every row."""
+        ...
     def next_snapshot_seq(self, session_id: Optional[int]) -> int: ...
     def insert_snapshot(self, row: SnapshotRow) -> int: ...
     def get_last_snapshot(

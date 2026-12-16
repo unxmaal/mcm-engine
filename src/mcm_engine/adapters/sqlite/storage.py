@@ -232,7 +232,7 @@ class SqliteStorage(TypedEntries):
     """StorageBackend implementation against SQLite + FTS5."""
 
     CONTRACT_VERSION: int = CONTRACT_VERSION
-    capabilities: set[Capability] = set()
+    capabilities: set[Capability] = {Capability.SESSION_HISTORY}
 
     def __init__(self, db_path: str | Any = ":memory:", db: Optional[KnowledgeDB] = None):
         # Either share a KnowledgeDB instance with sibling adapters, or
@@ -766,6 +766,18 @@ class SqliteStorage(TypedEntries):
             (*where_params, *order_params),
         ).fetchone()
         return _session_from_row(r) if r else None
+
+    def list_sessions(
+        self, *, principal: Optional[str], workspace: Optional[str], limit: int,
+        caller: Optional[str] = None,
+    ) -> list[SessionRow]:
+        if limit <= 0:
+            return []
+        rows = self._db.execute(
+            "SELECT * FROM sessions WHERE principal IS ? AND workspace IS ? ORDER BY id DESC LIMIT ?",
+            (principal, workspace, limit),
+        ).fetchall()
+        return [_session_from_row(r) for r in rows]
 
     def next_snapshot_seq(self, session_id: Optional[int]) -> int:
         if session_id is None:

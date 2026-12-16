@@ -12,7 +12,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Optional
 
 from . import claims as _claims
-from .backends import EntityType, Entry
+from .backends import Capability, EntityType, Entry
 from .policies import archived, hidden, policy_for, rank_inputs, read_entry
 
 PROTOCOL_VERSION = 1
@@ -52,6 +52,7 @@ class Policy:
     candidate_ttl_s: int = 86400
     label_chars: int = 48
     item_refs: int = 4
+    handoff_rows: int = 2
     text_chars: int = 4000
 
 
@@ -75,11 +76,16 @@ class Reads:
     handoff: Callable[[Optional[str], Optional[str]], Any]
     snapshot: Callable[[Optional[str], Optional[str]], Any]
     rule_events: Callable[[int, int], list]
+    handoffs: Callable[[Optional[str], Optional[str], int], list] = lambda principal, workspace, limit: []
 
 
 def storage_reads(storage) -> Reads:
     """The counter-neutral reads of a storage backend."""
+    caps = getattr(storage, "capabilities", ())
+    history = {"handoffs": lambda principal, workspace, limit: storage.list_sessions(
+        principal=principal, workspace=workspace, limit=limit)} if Capability.SESSION_HISTORY in caps else {}
     return Reads(
+        **history,
         entry=lambda kind, entry_id: read_entry(storage, EntityType(kind), entry_id),
         page=lambda kind, after_id, limit: storage.page_entries_unified(kind, after_id=after_id, limit=limit),
         outgoing=lambda kind, entry_id: storage.list_outgoing_relations(EntityType(kind), entry_id),
@@ -500,6 +506,8 @@ def pending_intention(run: _Run, out: list, handoff: Any) -> None:
                      and (snap.sequence_num or 0) > 1) else None
     first, done = _items(handoff.claims, handoff.blockers, run.policy)
     again, done_later = _items(later.claims, later.blockers, run.policy) if later else (set(), set())
+    earlier = _previous_handoff(run, handoff)
+    before = _items(earlier.claims, earlier.blockers, run.policy)[0] if earlier else set()
     source = f"session#{handoff.id}"
     keys = sorted(first | again, key=lambda key: (key[0], [_order(x) for x in key[1]]))
     if len(keys) > run.policy.checked_per_scan:
@@ -531,13 +539,18 @@ def pending_intention(run: _Run, out: list, handoff: Any) -> None:
                     "intention.dependency_expired", {"source": source, "item": item, "about": about},
                     confidence="verified", urgency="invalidated", evidence_at=e.valid_until,
                     expect={about: "expired"}))
-        if later is not None and (item, refs) in first and (item, refs) in again:
-            seen_again = f"snapshot#{later.id}"
+        carried = None
+        if (item, refs) in first and (item, refs) in before:
+            carried = (f"session#{earlier.id}", source, handoff.created_at)
+        elif later is not None and (item, refs) in first and (item, refs) in again:
+            carried = (source, f"snapshot#{later.id}", later.created_at)
+        if carried:
+            origin, seen_again, when = carried
             made |= _add(out, run.candidate(
-                "open_item_repeated", [source, seen_again, *map(fmt, refs)], f"repeated:{item}",
+                "open_item_repeated", [origin, seen_again, *map(fmt, refs)], f"repeated:{item}",
                 "intention.repeated",
-                {"source": source, "seen_again": seen_again, "item": item, "about": fmt(refs[0])},
-                confidence="explicit", urgency="open", evidence_at=later.created_at,
+                {"source": origin, "seen_again": seen_again, "item": item, "about": fmt(refs[0])},
+                confidence="explicit", urgency="open", evidence_at=when,
                 expect={fmt(ref): state for ref, _, state in seen}))
         if not made:
             run.reject("not_repeated")
@@ -653,9 +666,23 @@ def _scoped_handoff(run: _Run) -> tuple:
     row = run.reads.handoff(s.principal, s.workspace or None)
     if row is None:
         return None, ""
-    if (row.principal or None) != (s.principal or None) or (row.workspace or None) != (s.workspace or None):
+    if not _in_scope(row, s):
         return None, "scope_unproven"
     return row, ""
+
+
+def _in_scope(row: Any, s: Scope) -> bool:
+    return (row.principal or None) == (s.principal or None) and (row.workspace or None) == (s.workspace or None)
+
+
+def _previous_handoff(run: _Run, handoff: Any) -> Any:
+    """The handoff stored just before this one in the same scope, or None."""
+    s = run.scope
+    run.tick()
+    rows = run.reads.handoffs(s.principal or None, s.workspace or None, run.policy.handoff_rows)
+    if len(rows) < 2 or rows[0].id != handoff.id or rows[1].id >= handoff.id or not _in_scope(rows[1], s):
+        return None
+    return rows[1]
 
 
 def _recheck(run: _Run, c: Candidate) -> Optional[Candidate]:

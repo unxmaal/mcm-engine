@@ -460,6 +460,7 @@ method shapes (preliminary — Phase 0 will refine):
 **Sessions + snapshots:**
 - `insert_session(SessionRow) -> int`
 - `get_last_session() -> Row | None`
+- `list_sessions(principal, workspace, limit) -> list[Row]`  (capability `session_history`, #330)
 - `next_snapshot_seq(session_id: int | None) -> int`
 - `insert_snapshot(SnapshotRow) -> int`
 - `get_last_snapshot() -> Row | None`
@@ -982,3 +983,9 @@ reads `entries` and consults it for visibility, rank terms and the hit text.
 - `eval/paired.py`: 0 → 2. `scratch_kb` runs `CREATE DATABASE ... TEMPLATE` and
   `DROP DATABASE` on an admin connection, one copy per eval run. It reads and
   writes no corpus table.
+
+## Addendum: handoff history (issue #330)
+
+- `adapters/sqlite/storage.py`: 55 → 56. `list_sessions` is one SELECT: exact
+  principal and workspace (`IS`, so None matches NULL only), newest first, `LIMIT`.
+- `adapters/postgres/storage.py`: 56 → 57. Same, with `IS NOT DISTINCT FROM`.

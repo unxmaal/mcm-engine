@@ -6,6 +6,18 @@ versioning.
 
 ## [Unreleased]
 
+### Added
+- **An open item carried through two handoffs running is an unprompted
+  candidate** (#330). The `pending_intention` producer compared a handoff
+  only with its own later checkpoint. It now also reads the handoff stored
+  just before it in the same principal and workspace, and reports an open
+  check or blocker that names the same entry in both. One handoff, a handoff
+  that skipped the item, or a handoff in another scope says nothing. The
+  storage port gains `list_sessions(principal, workspace, limit)` behind the
+  new capability `session_history`, declared by the SQLite and Postgres
+  adapters. `CONTRACT_VERSION` stays 2: an adapter that does not declare the
+  capability is not asked, and the producer keeps its old behavior there.
+
 ### Changed
 - **Work state follows the session into the repository it works in** (#356).
   With `MCM_WORK_STATE=1` the Go hook now remembers the tracker of each

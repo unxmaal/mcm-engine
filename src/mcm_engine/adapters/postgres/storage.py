@@ -577,7 +577,7 @@ class PostgresStorage(TypedEntries):
     """
 
     CONTRACT_VERSION: int = CONTRACT_VERSION
-    capabilities: set[Capability] = set()
+    capabilities: set[Capability] = {Capability.SESSION_HISTORY}
 
     def __init__(
         self,
@@ -1156,6 +1156,21 @@ class PostgresStorage(TypedEntries):
             )
             r = cur.fetchone()
         return _session_from_row(r) if r else None
+
+    def list_sessions(
+        self, *, principal: Optional[str], workspace: Optional[str], limit: int,
+        caller: Optional[str] = None,
+    ) -> list[SessionRow]:
+        if limit <= 0:
+            return []
+        with self._conn.cursor() as cur:
+            cur.execute(
+                "SELECT * FROM sessions WHERE principal IS NOT DISTINCT FROM %s "
+                "AND workspace IS NOT DISTINCT FROM %s ORDER BY id DESC LIMIT %s",
+                (principal, workspace, limit),
+            )
+            rows = cur.fetchall()
+        return [_session_from_row(r) for r in rows]
 
     def next_snapshot_seq(self, session_id: Optional[int]) -> int:
         with self._conn.cursor() as cur:

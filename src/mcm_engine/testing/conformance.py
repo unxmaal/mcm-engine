@@ -442,7 +442,8 @@ class StorageConformance(_TypedWriteConformance):
         assert storage.get_last_session(principal="dave", workspace="A").status == "wA"
 
     def test_list_sessions_is_one_exact_scope_newest_first_and_bounded(self, storage):
-        assert Capability.SESSION_HISTORY in storage.capabilities
+        if Capability.SESSION_HISTORY not in storage.capabilities:
+            pytest.skip("adapter does not declare session_history")
         mine = [storage.insert_session(SessionRow(id=0, status=f"a{i}", principal="alice", workspace="w"))
                 for i in range(4)]
         storage.insert_session(SessionRow(id=0, status="bob", principal="bob", workspace="w"))

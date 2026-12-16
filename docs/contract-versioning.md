@@ -111,6 +111,8 @@ This is the mechanism for evolving the contract without a bump. Most additions
 should go through capabilities. Bumping `CONTRACT_VERSION` is reserved for
 changes that truly affect the always-required surface.
 
+`list_sessions` (#330) was added this way, behind `session_history`; the version stayed 2.
+
 ## How adapters declare compatibility
 
 Every adapter class declares the version it was built against:
