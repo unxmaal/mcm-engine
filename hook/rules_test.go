@@ -389,3 +389,39 @@ func TestAPathInACommandIsAbsoluteTheWayAShellReadsIt(t *testing.T) {
 		}
 	}
 }
+
+func TestLastAndHeredocConditionsServeNewRows(t *testing.T) {
+	table := rulesWith(t,
+		`{"id": "copy-into-out", "tool": "Bash", "action": "deny",
+		  "when": {"program": ["cp"], "args": [{"match": "^out(?:/|$)", "last": true}]}}`,
+		`{"id": "todo-in-message", "tool": "Bash", "action": "deny",
+		  "when": {"program": ["git"], "sub": [["commit"]], "heredoc": "TODO"}}`)
+	for cmd, want := range map[string]string{
+		"cp a out/b":       "copy-into-out",
+		"cp -r a b out":    "copy-into-out",
+		"cp out/a b":       "",
+		"cp out/a out/b c": "",
+		"mv a out/b":       "",
+		"git commit -F - <<'EOF'\nTODO later\nEOF":                       "todo-in-message",
+		"git commit -m \"$(cat <<'EOF'\nShip it\n\nTODO later\nEOF\n)\"": "todo-in-message",
+		"git commit -m TODO":                    "",
+		"git commit -F - <<'EOF'\nShip it\nEOF": "",
+		"cat <<'EOF'\nTODO\nEOF":                "",
+	} {
+		if got := deniedBy(table, cmd, denyContext{}); got != want {
+			t.Errorf("%q denied by %q, want %q", cmd, got, want)
+		}
+	}
+}
+
+func TestAConditionWithOnlyLastOrAnEmptyHeredocIsNotARow(t *testing.T) {
+	for _, row := range []string{
+		`{"id": "x", "tool": "Bash", "action": "deny", "when": {"program": ["cp"], "args": [{"last": true}]}}`,
+		`{"id": "x", "tool": "Bash", "action": "deny", "when": {"heredoc": "("}}`,
+		`{"id": "x", "tool": "Write", "action": "deny", "when": {"heredoc": "TODO"}}`,
+	} {
+		if n := len(loadRuleDocs(embeddedRules, []byte(`{"rules": [`+row+`]}`)).rules); n != len(rowCommands) {
+			t.Errorf("%s loaded: %d rows, want %d", row, n, len(rowCommands))
+		}
+	}
+}

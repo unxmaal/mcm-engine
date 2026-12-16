@@ -130,6 +130,8 @@ func TestHouseRuleTmpWorkingFileBash(t *testing.T) {
 		"mktemp", "mktemp -d", "d=$(mktemp -d)", "mktemp -d -t task", "mktemp /tmp/task.XXXXXX", "mktemp -d --tmpdir=/tmp x.XXXXXX",
 		"echo hi > /tmp/out.log", "make check >>/tmp/check.log 2>&1", "pytest -q 2>/tmp/err.log", "go test ./... &> /private/tmp/t.log",
 		"ls | tee /tmp/list.txt", "ls | sudo tee -a /private/tmp/list.txt", "cat > /tmp/script.sh <<'EOF'\necho hi\nEOF",
+		"cp a /tmp/b", "cp -r build /private/tmp/", "mv out.log /tmp", "touch /tmp/x", "mkdir -p /tmp/work/a", "install -m 644 a /tmp/a",
+		"curl -s -o /tmp/x.json https://example.com/x", "dd if=a of=/tmp/b", "mktemp -p /tmp x.XXXX", "rsync -a build/ /tmp/build/",
 	} {
 		cases = append(cases, houseCase{"Bash", bashIn(cmd), "deny:tmp-working-file-bash"})
 	}
@@ -137,6 +139,8 @@ func TestHouseRuleTmpWorkingFileBash(t *testing.T) {
 		"cat /tmp/x.log", "grep -c foo < /tmp/x.log", "ls /tmp", "diff /tmp/a tmp/b > tmp/diff.txt", "mktemp -d tmp/task.XXXXXX",
 		"mktemp -d " + filepath.ToSlash(root) + "/tmp/task.XXXXXX", "echo hi > tmp/out.log", "ls | tee tmp/list.txt", "echo '> /tmp/x'",
 		"echo mktemp", "cp /tmp/a tmp/a", "make check > tmp/check.log 2>&1; tail -3 tmp/check.log",
+		"mktemp -p tmp x.XXXX", "mktemp -d --tmpdir=tmp task.XXXXXX", "mktemp -dp tmp", "mv /tmp/a tmp/", "rsync -a /tmp/x/ tmp/x/",
+		"cp /tmp/a /tmp/b tmp", "curl -s https://example.com/tmp/x -o tmp/x.json", "touch tmp/x", "dd if=/tmp/a of=tmp/b",
 	} {
 		cases = append(cases, houseCase{"Bash", bashIn(cmd), ""})
 	}
@@ -220,14 +224,18 @@ func TestHouseRuleIssueBeforeCode(t *testing.T) {
 		t.Errorf("the row spoke twice in one session: %q", got)
 	}
 	for cmd, want := range map[string]string{
-		"gh issue view 300":                 "",
-		"gh issue create --title x":         "",
-		"git commit -q -m 'Fix it (#300)'":  "",
-		"gh pr create --title 'Fix (#300)'": "",
-		"git commit -m 'Fix it'":            "inject:issue-before-code",
-		"gh issue list":                     "inject:issue-before-code",
-		"gh pr list":                        "inject:issue-before-code",
-		"echo '#300'":                       "inject:issue-before-code",
+		"gh issue view 300":                "",
+		"gh issue create --title x":        "",
+		"git commit -q -m 'Fix it (#300)'": "",
+		"git commit -q -m \"$(cat <<'EOF'\nFix it (#300)\n\nBody.\nEOF\n)\"": "",
+		"git commit -F - <<'EOF'\nFix it\n\nCloses #300\nEOF":                "",
+		"cat <<'EOF'\n#300\nEOF":                                             "inject:issue-before-code",
+		"git commit -F - <<'EOF'\nFix it\nEOF":                               "inject:issue-before-code",
+		"gh pr create --title 'Fix (#300)'":                                  "",
+		"git commit -m 'Fix it'":                                             "inject:issue-before-code",
+		"gh issue list":                                                      "inject:issue-before-code",
+		"gh pr list":                                                         "inject:issue-before-code",
+		"echo '#300'":                                                        "inject:issue-before-code",
 	} {
 		for name, tbl := range map[string]*ruleTable{"with": table, "without": houseRules(t, root, "issue-seen")} {
 			s := map[string]any{}
