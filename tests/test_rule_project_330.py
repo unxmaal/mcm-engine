@@ -174,3 +174,11 @@ def test_a_decision_in_the_project_and_a_rule_in_the_project_are_both_roots(env)
     link(s, a, b, "contradicts")
     doc = scan(ctx, cursor=f"{cognition.PROTOCOL_VERSION}:rule:0:0", producers=["exploration"])
     assert facts(doc) == [("sources_disagree", tuple(sorted([r(a), r(b)])))]
+
+
+def test_rules_are_counted_by_project_like_other_kinds(env):
+    ctx, tools = env
+    tools["add_rule"](title="scoped", keywords="kw", content="scoped body", project=P)
+    tools["add_rule"](title="shared", keywords="kw", content="shared body")
+    assert ctx.storage.count_by_type(EntityType.RULE, project=P) == 1
+    assert ctx.storage.count_by_type(EntityType.RULE) == 2
