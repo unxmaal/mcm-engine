@@ -371,3 +371,139 @@ func TestWhatASessionsSubagentsWorkedInCountsAsTheSessions(t *testing.T) {
 		t.Errorf("another session's memory was touched: %v", seen)
 	}
 }
+
+func countStats(t *testing.T) *int {
+	t.Helper()
+	n, old := 0, workStat
+	workStat = func(path string) (os.FileInfo, error) {
+		n++
+		return old(path)
+	}
+	t.Cleanup(func() { workStat = old })
+	return &n
+}
+
+func TestWithTheSwitchOffNothingIsRememberedOrShownAndNoFileIsTouched(t *testing.T) {
+	parent := workParent(t)
+	repo, _ := childRepo(t, parent, "boat", claimedLines(1, "Splice the line", "agent-one"))
+	os.Unsetenv("CLAUDE_PLUGIN_OPTION_WORK_STATE")
+	stats, opens := countStats(t), countOpens(t)
+	calls := func() {
+		hookSays(t, slashDir(t, repo), "Bash", bashIn("ls"))
+		hookSays(t, slashDir(t, parent), "Edit", editIn(slashDir(t, filepath.Join(repo, "src", "a.go"))))
+	}
+	for _, value := range []string{"", "0", "off", "no", "false", "live", "2"} {
+		t.Setenv("MCM_WORK_STATE", value)
+		calls()
+		if got := workAdded(t, parent, "compact"); got != "" {
+			t.Errorf("MCM_WORK_STATE=%q: %q", value, got)
+		}
+	}
+	os.Unsetenv("MCM_WORK_STATE")
+	calls()
+	if _, has := stateDoc(t, parent)["s1"]["work_seen"]; has || *stats != 0 || *opens != 0 {
+		t.Fatalf("off: state %v, %d stats, %d opens", stateDoc(t, parent)["s1"], *stats, *opens)
+	}
+	t.Setenv("MCM_WORK_STATE", "1")
+	calls()
+	if seenIn(t, parent, "s1")[repo] == nil || *stats != 2 || *opens != 0 {
+		t.Fatalf("the fixture proves nothing: on, state %v, %d stats, %d opens", stateDoc(t, parent)["s1"], *stats, *opens)
+	}
+	t.Setenv("MCM_WORK_STATE", "0")
+	if got := workAdded(t, parent, "compact"); got != "" || *stats != 2 || *opens != 0 {
+		t.Fatalf("off with a memory: %q, %d stats, %d opens", got, *stats, *opens)
+	}
+	if hookEvent(t, parent, "work") != nil {
+		t.Errorf("row %v", hookEvent(t, parent, "work"))
+	}
+}
+
+func TestATrackerAboveTheSessionsDirectoryWinsAndNothingElseIsShown(t *testing.T) {
+	parent := workParent(t)
+	own := filepath.Join(parent, ".beads", "issues.jsonl")
+	if err := os.MkdirAll(filepath.Dir(own), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	repo, _ := childRepo(t, parent, "boat", claimedLines(1, "Splice the line", "agent-one"))
+	hookSays(t, slashDir(t, repo), "Bash", bashIn("ls"))
+	if got := workAdded(t, parent, "compact"); !strings.Contains(got, "/boat/.beads/issues.jsonl, as of ") {
+		t.Fatalf("the fixture proves nothing: a tracker directory with no file hides the remembered one: %q", got)
+	}
+	if err := os.WriteFile(own, []byte(open("mine-1")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().Add(-3*time.Minute - 5*time.Second)
+	os.Chtimes(own, at, at)
+	stats := countStats(t)
+	want := "\n\n" + workHeader(own, "3 min ago") + ":\nClaimed: none.\nReady (1):\n- mine-1 T mine-1 (P2)"
+	for _, source := range []string{"startup", "resume", "compact"} {
+		if got := workAdded(t, parent, source); got != want {
+			t.Errorf("%s:\n%s\nwant:\n%s", source, got, want)
+		}
+	}
+	row := hookEvent(t, parent, "work")
+	if _, has := row["from"]; has || row["others"] != nil || *stats != 0 {
+		t.Errorf("row %v, %d stats", row, *stats)
+	}
+	if seenIn(t, parent, "s1")[repo] == nil {
+		t.Error("the memory was dropped")
+	}
+}
+
+func TestStateWithoutTheFieldOrWithAnOddOneLoads(t *testing.T) {
+	parent := workParent(t)
+	repo, path := childRepo(t, parent, "boat", open("r-1"))
+	now := itoa(int(time.Now().Unix()))
+	older := `{"builtin_calls": 5, "mutator_calls": 1, "last_reset_at": ` + now + `.5, "first_seen_at": "2026-12-15T00:00:00.000000+00:00"`
+	odd := map[string]string{
+		"an older build": "",
+		"text":           `, "work_seen": "odd"`,
+		"a list":         `, "work_seen": ["` + filepath.ToSlash(repo) + `"]`,
+		"odd values":     `, "work_seen": {"relative/repo": ` + now + `, "/srv/a": "soon", "/srv/b": null, "/srv/c": -4, "/srv/d": {"at": 1}, "": 3}`,
+	}
+	for name, field := range odd {
+		if err := os.WriteFile(statePath(parent), []byte(`{"s1": `+older+field+`}, "s1:a1": 7, "s1:a2": {"work_seen": 3}}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := workAdded(t, parent, "compact"); got != "" {
+			t.Errorf("%s: %q", name, got)
+		}
+		hookSays(t, slashDir(t, repo), "Bash", bashIn("ls"))
+		entry := stateDoc(t, parent)["s1"]
+		if seen, _ := entry["work_seen"].(map[string]any); entry["builtin_calls"] != 6.0 || entry["mutator_calls"] != 1.0 || seen[repo] == nil {
+			t.Errorf("%s: after a call the entry is %v", name, entry)
+		}
+		if got := workAdded(t, parent, "compact"); !strings.HasPrefix(got, "\n\n[mcm-engine] Work state from "+workShownPath(path)+", as of 3 min ago"+workWhy) || strings.Contains(got, "/srv/") {
+			t.Errorf("%s: %q", name, got)
+		}
+		if seen := seenIn(t, parent, "s1"); len(seen) != 1 {
+			t.Errorf("%s: odd memories are kept: %v", name, seen)
+		}
+	}
+}
+
+func TestARememberedPathIsShownWithSlashes(t *testing.T) {
+	old := pathSep
+	defer func() { pathSep = old }()
+	pathSep = '\\'
+	lines, cut := workOthers([]workUsed{{`C:\Users\dev\repo`, float64(workNow.Unix() - 120)}}, workNow, 400)
+	if cut != 0 || len(lines) != 1 || !strings.HasPrefix(lines[0], "Also used by this session: C:/Users/dev/repo/.beads/issues.jsonl, 2 min ago: ") {
+		t.Fatalf("%q", lines)
+	}
+}
+
+func TestATrackerDirectoryWithNoFileIsNotRemembered(t *testing.T) {
+	parent := workParent(t)
+	repo, path := childRepo(t, parent, "boat", open("r-1"))
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	hookSays(t, slashDir(t, repo), "Bash", bashIn("ls"))
+	if err := os.Mkdir(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	hookSays(t, slashDir(t, repo), "Bash", bashIn("ls"))
+	if _, has := stateDoc(t, parent)["s1"]["work_seen"]; has {
+		t.Fatalf("remembered: %v", seenIn(t, parent, "s1"))
+	}
+}
