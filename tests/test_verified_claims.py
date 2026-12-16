@@ -111,6 +111,56 @@ def test_json_string_lists_accepted(env):
     assert claims["unverified"] == UNVERIFIED
 
 
+def test_an_open_claim_keeps_a_due_time_and_a_bad_one_is_dropped_and_named(env):
+    mcp, db, _ = env
+    reply = mcp["session_handoff"](status="s", unverified=[
+        {"claim": "ship rule#3", "check": "read the tag", "due_at": "2026-12-20"},
+        {"claim": "cut over", "check": "read the log", "due_at": " 2026-12-20T17:00:00+01:00 "},
+        {"claim": "ask the vendor", "check": "read the mail", "due_at": "next Tuesday"},
+        {"claim": "no deadline", "check": "c", "due_at": ""},
+    ], verified=[{"claim": "promised but unchecked", "due_at": "2026-12-21T09:00:00Z"},
+                 {"claim": "done", "evidence": "ran it", "due_at": "2026-12-21"}])
+    stored = json.loads(db.execute("SELECT claims FROM sessions ORDER BY id DESC LIMIT 1").fetchone()["claims"])
+    by_claim = {c["claim"]: c for c in stored["unverified"]}
+    assert by_claim["ship rule#3"]["due_at"] == "2026-12-20"
+    assert by_claim["cut over"]["due_at"] == "2026-12-20T17:00:00+01:00"
+    assert by_claim["promised but unchecked"]["due_at"] == "2026-12-21T09:00:00Z"
+    assert "due_at" not in by_claim["ask the vendor"] and "due_at" not in by_claim["no deadline"]
+    assert by_claim["ask the vendor"]["check"] == "read the mail"
+    assert stored["verified"] == [{"claim": "done", "evidence": "ran it"}]
+    assert "due_at" in reply and "next Tuesday" in reply and "2026-12-20" not in reply
+    assert "due_at" not in mcp["session_handoff"](status="s", unverified=UNVERIFIED)
+    for tool in ("session_handoff", "save_snapshot"):
+        assert "due_at" in mcp[tool].__doc__
+    assert "next Tuesday" in mcp["save_snapshot"](unverified=[{"claim": "c", "due_at": "next Tuesday"}])
+
+
+def test_a_due_time_is_an_instant_and_a_bare_date_is_due_when_its_day_ends():
+    from datetime import datetime, timezone
+    from mcm_engine import claims
+    utc = timezone.utc
+    assert claims.due("2026-12-20") == datetime(2026, 12, 21, tzinfo=utc)
+    assert claims.due("2026-12-20T17:00:00+01:00") == datetime(2026, 12, 20, 16, tzinfo=utc)
+    assert claims.due("2026-12-20T17:00:00") == datetime(2026, 12, 20, 17, tzinfo=utc)
+    assert claims.due("2026-12-20T17:00:00Z") == datetime(2026, 12, 20, 17, tzinfo=utc)
+    for bad in (None, "", "soon", "2026-13-40", 20261220, {"at": "2026-12-20"}, "2026-12-20 or so"):
+        assert claims.due(bad) is None
+
+
+def test_resume_shows_the_due_time_and_says_when_it_has_passed():
+    from datetime import datetime, timezone
+    from mcm_engine import claims
+    doc = claims.normalize(None, [{"claim": "ship it", "check": "read the tag", "due_at": "2026-12-20"},
+                                  {"claim": "no date", "check": "c"}])
+    before = claims.render(doc, now=datetime(2026, 12, 20, 23, 59, tzinfo=timezone.utc))
+    after = claims.render(doc, now=datetime(2026, 12, 21, 0, 0, tzinfo=timezone.utc))
+    assert "    due: 2026-12-20\n" in before + "\n" and "overdue" not in before
+    assert "    due: 2026-12-20 (overdue)" in after
+    assert before.count("due:") == 1
+    old = claims.decode(json.dumps({"verified": [], "unverified": UNVERIFIED}))
+    assert "due" not in claims.render(old) and "run finishes at 14:00" in claims.render(old)
+
+
 def test_old_signature_calls_unchanged(env):
     mcp, db, _ = env
     r = mcp["session_handoff"](status="done", current_task="t", next_steps="n", blockers="b")
