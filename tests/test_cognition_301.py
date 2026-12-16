@@ -593,7 +593,7 @@ def test_a_conflict_needs_two_live_scoped_ends_and_a_recent_dated_edge(ctx):
 
 def _undated(reads):
     def strip(fn):
-        return lambda kind, entry_id: [dataclasses.replace(x, created_at=None) for x in fn(kind, entry_id)]
+        return lambda *a: [dataclasses.replace(x, created_at=None) for x in fn(*a)]
     return dataclasses.replace(reads, outgoing=strip(reads.outgoing), incoming=strip(reads.incoming))
 
 

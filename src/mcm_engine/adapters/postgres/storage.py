@@ -577,7 +577,7 @@ class PostgresStorage(TypedEntries):
     """
 
     CONTRACT_VERSION: int = CONTRACT_VERSION
-    capabilities: set[Capability] = {Capability.SESSION_HISTORY}
+    capabilities: set[Capability] = {Capability.SESSION_HISTORY, Capability.RELATION_LIMIT}
 
     def __init__(
         self,
@@ -1070,27 +1070,28 @@ class PostgresStorage(TypedEntries):
 
     def list_outgoing_relations(
         self, source_type: EntityType, source_id: int,
-        *, caller: Optional[str] = None,
+        *, caller: Optional[str] = None, limit: Optional[int] = None,
     ) -> list[RelationRow]:
-        with self._conn.cursor() as cur:
-            cur.execute(
-                "SELECT * FROM relations "
-                "WHERE source_type = %s AND source_id = %s",
-                (source_type.value, source_id),
-            )
-            rows = cur.fetchall()
-        return [_relation_from_row(r) for r in rows]
+        sql = "SELECT * FROM relations WHERE source_type = %s AND source_id = %s"
+        if limit is not None:
+            sql += " ORDER BY id LIMIT %s"
+        return self._relations(sql, source_type, source_id, limit)
 
     def list_incoming_relations(
         self, target_type: EntityType, target_id: int,
-        *, caller: Optional[str] = None,
+        *, caller: Optional[str] = None, limit: Optional[int] = None,
     ) -> list[RelationRow]:
+        sql = "SELECT * FROM relations WHERE target_type = %s AND target_id = %s"
+        if limit is not None:
+            sql += " ORDER BY id LIMIT %s"
+        return self._relations(sql, target_type, target_id, limit)
+
+    def _relations(self, sql: str, etype: EntityType, entry_id: int, limit: Optional[int]) -> list[RelationRow]:
+        if limit is not None and limit <= 0:
+            return []
+        params = (etype.value, entry_id) if limit is None else (etype.value, entry_id, limit)
         with self._conn.cursor() as cur:
-            cur.execute(
-                "SELECT * FROM relations "
-                "WHERE target_type = %s AND target_id = %s",
-                (target_type.value, target_id),
-            )
+            cur.execute(sql, params)
             rows = cur.fetchall()
         return [_relation_from_row(r) for r in rows]
 

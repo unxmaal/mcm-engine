@@ -72,8 +72,8 @@ class Scope:
 class Reads:
     entry: Callable[[str, int], Optional[Entry]]
     page: Callable[[str, int, int], list]
-    outgoing: Callable[[str, int], list]
-    incoming: Callable[[str, int], list]
+    outgoing: Callable[[str, int, int], list]
+    incoming: Callable[[str, int, int], list]
     handoff: Callable[[Optional[str], Optional[str]], Any]
     snapshot: Callable[[Optional[str], Optional[str]], Any]
     rule_events: Callable[[int, int], list]
@@ -85,12 +85,16 @@ def storage_reads(storage) -> Reads:
     caps = getattr(storage, "capabilities", ())
     history = {"handoffs": lambda principal, workspace, limit: storage.list_sessions(
         principal=principal, workspace=workspace, limit=limit)} if Capability.SESSION_HISTORY in caps else {}
+    bounded = Capability.RELATION_LIMIT in caps
+
+    def edges(read):
+        return lambda kind, entry_id, limit: read(EntityType(kind), entry_id, **({"limit": limit} if bounded else {}))
     return Reads(
         **history,
         entry=lambda kind, entry_id: read_entry(storage, EntityType(kind), entry_id),
         page=lambda kind, after_id, limit: storage.page_entries_unified(kind, after_id=after_id, limit=limit),
-        outgoing=lambda kind, entry_id: storage.list_outgoing_relations(EntityType(kind), entry_id),
-        incoming=lambda kind, entry_id: storage.list_incoming_relations(EntityType(kind), entry_id),
+        outgoing=edges(storage.list_outgoing_relations),
+        incoming=edges(storage.list_incoming_relations),
         handoff=lambda principal, workspace: storage.get_last_session(principal=principal, workspace=workspace),
         snapshot=lambda principal, workspace: storage.get_last_snapshot(principal=principal, workspace=workspace),
         rule_events=lambda rule_id, limit: storage.list_rule_events(rule_id, limit=limit),
@@ -244,9 +248,10 @@ class _Run:
     def edges(self, ref: tuple) -> list:
         if ref not in self._edges:
             self.tick()
-            rows = {r.id: r for r in self.reads.outgoing(ref[0], ref[1])}
+            ask = self.policy.edge_rows + 1
+            rows = {r.id: r for r in self.reads.outgoing(ref[0], ref[1], ask)}
             self.tick()
-            rows.update({r.id: r for r in self.reads.incoming(ref[0], ref[1])})
+            rows.update({r.id: r for r in self.reads.incoming(ref[0], ref[1], ask)})
             ordered = [rows[i] for i in sorted(rows)]
             if len(ordered) > self.policy.edge_rows:
                 ordered, self.stat["truncated"] = ordered[:self.policy.edge_rows], True

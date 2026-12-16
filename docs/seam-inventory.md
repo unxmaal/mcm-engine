@@ -454,8 +454,8 @@ method shapes (preliminary — Phase 0 will refine):
 
 **Relations:**
 - `insert_relation(RelationRow) -> int | None`  (None on UNIQUE violation)
-- `list_outgoing_relations(source_type, source_id) -> list[Row]`
-- `list_incoming_relations(target_type, target_id) -> list[Row]`
+- `list_outgoing_relations(source_type, source_id, limit=None) -> list[Row]`  (`limit` with capability `relation_limit`, #330)
+- `list_incoming_relations(target_type, target_id, limit=None) -> list[Row]`
 
 **Sessions + snapshots:**
 - `insert_session(SessionRow) -> int`
@@ -989,3 +989,10 @@ reads `entries` and consults it for visibility, rank terms and the hit text.
 - `adapters/sqlite/storage.py`: 55 → 56. `list_sessions` is one SELECT: exact
   principal and workspace (`IS`, so None matches NULL only), newest first, `LIMIT`.
 - `adapters/postgres/storage.py`: 56 → 57. Same, with `IS NOT DISTINCT FROM`.
+
+## Addendum: relation reads take a limit (issue #330)
+
+- `adapters/sqlite/storage.py`: 56 → 55. `list_outgoing_relations` and
+  `list_incoming_relations` share one `_relations` statement; with `limit` it
+  ends `ORDER BY id LIMIT ?`.
+- `adapters/postgres/storage.py`: 57 → 56. Same, as one `cur.execute`.

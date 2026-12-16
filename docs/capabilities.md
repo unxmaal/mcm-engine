@@ -84,6 +84,18 @@ A `StorageBackend` can list the earlier handoffs of one scope (#330).
 - **Honest fallback:** the `pending_intention` producer does not compare
   handoffs; it still compares a handoff with its later checkpoint.
 
+### `Capability.RELATION_LIMIT`
+
+A `StorageBackend` bounds a relation read in the query (#330).
+
+- **Implies:** `list_outgoing_relations` and `list_incoming_relations` take
+  `limit=` and return at most that many rows, lowest ids first, with the
+  limit in the statement the store runs. No `limit` returns every row in no
+  promised order, as before. A `limit` of zero or less returns nothing.
+- **Declared by:** `SqliteStorage`, `PostgresStorage`.
+- **Honest fallback:** the caller does not pass `limit`, reads every row and
+  cuts the list itself.
+
 ## Why an enum and not a method on the Protocol
 
 Two alternatives we rejected:

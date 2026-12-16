@@ -27,6 +27,13 @@ versioning.
   producer reports `open_item_overdue` with the `overdue` urgency from the
   due time on, and nothing about the deadline before it; the Go hook has the
   sentence for it. A claim that names no entry gives no candidate, as before.
+- **Relation reads take a limit** (#330). `list_outgoing_relations` and
+  `list_incoming_relations` accept `limit=` behind the new capability
+  `relation_limit`: at most that many rows, lowest ids first, with the limit
+  in the query. The cognition producers read 65 rows each way where they
+  read every edge of an entry and kept 64; more than 64 is still reported as
+  truncated, and the rows kept are the same. Without `limit` the reads are
+  unchanged, and `get_related` and `trace_chain` do not pass one.
 
 ### Changed
 - **Work state follows the session into the repository it works in** (#356).
