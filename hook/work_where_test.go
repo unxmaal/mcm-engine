@@ -285,3 +285,89 @@ func TestOtherTrackersThatDoNotFitAreCounted(t *testing.T) {
 		t.Fatalf("none: %q", lines)
 	}
 }
+
+func TestARememberedTrackerWhoseFileIsGoneIsDroppedAndNotShown(t *testing.T) {
+	parent := workParent(t)
+	boat, boatPath := childRepo(t, parent, "boat", claimedLines(1, "Splice the line", "agent-one")+open("r-1"))
+	shed, shedPath := childRepo(t, parent, "shed", open("s-1"))
+	yard, _ := childRepo(t, parent, "yard", open("y-1"))
+	for _, root := range []string{boat, shed, yard} {
+		hookSays(t, slashDir(t, root), "Bash", bashIn("ls"))
+	}
+	usedAgo(t, parent, "s1", boat, 12*time.Minute)
+	usedAgo(t, parent, "s1", shed, 4*time.Minute)
+	usedAgo(t, parent, "s1", yard, 20*time.Minute)
+	if err := os.Remove(shedPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(yard); err != nil {
+		t.Fatal(err)
+	}
+	want := "\n\n[mcm-engine] Work state from " + workShownPath(boatPath) + ", as of 3 min ago" + workWhy + "12 min ago)" + oneClaimOneReady
+	if got := workAdded(t, parent, "compact"); got != want {
+		t.Fatalf("\n%s\nwant:\n%s", got, want)
+	}
+	if seen := seenIn(t, parent, "s1"); len(seen) != 1 || seen[boat] == nil {
+		t.Fatalf("still remembered: %v", seen)
+	}
+	if n := getInt(readState(statePath(parent))["s1"].(map[string]any), "builtin_calls"); n != 3 {
+		t.Errorf("the entry lost its count: %d", n)
+	}
+	if err := os.RemoveAll(filepath.Join(boat, ".beads")); err != nil {
+		t.Fatal(err)
+	}
+	for _, source := range []string{"compact", "startup"} {
+		if got := workAdded(t, parent, source); got != "" {
+			t.Errorf("%s: a tracker that is gone was shown: %q", source, got)
+		}
+	}
+	if seen := seenIn(t, parent, "s1"); len(seen) != 0 {
+		t.Errorf("still remembered: %v", seen)
+	}
+	if row := hookEvent(t, parent, "work"); row["from"] != "session" || row["claimed"] != 1.0 {
+		t.Errorf("the last row is not the one shown: %v", row)
+	}
+}
+
+func agentCall(t *testing.T, session, agent, cwd string) {
+	t.Helper()
+	captured(t, func() {
+		runPreToolUse(event(map[string]any{"hook_event_name": "PreToolUse", "session_id": session, "agent_id": agent,
+			"cwd": slashDir(t, cwd), "tool_name": "Bash", "tool_input": bashIn("ls")}))
+	})
+}
+
+func TestWhatASessionsSubagentsWorkedInCountsAsTheSessions(t *testing.T) {
+	parent := workParent(t)
+	boat, boatPath := childRepo(t, parent, "boat", claimedLines(1, "Splice the line", "agent-one")+open("r-1"))
+	shed, shedPath := childRepo(t, parent, "shed", open("s-1"))
+	yard, _ := childRepo(t, parent, "yard", open("y-1"))
+	hookSays(t, slashDir(t, parent), "Bash", bashIn("ls"))
+	agentCall(t, "s1", "a1", boat)
+	agentCall(t, "s1", "a2", shed)
+	agentCall(t, "s1", "a2", boat)
+	agentCall(t, "s10", "a1", yard)
+	agentCall(t, "s2", "a1", yard)
+	usedAgo(t, parent, "s1:a1", boat, 4*time.Minute)
+	usedAgo(t, parent, "s1:a2", boat, 30*time.Minute)
+	usedAgo(t, parent, "s1:a2", shed, 12*time.Minute)
+	want := "\n\n[mcm-engine] Work state from " + workShownPath(boatPath) + ", as of 3 min ago" + workWhy + "4 min ago)" + oneClaimOneReady +
+		alsoUsed(shedPath, "12 min ago", "0 claimed, 1 ready.")
+	if got := workAdded(t, parent, "compact"); got != want {
+		t.Fatalf("\n%s\nwant:\n%s", got, want)
+	}
+	if err := os.RemoveAll(filepath.Join(boat, ".beads")); err != nil {
+		t.Fatal(err)
+	}
+	if got := workAdded(t, parent, "compact"); !strings.Contains(got, workShownPath(shedPath)+", as of 3 min ago"+workWhy+"12 min ago)") {
+		t.Fatalf("after the latest went: %s", got)
+	}
+	for _, key := range []string{"s1:a1", "s1:a2"} {
+		if seen := seenIn(t, parent, key); seen[boat] != nil {
+			t.Errorf("%s still remembers it: %v", key, seen)
+		}
+	}
+	if seen := seenIn(t, parent, "s10:a1"); seen[yard] == nil {
+		t.Errorf("another session's memory was touched: %v", seen)
+	}
+}
