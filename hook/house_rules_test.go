@@ -224,20 +224,21 @@ func TestHouseRuleIssueBeforeCode(t *testing.T) {
 	if got := outcomeOf(table, "Edit", editIn(src), s, root); got != "" {
 		t.Errorf("the row spoke twice in one session: %q", got)
 	}
-	for cmd, want := range map[string]string{
-		"gh issue view 300":                "",
-		"gh issue create --title x":        "",
-		"git commit -q -m 'Fix it (#300)'": "",
-		"git commit -q -m \"$(cat <<'EOF'\nFix it (#300)\n\nBody.\nEOF\n)\"": "",
-		"git commit -F - <<'EOF'\nFix it\n\nCloses #300\nEOF":                "",
-		"cat <<'EOF'\n#300\nEOF":                                             "inject:issue-before-code",
-		"git commit -F - <<'EOF'\nFix it\nEOF":                               "inject:issue-before-code",
-		"gh pr create --title 'Fix (#300)'":                                  "",
-		"git commit -m 'Fix it'":                                             "inject:issue-before-code",
-		"gh issue list":                                                      "inject:issue-before-code",
-		"gh pr list":                                                         "inject:issue-before-code",
-		"echo '#300'":                                                        "inject:issue-before-code",
-	} {
+	after := map[string]string{
+		"gh issue view 300":                 "",
+		"gh issue create --title x":         "",
+		"git commit -q -m 'Fix it (#300)'":  "",
+		"gh pr create --title 'Fix (#300)'": "",
+		"git commit -m 'Fix it'":            "inject:issue-before-code",
+		"gh issue list":                     "inject:issue-before-code",
+		"gh pr list":                        "inject:issue-before-code",
+		"echo '#300'":                       "inject:issue-before-code",
+	}
+	after["git commit -q -m \"$(cat <<'EOF'\nFix it (#300)\n\nBody.\nEOF\n)\""] = ""
+	after["git commit -F - <<'EOF'\nFix it\n\nCloses #300\nEOF"] = ""
+	after["cat <<'EOF'\n#300\nEOF"] = "inject:issue-before-code"
+	after["git commit -F - <<'EOF'\nFix it\nEOF"] = "inject:issue-before-code"
+	for cmd, want := range after {
 		for name, tbl := range map[string]*ruleTable{"with": table, "without": houseRules(t, root, "issue-seen")} {
 			s := map[string]any{}
 			outcomeOf(tbl, "Bash", bashIn(cmd), s, root)
