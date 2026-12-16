@@ -1025,7 +1025,9 @@ def _many_facts(s) -> list:
     return [r(d) for d in decisions]
 
 
-def test_the_answer_is_capped_in_count_and_bytes(ctx, tools):
+def test_the_answer_is_capped_in_count_and_bytes(ctx, tools, monkeypatch):
+    real = cognition.scan_store
+    monkeypatch.setattr(cognition, "scan_store", lambda *a, **kw: real(*a, **{"clock": lambda: 0.0, **kw}))
     watched = _many_facts(ctx.storage)
     doc = scan(ctx, watched=watched, producers=["changed_basis"])
     assert len(doc["candidates"]) == 8 and doc["truncated"] is True
