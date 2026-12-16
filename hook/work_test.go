@@ -630,8 +630,9 @@ func TestOneRowOfCountsPerBlockAndNoTitles(t *testing.T) {
 	if !isNumber || ms < 0 || ms > 5000 || !hasTime || ts <= 0 || bytes < 100 || bytes > workMaxBytes {
 		t.Errorf("ms %v ts %v bytes %v", rec["ms"], ts, bytes)
 	}
+	rest, _ := json.Marshal(rec)
 	for _, private := range []string{"Trim the sails", "demo-", "agent-nine", ".beads", filepath.Base(root)} {
-		if strings.Contains(rows[0], private) {
+		if strings.Contains(string(rest), private) {
 			t.Errorf("the row carries %q: %s", private, rows[0])
 		}
 	}

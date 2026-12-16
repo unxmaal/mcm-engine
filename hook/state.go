@@ -149,7 +149,7 @@ func appendEvent(path string, record map[string]any) {
 var (
 	intFields    = []string{"builtin_calls", "mutator_calls", "lesson_calls", "fixation_run", "fixation_events", "interval_only_warns"}
 	numberFields = []string{"last_reset_at", "last_compaction_at"}
-	dictFields   = []string{"metrics", "edited_files", "covered_topics", "injected_topics", "lessons_shown", "failure_lookups", flagsKey, workSeenKey}
+	dictFields   = []string{"metrics", "edited_files", "covered_topics", "injected_topics", "lessons_shown", "failure_lookups", flagsKey}
 	listFields   = []string{"ambient_suggested"}
 )
 
