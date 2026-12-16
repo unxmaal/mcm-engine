@@ -96,7 +96,7 @@ def _rule_to_entry(r: RuleRow) -> Entry:
         facets["scope"] = r.scope
     return Entry(
         kind="rule", id=r.id, subkind=r.kind, title=r.title,
-        summary=r.description, body=r.content, tags=r.keywords,
+        summary=r.description, body=r.content, tags=r.keywords, project=r.project,
         pinned=bool(r.pinned), status=r.status or "active",
         superseded_by=r.superseded_by, valid_until=r.valid_until,
         hit_count=r.hit_count or 0, last_hit_at=r.last_hit_at,
@@ -180,6 +180,7 @@ def _entry_to_rule(e: Entry) -> RuleRow:
         valid_until=e.valid_until, superseded_by=e.superseded_by, status=e.status,
         importance=int(f.get("importance", 0)), scope=f.get("scope") or "conditional",
         kind=e.subkind or "fact", source_classification=e.source_classification,
+        project=e.project,
     )
 
 

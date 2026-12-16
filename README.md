@@ -264,7 +264,7 @@ Values are documented in [`deploy/helm/mcm-engine/README.md`](deploy/helm/mcm-en
 (bump confidence) · `kb_recall` (recall a claim to quarantine) · `supersede_knowledge` (soft-expire
 old→new finding) · `unsupersede_knowledge` (revive it)
 
-**Rules.** `add_rule` (create a rule; the same title again supersedes the earlier rule; flags injection markers) · `read_rule` ·
+**Rules.** `add_rule` (create a rule, optionally in a `project`; the same title again supersedes the earlier rule whatever its project; flags injection markers) · `read_rule` ·
 `reinforce_rule` · `promote_to_rule` (DB entry → persistent rule) · `import_rules`
 (bulk payload) · `sync_rules` (removed in #233; refuses and changes nothing) · `restore_rule` (un-archive) ·
 `report_outcome` (did it work; any kind of entry via `entity_type`; author≠judge) · `supersede_rule` (soft-expire old→new) ·

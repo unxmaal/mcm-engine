@@ -440,7 +440,7 @@ def _collect_scopes(
             out[etype] = _scope_block(
                 etype, search_backend, storage, counters,
                 query=query, limit=scope_limit,
-                # Rules have no project column.
+                # A rule is shown whatever project the search names (#330).
                 project="" if policy.governed else project,
                 min_rank=gate, bump_counters=policy.tracks_hits,
                 include_archived=include_archived, detail=d, ids_out=ids,

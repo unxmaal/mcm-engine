@@ -85,6 +85,8 @@ def test_import_rules_carries_a_project_per_rule(env):
     assert _one(s, "one").project == "beta" and not _one(s, "two").project
     tools["import_rules"](rules=[{"title": "one", "keywords": "kw", "content": "one again"}])
     assert _one(s, "one").project == "beta"
+    out = {x["title"]: x["project"] for x in json.loads(tools["export_rules"]())["rules"]}
+    assert out == {"one": "beta", "two": ""}
 
 
 def test_a_promoted_rule_takes_the_project_of_its_source(env):
