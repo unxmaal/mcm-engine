@@ -310,8 +310,6 @@ class TypedEntries:
         project: Optional[str] = None, pinned: Optional[bool] = None,
         caller: Optional[str] = None,
     ) -> int:
-        if project is not None and entity_type is EntityType.RULE:
-            raise ValueError("rules has no project column; do not pass project=")
         return self.count_entries(entity_type.value, project=project, pinned=pinned)
 
     # ---- quarantine: a recalled entry leaves entries (#275) --------------------------
