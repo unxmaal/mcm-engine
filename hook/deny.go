@@ -50,8 +50,21 @@ var (
 )
 
 func stripHeredocs(cmd string) string {
+	kept, _ := splitHeredocs(cmd)
+	return kept
+}
+
+func heredocBodies(cmd string) string {
+	if !strings.Contains(cmd, "<<") {
+		return ""
+	}
+	_, bodies := splitHeredocs(cmd)
+	return bodies
+}
+
+func splitHeredocs(cmd string) (kept, bodies string) {
 	lines := strings.Split(cmd, "\n")
-	var out []string
+	var out, in []string
 	for i := 0; i < len(lines); {
 		line := lines[i]
 		out = append(out, line)
@@ -62,12 +75,13 @@ func stripHeredocs(cmd string) string {
 		i++
 		for _, d := range delims {
 			for i < len(lines) && pyStrip(lines[i]) != d {
+				in = append(in, lines[i])
 				i++
 			}
 			i++
 		}
 	}
-	return strings.Join(out, "\n")
+	return strings.Join(out, "\n"), strings.Join(in, "\n")
 }
 
 func denyTokens(cmd string) []string {

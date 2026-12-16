@@ -18,7 +18,12 @@
       "instead": "write under `<project>/tmp/`: `mktemp -d <project>/tmp/<task>.XXXXXX`, `> tmp/<task>/out.log`",
       "when": {"any": [
         {"program": ["mktemp"], "args": [{"match": "^(?:--tmpdir=)?(?:/private)?/tmp(?:/|$)"}]},
-        {"program": ["mktemp"], "not": {"program": ["mktemp"], "args": [{"match": "/"}]}},
+        {"program": ["mktemp"], "not": {"program": ["mktemp"], "args": [{"match": "/|^-[a-zA-Z]*p$|^--tmpdir=."}]}},
+        {"program": ["cp", "mv", "install", "rsync", "ln"], "args": [{"match": "^(?:/private)?/tmp(?:/|$)", "last": true}]},
+        {"program": ["touch", "mkdir"], "args": [{"match": "^(?:/private)?/tmp/."}]},
+        {"program": ["dd"], "args": [{"match": "^of=(?:/private)?/tmp(?:/|$)"}]},
+        {"program": ["curl"], "args": [{"in": ["-o", "--output"]}, {"match": "^(?:/private)?/tmp(?:/|$)", "adjacent": true}]},
+        {"program": ["wget"], "args": [{"in": ["-O", "--output-document"]}, {"match": "^(?:/private)?/tmp(?:/|$)", "adjacent": true}]},
         {"program": ["tee"], "args": [{"match": "^(?:/private)?/tmp(?:/|$)"}]},
         {"tokens": [{"match": "^\\d*>>?\\|?$"}, {"match": "^(?:/private)?/tmp(?:/|$)", "adjacent": true}]},
         {"tokens": [{"match": "^\\d*>>?\\|?(?:/private)?/tmp(?:/|$)"}]}
@@ -74,6 +79,7 @@
       "when": {"any": [
         {"program": ["gh"], "sub": [["issue"], ["create", "view", "comment", "edit"]]},
         {"program": ["git"], "sub": [["commit"]], "words": [{"match": "#\\d+"}]},
+        {"program": ["git"], "sub": [["commit"]], "heredoc": "#\\d+"},
         {"program": ["gh"], "sub": [["pr"]], "words": [{"match": "#\\d+"}]}
       ]}
     },

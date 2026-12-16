@@ -21,6 +21,7 @@ type tokPred struct {
 	Base     bool     `json:"base"`
 	Loop     bool     `json:"loop"`
 	Adjacent bool     `json:"adjacent"`
+	Last     bool     `json:"last"`
 
 	in map[string]bool
 	re *regexp.Regexp
@@ -51,10 +52,11 @@ type cond struct {
 	UnownedDirty *pathSel   `json:"unowned_dirty"`
 	Path         *pathCond  `json:"path"`
 	Content      string     `json:"content"`
+	Heredoc      string     `json:"heredoc"`
 	Flag         *flagCond  `json:"flag"`
 
 	kinds                    int
-	content                  *regexp.Regexp
+	content, heredoc         *regexp.Regexp
 	ref                      *cond
 	program, op, pipelineEnd map[string]bool
 	sub                      []map[string]bool
@@ -181,7 +183,7 @@ func (rc *ruleCompiler) compile(c *cond) error {
 		return errRule
 	}
 	command := hasProgram || len(c.Words) > 0 || len(c.Tokens) > 0 || len(c.Op) > 0 || len(c.PipelineEnd) > 0 ||
-		c.Later != nil || c.Earlier != nil
+		c.Later != nil || c.Earlier != nil || c.Heredoc != ""
 	if !command && len(c.All) == 0 && len(c.Any) == 0 && c.Not == nil && c.Ref == "" &&
 		c.Path == nil && c.Content == "" && c.Flag == nil {
 		return errRule
@@ -202,6 +204,13 @@ func (rc *ruleCompiler) compile(c *cond) error {
 	}
 	if hasProgram {
 		c.program = set(c.Program...)
+	}
+	if c.Heredoc != "" {
+		re, err := regexp.Compile(c.Heredoc)
+		if err != nil {
+			return err
+		}
+		c.heredoc = re
 	}
 	for _, words := range c.Sub {
 		if len(words) == 0 {
@@ -399,11 +408,12 @@ type parsedCmd struct {
 	info  []parsedSeg
 	cwds  []string
 	owned map[string]bool
+	here  string
 }
 
 func (t *ruleTable) parse(command string, call *ruleCall) *parsedCmd {
 	segs := segments(denyTokens(command))
-	p := &parsedCmd{call: call, segs: segs, info: make([]parsedSeg, len(segs))}
+	p := &parsedCmd{call: call, segs: segs, info: make([]parsedSeg, len(segs)), here: heredocBodies(command)}
 	depth := 0
 	for i, s := range segs {
 		ps := &p.info[i]
@@ -453,10 +463,26 @@ func (p *tokPred) ok(tok string, inLoop bool) bool {
 	return p.in[tok] || p.re != nil && p.re.MatchString(tok)
 }
 
+var redirectRE = regexp.MustCompile(`^\d*(?:>>?\|?|<)(.*)$`)
+
+// lastArg reports whether only redirections follow toks[i].
+func lastArg(toks []string, i int) bool {
+	for j := i + 1; j < len(toks); j++ {
+		m := redirectRE.FindStringSubmatch(toks[j])
+		if m == nil {
+			return false
+		}
+		if m[1] == "" {
+			j++
+		}
+	}
+	return true
+}
+
 // hasSeq reports whether toks holds a match for each test, in order.
 func hasSeq(preds []*tokPred, toks []string, loop []bool, from int, pinned bool) bool {
 	for i := from; i < len(toks); i++ {
-		if preds[0].ok(toks[i], loop[i]) &&
+		if preds[0].ok(toks[i], loop[i]) && (!preds[0].Last || lastArg(toks, i)) &&
 			(len(preds) == 1 || hasSeq(preds[1:], toks, loop, i+1, preds[1].Adjacent)) {
 			return true
 		}
@@ -563,6 +589,9 @@ func (c *cond) eval(p *parsedCmd, i int) bool {
 		return false
 	}
 	if len(c.Tokens) > 0 && !hasSeq(c.Tokens, p.segs[i].toks, s.loop, 0, false) {
+		return false
+	}
+	if c.heredoc != nil && !c.heredoc.MatchString(p.here) {
 		return false
 	}
 	if c.op != nil && !c.op[p.segs[i].op] {

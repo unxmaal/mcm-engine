@@ -6,6 +6,16 @@ versioning.
 
 ## [Unreleased]
 
+### Fixed
+- **Three gaps in the example house rows** (#300). `mktemp -p tmp x.XXXX`
+  and `mktemp --tmpdir=tmp` are no longer denied; a copy, move, `touch`,
+  `mkdir`, `dd of=`, `curl -o` or `wget -O` into `/tmp` is denied like a
+  redirect there; an issue number in a commit message passed as a
+  here-document counts as touching an issue. Two row conditions serve
+  them: `"last": true` on an argument test (the last argument, redirects
+  aside) and `"heredoc"` (a pattern over the command's here-document
+  bodies). A hook built before this change skips a row that uses either.
+
 ### Added
 - **A replaced finding, negative or error has a date** (#330). A revision
   (the same topic and kind stored again, a bulk ingest of an existing topic,
