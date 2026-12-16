@@ -230,10 +230,10 @@ func TestTheByteCapCoversTheOtherTrackersToo(t *testing.T) {
 	big, _ := childRepo(t, parent, "big", claimedLines(500, strings.Repeat("é", 300), "agent-one")+open("r-1")+open("r-2")+open("r-3")+open("r-4"))
 	names := []string{deep + "/" + deep + "/a", deep + "/" + deep + "/b"}
 	hookSays(t, slashDir(t, big), "Bash", bashIn("ls"))
-	for _, name := range names {
+	for i, name := range names {
 		root, _ := childRepo(t, parent, name, open("x-1"))
 		hookSays(t, slashDir(t, root), "Bash", bashIn("ls"))
-		usedAgo(t, parent, "s1", root, 400*24*time.Hour)
+		usedAgo(t, parent, "s1", root, time.Duration(400+i)*24*time.Hour)
 	}
 	got := strings.TrimPrefix(workAdded(t, parent, "compact"), "\n\n")
 	if len(got) > workMaxBytes || len(got) < workMaxBytes*3/4 {
@@ -253,8 +253,9 @@ func TestTheByteCapCoversTheOtherTrackersToo(t *testing.T) {
 		t.Errorf("%d claimed lines under:\n%s", shown, got)
 	}
 	for i, name := range names {
-		if want := "/" + name[len(name)-30:] + "/.beads/issues.jsonl, 400 days ago: 0 claimed, 1 ready."; !strings.HasSuffix(lines[len(lines)-1-i], want) {
-			t.Errorf("line %q does not end %q", lines[len(lines)-1-i], want)
+		line := lines[len(lines)-2+i]
+		if want := name[len(name)-30:] + "/.beads/issues.jsonl, " + itoa(400+i) + " days ago: 0 claimed, 1 ready."; !strings.HasPrefix(line, "Also used by this session: ...") || !strings.HasSuffix(line, want) {
+			t.Errorf("line %q does not end %q", line, want)
 		}
 	}
 	if row := hookEvent(t, parent, "work"); row["left_out"] != float64(500-shown+1) || row["bytes"] != float64(len(got)) || row["others"] != 2.0 {

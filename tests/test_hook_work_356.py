@@ -90,6 +90,11 @@ def _call(binary, home, cwd, env, *, tool="Bash", tool_input=None, session="s1")
     assert p.returncode == 0 and p.stderr == b""
 
 
+def _shown(root):
+    path = (root / ".beads" / "issues.jsonl").resolve().as_posix()
+    return path if len(path.encode()) <= 100 else "..." + path[-97:]
+
+
 def _child(parent, name, tool="br"):
     root = parent / "github" / name
     (root / ".git").mkdir(parents=True)
@@ -115,14 +120,12 @@ def test_after_a_compaction_a_session_started_above_its_repos_is_shown_the_one_i
     block = text[len(plain) + 2:]
     assert len(block.encode()) <= 1200
     lines = block.split("\n")
-    shown = (newer / ".beads" / "issues.jsonl").resolve().as_posix()
-    assert lines[0].startswith(f"[mcm-engine] Work state from {shown}, as of ")
+    assert lines[0].startswith(f"[mcm-engine] Work state from {_shown(newer)}, as of ")
     assert "none is above the session's directory, this one was last used by this session " in lines[0]
     claimed = _ids("br", "cmd-list-in_progress.json")
     assert lines[1] == f"Claimed ({len(claimed)}):" and sorted(l.split()[1] for l in lines[2:2 + len(claimed)]) == claimed
-    other = (older / ".beads" / "issues.jsonl").resolve().as_posix()
     n_claimed, n_ready = len(_ids("bd", "cmd-list-in_progress.json")), len(_ids("bd", "cmd-ready.json"))
-    assert lines[-1].startswith(f"Also used by this session: {other}, ")
+    assert lines[-1].startswith(f"Also used by this session: {_shown(older)}, ")
     assert lines[-1].endswith(f": {n_claimed} claimed, {n_ready} ready.")
     row = _rows(parent)[-1]
     assert (row["status"], row["from"], row["claimed"], row["others"]) == ("shown", "session", len(claimed), 1)

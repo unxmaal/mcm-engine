@@ -28,6 +28,7 @@ const (
 	workAsk          = " Ask the tracker what is claimed and ready."
 	workSeenKey      = "work_seen"
 	workSeenKept     = 3
+	workCutBytes     = 50
 )
 
 type workItem struct {
@@ -234,6 +235,33 @@ func workFile(cwd string) (path, root string, ok bool) {
 	return filepath.Join(root, workDir, workName), root, true
 }
 
+// workLoad is the tracker file's bytes and time; status is empty when it was read, else gone, unreadable or too_big.
+func workLoad(path string) (data []byte, mod time.Time, status string) {
+	f, err := workOpen(path)
+	if os.IsNotExist(err) {
+		return nil, mod, "gone"
+	}
+	if err != nil {
+		return nil, mod, "unreadable"
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil || st.IsDir() {
+		return nil, mod, "unreadable"
+	}
+	if st.Size() > workMaxFileBytes {
+		return nil, mod, "too_big"
+	}
+	data, err = io.ReadAll(io.LimitReader(f, workMaxFileBytes+1))
+	if err != nil {
+		return nil, mod, "unreadable"
+	}
+	if len(data) > workMaxFileBytes {
+		return nil, mod, "too_big"
+	}
+	return data, st.ModTime(), ""
+}
+
 // workBlock is the work-state text for a session in cwd and its event-log row; both empty when there is no file.
 func workBlock(cwd string, now time.Time) (string, map[string]any) {
 	path, root, ok := workFile(cwd)
@@ -245,33 +273,19 @@ func workBlock(cwd string, now time.Time) (string, map[string]any) {
 
 // workBlockAt is the block for the tracker at root in at most limit bytes; why says how it was chosen when not by place.
 func workBlockAt(path, root, why string, now time.Time, limit int) (string, map[string]any) {
-	f, err := workOpen(path)
-	if os.IsNotExist(err) {
-		return "", nil
-	}
+	data, mod, status := workLoad(path)
 	shown := workShownPath(path)
-	refuse := func(status, why string) (string, map[string]any) {
-		text := "[mcm-engine] Work state: " + shown + why + workAsk
+	switch status {
+	case "gone":
+		return "", nil
+	case "":
+	default:
+		said := " could not be read."
+		if status == "too_big" {
+			said = " is over " + strconv.Itoa(workMaxFileBytes>>20) + " MB and was not read."
+		}
+		text := "[mcm-engine] Work state: " + shown + said + workAsk
 		return text, map[string]any{"status": status, "bytes": len(text)}
-	}
-	if err != nil {
-		return refuse("unreadable", " could not be read.")
-	}
-	defer f.Close()
-	st, err := f.Stat()
-	if err != nil || st.IsDir() {
-		return refuse("unreadable", " could not be read.")
-	}
-	tooBig := " is over " + strconv.Itoa(workMaxFileBytes>>20) + " MB and was not read."
-	if st.Size() > workMaxFileBytes {
-		return refuse("too_big", tooBig)
-	}
-	data, err := io.ReadAll(io.LimitReader(f, workMaxFileBytes+1))
-	if err != nil {
-		return refuse("unreadable", " could not be read.")
-	}
-	if len(data) > workMaxFileBytes {
-		return refuse("too_big", tooBig)
 	}
 	state := readWork(data, now)
 	rec := map[string]any{"status": "shown", "claimed": len(state.Claimed), "ready": len(state.Ready),
@@ -291,7 +305,7 @@ func workBlockAt(path, root, why string, now time.Time, limit int) (string, map[
 		rec["worktree"] = true
 		tail = append(tail, "This is a git worktree: the tracker may keep its current file in the main checkout.")
 	}
-	head := "[mcm-engine] Work state from " + shown + ", as of " + workAge(now.Sub(st.ModTime())) +
+	head := "[mcm-engine] Work state from " + shown + ", as of " + workAge(now.Sub(mod)) +
 		" (the tracker's file; the tracker was not asked" + why + ")"
 	if len(state.Claimed)+len(state.Ready) == 0 {
 		text := strings.Join(append([]string{head + ": nothing is claimed and nothing is ready."}, tail...), " ")
@@ -437,26 +451,58 @@ func workRemembered(event map[string]any, cwd string) []workUsed {
 	return used
 }
 
-func (u workUsed) why(now time.Time) string {
-	last := time.Unix(0, int64(u.at*1e9))
-	return "; none is above the session's directory, this one was last used by this session " + workAge(now.Sub(last))
+func (u workUsed) file() string { return filepath.Join(u.root, workDir, workName) }
+
+func (u workUsed) ago(now time.Time) string {
+	return workAge(now.Sub(time.Unix(0, int64(u.at*1e9))))
 }
 
-// workRecalled is the block for the tracker this session last worked in, when none is above its directory.
+// workRecalled is the block for the tracker this session last worked in, then a line for each other, when none is above its directory.
 func workRecalled(event map[string]any, cwd string, now time.Time) (string, map[string]any) {
 	used := workRemembered(event, cwd)
 	if len(used) == 0 {
 		return "", nil
 	}
-	u := used[0]
-	text, rec := workBlockAt(filepath.Join(u.root, workDir, workName), u.root, u.why(now), now, workMaxBytes)
-	if rec != nil {
-		rec["from"] = "session"
+	others, cut := workOthers(used[1:], now, workMaxBytes/3)
+	extra := 0
+	for _, line := range others {
+		extra += len(line) + 1
 	}
+	why := "; none is above the session's directory, this one was last used by this session " + used[0].ago(now)
+	text, rec := workBlockAt(used[0].file(), used[0].root, why, now, workMaxBytes-extra)
+	if rec == nil {
+		return "", nil
+	}
+	text = strings.Join(append([]string{text}, others...), "\n")
+	rec["from"], rec["others"], rec["others_cut"], rec["bytes"] = "session", len(used)-1-cut, cut, len(text)
 	return text, rec
 }
 
 // workOthers is one line for each further tracker within limit bytes, and how many were left out.
 func workOthers(rest []workUsed, now time.Time, limit int) ([]string, int) {
-	return nil, 0
+	var lines []string
+	used, cut := 0, 0
+	for i, u := range rest {
+		line := "Also used by this session: " + workWord(workShownPath(u.file()), workPathBytes) + ", " + u.ago(now) + ": "
+		if data, _, status := workLoad(u.file()); status == "" {
+			st := readWork(data, now)
+			line += strconv.Itoa(len(st.Claimed)) + " claimed, " + strconv.Itoa(len(st.Ready)) + " ready."
+		} else {
+			line += "not read."
+		}
+		room := limit
+		if i < len(rest)-1 {
+			room -= workCutBytes
+		}
+		if len(lines) == workSeenKept-1 || used+len(line)+1 > room {
+			cut = len(rest) - i
+			break
+		}
+		lines = append(lines, line)
+		used += len(line) + 1
+	}
+	if cut > 0 {
+		lines = append(lines, "Not shown: "+workCount(cut, "more tracker", "more trackers")+" this session used.")
+	}
+	return lines, cut
 }
