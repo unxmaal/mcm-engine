@@ -432,15 +432,47 @@ type workUsed struct {
 	at   float64
 }
 
-// workRemembered are the trackers this session's calls ran in, the latest first.
+// workRemembered are the trackers the calls of this session and its subagents ran in, the latest first; one whose file is gone is forgotten.
 func workRemembered(event map[string]any, cwd string) []workUsed {
-	entry, _ := readState(statePath(cwd))[agentKey(event)].(map[string]any)
-	seen, _ := entry[workSeenKey].(map[string]any)
-	var used []workUsed
-	for root, v := range seen {
-		if at, ok := asFloat(v); ok && filepath.IsAbs(root) {
-			used = append(used, workUsed{root, at})
+	sid := "default"
+	if v, ok := event["session_id"]; ok {
+		sid = pyStr(v)
+	}
+	sp := statePath(cwd)
+	state := readState(sp)
+	last := map[string]float64{}
+	gone := map[string]bool{}
+	for key, e := range state {
+		entry, _ := e.(map[string]any)
+		seen, _ := entry[workSeenKey].(map[string]any)
+		if key != sid && !strings.HasPrefix(key, sid+":") {
+			continue
 		}
+		dropped := false
+		for root, v := range seen {
+			at, ok := asFloat(v)
+			if ok = ok && at > 0 && filepath.IsAbs(root); ok {
+				if _, checked := gone[root]; !checked {
+					_, err := workStat(workUsed{root: root}.file())
+					gone[root] = os.IsNotExist(err)
+				}
+			}
+			if !ok || gone[root] {
+				delete(seen, root)
+				dropped = true
+				continue
+			}
+			if at > last[root] {
+				last[root] = at
+			}
+		}
+		if dropped {
+			writeState(sp, state, key)
+		}
+	}
+	var used []workUsed
+	for root, at := range last {
+		used = append(used, workUsed{root, at})
 	}
 	sort.Slice(used, func(a, b int) bool {
 		if used[a].at != used[b].at {
