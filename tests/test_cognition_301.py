@@ -759,6 +759,83 @@ def test_the_watched_window_rotates_with_the_cursor(ctx):
     assert len(got[0]) == 8 and got[0] | got[1] == set(watched)
 
 
+def _edge_scan(reads, **kw) -> dict:
+    policy = dataclasses.replace(cognition.POLICY, edge_rows=3)
+    return cognition.scan(reads, cognition.Scope(project=P), producers=["changed_basis"], now=_now(),
+                          clock=lambda: 0.0, policy=policy, **kw)
+
+
+def _spying(s, storage=None):
+    reads, asked = cognition.storage_reads(storage or s), []
+
+    def spy(fn):
+        def call(kind, entry_id, limit):
+            rows = fn(kind, entry_id, limit)
+            asked.append((limit, len(rows)))
+            return rows
+        return call
+    return dataclasses.replace(reads, outgoing=spy(reads.outgoing), incoming=spy(reads.incoming)), asked
+
+
+def test_edge_reads_ask_for_one_more_than_the_cap_and_say_when_there_was_more(ctx):
+    s = ctx.storage
+    d = k(s, "we chose x", kind="decision")
+    bases = [rule(s, f"basis {i}") for i in range(3)]
+    for b in bases:
+        link(s, d, b, "depends_on")
+    reads, asked = _spying(s)
+    doc = _edge_scan(reads, watched=[r(d)])
+    assert asked == [(4, 3), (4, 0)], "one read each way, each bounded by the cap plus one"
+    assert doc["producers"]["changed_basis"]["truncated"] is False and doc["truncated"] is False
+
+    for i in range(4):
+        link(s, k(s, f"note {i}"), d, "related")
+    link(s, d, rule(s, "a fourth basis"), "depends_on")
+    reads, asked = _spying(s)
+    doc = _edge_scan(reads, watched=[r(d)])
+    assert asked == [(4, 4), (4, 4)], "nine edges in the store, at most four rows read each way"
+    assert doc["producers"]["changed_basis"]["truncated"] is True and doc["truncated"] is True
+
+
+def test_the_capped_edges_are_the_lowest_ids_of_both_directions(ctx):
+    s = ctx.storage
+    d = k(s, "we chose x", kind="decision")
+    old, new = rule(s, "old basis"), rule(s, "new basis")
+    link(s, k(s, "note 0"), d, "related")
+    link(s, k(s, "note 1"), d, "related")
+    link(s, d, old, "depends_on")
+    for i in range(6):
+        link(s, k(s, f"later note {i}"), d, "related")
+    assert s.supersede_rule(old[1], new[1], "t")
+    doc = _edge_scan(cognition.storage_reads(s), watched=[r(d)])
+    assert facts(doc) == [("basis_replaced", tuple(sorted([r(d), r(old), r(new)])))], "third edge by id is kept"
+    assert doc["producers"]["changed_basis"]["truncated"] is True
+
+
+def test_an_adapter_without_the_relation_limit_is_read_whole_and_capped_after(ctx):
+    s = ctx.storage
+
+    class Older:
+        capabilities = set()
+
+        def __getattr__(self, name):
+            return getattr(s, name)
+
+        def list_outgoing_relations(self, source_type, source_id, *, caller=None):
+            return s.list_outgoing_relations(source_type, source_id)
+
+        def list_incoming_relations(self, target_type, target_id, *, caller=None):
+            return s.list_incoming_relations(target_type, target_id)
+
+    d = k(s, "we chose x", kind="decision")
+    for i in range(5):
+        link(s, d, rule(s, f"basis {i}"), "depends_on")
+    reads, asked = _spying(s, Older())
+    doc = _edge_scan(reads, watched=[r(d)])
+    assert asked == [(4, 5), (4, 0)]
+    assert doc["producers"]["changed_basis"]["examined"] == 1 and doc["truncated"] is True
+
+
 # ---- read neutrality ----------------------------------------------------------------
 
 def _everything(ctx, tracker) -> dict:
