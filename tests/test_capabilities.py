@@ -73,13 +73,42 @@ def test_capability_values_are_lowercase_strings():
         assert cap.value == cap.name.lower()
 
 
-# ---- v1 adapters declare empty capability sets -----------------------------
+# ---- what each reference adapter declares ----------------------------------
+
+STORAGE_CAPABILITIES = {"session_history", "relation_limit"}
 
 
-def test_sqlite_storage_declares_no_capabilities(tmp_path):
+def test_the_relation_limit_is_in_the_statement_sqlite_runs(tmp_path):
+    from mcm_engine.adapters.sqlite.storage import SqliteStorage
+    from mcm_engine.backends import EntityType
+    s = SqliteStorage(db_path=str(tmp_path / "x.db"))
+    s.ensure_schema()
+    seen = []
+    s._db.conn.set_trace_callback(seen.append)
+    s.list_outgoing_relations(EntityType.KNOWLEDGE, 1, limit=7)
+    s.list_incoming_relations(EntityType.KNOWLEDGE, 1, limit=7)
+    s._db.conn.set_trace_callback(None)
+    asked = [q for q in seen if "FROM relations" in q]
+    assert len(asked) == 2 and all(q.rstrip().endswith("LIMIT 7") for q in asked), asked
+
+
+@pytest.mark.parametrize("method", ["list_outgoing_relations", "list_incoming_relations"])
+def test_the_relation_limit_is_in_the_statement_postgres_sends(method):
+    import inspect
+    from mcm_engine.adapters.postgres.storage import PostgresStorage
+    src = inspect.getsource(getattr(PostgresStorage, method))
+    assert "LIMIT %s" in src and "fetchmany" not in src and "[:limit]" not in src
+
+
+def test_sqlite_storage_declares_exactly_what_it_implements(tmp_path):
     from mcm_engine.adapters.sqlite.storage import SqliteStorage
     s = SqliteStorage(db_path=str(tmp_path / "x.db"))
-    assert s.capabilities == set()
+    assert {str(c) for c in s.capabilities} == STORAGE_CAPABILITIES
+
+
+def test_postgres_storage_declares_what_sqlite_declares():
+    from mcm_engine.adapters.postgres.storage import PostgresStorage
+    assert {str(c) for c in PostgresStorage.capabilities} == STORAGE_CAPABILITIES
 
 
 def test_sqlite_search_declares_no_capabilities(tmp_path):

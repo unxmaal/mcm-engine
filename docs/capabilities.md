@@ -71,6 +71,31 @@ A `SessionStore` persists tracker state across process restarts.
   intentionally lacks this — state lives in-process per OQ-5.
 - **Honest fallback:** start every session with empty tracker state.
 
+### `Capability.SESSION_HISTORY`
+
+A `StorageBackend` can list the earlier handoffs of one scope (#330).
+
+- **Implies:** `list_sessions(principal=, workspace=, limit=)` returns at
+  most `limit` rows, newest first, whose principal and workspace both equal
+  the values given. `None` matches rows with no value. It never means every
+  row and there is no fallback to unscoped rows, unlike `get_last_session`.
+  A `limit` of zero or less returns nothing.
+- **Declared by:** `SqliteStorage`, `PostgresStorage`.
+- **Honest fallback:** the `pending_intention` producer does not compare
+  handoffs; it still compares a handoff with its later checkpoint.
+
+### `Capability.RELATION_LIMIT`
+
+A `StorageBackend` bounds a relation read in the query (#330).
+
+- **Implies:** `list_outgoing_relations` and `list_incoming_relations` take
+  `limit=` and return at most that many rows, lowest ids first, with the
+  limit in the statement the store runs. No `limit` returns every row in no
+  promised order, as before. A `limit` of zero or less returns nothing.
+- **Declared by:** `SqliteStorage`, `PostgresStorage`.
+- **Honest fallback:** the caller does not pass `limit`, reads every row and
+  cuts the list itself.
+
 ## Why an enum and not a method on the Protocol
 
 Two alternatives we rejected:
@@ -89,7 +114,7 @@ Two alternatives we rejected:
 
 `tests/test_capabilities.py` asserts:
 
-- The Capability enum carries the three named flags.
+- The Capability enum carries the named flags.
 - Values are lowercase canonical strings (matches StrEnum convention).
 - Each reference adapter declares the *correct* capability set for
   what it actually does — no false claims.

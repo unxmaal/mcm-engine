@@ -306,7 +306,8 @@ def register_session_tools(
         on a shared store (issue #116). The transport principal is stamped
         automatically; pass workspace when one identity works several projects.
         verified: [{claim, evidence, at}], evidence being a command, file:line or run id; none means unverified.
-        unverified: [{claim, check}], printed first on resume with the check to run.
+        unverified: [{claim, check, due_at}], printed first on resume with the check to run.
+        due_at: optional ISO date or datetime (UTC unless it has an offset; a bare date is due when that day ends); anything else is ignored and named in the reply.
         """
         tracker.record_call("session_handoff")
         # Compute suggestions BEFORE reset_all clears session tracking.
@@ -351,7 +352,7 @@ def register_session_tools(
             # Older DBs may not have the snapshots table — non-fatal.
             pass
 
-        msg = "Session handoff recorded. Counters reset."
+        msg = "Session handoff recorded. Counters reset." + _claims.due_note(verified, unverified)
         if suggestions:
             msg += "\n\n--- Before you go ---\n" + suggestions
         return msg
@@ -403,7 +404,7 @@ def register_session_tools(
         workspace: the label you pass to session_handoff; the checkpoint is
         attached to this workspace's last session.
 
-        verified / unverified: as for session_handoff; a verified claim with no evidence is stored unverified.
+        verified / unverified: as for session_handoff, due_at included; a verified claim with no evidence is stored unverified.
 
         compaction: set by the PreCompact hook. When true, this snapshot marks
         the compaction boundary, so coverage is reconciled non-resident (#156).
@@ -432,7 +433,7 @@ def register_session_tools(
             claims=_claims.encode(_claims.normalize(verified, unverified)),
         ))
         return _with_nudge(
-            f"Snapshot #{seq} saved (session={session_id}).", tracker,
+            f"Snapshot #{seq} saved (session={session_id})." + _claims.due_note(verified, unverified), tracker,
         )
 
     @mcp.tool()

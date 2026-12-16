@@ -108,6 +108,12 @@ class Capability(StrEnum):
     #: SessionStore would.
     DURABLE_SESSION = "durable_session"
 
+    #: Storage adapter implements list_sessions (#330).
+    SESSION_HISTORY = "session_history"
+
+    #: Storage adapter's relation reads take limit= and apply it in the query, lowest ids first (#330).
+    RELATION_LIMIT = "relation_limit"
+
 
 # ---------------------------------------------------------------------------
 # Row dataclasses — the boundary shape between engine and adapter.
@@ -627,12 +633,14 @@ class StorageBackend(Protocol):
 
     def list_outgoing_relations(
         self, source_type: EntityType, source_id: int,
-        *, caller: Optional[str] = None,
-    ) -> list[RelationRow]: ...
+        *, caller: Optional[str] = None, limit: Optional[int] = None,
+    ) -> list[RelationRow]:
+        """limit= only with capability RELATION_LIMIT: at most that many rows, lowest ids first."""
+        ...
 
     def list_incoming_relations(
         self, target_type: EntityType, target_id: int,
-        *, caller: Optional[str] = None,
+        *, caller: Optional[str] = None, limit: Optional[int] = None,
     ) -> list[RelationRow]: ...
 
     # ---- Sessions + snapshots ----
@@ -641,6 +649,12 @@ class StorageBackend(Protocol):
         self, *, caller: Optional[str] = None,
         principal: Optional[str] = None, workspace: Optional[str] = None,
     ) -> Optional[SessionRow]: ...
+    def list_sessions(
+        self, *, principal: Optional[str], workspace: Optional[str], limit: int,
+        caller: Optional[str] = None,
+    ) -> list[SessionRow]:
+        """Capability SESSION_HISTORY: newest first, exact scope only; None matches rows with no value, not every row."""
+        ...
     def next_snapshot_seq(self, session_id: Optional[int]) -> int: ...
     def insert_snapshot(self, row: SnapshotRow) -> int: ...
     def get_last_snapshot(

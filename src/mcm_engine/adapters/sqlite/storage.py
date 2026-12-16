@@ -232,7 +232,7 @@ class SqliteStorage(TypedEntries):
     """StorageBackend implementation against SQLite + FTS5."""
 
     CONTRACT_VERSION: int = CONTRACT_VERSION
-    capabilities: set[Capability] = set()
+    capabilities: set[Capability] = {Capability.SESSION_HISTORY, Capability.RELATION_LIMIT}
 
     def __init__(self, db_path: str | Any = ":memory:", db: Optional[KnowledgeDB] = None):
         # Either share a KnowledgeDB instance with sibling adapters, or
@@ -687,23 +687,24 @@ class SqliteStorage(TypedEntries):
 
     def list_outgoing_relations(
         self, source_type: EntityType, source_id: int,
-        *, caller: Optional[str] = None,
+        *, caller: Optional[str] = None, limit: Optional[int] = None,
     ) -> list[RelationRow]:
-        rows = self._db.execute(
-            "SELECT * FROM relations WHERE source_type = ? AND source_id = ?",
-            (source_type.value, source_id),
-        ).fetchall()
-        return [_relation_from_row(r) for r in rows]
+        return self._relations("source", source_type, source_id, limit)
 
     def list_incoming_relations(
         self, target_type: EntityType, target_id: int,
-        *, caller: Optional[str] = None,
+        *, caller: Optional[str] = None, limit: Optional[int] = None,
     ) -> list[RelationRow]:
-        rows = self._db.execute(
-            "SELECT * FROM relations WHERE target_type = ? AND target_id = ?",
-            (target_type.value, target_id),
-        ).fetchall()
-        return [_relation_from_row(r) for r in rows]
+        return self._relations("target", target_type, target_id, limit)
+
+    def _relations(self, end: str, etype: EntityType, entry_id: int, limit: Optional[int]) -> list[RelationRow]:
+        if limit is not None and limit <= 0:
+            return []
+        sql = f"SELECT * FROM relations WHERE {end}_type = ? AND {end}_id = ?"
+        params: tuple[Any, ...] = (etype.value, entry_id)
+        if limit is not None:
+            sql, params = sql + " ORDER BY id LIMIT ?", (*params, limit)
+        return [_relation_from_row(r) for r in self._db.execute(sql, params).fetchall()]
 
     # ---- Sessions + snapshots ----
 
@@ -766,6 +767,18 @@ class SqliteStorage(TypedEntries):
             (*where_params, *order_params),
         ).fetchone()
         return _session_from_row(r) if r else None
+
+    def list_sessions(
+        self, *, principal: Optional[str], workspace: Optional[str], limit: int,
+        caller: Optional[str] = None,
+    ) -> list[SessionRow]:
+        if limit <= 0:
+            return []
+        rows = self._db.execute(
+            "SELECT * FROM sessions WHERE principal IS ? AND workspace IS ? ORDER BY id DESC LIMIT ?",
+            (principal, workspace, limit),
+        ).fetchall()
+        return [_session_from_row(r) for r in rows]
 
     def next_snapshot_seq(self, session_id: Optional[int]) -> int:
         if session_id is None:

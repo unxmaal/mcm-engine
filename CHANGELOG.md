@@ -6,6 +6,35 @@ versioning.
 
 ## [Unreleased]
 
+### Added
+- **An open item carried through two handoffs running is an unprompted
+  candidate** (#330). The `pending_intention` producer compared a handoff
+  only with its own later checkpoint. It now also reads the handoff stored
+  just before it in the same principal and workspace, and reports an open
+  check or blocker that names the same entry in both. One handoff, a handoff
+  that skipped the item, or a handoff in another scope says nothing. The
+  storage port gains `list_sessions(principal, workspace, limit)` behind the
+  new capability `session_history`, declared by the SQLite and Postgres
+  adapters. `CONTRACT_VERSION` stays 2: an adapter that does not declare the
+  capability is not asked, and the producer keeps its old behavior there.
+- **An open claim can carry a due time** (#330). An item of `unverified` in
+  `session_handoff` and `save_snapshot` may hold `due_at`, an ISO date or
+  datetime (UTC unless it has an offset; a bare date falls due when that day
+  ends). Resume prints it, with `(overdue)` once it has passed. A value that
+  is not an ISO date or datetime is dropped, the claim is kept, and the
+  tool's reply names what was ignored. Handoffs stored without it read as
+  before. When the claim names an entry (`rule#12`), the `pending_intention`
+  producer reports `open_item_overdue` with the `overdue` urgency from the
+  due time on, and nothing about the deadline before it; the Go hook has the
+  sentence for it. A claim that names no entry gives no candidate, as before.
+- **Relation reads take a limit** (#330). `list_outgoing_relations` and
+  `list_incoming_relations` accept `limit=` behind the new capability
+  `relation_limit`: at most that many rows, lowest ids first, with the limit
+  in the query. The cognition producers read 65 rows each way where they
+  read every edge of an entry and kept 64; more than 64 is still reported as
+  truncated, and the rows kept are the same. Without `limit` the reads are
+  unchanged, and `get_related` and `trace_chain` do not pass one.
+
 ### Changed
 - **Work state follows the session into the repository it works in** (#356).
   With `MCM_WORK_STATE=1` the Go hook now remembers the tracker of each

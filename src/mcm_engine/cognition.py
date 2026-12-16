@@ -12,7 +12,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Optional
 
 from . import claims as _claims
-from .backends import EntityType, Entry
+from .backends import Capability, EntityType, Entry
 from .policies import archived, hidden, policy_for, rank_inputs, read_entry
 
 PROTOCOL_VERSION = 1
@@ -27,6 +27,7 @@ TEMPLATES: dict[str, tuple[str, ...]] = {
     "intention.repeated": ("source", "seen_again", "item", "about"),
     "intention.dependency_replaced": ("source", "item", "about", "successor"),
     "intention.dependency_expired": ("source", "item", "about"),
+    "intention.overdue": ("source", "item", "about"),
     "conflict.contradicts": ("a", "b"),
     "explore.related_replaced": ("entry", "related", "relation", "successor"),
     "explore.related_expired": ("entry", "related", "relation"),
@@ -52,6 +53,7 @@ class Policy:
     candidate_ttl_s: int = 86400
     label_chars: int = 48
     item_refs: int = 4
+    handoff_rows: int = 2
     text_chars: int = 4000
 
 
@@ -70,20 +72,29 @@ class Scope:
 class Reads:
     entry: Callable[[str, int], Optional[Entry]]
     page: Callable[[str, int, int], list]
-    outgoing: Callable[[str, int], list]
-    incoming: Callable[[str, int], list]
+    outgoing: Callable[[str, int, int], list]
+    incoming: Callable[[str, int, int], list]
     handoff: Callable[[Optional[str], Optional[str]], Any]
     snapshot: Callable[[Optional[str], Optional[str]], Any]
     rule_events: Callable[[int, int], list]
+    handoffs: Callable[[Optional[str], Optional[str], int], list] = lambda principal, workspace, limit: []
 
 
 def storage_reads(storage) -> Reads:
     """The counter-neutral reads of a storage backend."""
+    caps = getattr(storage, "capabilities", ())
+    history = {"handoffs": lambda principal, workspace, limit: storage.list_sessions(
+        principal=principal, workspace=workspace, limit=limit)} if Capability.SESSION_HISTORY in caps else {}
+    bounded = Capability.RELATION_LIMIT in caps
+
+    def edges(read):
+        return lambda kind, entry_id, limit: read(EntityType(kind), entry_id, **({"limit": limit} if bounded else {}))
     return Reads(
+        **history,
         entry=lambda kind, entry_id: read_entry(storage, EntityType(kind), entry_id),
         page=lambda kind, after_id, limit: storage.page_entries_unified(kind, after_id=after_id, limit=limit),
-        outgoing=lambda kind, entry_id: storage.list_outgoing_relations(EntityType(kind), entry_id),
-        incoming=lambda kind, entry_id: storage.list_incoming_relations(EntityType(kind), entry_id),
+        outgoing=edges(storage.list_outgoing_relations),
+        incoming=edges(storage.list_incoming_relations),
         handoff=lambda principal, workspace: storage.get_last_session(principal=principal, workspace=workspace),
         snapshot=lambda principal, workspace: storage.get_last_snapshot(principal=principal, workspace=workspace),
         rule_events=lambda rule_id, limit: storage.list_rule_events(rule_id, limit=limit),
@@ -237,9 +248,10 @@ class _Run:
     def edges(self, ref: tuple) -> list:
         if ref not in self._edges:
             self.tick()
-            rows = {r.id: r for r in self.reads.outgoing(ref[0], ref[1])}
+            ask = self.policy.edge_rows + 1
+            rows = {r.id: r for r in self.reads.outgoing(ref[0], ref[1], ask)}
             self.tick()
-            rows.update({r.id: r for r in self.reads.incoming(ref[0], ref[1])})
+            rows.update({r.id: r for r in self.reads.incoming(ref[0], ref[1], ask)})
             ordered = [rows[i] for i in sorted(rows)]
             if len(ordered) > self.policy.edge_rows:
                 ordered, self.stat["truncated"] = ordered[:self.policy.edge_rows], True
@@ -284,7 +296,7 @@ class _Run:
         return e, state
 
     def candidate(self, fact: str, refs: list, revision: str, template: str, params: dict, *,
-                  confidence: str, urgency: str, evidence_at: Any = None,
+                  confidence: str, urgency: str, evidence_at: Any = None, due_at: Any = None,
                   expect: Optional[dict] = None) -> Optional[Candidate]:
         if not valid_params(template, params):
             self.reject("bad_template")
@@ -294,7 +306,7 @@ class _Run:
             evidence_revision=revision, project=self.scope.project, workspace=self.scope.workspace,
             observed_at=_iso(self.now), evidence_at=_iso(evidence_at),
             expires_at=_iso(self.now + timedelta(seconds=self.policy.candidate_ttl_s)),
-            confidence=confidence, urgency=urgency, template=template,
+            confidence=confidence, urgency=urgency, template=template, due_at=_iso(due_at),
             params=tuple(sorted(params.items())), expect=tuple(sorted((expect or {}).items())))
 
     def recent(self, when: Optional[datetime]) -> bool:
@@ -476,17 +488,21 @@ def conflicting_evidence(run: _Run, out: list, checks: list) -> None:
 def _items(claims_raw: Any, blockers: Any, policy: Policy) -> tuple:
     doc = _claims.decode(claims_raw if isinstance(claims_raw, str) else None)
     opened: set = set()
+    dues: dict = {}
     for c in doc["unverified"][:32]:
         if isinstance(c, dict):
             refs = _text_refs(f"{c.get('claim', '')} {c.get('check', '')}", policy)
             if refs:
                 opened.add(("check", refs))
+                when = _claims.due(c.get("due_at"))
+                if when is not None:
+                    dues[("check", refs)] = min(when, dues.get(("check", refs), when))
     for line in str(blockers or "")[:policy.text_chars].splitlines()[:32]:
         refs = _text_refs(line, policy)
         if refs:
             opened.add(("blocker", refs))
     done = {_text_refs(c.get("claim", ""), policy) for c in doc["verified"][:32] if isinstance(c, dict)}
-    return opened, done - {()}
+    return opened, done - {()}, dues
 
 
 @_bounded
@@ -498,8 +514,10 @@ def pending_intention(run: _Run, out: list, handoff: Any) -> None:
     snap = run.reads.snapshot(run.scope.principal, run.scope.workspace or None)
     later = snap if (snap is not None and snap.session_id == handoff.id
                      and (snap.sequence_num or 0) > 1) else None
-    first, done = _items(handoff.claims, handoff.blockers, run.policy)
-    again, done_later = _items(later.claims, later.blockers, run.policy) if later else (set(), set())
+    first, done, due_first = _items(handoff.claims, handoff.blockers, run.policy)
+    again, done_later, due_again = _items(later.claims, later.blockers, run.policy) if later else (set(), set(), {})
+    earlier = _previous_handoff(run, handoff)
+    before = _items(earlier.claims, earlier.blockers, run.policy)[0] if earlier else set()
     source = f"session#{handoff.id}"
     keys = sorted(first | again, key=lambda key: (key[0], [_order(x) for x in key[1]]))
     if len(keys) > run.policy.checked_per_scan:
@@ -531,13 +549,25 @@ def pending_intention(run: _Run, out: list, handoff: Any) -> None:
                     "intention.dependency_expired", {"source": source, "item": item, "about": about},
                     confidence="verified", urgency="invalidated", evidence_at=e.valid_until,
                     expect={about: "expired"}))
-        if later is not None and (item, refs) in first and (item, refs) in again:
-            seen_again = f"snapshot#{later.id}"
+        carried = None
+        due = due_again.get((item, refs)) or due_first.get((item, refs))
+        if due is not None and due <= run.now:
             made |= _add(out, run.candidate(
-                "open_item_repeated", [source, seen_again, *map(fmt, refs)], f"repeated:{item}",
+                "open_item_overdue", [source, *map(fmt, refs)], f"due:{item}@{_iso(due)}",
+                "intention.overdue", {"source": source, "item": item, "about": fmt(refs[0])},
+                confidence="explicit", urgency="overdue", evidence_at=due, due_at=due,
+                expect={fmt(ref): state for ref, _, state in seen}))
+        elif (item, refs) in first and (item, refs) in before:
+            carried = (f"session#{earlier.id}", source, handoff.created_at)
+        elif later is not None and (item, refs) in first and (item, refs) in again:
+            carried = (source, f"snapshot#{later.id}", later.created_at)
+        if carried:
+            origin, seen_again, when = carried
+            made |= _add(out, run.candidate(
+                "open_item_repeated", [origin, seen_again, *map(fmt, refs)], f"repeated:{item}",
                 "intention.repeated",
-                {"source": source, "seen_again": seen_again, "item": item, "about": fmt(refs[0])},
-                confidence="explicit", urgency="open", evidence_at=later.created_at,
+                {"source": origin, "seen_again": seen_again, "item": item, "about": fmt(refs[0])},
+                confidence="explicit", urgency="open", evidence_at=when, due_at=due,
                 expect={fmt(ref): state for ref, _, state in seen}))
         if not made:
             run.reject("not_repeated")
@@ -653,9 +683,23 @@ def _scoped_handoff(run: _Run) -> tuple:
     row = run.reads.handoff(s.principal, s.workspace or None)
     if row is None:
         return None, ""
-    if (row.principal or None) != (s.principal or None) or (row.workspace or None) != (s.workspace or None):
+    if not _in_scope(row, s):
         return None, "scope_unproven"
     return row, ""
+
+
+def _in_scope(row: Any, s: Scope) -> bool:
+    return (row.principal or None) == (s.principal or None) and (row.workspace or None) == (s.workspace or None)
+
+
+def _previous_handoff(run: _Run, handoff: Any) -> Any:
+    """The handoff stored just before this one in the same scope, or None."""
+    s = run.scope
+    run.tick()
+    rows = run.reads.handoffs(s.principal or None, s.workspace or None, run.policy.handoff_rows)
+    if len(rows) < 2 or rows[0].id != handoff.id or rows[1].id >= handoff.id or not _in_scope(rows[1], s):
+        return None
+    return rows[1]
 
 
 def _recheck(run: _Run, c: Candidate) -> Optional[Candidate]:

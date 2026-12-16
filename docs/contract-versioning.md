@@ -111,6 +111,9 @@ This is the mechanism for evolving the contract without a bump. Most additions
 should go through capabilities. Bumping `CONTRACT_VERSION` is reserved for
 changes that truly affect the always-required surface.
 
+`list_sessions` and the `limit=` of the relation reads (#330) were added this way, behind
+`session_history` and `relation_limit`; the version stayed 2.
+
 ## How adapters declare compatibility
 
 Every adapter class declares the version it was built against:

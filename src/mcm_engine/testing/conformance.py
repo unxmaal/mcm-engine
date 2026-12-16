@@ -33,6 +33,7 @@ import pytest
 
 from ..backends import (
     CONTRACT_VERSION,
+    Capability,
     CounterStore,
     EntityType,
     ErrorRow,
@@ -397,6 +398,29 @@ class StorageConformance(_TypedWriteConformance):
         assert len(incoming) == 1
         assert incoming[0].source_id == k
 
+    def test_relation_reads_take_a_limit_and_give_the_lowest_ids_first(self, storage):
+        if Capability.RELATION_LIMIT not in storage.capabilities:
+            pytest.skip("adapter does not declare relation_limit")
+        K = EntityType.KNOWLEDGE
+        hub = storage.insert_knowledge(KnowledgeRow(id=0, topic="hub", summary="h", kind="finding"))
+        spokes = [storage.insert_knowledge(KnowledgeRow(id=0, topic=f"s{i}", summary="s", kind="finding"))
+                  for i in range(5)]
+        out, into = [], []
+        for sp in spokes:
+            out.append(storage.insert_relation(RelationRow(
+                id=0, source_type=K, source_id=hub, target_type=K, target_id=sp, relation="related")))
+            into.append(storage.insert_relation(RelationRow(
+                id=0, source_type=K, source_id=sp, target_type=K, target_id=hub, relation="causes")))
+        assert [r.id for r in storage.list_outgoing_relations(K, hub, limit=3)] == out[:3]
+        assert [r.id for r in storage.list_incoming_relations(K, hub, limit=3)] == into[:3]
+        assert [r.id for r in storage.list_outgoing_relations(K, hub, limit=50)] == out
+        assert [r.id for r in storage.list_incoming_relations(K, hub, limit=50)] == into
+        assert sorted(r.id for r in storage.list_outgoing_relations(K, hub)) == out
+        assert sorted(r.id for r in storage.list_incoming_relations(K, hub, limit=None)) == into
+        for none in (0, -1):
+            assert storage.list_outgoing_relations(K, hub, limit=none) == []
+            assert storage.list_incoming_relations(K, hub, limit=none) == []
+
     def test_insert_relation_duplicate_returns_none(self, storage):
         k = storage.insert_knowledge(KnowledgeRow(id=0, topic="A", summary="a", kind="finding"))
         r = storage.insert_rule(RuleRow(id=0, title="rule", keywords="kw"))
@@ -439,6 +463,25 @@ class StorageConformance(_TypedWriteConformance):
         storage.insert_session(SessionRow(id=0, status="wA", principal="dave", workspace="A"))
         storage.insert_session(SessionRow(id=0, status="wB", principal="dave", workspace="B"))
         assert storage.get_last_session(principal="dave", workspace="A").status == "wA"
+
+    def test_list_sessions_is_one_exact_scope_newest_first_and_bounded(self, storage):
+        if Capability.SESSION_HISTORY not in storage.capabilities:
+            pytest.skip("adapter does not declare session_history")
+        mine = [storage.insert_session(SessionRow(id=0, status=f"a{i}", principal="alice", workspace="w"))
+                for i in range(4)]
+        storage.insert_session(SessionRow(id=0, status="bob", principal="bob", workspace="w"))
+        storage.insert_session(SessionRow(id=0, status="elsewhere", principal="alice", workspace="x"))
+        legacy = storage.insert_session(SessionRow(id=0, status="legacy"))
+        got = storage.list_sessions(principal="alice", workspace="w", limit=3)
+        assert [s.id for s in got] == mine[:0:-1]
+        assert {(s.principal, s.workspace) for s in got} == {("alice", "w")}
+        assert [s.id for s in storage.list_sessions(principal="alice", workspace="w", limit=50)] == mine[::-1]
+        # None is the rows with no scope, never every row and never a fallback.
+        assert [s.id for s in storage.list_sessions(principal=None, workspace=None, limit=50)] == [legacy]
+        assert storage.list_sessions(principal="alice", workspace=None, limit=50) == []
+        assert storage.list_sessions(principal="carol", workspace="w", limit=50) == []
+        for none in (0, -1):
+            assert storage.list_sessions(principal="alice", workspace="w", limit=none) == []
 
     def test_snapshot_seq_increments_per_session(self, storage):
         s1 = storage.insert_session(SessionRow(id=0, status="s1"))

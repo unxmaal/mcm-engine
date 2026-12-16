@@ -647,7 +647,19 @@ func TestEveryTemplateIsOneFactualLineUnderTheCap(t *testing.T) {
 			}
 		}
 	}
-	if len(cogTemplates) != 10 {
+	if len(cogTemplates) != 11 {
 		t.Errorf("%d templates", len(cogTemplates))
+	}
+}
+
+func TestAnOverdueItemIsSaidWithTheDayItWasDue(t *testing.T) {
+	root, _ := cogHook(t)
+	c := cand("pending_intention", "open_item_overdue", "intention.overdue", fpA,
+		map[string]string{"source": "session#3", "item": "check", "about": "rule#9"})
+	c["urgency"], c["due_at"] = "overdue", c["evidence_at"]
+	seedScan(t, root, c)
+	want := "[MCM observation " + cogNoticeID(fpA) + "] An open check in session#3 names rule#9. It was due on 12 December."
+	if got := say(t, root); got != want {
+		t.Fatalf("line: %q", got)
 	}
 }
