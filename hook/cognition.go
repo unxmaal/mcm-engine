@@ -699,6 +699,7 @@ var cogTemplates = map[string]cogTemplate{
 	"intention.repeated":            {[]string{"source", "seen_again", "item", "about"}, "An open {item} naming {about} was carried from {source} into {seen_again}{when}."},
 	"intention.dependency_replaced": {[]string{"source", "item", "about", "successor"}, "An open {item} in {source} names {about}. {about} was replaced by {successor}{on}."},
 	"intention.dependency_expired":  {[]string{"source", "item", "about"}, "An open {item} in {source} names {about}. {about} expired{on}."},
+	"intention.overdue":             {[]string{"source", "item", "about"}, "An open {item} in {source} names {about}. It was due{on}."},
 	"conflict.contradicts":          {[]string{"a", "b"}, "{a} and {b} are linked as contradicting each other{when}."},
 	"explore.related_replaced":      {[]string{"entry", "related", "relation", "successor"}, "{entry} is linked ({relation}) to {related}. {related} was replaced by {successor}{on}."},
 	"explore.related_expired":       {[]string{"entry", "related", "relation"}, "{entry} is linked ({relation}) to {related}. {related} expired{on}."},

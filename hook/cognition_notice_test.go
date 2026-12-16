@@ -663,4 +663,3 @@ func TestAnOverdueItemIsSaidWithTheDayItWasDue(t *testing.T) {
 		t.Fatalf("line: %q", got)
 	}
 }
-

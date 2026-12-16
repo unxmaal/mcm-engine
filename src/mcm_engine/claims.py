@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from typing import Any, Optional
 
 NO_EVIDENCE_CHECK = "marked verified with no evidence; find its source and re-read it"
@@ -27,6 +27,36 @@ def _text(v: Any) -> str:
     return "" if v is None else str(v).strip()
 
 
+def due(value: Any) -> Optional[datetime]:
+    """When a due_at falls due, in UTC: a bare date when its day ends; None when it is not an ISO date or datetime."""
+    text = value.strip() if isinstance(value, str) else ""
+    if not text:
+        return None
+    try:
+        day = date.fromisoformat(text)
+    except ValueError:
+        return _parse_time(text)
+    return datetime.combine(day, time(), timezone.utc) + timedelta(days=1)
+
+
+def _open(claim: str, check: str, d: dict) -> dict:
+    entry = {"claim": claim, "check": check}
+    if due(d.get("due_at")) is not None:
+        entry["due_at"] = d["due_at"].strip()
+    return entry
+
+
+def unreadable_due(*lists: Any) -> list[str]:
+    """Each due_at that normalize drops because it is not an ISO date or datetime."""
+    given = [d.get("due_at") for value in lists for d in _items(value) if isinstance(d, dict)]
+    return [_text(v)[:40] for v in given if _text(v) and due(v) is None]
+
+
+def due_note(*lists: Any) -> str:
+    bad = unreadable_due(*lists)
+    return "\nIgnored due_at that is not an ISO date or datetime: " + ", ".join(map(repr, bad)) if bad else ""
+
+
 def normalize(verified: Any = None, unverified: Any = None) -> dict:
     """Return {"verified": [...], "unverified": [...]}, demoting evidence-less verified claims."""
     out: dict = {"verified": [], "unverified": []}
@@ -36,7 +66,7 @@ def normalize(verified: Any = None, unverified: Any = None) -> dict:
         if not claim:
             continue
         if not evidence:
-            out["unverified"].append({"claim": claim, "check": NO_EVIDENCE_CHECK})
+            out["unverified"].append(_open(claim, NO_EVIDENCE_CHECK, d))
             continue
         entry = {"claim": claim, "evidence": evidence}
         if _text(d.get("at")):
@@ -46,7 +76,7 @@ def normalize(verified: Any = None, unverified: Any = None) -> dict:
         d = item if isinstance(item, dict) else {"claim": item}
         claim = _text(d.get("claim"))
         if claim:
-            out["unverified"].append({"claim": claim, "check": _text(d.get("check")) or DEFAULT_CHECK})
+            out["unverified"].append(_open(claim, _text(d.get("check")) or DEFAULT_CHECK, d))
     return out
 
 
@@ -101,6 +131,9 @@ def render(claims: dict, recorded_at: Any = None, now: Optional[datetime] = None
         for c in claims["unverified"]:
             lines.append(f"  - {c.get('claim', '')}")
             lines.append(f"    check: {c.get('check') or DEFAULT_CHECK}")
+            when = due(c.get("due_at"))
+            if when is not None:
+                lines.append(f"    due: {c['due_at']}" + (" (overdue)" if when <= now else ""))
     if claims.get("verified"):
         lines.append("=== VERIFIED: evidence and age ===")
         for c in claims["verified"]:

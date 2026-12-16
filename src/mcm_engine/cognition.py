@@ -27,6 +27,7 @@ TEMPLATES: dict[str, tuple[str, ...]] = {
     "intention.repeated": ("source", "seen_again", "item", "about"),
     "intention.dependency_replaced": ("source", "item", "about", "successor"),
     "intention.dependency_expired": ("source", "item", "about"),
+    "intention.overdue": ("source", "item", "about"),
     "conflict.contradicts": ("a", "b"),
     "explore.related_replaced": ("entry", "related", "relation", "successor"),
     "explore.related_expired": ("entry", "related", "relation"),
@@ -290,7 +291,7 @@ class _Run:
         return e, state
 
     def candidate(self, fact: str, refs: list, revision: str, template: str, params: dict, *,
-                  confidence: str, urgency: str, evidence_at: Any = None,
+                  confidence: str, urgency: str, evidence_at: Any = None, due_at: Any = None,
                   expect: Optional[dict] = None) -> Optional[Candidate]:
         if not valid_params(template, params):
             self.reject("bad_template")
@@ -300,7 +301,7 @@ class _Run:
             evidence_revision=revision, project=self.scope.project, workspace=self.scope.workspace,
             observed_at=_iso(self.now), evidence_at=_iso(evidence_at),
             expires_at=_iso(self.now + timedelta(seconds=self.policy.candidate_ttl_s)),
-            confidence=confidence, urgency=urgency, template=template,
+            confidence=confidence, urgency=urgency, template=template, due_at=_iso(due_at),
             params=tuple(sorted(params.items())), expect=tuple(sorted((expect or {}).items())))
 
     def recent(self, when: Optional[datetime]) -> bool:
@@ -482,17 +483,21 @@ def conflicting_evidence(run: _Run, out: list, checks: list) -> None:
 def _items(claims_raw: Any, blockers: Any, policy: Policy) -> tuple:
     doc = _claims.decode(claims_raw if isinstance(claims_raw, str) else None)
     opened: set = set()
+    dues: dict = {}
     for c in doc["unverified"][:32]:
         if isinstance(c, dict):
             refs = _text_refs(f"{c.get('claim', '')} {c.get('check', '')}", policy)
             if refs:
                 opened.add(("check", refs))
+                when = _claims.due(c.get("due_at"))
+                if when is not None:
+                    dues[("check", refs)] = min(when, dues.get(("check", refs), when))
     for line in str(blockers or "")[:policy.text_chars].splitlines()[:32]:
         refs = _text_refs(line, policy)
         if refs:
             opened.add(("blocker", refs))
     done = {_text_refs(c.get("claim", ""), policy) for c in doc["verified"][:32] if isinstance(c, dict)}
-    return opened, done - {()}
+    return opened, done - {()}, dues
 
 
 @_bounded
@@ -504,8 +509,8 @@ def pending_intention(run: _Run, out: list, handoff: Any) -> None:
     snap = run.reads.snapshot(run.scope.principal, run.scope.workspace or None)
     later = snap if (snap is not None and snap.session_id == handoff.id
                      and (snap.sequence_num or 0) > 1) else None
-    first, done = _items(handoff.claims, handoff.blockers, run.policy)
-    again, done_later = _items(later.claims, later.blockers, run.policy) if later else (set(), set())
+    first, done, due_first = _items(handoff.claims, handoff.blockers, run.policy)
+    again, done_later, due_again = _items(later.claims, later.blockers, run.policy) if later else (set(), set(), {})
     earlier = _previous_handoff(run, handoff)
     before = _items(earlier.claims, earlier.blockers, run.policy)[0] if earlier else set()
     source = f"session#{handoff.id}"
@@ -540,7 +545,14 @@ def pending_intention(run: _Run, out: list, handoff: Any) -> None:
                     confidence="verified", urgency="invalidated", evidence_at=e.valid_until,
                     expect={about: "expired"}))
         carried = None
-        if (item, refs) in first and (item, refs) in before:
+        due = due_again.get((item, refs)) or due_first.get((item, refs))
+        if due is not None and due <= run.now:
+            made |= _add(out, run.candidate(
+                "open_item_overdue", [source, *map(fmt, refs)], f"due:{item}@{_iso(due)}",
+                "intention.overdue", {"source": source, "item": item, "about": fmt(refs[0])},
+                confidence="explicit", urgency="overdue", evidence_at=due, due_at=due,
+                expect={fmt(ref): state for ref, _, state in seen}))
+        elif (item, refs) in first and (item, refs) in before:
             carried = (f"session#{earlier.id}", source, handoff.created_at)
         elif later is not None and (item, refs) in first and (item, refs) in again:
             carried = (source, f"snapshot#{later.id}", later.created_at)
@@ -550,7 +562,7 @@ def pending_intention(run: _Run, out: list, handoff: Any) -> None:
                 "open_item_repeated", [origin, seen_again, *map(fmt, refs)], f"repeated:{item}",
                 "intention.repeated",
                 {"source": origin, "seen_again": seen_again, "item": item, "about": fmt(refs[0])},
-                confidence="explicit", urgency="open", evidence_at=when,
+                confidence="explicit", urgency="open", evidence_at=when, due_at=due,
                 expect={fmt(ref): state for ref, _, state in seen}))
         if not made:
             run.reject("not_repeated")

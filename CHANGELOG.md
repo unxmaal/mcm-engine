@@ -17,6 +17,16 @@ versioning.
   new capability `session_history`, declared by the SQLite and Postgres
   adapters. `CONTRACT_VERSION` stays 2: an adapter that does not declare the
   capability is not asked, and the producer keeps its old behavior there.
+- **An open claim can carry a due time** (#330). An item of `unverified` in
+  `session_handoff` and `save_snapshot` may hold `due_at`, an ISO date or
+  datetime (UTC unless it has an offset; a bare date falls due when that day
+  ends). Resume prints it, with `(overdue)` once it has passed. A value that
+  is not an ISO date or datetime is dropped, the claim is kept, and the
+  tool's reply names what was ignored. Handoffs stored without it read as
+  before. When the claim names an entry (`rule#12`), the `pending_intention`
+  producer reports `open_item_overdue` with the `overdue` urgency from the
+  due time on, and nothing about the deadline before it; the Go hook has the
+  sentence for it. A claim that names no entry gives no candidate, as before.
 
 ### Changed
 - **Work state follows the session into the repository it works in** (#356).
