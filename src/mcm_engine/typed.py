@@ -133,8 +133,9 @@ class TypedEntries:
                actor: str = "nobody") -> int:
         """Insert ``new_row`` as a new entry that supersedes ``old_id``, whose
         text is left as it was. The pin, the counters and the relations follow
-        the new entry. Raises ValueError unless ``old_id`` is the current
-        (active) entry. Atomic."""
+        the new entry, bar ``supersedes`` edges: one is written, new to old,
+        for a kind with no events (#330). Raises ValueError unless ``old_id``
+        is the current (active) entry. Atomic."""
         kind = etype.value
         with self.transaction():
             old = self.find_entry(kind, old_id, lock=True)
@@ -151,7 +152,7 @@ class TypedEntries:
             new_id = self.insert_entry(e)
             for r in self._q(_sql.RELATIONS_OF_SQL, (kind, old_id, kind, old_id)):
                 ends = [(r["source_type"], r["source_id"]), (r["target_type"], r["target_id"])]
-                if ends[0] == ends[1]:
+                if ends[0] == ends[1] or r["relation"] == "supersedes":
                     continue
                 (st, si), (tt, ti) = [(k, new_id if (k, i) == (kind, old_id) else i)
                                       for k, i in ends]
@@ -164,6 +165,10 @@ class TypedEntries:
                 moved["valid_until"] = now
                 self.insert_rule_event(old_id, "superseded", actor or "nobody",
                                        note=f"superseded_by:{new_id}")
+            else:  # the edge is the only record of when (#330)
+                self.insert_relation(RelationRow(
+                    id=0, source_type=etype, source_id=new_id, target_type=etype,
+                    target_id=old_id, relation="supersedes"))
             self.update_entry(kind, old_id, touch=False, **moved)
             return new_id
 
@@ -183,7 +188,14 @@ class TypedEntries:
         return self._supersede(EntityType.KNOWLEDGE, old_id, new_id)
 
     def unsupersede_knowledge(self, knowledge_id: int) -> bool:
-        return self._unsupersede(EntityType.KNOWLEDGE, knowledge_id)
+        with self.transaction():
+            old = self.find_entry(EntityType.KNOWLEDGE.value, knowledge_id, lock=True)
+            if not self._unsupersede(EntityType.KNOWLEDGE, knowledge_id):
+                return False
+            if old.superseded_by:
+                self.delete_relation(EntityType.KNOWLEDGE, old.superseded_by,
+                                     EntityType.KNOWLEDGE, knowledge_id, "supersedes")
+        return True
 
     def supersede_rule(self, old_id: int, new_id: int, actor: str) -> bool:
         with self.transaction():

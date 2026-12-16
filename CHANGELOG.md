@@ -7,6 +7,17 @@ versioning.
 ## [Unreleased]
 
 ### Added
+- **A replaced finding, negative or error has a date** (#330). A revision
+  (the same topic and kind stored again, a bulk ingest of an existing topic,
+  or `revise` on a negative or an error) writes a `supersedes` relation from
+  the new entry to the old one, and the unprompted producers date the
+  replacement from it; before, `evidence_at` was null for these kinds. A
+  revision no longer copies `supersedes` edges forward: each edge joins an
+  entry to the one it directly replaced, so `trace_chain` over `supersedes`
+  walks the lineage. `unsupersede_knowledge` removes the edge in storage,
+  in the same transaction as the status change. A rule is dated by its
+  event as before and gets no edge. Entries replaced before this change stay
+  undated. No migration, and `CONTRACT_VERSION` stays 2.
 - **A rule can have a project** (#330). `add_rule` takes an optional
   `project`, `import_rules` takes one per rule, `promote_to_rule` gives the
   rule the project of the entry it came from, an ingested refinement keeps

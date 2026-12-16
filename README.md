@@ -259,7 +259,7 @@ Values are documented in [`deploy/helm/mcm-engine/README.md`](deploy/helm/mcm-en
 
 **Search.** `search(query, scope="all"|"knowledge"|"negative"|"errors"|"rules", limit, project, include_archived)`
 
-**Knowledge.** `add_knowledge` (findings/decisions; the same topic+kind again supersedes the earlier entry) · `add_negative`
+**Knowledge.** `add_knowledge` (findings/decisions; the same topic+kind again supersedes the earlier entry and records a `supersedes` relation to it) · `add_negative`
 (anti-patterns) · `report_error` (log + auto-recall matching fixes) · `reinforce_knowledge`
 (bump confidence) · `kb_recall` (recall a claim to quarantine) · `supersede_knowledge` (soft-expire
 old→new finding) · `unsupersede_knowledge` (revive it)
