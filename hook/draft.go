@@ -134,3 +134,5 @@ func runStop(raw []byte) int {
 	}
 	return 0
 }
+
+func agentTranscript(event map[string]any) string { return "" }
