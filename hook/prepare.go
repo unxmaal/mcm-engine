@@ -510,9 +510,14 @@ func prepare(event map[string]any) {
 		return
 	}
 	var p *picture
-	if transcript, _ := event["transcript_path"].(string); transcript != "" {
+	if transcript, _ := event["transcript_path"].(string); transcript != "" && !strings.Contains(slashed(transcript), "/subagents/") {
 		p = updatePicture(transcript, picturePath(cwd, session))
 		feedbackFlush(cwd, session, picturePath(cwd, session), p)
+	} else if transcript != "" {
+		p = storedPicture(picturePath(cwd, session))
+	}
+	if own := agentTranscript(event); own != "" {
+		updatePictureAs(own, fixPicturePath(event, cwd, session), true)
 	}
 	path := candPath(cwd, session)
 	prev := loadCandidates(path)

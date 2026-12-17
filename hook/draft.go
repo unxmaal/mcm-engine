@@ -44,13 +44,44 @@ func fixDraft(f picFix) string {
 	return out + " If it was a slip not worth keeping, carry on."
 }
 
+func agentID(event map[string]any) string {
+	if a, ok := event["agent_id"]; ok && truthy(a) {
+		return pyStr(a)
+	}
+	return ""
+}
+
+// agentTranscript is the subagent's own transcript for an event fired inside one, or nothing.
+func agentTranscript(event map[string]any) string {
+	if own, _ := event["agent_transcript_path"].(string); own != "" {
+		return own
+	}
+	agent := agentID(event)
+	transcript, _ := event["transcript_path"].(string)
+	if agent == "" || transcript == "" || strings.ContainsAny(agent, `/\`) {
+		return ""
+	}
+	if strings.Contains(slashed(transcript), "/subagents/") {
+		return transcript
+	}
+	return filepath.Join(strings.TrimSuffix(transcript, ".jsonl"), "subagents", "agent-"+agent+".jsonl")
+}
+
+// fixPicturePath is the picture a fix draft reads: the subagent's own inside one, else the session's.
+func fixPicturePath(event map[string]any, cwd, session string) string {
+	if agent := agentID(event); agent != "" {
+		return picturePath(cwd, session+":"+agent)
+	}
+	return picturePath(cwd, session)
+}
+
 // pendingFix is the oldest unstored fix at least minAge calls old that this session has not been handed.
 func pendingFix(event, s map[string]any, cwd string, minAge int64) *picFix {
 	session, _ := event["session_id"].(string)
 	if session == "" {
 		return nil
 	}
-	p := loadPicture(picturePath(cwd, session))
+	p := loadPicture(fixPicturePath(event, cwd, session))
 	if p == nil {
 		return nil
 	}

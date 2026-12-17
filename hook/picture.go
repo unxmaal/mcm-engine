@@ -119,6 +119,7 @@ type picture struct {
 	Shelf    []picFailure       `json:"shelf"`
 	Shown    []picShown         `json:"shown,omitempty"`
 	Verdicts []picVerdict       `json:"verdicts,omitempty"`
+	Side     bool               `json:"side,omitempty"`
 	partial  []byte
 }
 
@@ -964,7 +965,7 @@ func (p *picture) record(line []byte) {
 		return
 	}
 	rec, ok := v.(map[string]any)
-	if !ok || truthy(rec["isSidechain"]) {
+	if !ok || (truthy(rec["isSidechain"]) && !p.Side) {
 		return
 	}
 	if att := dict(rec["attachment"]); att != nil {
@@ -1167,6 +1168,11 @@ func prunePictures(dir string) {
 
 // updatePicture brings the cached picture up to the transcript's end, reading only what is new.
 func updatePicture(transcript, cache string) *picture {
+	return updatePictureAs(transcript, cache, false)
+}
+
+// updatePictureAs with side reads a subagent's own transcript, whose records are all sidechain.
+func updatePictureAs(transcript, cache string, side bool) *picture {
 	f, err := os.Open(transcript)
 	if err != nil {
 		return nil
@@ -1206,6 +1212,7 @@ func updatePicture(transcript, cache string) *picture {
 		data = data[i+1:]
 	}
 	p.partial = nil
+	p.Side = side
 	p.feed(data)
 	p.Offset += read - int64(len(p.partial))
 	p.partial = nil
