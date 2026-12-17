@@ -129,7 +129,7 @@ func fixNote(event, s map[string]any, cwd string) (out string, rec map[string]an
 		markFix(s, f)
 		return fixDraft(*f), rec
 	}
-	if h := pendingHandover(event, s, cwd); h != nil {
+	if h := pendingHandover(event, s, cwd, true); h != nil {
 		markHandover(s, h)
 		return handoverDraft(*h), map[string]any{"at": "handover", "agent_type": h.Type}
 	}
@@ -164,7 +164,7 @@ func runStop(raw []byte) int {
 	if f := pendingFix(event, s, cwd, 0); f != nil {
 		markFix(s, f)
 		rec["fix"], text = fixKey(*f), fixDraft(*f)
-	} else if h := pendingHandover(event, s, cwd); h != nil {
+	} else if h := pendingHandover(event, s, cwd, false); h != nil {
 		markHandover(s, h)
 		rec["at"], rec["agent_type"], text = "handover", h.Type, handoverDraft(*h)
 	} else {

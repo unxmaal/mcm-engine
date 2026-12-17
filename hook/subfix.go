@@ -11,9 +11,12 @@ import (
 const handoverMax = 32
 
 type handover struct {
-	Key  string `json:"key"`
-	Type string `json:"agent_type,omitempty"`
-	Fix  picFix `json:"fix"`
+	Key   string  `json:"key"`
+	Agent string  `json:"agent"`
+	Type  string  `json:"agent_type,omitempty"`
+	At    float64 `json:"ts"`
+	Final bool    `json:"final,omitempty"`
+	Fix   picFix  `json:"fix"`
 }
 
 func handoverPath(cwd, session string) string {
@@ -26,11 +29,18 @@ func readHandovers(path string) []handover {
 		return nil
 	}
 	var out []handover
+	at := map[string]int{}
 	for _, line := range bytes.Split(raw, []byte{'\n'}) {
 		var h handover
-		if len(line) > 0 && json.Unmarshal(line, &h) == nil && h.Key != "" {
-			out = append(out, h)
+		if len(line) == 0 || json.Unmarshal(line, &h) != nil || h.Key == "" {
+			continue
 		}
+		if i, ok := at[h.Key]; ok {
+			out[i].Final = out[i].Final || h.Final
+			continue
+		}
+		at[h.Key] = len(out)
+		out = append(out, h)
 	}
 	if len(out) > handoverMax {
 		out = out[len(out)-handoverMax:]
@@ -40,8 +50,22 @@ func readHandovers(path string) []handover {
 
 func handoverShown(h handover) string { return "sub " + h.Key }
 
+// storedSince is whether the subagent stored the fix after it was written down for its parent.
+func storedSince(h handover, cwd, session string) bool {
+	if h.Agent == "" {
+		return false
+	}
+	for _, f := range loadPicture(picturePath(cwd, session+":"+h.Agent)).Fixes {
+		if h.Agent+" "+fixKey(f) == h.Key {
+			return f.Stored
+		}
+	}
+	return false
+}
+
 // pendingHandover is the oldest subagent fix the main thread has not been handed, or nothing.
-func pendingHandover(event, s map[string]any, cwd string) *handover {
+// With wait, a subagent that was just held is given handoverWait seconds to store it first.
+func pendingHandover(event, s map[string]any, cwd string, wait bool) *handover {
 	session, _ := event["session_id"].(string)
 	if session == "" || agentID(event) != "" {
 		return nil
@@ -52,9 +76,10 @@ func pendingHandover(event, s map[string]any, cwd string) *handover {
 		for _, k := range shown {
 			seen = seen || k == handoverShown(h)
 		}
-		if !seen {
-			return &h
+		if seen || (wait && !h.Final && float64(nowEpoch())-h.At < float64(handoverWait)) || storedSince(h, cwd, session) {
+			continue
 		}
+		return &h
 	}
 	return nil
 }
@@ -76,7 +101,7 @@ func handoverDraft(h handover) string {
 	return strings.Replace(fixDraft(h.Fix), "A fix was not stored.", who+" made a fix and did not store it.", 1)
 }
 
-// runSubagentStop asks a stopping subagent once for its unstored fix; what is still unstored after that goes to the parent.
+// runSubagentStop asks a stopping subagent once for its unstored fix; what it leaves unstored goes to the parent.
 func runSubagentStop(raw []byte) int {
 	event, ok := readEvent(raw)
 	if !ok || !prepared() {
@@ -94,6 +119,7 @@ func runSubagentStop(raw []byte) int {
 	}
 	kind, _ := event["agent_type"].(string)
 	kind = cutRunes(kind, briefTypeBytes)
+	final := true
 	if !truthy(event["stop_hook_active"]) {
 		key := agentKey(event)
 		sp := statePath(cwd)
@@ -109,17 +135,17 @@ func runSubagentStop(raw []byte) int {
 			appendEvent(eventsPath(cwd), map[string]any{"ts": nowEpoch(), "session_id": session, "action": "fix_draft",
 				"at": "subagent_stop", "agent_type": kind, "fix": fixKey(*f)})
 			holdWith(fixDraft(*f))
-			return 0
+			final = false
 		}
 	}
 	path := handoverPath(cwd, session)
 	have := map[string]bool{}
 	for _, h := range readHandovers(path) {
-		have[h.Key] = true
+		have[h.Key] = h.Final || !final
 	}
 	for _, f := range p.Fixes {
 		if k := agent + " " + fixKey(f); !f.Stored && !have[k] {
-			appendEvent(path, map[string]any{"key": k, "agent_type": kind, "fix": f})
+			appendEvent(path, map[string]any{"key": k, "agent": agent, "agent_type": kind, "ts": nowEpoch(), "final": final, "fix": f})
 		}
 	}
 	return 0

@@ -25,6 +25,13 @@ versioning.
   (`pretool`, `stop`, `subagent_stop`, `handover`) and the agent type.
   Existing installs need `install-hook --prepared` run again to get the
   new entry.
+- **A held subagent that never runs again still hands its fix over** (#373).
+  Seen live: a subagent that had already handed back was held at its stop,
+  did not run again, and so the parent was never told. The fix is now
+  written down for the parent at the first stop. The parent's next tool
+  call waits 45 seconds for the subagent to store it first; the parent's
+  own stop does not wait. A fix the subagent stored in the meantime is
+  not handed over.
 
 ## [5.2.0] — 2026-12-16
 
