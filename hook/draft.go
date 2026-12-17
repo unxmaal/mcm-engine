@@ -165,3 +165,5 @@ func runStop(raw []byte) int {
 	}
 	return 0
 }
+
+func runSubagentStop(raw []byte) int { return 0 }
