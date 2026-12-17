@@ -124,3 +124,5 @@ func runSubagentStop(raw []byte) int {
 	}
 	return 0
 }
+
+var handoverWait int64 = 45
