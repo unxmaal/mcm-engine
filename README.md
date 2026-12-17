@@ -741,6 +741,12 @@ in play) to what it prints today. Both read local files only. On one delegated t
 was only in the parent's failure output, the subagent got it right 3 times of 3 with the brief and
 0 of 3 without (`examples/paired-eval/subagent/`).
 
+Fix capture also runs inside subagents (#373). Each subagent has its own picture, read from its own
+transcript, so a fix draft inside a subagent is about that subagent's fix and never its parent's.
+When a subagent stops with a fix it did not store, `mcm-hook prepared subagent-stop` holds it once
+with the draft; a fix still unstored after that is handed to the main thread once. On 300 past
+subagent runs the hook found 273 fixes, 178 of them never stored.
+
 The hook can learn which entries are worth showing (#303), and this is off: `MCM_FEEDBACK=shadow`
 counts, per entry, how often it was shown and how often the agent then opened it, in
 `<project>/.claude/mcm-usefulness.json`; `live` also weighs the ranking by that and stops showing

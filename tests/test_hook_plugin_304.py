@@ -20,8 +20,8 @@ BASE = "https://example.invalid/releases/download/v9.9.9"
 ROOT = "${CLAUDE_PLUGIN_ROOT}"
 SETTINGS_TODAY = {
     "plain": "bd01cdb2cc3ea3387629024ec2c2a17f00ff7f0a1b6170514ee591a35b7321cf",
-    "prepared": "21687011596badf111543b18a38b8cdcca5bd0d9d9b0869dc49c0243b02c04e6",
-    "wake": "7b55bdc5c59c590e3c979b0229e8feda29c92a6dba81758d93d98b2608d6f7ee",
+    "prepared": "9f68029bc4b5745b7e60769ed0d6d55c3cbd029ff0f9ece80ae90f940636dd39",
+    "wake": "26075926908b841b01a7b46e907fdcff9301466ed583155f1ba40671cdde47a3",
 }
 
 
@@ -123,7 +123,7 @@ def test_the_settings_and_the_plugin_are_two_renderings_of_one_plan():
     assert hookbin.plugin_plan({"E": [{"type": "command", "args": ["prepared", "noscan", "x"], "timeout": 5}]}) == {
         "E": [{"type": "command", "args": ["plugin", "noscan", "x"], "timeout": 5}]}
     assert set(plan) == {"PreToolUse", "SessionStart", "SessionEnd", "PreCompact", "UserPromptSubmit",
-                         "PostToolUseFailure", "PostToolUse", "Stop", "SubagentStart"}
+                         "PostToolUseFailure", "PostToolUse", "Stop", "SubagentStart", "SubagentStop"}
 
 
 def test_the_wake_hook_is_added_only_when_asked(dist, tmp_path):
@@ -352,6 +352,7 @@ def _events(cwd):
     events = {name: bench[name][0] for name in PLAIN_ONLY | {"prepare"}}
     events["stop"] = bench["prepared stop"][0]
     events["subagent-start"] = bench["prepared subagent-start"][0]
+    events["subagent-stop"] = bench["prepared subagent-stop"][0]
     events["cognition-wake"] = {"session_id": "bench", "cwd": str(cwd), "hook_event_name": "UserPromptSubmit", "prompt": "tidy"}
     return events
 

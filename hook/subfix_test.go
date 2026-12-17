@@ -131,3 +131,99 @@ func TestFixReplayReadsASubagentTranscript(t *testing.T) {
 		t.Errorf("replay of a subagent transcript: %q", out)
 	}
 }
+
+func subStop(root, parent, sub string, active bool) []byte {
+	return event(map[string]any{"hook_event_name": "SubagentStop", "session_id": "s1", "cwd": root, "agent_id": "a1",
+		"agent_type": "general-purpose", "transcript_path": parent, "agent_transcript_path": sub, "stop_hook_active": active})
+}
+
+func parentRead(t *testing.T, root string) string {
+	t.Helper()
+	return captured(t, func() {
+		runPreToolUse(preTool(root, "Read", map[string]any{"file_path": filepath.Join(root, "x.py")}))
+	})
+}
+
+func TestSubagentStopDraftsItsUnstoredFixOnceThenHandsItToTheParent(t *testing.T) {
+	root := project(t)
+	t.Setenv("MCM_PREPARED", "1")
+	t.Setenv("MCM_MCP_URL", "")
+	parent, sub := subagentRun(t, root, redA, editA, greenA)
+	out := captured(t, func() { runSubagentStop(subStop(root, parent, sub, false)) })
+	if !strings.Contains(out, `"block"`) || !strings.Contains(out, "KeyError") {
+		t.Fatalf("no draft at the subagent's stop: %q", out)
+	}
+	if early := parentRead(t, root); strings.Contains(early, "KeyError") {
+		t.Errorf("handed to the parent while the subagent could still store it: %q", early)
+	}
+	if again := captured(t, func() { runSubagentStop(subStop(root, parent, sub, true)) }); again != "" {
+		t.Errorf("the subagent was held twice: %q", again)
+	}
+	if inside := captured(t, func() { runPreToolUse(subTool(root, parent)) }); strings.Contains(inside, "subagent") {
+		t.Errorf("a subagent was handed a hand-over: %q", inside)
+	}
+	got := parentRead(t, root)
+	if !strings.Contains(got, "KeyError") || !strings.Contains(got, "subagent") || !strings.Contains(got, "general-purpose") {
+		t.Fatalf("the parent was not handed the subagent's fix: %q", got)
+	}
+	if twice := parentRead(t, root); strings.Contains(twice, "KeyError") {
+		t.Errorf("handed over twice: %q", twice)
+	}
+	log, _ := os.ReadFile(eventsPath(root))
+	for _, want := range []string{`"at":"subagent_stop"`, `"at":"handover"`, `"agent_type":"general-purpose"`} {
+		if !strings.Contains(string(log), want) {
+			t.Errorf("events lack %s:\n%s", want, log)
+		}
+	}
+}
+
+func TestASubagentThatStoresAfterTheDraftHandsNothingOver(t *testing.T) {
+	root := project(t)
+	t.Setenv("MCM_PREPARED", "1")
+	t.Setenv("MCM_MCP_URL", "")
+	parent, sub := subagentRun(t, root, redA, editA, greenA)
+	captured(t, func() { runSubagentStop(subStop(root, parent, sub, false)) })
+	f, err := os.OpenFile(sub, os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.WriteString(sideLines(kb("k", "add_rule")))
+	f.Close()
+	captured(t, func() { runSubagentStop(subStop(root, parent, sub, true)) })
+	if got := parentRead(t, root); strings.Contains(got, "KeyError") {
+		t.Errorf("a stored fix was handed over: %q", got)
+	}
+}
+
+func TestSubagentStopSaysNothingWithoutAFixOrWithoutPreparedMode(t *testing.T) {
+	root := project(t)
+	t.Setenv("MCM_MCP_URL", "")
+	t.Setenv("MCM_PREPARED", "1")
+	parent, sub := subagentRun(t, root, idle(3))
+	if out := captured(t, func() { runSubagentStop(subStop(root, parent, sub, false)) }); out != "" {
+		t.Errorf("spoke with no fix: %q", out)
+	}
+	t.Setenv("MCM_PREPARED", "")
+	parent, sub = subagentRun(t, root, redA, editA, greenA)
+	if out := captured(t, func() { runSubagentStop(subStop(root, parent, sub, false)) }); out != "" {
+		t.Errorf("spoke without prepared mode: %q", out)
+	}
+	if runSubagentStop([]byte("not json")) != 0 {
+		t.Error("bad input is not a quiet no-op")
+	}
+}
+
+func TestTheParentsStopHandsOverASubagentFixWhenNoToolCallFollows(t *testing.T) {
+	root := project(t)
+	t.Setenv("MCM_PREPARED", "1")
+	t.Setenv("MCM_MCP_URL", "")
+	parent, sub := subagentRun(t, root, redA, editA, greenA)
+	captured(t, func() { runSubagentStop(subStop(root, parent, sub, true)) })
+	out := captured(t, func() { runStop(stopEvent(root, false)) })
+	if !strings.Contains(out, `"block"`) || !strings.Contains(out, "subagent") || !strings.Contains(out, "KeyError") {
+		t.Fatalf("stop did not hand over: %q", out)
+	}
+	if again := captured(t, func() { runStop(stopEvent(root, false)) }); again != "" {
+		t.Errorf("handed over twice at stop: %q", again)
+	}
+}

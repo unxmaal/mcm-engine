@@ -17,6 +17,7 @@ var commands = map[string]func([]byte) int{
 	"prepare":               runPrepare,
 	"stop":                  runStop,
 	"subagent-start":        runSubagentStart,
+	"subagent-stop":         runSubagentStop,
 	"cognition-wake":        runCognitionWake,
 	"version":               printVersion,
 	"x-picture":             debugPicture,
@@ -33,7 +34,7 @@ var commands = map[string]func([]byte) int{
 }
 
 // preparedOnly are the commands the plain settings never wire; after the word "plugin" they run only in prepared mode.
-var preparedOnly = map[string]bool{"prepare": true, "stop": true, "subagent-start": true, "cognition-wake": true}
+var preparedOnly = map[string]bool{"prepare": true, "stop": true, "subagent-start": true, "subagent-stop": true, "cognition-wake": true}
 
 var version = "dev"
 
