@@ -15,6 +15,16 @@ versioning.
   and a fix draft inside a subagent is about that subagent's fix only.
   `x-fixes` reads a subagent transcript as it is. On a seeded sample of 300
   runs it finds 273 fixes, 178 of them never stored.
+- **A subagent's unstored fix is asked for when it stops, then handed to
+  its parent** (#373, part 2). New hook command `subagent-stop` (prepared
+  mode, wired to `SubagentStop` by `install-hook --prepared` and the
+  plugin): a subagent that stops with a fix it did not store is held once
+  with the draft. What is still unstored after that is handed to the main
+  thread once, on its next tool call or at its stop, as "A subagent (type)
+  made a fix and did not store it". `fix_draft` event rows now say where
+  (`pretool`, `stop`, `subagent_stop`, `handover`) and the agent type.
+  Existing installs need `install-hook --prepared` run again to get the
+  new entry.
 
 ## [5.2.0] — 2026-12-16
 

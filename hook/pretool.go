@@ -601,7 +601,7 @@ func runPreToolUse(raw []byte) int {
 	noteWork(event, s, cwd, now)
 	ambient := ambientRecall(tool, event, s, cwd)
 	lesson := lessonsFor(tool, event, s, cwd)
-	draft := fixNote(event, s, cwd)
+	draft, draftRec := fixNote(event, s, cwd)
 
 	writeState(sp, state, key)
 
@@ -645,7 +645,11 @@ func runPreToolUse(raw []byte) int {
 		out = join(out, lesson.text)
 	}
 	if draft != "" {
-		appendEvent(ep, map[string]any{"ts": nowEpoch(), "session_id": sessionID, "tool": tool, "action": "fix_draft", "at": "pretool"})
+		row := map[string]any{"ts": nowEpoch(), "session_id": sessionID, "tool": tool, "action": "fix_draft"}
+		for k, v := range draftRec {
+			row[k] = v
+		}
+		appendEvent(ep, row)
 		out = join(out, draft)
 	}
 	for _, r := range rows.applied {

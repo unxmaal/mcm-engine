@@ -124,7 +124,7 @@ def hook_plan(prepared: bool = False, wake: bool = False) -> dict[str, list[dict
         background = {"type": "command", "args": ["prepare"], "async": True, "timeout": 15}
         for event in PREPARE_ON:
             plan.setdefault(event, []).append(dict(background))
-        for event, command in (("Stop", "stop"), ("SubagentStart", "subagent-start")):
+        for event, command in (("Stop", "stop"), ("SubagentStart", "subagent-start"), ("SubagentStop", "subagent-stop")):
             plan[event] = [{"type": "command", "timeout": 5, "args": ["prepared", command]}]
     if wake:
         on_prompt = plan["UserPromptSubmit"]
@@ -323,11 +323,14 @@ def _bench_events(cwd: Path) -> dict[str, tuple[dict, str]]:
                           ".claude/mcm-picture/bench.json"),
         "prepared subagent-start": ({**parent, "hook_event_name": "SubagentStart", "agent_id": "a1",
                                      "agent_type": "general-purpose"}, events),
+        "prepared subagent-stop": ({**parent, "hook_event_name": "SubagentStop", "agent_id": "a1", "agent_type": "general-purpose",
+                                    "agent_transcript_path": str(cwd / "transcript.jsonl")}, ".claude/mcm-picture/bench-parent_a1.json"),
         "prepared session-start": ({**parent, "hook_event_name": "SessionStart", "source": "compact"}, state),
     }
 
 
-GO_ONLY = ("prepared hook", "prepared hook feedback", "prepare", "prepared stop", "prepared subagent-start", "prepared session-start")
+GO_ONLY = ("prepared hook", "prepared hook feedback", "prepare", "prepared stop", "prepared subagent-start", "prepared subagent-stop",
+           "prepared session-start")
 SAYS = {"prepared subagent-start": b"From the parent session", "prepared session-start": b"Still failing",
         "prepared hook feedback": b"Lessons matching this action"}
 PARENT = "bench-parent"

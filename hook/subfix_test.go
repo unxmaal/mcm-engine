@@ -212,3 +212,18 @@ func TestSubagentStopSaysNothingWithoutAFixOrWithoutPreparedMode(t *testing.T) {
 		t.Error("bad input is not a quiet no-op")
 	}
 }
+
+func TestTheParentsStopHandsOverASubagentFixWhenNoToolCallFollows(t *testing.T) {
+	root := project(t)
+	t.Setenv("MCM_PREPARED", "1")
+	t.Setenv("MCM_MCP_URL", "")
+	parent, sub := subagentRun(t, root, redA, editA, greenA)
+	captured(t, func() { runSubagentStop(subStop(root, parent, sub, true)) })
+	out := captured(t, func() { runStop(stopEvent(root, false)) })
+	if !strings.Contains(out, `"block"`) || !strings.Contains(out, "subagent") || !strings.Contains(out, "KeyError") {
+		t.Fatalf("stop did not hand over: %q", out)
+	}
+	if again := captured(t, func() { runStop(stopEvent(root, false)) }); again != "" {
+		t.Errorf("handed over twice at stop: %q", again)
+	}
+}

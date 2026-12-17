@@ -157,7 +157,7 @@ def test_the_settings_snippet_wires_all_six_commands_to_the_binary():
 
 def test_bench_times_every_command_and_reports_the_start_cost(dist):
     rep = hookbin.bench([str(_host(dist))], runs=25, warmup=3)
-    assert set(rep) == set(hookbin.BENCH_EVENTS) and len(rep) == 12
+    assert set(rep) == set(hookbin.BENCH_EVENTS) and len(rep) == 13
     for name, r in rep.items():
         assert r["runs"] == 25 and 0 < r["p50_ms"] <= r["p95_ms"] <= r["max_ms"], (name, r)
     start = hookbin.start_ms([str(_host(dist))], runs=25)

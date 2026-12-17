@@ -111,22 +111,29 @@ func markFix(s map[string]any, f *picFix) {
 	s["fix_shown"] = shown
 }
 
-// fixNote is the draft for PreToolUse in prepared mode, or nothing.
-func fixNote(event, s map[string]any, cwd string) (out string) {
+// fixNote is the draft for PreToolUse in prepared mode with what to log beside it, or nothing.
+func fixNote(event, s map[string]any, cwd string) (out string, rec map[string]any) {
 	defer func() {
 		if recover() != nil {
-			out = ""
+			out, rec = "", nil
 		}
 	}()
 	if !prepared() {
-		return ""
+		return "", nil
 	}
-	f := pendingFix(event, s, cwd, fixDraftAfter)
-	if f == nil {
-		return ""
+	rec = map[string]any{"at": "pretool"}
+	if kind, ok := event["agent_type"].(string); ok && agentID(event) != "" {
+		rec["agent_type"] = cutRunes(kind, briefTypeBytes)
 	}
-	markFix(s, f)
-	return fixDraft(*f)
+	if f := pendingFix(event, s, cwd, fixDraftAfter); f != nil {
+		markFix(s, f)
+		return fixDraft(*f), rec
+	}
+	if h := pendingHandover(event, s, cwd); h != nil {
+		markHandover(s, h)
+		return handoverDraft(*h), map[string]any{"at": "handover", "agent_type": h.Type}
+	}
+	return "", nil
 }
 
 // runStop asks once for an unstored fix before the turn ends.
@@ -152,18 +159,25 @@ func runStop(raw []byte) int {
 			updatePicture(transcript, picturePath(cwd, session))
 		}
 	}
-	f := pendingFix(event, s, cwd, 0)
-	if f == nil {
+	rec := map[string]any{"ts": nowEpoch(), "session_id": event["session_id"], "action": "fix_draft", "at": "stop"}
+	var text string
+	if f := pendingFix(event, s, cwd, 0); f != nil {
+		markFix(s, f)
+		rec["fix"], text = fixKey(*f), fixDraft(*f)
+	} else if h := pendingHandover(event, s, cwd); h != nil {
+		markHandover(s, h)
+		rec["at"], rec["agent_type"], text = "handover", h.Type, handoverDraft(*h)
+	} else {
 		return 0
 	}
-	markFix(s, f)
 	writeState(sp, state, key)
-	appendEvent(eventsPath(cwd), map[string]any{"ts": nowEpoch(), "session_id": event["session_id"], "action": "fix_draft",
-		"at": "stop", "fix": fixKey(*f)})
-	if raw, err := json.Marshal(map[string]any{"decision": "block", "reason": fixDraft(*f)}); err == nil {
-		os.Stdout.Write(append(raw, '\n'))
-	}
+	appendEvent(eventsPath(cwd), rec)
+	holdWith(text)
 	return 0
 }
 
-func runSubagentStop(raw []byte) int { return 0 }
+func holdWith(reason string) {
+	if raw, err := json.Marshal(map[string]any{"decision": "block", "reason": reason}); err == nil {
+		os.Stdout.Write(append(raw, '\n'))
+	}
+}
