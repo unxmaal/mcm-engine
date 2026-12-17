@@ -227,3 +227,50 @@ func TestTheParentsStopHandsOverASubagentFixWhenNoToolCallFollows(t *testing.T) 
 		t.Errorf("handed over twice at stop: %q", again)
 	}
 }
+
+func TestASubagentThatNeverRunsAgainStillHandsItsFixOver(t *testing.T) {
+	root := project(t)
+	t.Setenv("MCM_PREPARED", "1")
+	t.Setenv("MCM_MCP_URL", "")
+	parent, sub := subagentRun(t, root, redA, editA, greenA)
+	captured(t, func() { runSubagentStop(subStop(root, parent, sub, false)) })
+	if early := parentRead(t, root); strings.Contains(early, "KeyError") {
+		t.Fatalf("handed over at once, while the held subagent may still store it: %q", early)
+	}
+	defer func(old int64) { handoverWait = old }(handoverWait)
+	handoverWait = 0
+	if got := parentRead(t, root); !strings.Contains(got, "KeyError") || !strings.Contains(got, "subagent") {
+		t.Fatalf("a subagent held once and never run again handed nothing over: %q", got)
+	}
+}
+
+func TestAHeldSubagentThatThenStoresIsNotHandedOverLater(t *testing.T) {
+	root := project(t)
+	t.Setenv("MCM_PREPARED", "1")
+	t.Setenv("MCM_MCP_URL", "")
+	parent, sub := subagentRun(t, root, redA, editA, greenA)
+	captured(t, func() { runSubagentStop(subStop(root, parent, sub, false)) })
+	f, err := os.OpenFile(sub, os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.WriteString(sideLines(kb("k", "add_rule")))
+	f.Close()
+	captured(t, func() { runSubagentStop(subStop(root, parent, sub, true)) })
+	defer func(old int64) { handoverWait = old }(handoverWait)
+	handoverWait = 0
+	if got := parentRead(t, root); strings.Contains(got, "KeyError") {
+		t.Errorf("a fix stored after the hold was handed over: %q", got)
+	}
+}
+
+func TestTheParentsStopDoesNotWaitForAHeldSubagent(t *testing.T) {
+	root := project(t)
+	t.Setenv("MCM_PREPARED", "1")
+	t.Setenv("MCM_MCP_URL", "")
+	parent, sub := subagentRun(t, root, redA, editA, greenA)
+	captured(t, func() { runSubagentStop(subStop(root, parent, sub, false)) })
+	if out := captured(t, func() { runStop(stopEvent(root, false)) }); !strings.Contains(out, "KeyError") {
+		t.Errorf("the parent's stop missed a subagent fix: %q", out)
+	}
+}
