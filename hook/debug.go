@@ -336,6 +336,7 @@ func debugFixes(raw []byte) int {
 		OpenedLine int `json:"opened_line"`
 	}
 	p := newPicture()
+	p.Side = strings.Contains(slashed(transcript), "/subagents/")
 	callLine := map[int64]int{}
 	var rows []*row
 	byAt := map[string]*row{}

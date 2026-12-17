@@ -112,6 +112,9 @@ func TestTheSubagentTranscriptIsFoundFromEitherPath(t *testing.T) {
 			t.Errorf("%s: %q", name, got)
 		}
 	}
+	if got := agentTranscript(map[string]any{"agent_id": "../x", "transcript_path": "/h/p/s1.jsonl"}); got != "" {
+		t.Errorf("an agent id with a path in it was followed: %q", got)
+	}
 	if got := agentTranscript(map[string]any{"transcript_path": "/h/p/s1.jsonl"}); got != "" {
 		t.Errorf("a main-thread event has a subagent transcript: %q", got)
 	}

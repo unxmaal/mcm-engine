@@ -6,6 +6,16 @@ versioning.
 
 ## [Unreleased]
 
+### Fixed
+- **Fix capture now works inside subagents** (#373, part 1). The session
+  picture skips subagent records, so a command that failed and then passed
+  inside a subagent was never offered for storing, and a subagent was shown
+  its parent's unstored fixes instead (230 such drafts in 59 of 173 recent
+  runs). Each subagent now has its own picture, read from its own transcript,
+  and a fix draft inside a subagent is about that subagent's fix only.
+  `x-fixes` reads a subagent transcript as it is. On a seeded sample of 300
+  runs it finds 273 fixes, 178 of them never stored.
+
 ## [5.2.0] — 2026-12-16
 
 ### Fixed
