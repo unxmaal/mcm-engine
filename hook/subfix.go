@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"os"
 	"strings"
 )
@@ -26,12 +27,33 @@ func handoverPath(cwd, session string) string {
 
 const handoverTail = 256 << 10
 
+// readTail is the last n bytes of a file from the first whole line; the hand-over file only grows (#383).
 func readTail(path string, n int) []byte {
-	raw, err := os.ReadFile(path)
+	f, err := os.Open(path)
 	if err != nil {
 		return nil
 	}
-	return raw
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil
+	}
+	if info.Size() <= int64(n) {
+		raw, err := io.ReadAll(f)
+		if err != nil {
+			return nil
+		}
+		return raw
+	}
+	raw := make([]byte, n+1)
+	if _, err := f.ReadAt(raw, info.Size()-int64(n)-1); err != nil && err != io.EOF {
+		return nil
+	}
+	cut := bytes.IndexByte(raw, '\n')
+	if cut < 0 {
+		return []byte{}
+	}
+	return raw[cut+1:]
 }
 
 func readHandovers(path string) []handover {

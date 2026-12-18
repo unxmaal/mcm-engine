@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -403,10 +404,30 @@ func TestATailThatStartsMidRecordDropsThatLine(t *testing.T) {
 	if got := string(readTail(path, 40)); got != `{"key":"second","final":true}`+"\n" {
 		t.Errorf("tail of 40 bytes: %q", got)
 	}
+	exact := `{"key":"second","final":true}` + "\n"
+	if got := string(readTail(path, len(exact))); got != exact {
+		t.Errorf("a tail that starts on a line boundary lost its first line: %q", got)
+	}
 	if got := string(readTail(path, 4096)); !strings.HasPrefix(got, `{"key":"first"`) {
 		t.Errorf("a file under the bound lost its first line: %q", got)
 	}
 	if got := readTail(filepath.Join(t.TempDir(), "none"), 40); got != nil {
 		t.Errorf("a missing file: %q", got)
+	}
+}
+
+func BenchmarkReadHandoversOnAnEightMegabyteFile(b *testing.B) {
+	path := filepath.Join(b.TempDir(), "h.jsonl")
+	line, _ := json.Marshal(map[string]any{"key": "k 1 sig", "final": true, "ts": 1,
+		"fix": picFix{Sig: "sig", Cmd: "c", Text: strings.Repeat("x", 400), At: 1}})
+	var big []byte
+	for i := 0; len(big) < 8<<20; i++ {
+		big = append(append(big, bytes.Replace(line, []byte("k 1"), []byte("k "+strconv.Itoa(i)), 1)...), '\n')
+	}
+	if err := os.WriteFile(path, big, 0o644); err != nil {
+		b.Fatal(err)
+	}
+	for i := 0; i < b.N; i++ {
+		readHandovers(path)
 	}
 }
