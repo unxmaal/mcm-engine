@@ -393,3 +393,21 @@ def test_a_hook_that_does_nothing_fails_most_of_the_corpus(tmp_path):
     results = hc.run(CASES, _fake_hook(tmp_path, "pass\n"))
     failed = sum(1 for r in results if not r.ok)
     assert failed >= 0.9 * len(results), f"{failed} of {len(results)}"
+
+
+def test_a_down_kb_port_cannot_be_taken_or_reached_while_its_case_holds_it():
+    import socket
+    from urllib.parse import urlparse
+    url, held = hc._down_port()
+    try:
+        port = urlparse(url).port
+        other = socket.socket()
+        try:
+            with pytest.raises(OSError):
+                other.bind(("127.0.0.1", port))
+        finally:
+            other.close()
+        with pytest.raises(OSError):
+            socket.create_connection(("127.0.0.1", port), timeout=2).close()
+    finally:
+        held.close()
