@@ -16,6 +16,7 @@ type handover struct {
 	Type  string  `json:"agent_type,omitempty"`
 	At    float64 `json:"ts"`
 	Final bool    `json:"final,omitempty"`
+	Shown bool    `json:"shown,omitempty"`
 	Fix   picFix  `json:"fix"`
 }
 
@@ -36,7 +37,7 @@ func readHandovers(path string) []handover {
 			continue
 		}
 		if i, ok := at[h.Key]; ok {
-			out[i].Final = out[i].Final || h.Final
+			out[i].Final, out[i].Shown = out[i].Final || h.Final, out[i].Shown || h.Shown
 			continue
 		}
 		at[h.Key] = len(out)
@@ -76,7 +77,10 @@ func pendingHandover(event, s map[string]any, cwd string, wait bool) *handover {
 		for _, k := range shown {
 			seen = seen || k == handoverShown(h)
 		}
-		if seen || (wait && !h.Final && float64(nowEpoch())-h.At < float64(handoverWait)) || storedSince(h, cwd, session) {
+		if seen && !h.Shown {
+			markHandover(cwd, session, &h)
+		}
+		if seen || h.Shown || (wait && !h.Final && float64(nowEpoch())-h.At < float64(handoverWait)) || storedSince(h, cwd, session) {
 			continue
 		}
 		return &h
@@ -84,13 +88,9 @@ func pendingHandover(event, s map[string]any, cwd string, wait bool) *handover {
 	return nil
 }
 
-func markHandover(s map[string]any, h *handover) {
-	shown, _ := s["fix_shown"].([]any)
-	shown = append(shown, handoverShown(*h))
-	if len(shown) > fixShownMax {
-		shown = shown[len(shown)-fixShownMax:]
-	}
-	s["fix_shown"] = shown
+// markHandover writes shown into the hand-over file, which has no cap to fall out of (#377).
+func markHandover(cwd, session string, h *handover) {
+	appendEvent(handoverPath(cwd, session), map[string]any{"key": h.Key, "shown": true})
 }
 
 func handoverDraft(h handover) string {

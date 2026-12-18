@@ -10,6 +10,11 @@ versioning.
 - **A flaky hook contract test** (#379). The "down" knowledge base port was
   freed before use, so another case's fake server could be given it and
   answer. A fake server is now never given a port a "down" case is using.
+- **Subagent hand-overs no longer come back in a loop** (#377). Which
+  hand-overs a session had been shown was kept in a list capped at 32 and
+  shared with its own fixes, so with more than about 30 hand-overs the oldest
+  was forgotten and shown again, one per tool call. The mark now lives in the
+  hand-over file.
 - **Fix capture now works inside subagents** (#373, part 1). The session
   picture skips subagent records, so a command that failed and then passed
   inside a subagent was never offered for storing, and a subagent was shown
