@@ -192,7 +192,7 @@ class _FakeKB:
             def handle_error(self, request, client_address):
                 pass
 
-        self.server = Quiet(("127.0.0.1", 0), H)
+        self.server = _not_down(lambda: Quiet(("127.0.0.1", 0), H))
         self.server.daemon_threads = True
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}/mcp"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
@@ -209,12 +209,35 @@ class _FakeKB:
         self.server.server_close()
 
 
-def _closed_port_url() -> str:
-    s = socket.socket()
-    s.bind(("127.0.0.1", 0))
-    port = s.getsockname()[1]
-    s.close()
-    return f"http://127.0.0.1:{port}/mcp"
+_DOWN_PORTS: set[int] = set()
+_PORT_LOCK = threading.Lock()
+
+
+def _down_port() -> int:
+    """A closed port that no fake KB in this process is given until it is released (#379)."""
+    with _PORT_LOCK:
+        s = socket.socket()
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+        _DOWN_PORTS.add(port)
+        s.close()
+    return port
+
+
+def _not_down(make: Any, tries: int = 50) -> Any:
+    """A server from make() whose port no "down" case is using; the ones turned away are closed."""
+    turned_away = []
+    try:
+        with _PORT_LOCK:
+            for _ in range(tries):
+                server = make()
+                if server.server_address[1] not in _DOWN_PORTS:
+                    return server
+                turned_away.append(server)
+        raise OSError("no port free of the down cases")
+    finally:
+        for server in turned_away:
+            server.server_close()
 
 
 def _base_env(home: Path) -> dict:
@@ -272,6 +295,7 @@ def _observe(case: dict, hook_cmd: list[str], step_timeout: float) -> tuple[dict
     """Run the case once in fresh directories; returns the masked observation."""
     root = Path(tempfile.mkdtemp(prefix="hookcase-")).resolve()
     kb: Optional[_FakeKB] = None
+    down: Optional[int] = None
     faults: list[str] = []
     try:
         cwd, home = root / "proj", root / "home"
@@ -280,7 +304,8 @@ def _observe(case: dict, hook_cmd: list[str], step_timeout: float) -> tuple[dict
         spec = case.get("kb")
         url = ""
         if spec == "down":
-            url = _closed_port_url()
+            down = _down_port()
+            url = f"http://127.0.0.1:{down}/mcp"
         elif isinstance(spec, list):
             kb = _FakeKB(spec, case.get("kb_mode"))
             url = kb.url
@@ -347,6 +372,9 @@ def _observe(case: dict, hook_cmd: list[str], step_timeout: float) -> tuple[dict
     finally:
         if kb is not None:
             kb.close()
+        if down is not None:
+            with _PORT_LOCK:
+                _DOWN_PORTS.discard(down)
         shutil.rmtree(root, ignore_errors=True)
 
 

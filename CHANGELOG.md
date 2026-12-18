@@ -7,6 +7,9 @@ versioning.
 ## [Unreleased]
 
 ### Fixed
+- **A flaky hook contract test** (#379). The "down" knowledge base port was
+  freed before use, so another case's fake server could be given it and
+  answer. A fake server is now never given a port a "down" case is using.
 - **Fix capture now works inside subagents** (#373, part 1). The session
   picture skips subagent records, so a command that failed and then passed
   inside a subagent was never offered for storing, and a subagent was shown

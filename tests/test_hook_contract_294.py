@@ -395,19 +395,25 @@ def test_a_hook_that_does_nothing_fails_most_of_the_corpus(tmp_path):
     assert failed >= 0.9 * len(results), f"{failed} of {len(results)}"
 
 
-def test_a_down_kb_port_cannot_be_taken_or_reached_while_its_case_holds_it():
-    import socket
-    from urllib.parse import urlparse
-    url, held = hc._down_port()
+
+class _Srv:
+    def __init__(self, port):
+        self.server_address, self.closed = ("127.0.0.1", port), False
+
+    def server_close(self):
+        self.closed = True
+
+
+def test_a_fake_kb_is_never_given_a_port_a_down_case_is_using():
+    port = hc._down_port()
     try:
-        port = urlparse(url).port
-        other = socket.socket()
-        try:
-            with pytest.raises(OSError):
-                other.bind(("127.0.0.1", port))
-        finally:
-            other.close()
+        made = [_Srv(port), _Srv(port), _Srv(port + 1)]
+        todo = iter(made)
+        got = hc._not_down(lambda: next(todo))
+        assert got is made[2] and not got.closed
+        assert made[0].closed and made[1].closed
         with pytest.raises(OSError):
-            socket.create_connection(("127.0.0.1", port), timeout=2).close()
+            hc._not_down(lambda: _Srv(port), tries=3)
     finally:
-        held.close()
+        hc._DOWN_PORTS.discard(port)
+    assert hc._not_down(lambda: _Srv(port)).server_address[1] == port
