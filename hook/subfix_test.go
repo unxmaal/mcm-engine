@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -272,5 +273,61 @@ func TestTheParentsStopDoesNotWaitForAHeldSubagent(t *testing.T) {
 	captured(t, func() { runSubagentStop(subStop(root, parent, sub, false)) })
 	if out := captured(t, func() { runStop(stopEvent(root, false)) }); !strings.Contains(out, "KeyError") {
 		t.Errorf("the parent's stop missed a subagent fix: %q", out)
+	}
+}
+
+func manyHandovers(t *testing.T, root string, n int) {
+	t.Helper()
+	path := handoverPath(root, "s1")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < n; i++ {
+		f := picFix{Sig: "sig", Cmd: "cmd-" + strconv.Itoa(i) + "-end", Text: "KeyError", At: int64(i + 1)}
+		appendEvent(path, map[string]any{"key": "a" + strconv.Itoa(i) + " " + fixKey(f), "agent_type": "general-purpose",
+			"ts": 1, "final": true, "fix": f})
+	}
+}
+
+func TestManyHandoversAreEachShownOnceAndThenNoMore(t *testing.T) {
+	root := project(t)
+	t.Setenv("MCM_PREPARED", "1")
+	t.Setenv("MCM_MCP_URL", "")
+	subagentRun(t, root, idle(1))
+	own := []any{"1 mine", "2 mine", "3 mine"}
+	sp := statePath(root)
+	writeState(sp, map[string]any{"s1": map[string]any{"builtin_calls": int64(0), "last_reset_at": nowEpoch(),
+		"first_seen_at": nowISO(), "fix_shown": own}}, "s1")
+	manyHandovers(t, root, 40)
+	seen := map[string]int{}
+	for i := 0; i < 120; i++ {
+		out := parentRead(t, root)
+		if at := strings.Index(out, "cmd-"); at >= 0 {
+			seen[out[at:at+strings.Index(out[at:], "-end")]]++
+		} else if i < 30 {
+			t.Fatalf("call %d handed nothing over: %q", i, out)
+		}
+	}
+	for cmd, n := range seen {
+		if n != 1 {
+			t.Errorf("%s was handed over %d times", cmd, n)
+		}
+	}
+	if len(seen) < 30 {
+		t.Errorf("only %d of 40 hand-overs were shown", len(seen))
+	}
+	state := readState(sp)
+	s, _ := state["s1"].(map[string]any)
+	if kept, _ := s["fix_shown"].([]any); len(kept) != len(own) {
+		t.Errorf("hand-overs crowded the session's own shown list: %v", kept)
+	}
+	for i := 0; i < 5; i++ {
+		markFix(s, &picFix{Sig: "later", At: int64(100 + i)})
+	}
+	writeState(sp, state, "s1")
+	for i := 0; i < 10; i++ {
+		if out := parentRead(t, root); strings.Contains(out, "cmd-") {
+			t.Fatalf("an old hand-over came back after the session's own fixes: %q", out)
+		}
 	}
 }
