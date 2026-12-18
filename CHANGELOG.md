@@ -14,6 +14,9 @@ versioning.
   often a store follows any call, as the rate to compare against.
 
 ### Fixed
+- **The hand-over file is read from its tail only** (#383). It only grows
+  and was parsed whole on every tool call of the parent session. The hook
+  now reads its last 256 KB; an 8 MB file takes under 1 ms.
 - **A flaky hook contract test** (#379). The "down" knowledge base port was
   freed before use, so another case's fake server could be given it and
   answer. A fake server is now never given a port a "down" case is using.
