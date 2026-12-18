@@ -24,9 +24,19 @@ func handoverPath(cwd, session string) string {
 	return homeFile(cwd, "mcm-picture", picSidRE.ReplaceAllString(session, "_")+".handover.jsonl")
 }
 
-func readHandovers(path string) []handover {
+const handoverTail = 256 << 10
+
+func readTail(path string, n int) []byte {
 	raw, err := os.ReadFile(path)
 	if err != nil {
+		return nil
+	}
+	return raw
+}
+
+func readHandovers(path string) []handover {
+	raw := readTail(path, handoverTail)
+	if raw == nil {
 		return nil
 	}
 	var out []handover

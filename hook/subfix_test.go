@@ -358,3 +358,55 @@ func TestAHandoverShownByTheOldListIsNotShownAgainWhenTheListMovesOn(t *testing.
 		}
 	}
 }
+
+func TestAHugeHandoverFileIsReadFromItsTailOnly(t *testing.T) {
+	root := project(t)
+	path := handoverPath(root, "s1")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old, _ := json.Marshal(map[string]any{"key": "old 1 sig", "final": true, "ts": 1,
+		"fix": picFix{Sig: "sig", Cmd: "old", Text: strings.Repeat("x", 900), At: 1}})
+	var big []byte
+	for len(big) < 8*handoverTail {
+		big = append(append(big, old...), '\n')
+	}
+	if err := os.WriteFile(path, big, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	manyHandovers(t, root, 3)
+	appendEvent(path, map[string]any{"key": "a0 1 sig", "shown": true})
+	if raw := readTail(path, handoverTail); len(raw) > handoverTail || len(raw) < handoverTail/2 {
+		t.Fatalf("read %d bytes of a %d byte file, bound %d", len(raw), len(big), handoverTail)
+	}
+	got := readHandovers(path)
+	seen := map[string]bool{}
+	for _, h := range got {
+		seen[h.Key] = h.Shown
+		if h.Key != "old 1 sig" && !strings.HasPrefix(h.Fix.Cmd, "cmd-") {
+			t.Errorf("a record cut in half was read: %+v", h)
+		}
+	}
+	if shown, ok := seen["a0 1 sig"]; !ok || !shown {
+		t.Errorf("the newest hand-over or its shown mark was lost: %v", seen)
+	}
+	if _, ok := seen["a2 3 sig"]; !ok {
+		t.Errorf("a new hand-over was lost: %v", seen)
+	}
+}
+
+func TestATailThatStartsMidRecordDropsThatLine(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "h.jsonl")
+	if err := os.WriteFile(path, []byte(`{"key":"first","final":true}`+"\n"+`{"key":"second","final":true}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(readTail(path, 40)); got != `{"key":"second","final":true}`+"\n" {
+		t.Errorf("tail of 40 bytes: %q", got)
+	}
+	if got := string(readTail(path, 4096)); !strings.HasPrefix(got, `{"key":"first"`) {
+		t.Errorf("a file under the bound lost its first line: %q", got)
+	}
+	if got := readTail(filepath.Join(t.TempDir(), "none"), 40); got != nil {
+		t.Errorf("a missing file: %q", got)
+	}
+}
