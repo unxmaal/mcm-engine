@@ -331,3 +331,30 @@ func TestManyHandoversAreEachShownOnceAndThenNoMore(t *testing.T) {
 		}
 	}
 }
+
+func TestAHandoverShownByTheOldListIsNotShownAgainWhenTheListMovesOn(t *testing.T) {
+	root := project(t)
+	t.Setenv("MCM_PREPARED", "1")
+	t.Setenv("MCM_MCP_URL", "")
+	subagentRun(t, root, idle(1))
+	manyHandovers(t, root, 3)
+	var old []any
+	for _, h := range readHandovers(handoverPath(root, "s1")) {
+		old = append(old, handoverShown(h))
+	}
+	sp := statePath(root)
+	entry := map[string]any{"builtin_calls": int64(0), "last_reset_at": nowEpoch(), "first_seen_at": nowISO(), "fix_shown": old}
+	writeState(sp, map[string]any{"s1": entry}, "s1")
+	if out := parentRead(t, root); strings.Contains(out, "cmd-") {
+		t.Fatalf("shown again while still on the old list: %q", out)
+	}
+	state := readState(sp)
+	s, _ := state["s1"].(map[string]any)
+	s["fix_shown"] = []any{}
+	writeState(sp, state, "s1")
+	for i := 0; i < 4; i++ {
+		if out := parentRead(t, root); strings.Contains(out, "cmd-") {
+			t.Fatalf("shown again once the old list moved on: %q", out)
+		}
+	}
+}
