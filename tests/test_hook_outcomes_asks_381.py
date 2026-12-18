@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import re
+from pathlib import Path
 
 import pytest
 
@@ -100,3 +102,30 @@ def test_asks_inside_subagent_files_are_counted_and_the_report_splits_them_by_pl
     }
     text = ho.format_report(rep)
     assert "fix asks" in text and "fix_draft subagent_stop (subagent)" in text and "stored 1" in text
+
+
+HOOK = Path(__file__).resolve().parents[1] / "hook"
+
+
+def test_the_store_tools_are_the_go_hooks_own_list():
+    src = (HOOK / "picture.go").read_text(encoding="utf-8")
+    listed = re.search(r"picKBStores = set\(([^)]*)\)", src).group(1)
+    assert set(re.findall(r'"(\w+)"', listed)) == set(ho.STORE_TOOLS)
+
+
+def test_the_two_message_heads_are_the_ones_the_go_hook_writes():
+    heads = dict(ho.KINDS)
+    assert '"[mcm-engine] ' + heads["fix_draft"][0] in (HOOK / "draft.go").read_text(encoding="utf-8")
+    sub = (HOOK / "subfix.go").read_text(encoding="utf-8")
+    who = re.search(r'who := "([^"]+)"', sub).group(1)
+    assert (who + " ").startswith(heads["handover"][0]) and 'who+" made a fix' in sub
+
+
+def test_the_report_gives_how_often_a_store_follows_any_call_as_the_control():
+    main = [use("a"), use("b", RULE), use("c"), use("d")]
+    sub = [use("x", agent="a1"), use("y", agent="a1"), use("z", agent="a1")]
+    got = ho._label(main + sub, 2, "s")
+    rep = ho.summarize(got)
+    assert rep["store_base"] == {"window": 2, "main": [1, 3], "subagent": [0, 2]}
+    text = ho.format_report({**rep, "fix_asks": {"fix_draft pretool": {"stored": 1}}})
+    assert "a store within 2 calls of any call: main 1 of 3 (33%), subagent 0 of 2 (0%)" in text

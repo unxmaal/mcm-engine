@@ -6,6 +6,13 @@ versioning.
 
 ## [Unreleased]
 
+### Added
+- **`hook-outcomes` scores the asks for an unstored fix and subagent
+  hand-overs** (#381): `stored`, `reported`, `not_stored` or `no_followup`
+  by the asked agent's next five calls, per place asked. It now reads Stop
+  and SubagentStop blocks and the asks inside subagent files, and prints how
+  often a store follows any call, as the rate to compare against.
+
 ### Fixed
 - **A flaky hook contract test** (#379). The "down" knowledge base port was
   freed before use, so another case's fake server could be given it and
