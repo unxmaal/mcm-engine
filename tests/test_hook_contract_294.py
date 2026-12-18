@@ -393,3 +393,27 @@ def test_a_hook_that_does_nothing_fails_most_of_the_corpus(tmp_path):
     results = hc.run(CASES, _fake_hook(tmp_path, "pass\n"))
     failed = sum(1 for r in results if not r.ok)
     assert failed >= 0.9 * len(results), f"{failed} of {len(results)}"
+
+
+
+class _Srv:
+    def __init__(self, port):
+        self.server_address, self.closed = ("127.0.0.1", port), False
+
+    def server_close(self):
+        self.closed = True
+
+
+def test_a_fake_kb_is_never_given_a_port_a_down_case_is_using():
+    port = hc._down_port()
+    try:
+        made = [_Srv(port), _Srv(port), _Srv(port + 1)]
+        todo = iter(made)
+        got = hc._not_down(lambda: next(todo))
+        assert got is made[2] and not got.closed
+        assert made[0].closed and made[1].closed
+        with pytest.raises(OSError):
+            hc._not_down(lambda: _Srv(port), tries=3)
+    finally:
+        hc._DOWN_PORTS.discard(port)
+    assert hc._not_down(lambda: _Srv(port)).server_address[1] == port
