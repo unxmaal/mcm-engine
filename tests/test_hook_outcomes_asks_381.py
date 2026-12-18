@@ -129,3 +129,15 @@ def test_the_report_gives_how_often_a_store_follows_any_call_as_the_control():
     assert rep["store_base"] == {"window": 2, "main": [1, 3], "subagent": [0, 2]}
     text = ho.format_report({**rep, "fix_asks": {"fix_draft pretool": {"stored": 1}}})
     assert "a store within 2 calls of any call: main 1 of 3 (33%), subagent 0 of 2 (0%)" in text
+
+
+@pytest.mark.gauntlet("a-closed-table-fronting-an-open-set", site="src/mcm_engine/eval/hook_outcomes.py:WHERE")
+def test_an_ask_from_a_hook_event_the_table_does_not_know_keeps_the_events_own_name():
+    odd = note("t1", DRAFT)
+    odd["attachment"]["hookEvent"] = "PostToolUse"
+    row = one(use("t1"), odd, res("t1"), use("t2", RULE))
+    assert (row["where"], row["outcome"]) == ("PostToolUse", "stored")
+    none = note("t1", DRAFT)
+    del none["attachment"]["hookEvent"]
+    assert one(use("t1"), none, res("t1"))["where"] == "unknown"
+    assert "fix_draft PostToolUse" in ho.summarize([row])["fix_asks"]
