@@ -6,6 +6,18 @@ versioning.
 
 ## [Unreleased]
 
+### Added
+- **The repository is the plugin marketplace** (#304). `claude plugin marketplace
+  add unxmaal/mcm-engine`, then `claude plugin install
+  mcm-hook-<os>-<arch>@mcm-engine`. `.claude-plugin/marketplace.json` names the
+  zips of the release for the version in `pyproject.toml`; `mcm-engine
+  hook-marketplace` writes it and a test fails when it is behind, so a release
+  PR regenerates it.
+
+### Fixed
+- The README said the plugin runs the plain hook unless `prepared` is set. Since
+  5.3.0 it runs prepared unless `prepared` is 0.
+
 ## [5.3.0] — 2026-12-19
 
 ### Added

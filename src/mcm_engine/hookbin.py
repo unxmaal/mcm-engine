@@ -222,6 +222,19 @@ def _json_bytes(doc: dict) -> bytes:
     return (json.dumps(doc, indent=2) + "\n").encode("utf-8")
 
 
+MARKET_SAYS = "The mcm-engine hook, one plugin per system. Install the one that matches this machine."
+
+
+def repo_marketplace(version: str) -> dict:
+    """The marketplace the repository itself serves: each plugin is that release's zip, no checksum (#304)."""
+    return {"name": MARKETPLACE, "owner": {"name": OWNER}, "description": MARKET_SAYS,
+            "plugins": [{"name": plugin_name(goos, goarch),
+                         "source": {"source": "archive",
+                                    "url": f"{RELEASE_URL}/v{version}/{plugin_name(goos, goarch)}.zip"},
+                         "version": version, "description": PLUGIN_SAYS.format(goos=goos, goarch=goarch)}
+                        for goos, goarch in TARGETS]}
+
+
 def _zip(dest: Path, files: dict[str, bytes]) -> None:
     """A zip whose bytes depend on the file contents only: fixed order, times and modes."""
     with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
@@ -287,7 +300,7 @@ def plugin_build(src: Path, out: Path, *, version: str, targets: Iterable[tuple[
     lines = [f"{_sha256(p)}  {p.name}" for p in sorted(zips, key=lambda p: p.name)]
     (out / PLUGIN_SUMS).write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
     market = {"name": MARKETPLACE, "owner": {"name": OWNER},
-              "description": "The mcm-engine hook, one plugin per system. Install the one that matches this machine.",
+              "description": MARKET_SAYS,
               "plugins": entries}
     local, hosted = out / ".claude-plugin" / "marketplace.json", out / "marketplace.json"
     stale, dest = (local, hosted) if base_url else (hosted, local)

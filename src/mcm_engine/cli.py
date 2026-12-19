@@ -869,6 +869,16 @@ def cmd_hook_prepared(args):
     sys.exit(1 if args.min_recall is not None and (rep["recall"] or 0.0) < args.min_recall else 0)
 
 
+def cmd_hook_marketplace(args):
+    """Write the marketplace file the repository serves (#304)."""
+    from . import hookbin
+
+    out = Path(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_bytes(hookbin._json_bytes(hookbin.repo_marketplace(args.version or _package_version())))
+    print(out)
+
+
 def cmd_hook_plugin(args):
     """Package the Go hook as one Claude Code plugin per target (#304)."""
     from . import hookbin
@@ -2232,6 +2242,13 @@ def main():
                            help="where the zips will be served; the marketplace then names each by URL and checksum")
     hp_parser.add_argument("--wake", action="store_true", help="add the cognition-wake hook (asyncRewake, #301)")
     hp_parser.set_defaults(func=cmd_hook_plugin)
+
+    hm_parser = subparsers.add_parser(
+        "hook-marketplace", help="Write the plugin marketplace file this repository serves, "
+                                 "pointing at one release's zips (#304).")
+    hm_parser.add_argument("--out", default=".claude-plugin/marketplace.json")
+    hm_parser.add_argument("--version", default="", help="defaults to this package's version")
+    hm_parser.set_defaults(func=cmd_hook_marketplace)
 
     hs_parser = subparsers.add_parser(
         "hook-switches", help="List each smart-hook stage's switch, its default and whether "
