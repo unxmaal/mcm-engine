@@ -3,6 +3,7 @@ another and at the same time, on the real tool path. No wall-time bounds."""
 from __future__ import annotations
 
 import json
+import os
 import sys
 
 import pytest
@@ -49,6 +50,15 @@ def test_each_part_counts_the_calls_it_made(report):
     assert parts["tracker"]["calls"] == 3
 
 
+def test_the_store_calls_are_totalled(report):
+    one = report["single"]
+    store = [p for name, p in one["parts"].items() if name in sb.STORE_PARTS]
+    assert one["store"]["calls"] == pytest.approx(sum(p["calls"] for p in store))
+    assert one["store"]["ms"] == pytest.approx(sum(p["ms"] for p in store))
+    assert one["store"]["share"] == pytest.approx(sum(p["share"] for p in store))
+    assert "tracker" not in sb.STORE_PARTS and "store calls" in sb.format_report(report)
+
+
 def test_the_largest_part_is_named_and_over_half_only_when_it_is(report):
     one = report["single"]
     top = max(one["parts"], key=lambda k: one["parts"][k]["ms"])
@@ -75,8 +85,28 @@ def test_the_burst_goes_through_the_limit_of_one(report):
 def test_the_unlimited_burst_says_whether_it_found_the_same_entries(report):
     burst = report["burst"]
     assert 1 <= burst["unlimited_in_flight"] <= 3
-    assert burst["unlimited_same_ids"] is True
-    assert burst["unlimited_errors"] == []
+    # SQLite's one connection can lose hits when searches overlap, so the answer is not fixed here.
+    assert isinstance(burst["unlimited_same_ids"], bool)
+    assert all(isinstance(e, str) for e in burst["unlimited_errors"])
+
+
+def test_a_search_that_fails_without_the_limit_is_reported_not_raised(server, monkeypatch):
+    plain = server.mcp._tool_manager._tools["search"].fn.__wrapped__
+
+    def sometimes(query, limit):
+        if query == "gasket":
+            raise KeyError("lost")
+        return plain(query=query, limit=limit)
+
+    ms, errors = sb._unlimited(sometimes, ["widget", "gasket"], 8)
+    assert errors == ["KeyError: 'lost'"] and ms > 0
+
+
+def test_same_entries_means_the_same_ids_for_each_query():
+    a = [("widget", (("RULE", 2), ("RULE", 1))), ("gasket", (("RULE", 2),))]
+    b = [("gasket", (("RULE", 2),)), ("widget", (("RULE", 1), ("RULE", 2)))]
+    assert sb._ids_by_query(a) == sb._ids_by_query(b)
+    assert sb._ids_by_query(a) != sb._ids_by_query(b[:1] + [("widget", (("RULE", 1),))])
 
 
 def test_the_burst_is_also_sent_over_http_in_one_session(report):
@@ -151,3 +181,61 @@ def test_the_cli_refuses_a_dsn_without_a_template(capsys, monkeypatch):
     with pytest.raises(SystemExit) as e:
         cli.main()
     assert e.value.code == 2 and "--kb-template" in capsys.readouterr().err
+
+
+class _Seen:
+    def __init__(self, inner, names: set):
+        self._inner, self._names = inner, names
+
+    def __getattr__(self, name):
+        value = getattr(self._inner, name)
+        if callable(value):
+            self._names.add(name)
+        return value
+
+
+@pytest.mark.gauntlet("a-closed-table-fronting-an-open-set", site="src/mcm_engine/eval/search_bench.py:_LEAVES")
+def test_every_store_call_a_search_makes_is_a_timed_part(server):
+    tool = lambda n: server.mcp._tool_manager._tools[n].fn.__wrapped__
+    tool("link_knowledge")(source_type="rule", source_id=1, target_type="rule", target_id=2, relation="related")
+    tool("report_outcome")(rule_ids=[1], passed=True, actor="someone")
+    called: dict[str, set] = {"search": set(), "storage": set(), "counters": set()}
+    ctx = server.ctx
+    out = search_mod._search_all_scopes(
+        _Seen(ctx.search, called["search"]), _Seen(ctx.storage, called["storage"]),
+        _Seen(ctx.counters, called["counters"]), "widget", 8, [object()], min_rank=0.0, project="")
+    assert "[RULE #1]" in out
+    timed: dict[str, set] = {k: set() for k in called}
+    for part in sb.STORE_PARTS:
+        holder, names = sb._LEAVES[part]
+        timed[holder] |= set(names)
+    assert called == timed
+
+
+@pytest.mark.skipif(not os.environ.get("MCM_TEST_POSTGRES_DSN"), reason="needs Postgres")
+def test_the_cli_runs_on_a_copy_of_a_template_and_drops_the_copy(capsys, monkeypatch):
+    import uuid
+
+    import psycopg
+    from mcm_engine import cli
+
+    dsn = os.environ["MCM_TEST_POSTGRES_DSN"]
+    for key in ("MCM_BACKENDS_STORAGE", "MCM_BACKENDS_SEARCH", "MCM_BACKENDS_COUNTERS",
+                "MCM_POSTGRES_DSN", "MCM_PROJECT_NAME"):
+        monkeypatch.setenv(key, "t")  # the command sets these; monkeypatch puts them back
+    template = f"sb_tpl_{uuid.uuid4().hex[:10]}"
+    with psycopg.connect(dsn, autocommit=True) as c:
+        names = lambda: {r[0] for r in c.execute("select datname from pg_database")}
+        c.execute(f'CREATE DATABASE "{template}"')
+        try:
+            before = names()
+            monkeypatch.setattr(sys, "argv", ["mcm-engine", "search-bench", "widget", "--n", "2", "--repeat", "1",
+                                              "--kb-dsn", dsn, "--kb-template", template, "--json"])
+            cli.main()
+            rep = json.loads(capsys.readouterr().out)
+            assert names() == before
+        finally:
+            c.execute(f'DROP DATABASE IF EXISTS "{template}" WITH (FORCE)')
+    assert rep["store"].startswith(f"copy of {template} (postgres:")
+    assert rep["burst"]["limited_in_flight"] == 1 and rep["http"]["in_flight"] == 1
+    assert rep["burst"]["unlimited_errors"] == []
