@@ -528,6 +528,48 @@ def cmd_hook_contract(args):
     sys.exit(0 if passed == len(results) else 1)
 
 
+def cmd_search_bench(args):
+    """Time one search by its parts, and N searches one after another and at once (#385)."""
+    import tempfile
+    from contextlib import ExitStack
+
+    from .config import load_config
+    from .eval import search_bench as sb
+    from .server import MCMServer
+
+    if bool(args.kb_dsn) != bool(args.kb_template):
+        print("search-bench: --kb-dsn DSN and --kb-template NAME go together", file=sys.stderr)
+        sys.exit(2)
+    if args.n < 1 or args.repeat < 1:
+        print("search-bench: --n and --repeat must be 1 or more", file=sys.stderr)
+        sys.exit(2)
+    with ExitStack() as stack:
+        project_root = Path(args.project_root) if args.project_root else None
+        if args.kb_dsn:
+            try:
+                from .eval import paired
+                _, dsn = stack.enter_context(paired.scratch_database(args.kb_dsn, args.kb_template, "sb"))
+            except Exception as e:
+                print(f"search-bench: cannot copy {args.kb_template}: {e}", file=sys.stderr)
+                sys.exit(2)
+            for axis in ("STORAGE", "SEARCH", "COUNTERS"):
+                os.environ[f"MCM_BACKENDS_{axis}"] = "postgres"
+            os.environ["MCM_POSTGRES_DSN"] = dsn
+            os.environ.setdefault("MCM_PROJECT_NAME", "search-bench")
+            project_root = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="search-bench-")))
+        config = load_config(config_path=Path(args.config) if args.config else None,
+                             project_root=project_root)
+        server = MCMServer(config, project_root=project_root or Path.cwd())
+        rep = sb.run(server, args.query or list(sb.DEFAULT_QUERIES), n=args.n, repeat=args.repeat,
+                     limit=args.limit, http=not args.no_http)
+        for adapter in (server.ctx.storage, server.ctx.search, server.ctx.counters):
+            if args.kb_dsn and callable(getattr(adapter, "close", None)):
+                adapter.close()
+    if args.kb_template:
+        rep["store"] = f"copy of {args.kb_template} ({rep['store']})"
+    print(json.dumps(rep, indent=2) if args.json else sb.format_report(rep))
+
+
 def cmd_hook_outcomes(args):
     """Label what the agent did after each hook message in transcripts (#293)."""
     from .eval import hook_outcomes as ho
@@ -2013,6 +2055,25 @@ def main():
     hk_parser.add_argument("--step-timeout", type=float, default=30.0)
     hk_parser.add_argument("--json", action="store_true")
     hk_parser.set_defaults(func=cmd_hook_contract)
+
+    sb_parser = subparsers.add_parser(
+        "search-bench",
+        help="Time one search call split into its parts (index, entry reads, hit-count writes, tracker, "
+             "scoring, dispatch), then N searches one after another, at once through the tool limit of one, "
+             "at once with no limit, and over HTTP as the hook sends them (#385). Bumps hit counts: "
+             "use --kb-dsn with --kb-template to run on a scratch copy.",
+    )
+    sb_parser.add_argument("query", nargs="*", help="queries to time (default: six one-word queries)")
+    sb_parser.add_argument("--n", type=int, default=3, help="searches in the burst")
+    sb_parser.add_argument("--repeat", type=int, default=5, help="times each measure is taken")
+    sb_parser.add_argument("--limit", type=int, default=8, help="hits per kind; 8 is what the hook asks for")
+    sb_parser.add_argument("--no-http", action="store_true", help="leave out the HTTP part")
+    sb_parser.add_argument("--kb-dsn", default="", help="Postgres DSN allowed to create databases")
+    sb_parser.add_argument("--kb-template", default="", help="database to copy for the run; the copy is dropped")
+    sb_parser.add_argument("--config", default="", help="config file (default: the usual lookup)")
+    sb_parser.add_argument("--project-root", default="", help="project root (default: cwd)")
+    sb_parser.add_argument("--json", action="store_true")
+    sb_parser.set_defaults(func=cmd_search_bench)
 
     hq_parser = subparsers.add_parser(
         "hook-outcomes",
