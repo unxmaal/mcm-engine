@@ -57,18 +57,17 @@ func run(args []string) (code int) {
 	if len(args) == 0 {
 		return 0
 	}
-	pluginArg := false
 	for _, a := range args[:len(args)-1] {
 		preparedArg = preparedArg || a == "prepared"
 		noscanArg = noscanArg || a == "noscan"
-		pluginArg = pluginArg || a == "plugin"
+		pluginMode = pluginMode || a == "plugin"
 	}
 	name := args[len(args)-1]
 	cmd, ok := commands[name]
 	if !ok {
 		return 0
 	}
-	if pluginArg && preparedOnly[name] && !prepared() {
+	if pluginMode && preparedOnly[name] && !prepared() {
 		return 0
 	}
 	raw, err := io.ReadAll(os.Stdin)

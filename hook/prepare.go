@@ -126,6 +126,9 @@ type candFile struct {
 
 var preparedArg bool
 
+// pluginMode is set by the word plugin before the command: there prepared mode is on unless switched off (#396).
+var pluginMode bool
+
 // prepared is on with MCM_PREPARED=1 or the word "prepared" before the command.
 func prepared() bool {
 	if preparedArg {
@@ -134,6 +137,8 @@ func prepared() bool {
 	switch strings.ToLower(pyStrip(settingValue("PREPARED"))) {
 	case "1", "true", "on", "yes":
 		return true
+	case "":
+		return pluginMode
 	}
 	return false
 }

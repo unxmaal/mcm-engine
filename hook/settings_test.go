@@ -44,6 +44,9 @@ func loadSwitchDoc(t *testing.T) switchDoc {
 var onBeforeAcceptance = map[string]string{
 	"1":    "the count nag was retired in #295 and MCM_COUNT_NAG=1 brings it back",
 	"6":    "stored hook rows can only add to the embedded table and MCM_KB_RULES=0 turns them off",
+	"3":    "the lookup is off the blocking path and MCM_PREPARED=0 turns it off (#396)",
+	"4":    "admission is bounded per call and per session and MCM_PREPARED=0 turns it off (#396)",
+	"5":    "the fix ask skips planned reds, hand-overs come as one note, and MCM_PREPARED=0 turns it off (#396)",
 	"work": "silent with no tracker, a bounded block once per session start, and MCM_WORK_STATE=0 turns it off (#292, 2026-12-19)",
 }
 
@@ -216,7 +219,9 @@ func TestTheDefaultsInTheTableAreTheDefaultsInTheCode(t *testing.T) {
 		os.Unsetenv("MCM_" + name)
 		os.Unsetenv("CLAUDE_PLUGIN_OPTION_" + name)
 	}
-	preparedArg = false
+	wasPlugin := pluginMode
+	defer func() { pluginMode = wasPlugin }()
+	preparedArg, pluginMode = false, true // the default is the plugin's wiring; install-hook writes the word instead
 	on := map[string]bool{"PREPARED": prepared(), "COUNT_NAG": !countNagOn(), "KB_RULES": kbRulesOn(),
 		"COGNITION": cognitionMode() == "live", "FEEDBACK": feedbackMode() != "off", "WORK_STATE": workStateOn()}
 	for _, s := range loadSwitchDoc(t).Stages {

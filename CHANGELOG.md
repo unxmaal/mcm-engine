@@ -12,6 +12,10 @@ versioning.
   by the asked agent's next five calls, per place asked. It now reads Stop
   and SubagentStop blocks and the asks inside subagent files, and prints how
   often a store follows any call, as the rate to compare against.
+- **`mcm-engine search-bench`** (#385): times one `search` split into its
+  parts and counts its store calls, then times N searches one after
+  another, at once through the one-at-a-time limit, and at once without it.
+  On a copy of a Postgres template it found about 150 store calls a search.
 
 ### Changed
 - **The fix ask no longer fires on a planned red** (#386). A test run that
@@ -51,6 +55,15 @@ versioning.
   `.beads/issues.jsonl`. With no tracker file nothing is shown and nothing
   is logged. `MCM_WORK_STATE=0` (or `off`, `no`, `false`) turns it off; it
   used to need `MCM_WORK_STATE=1`.
+- **Prepared mode is the default** (#396). `mcm-engine install-hook` prints
+  the prepared settings; `--plain` prints the old ones and `--prepared` is
+  kept as a no-op. The plugin runs prepared unless its PREPARED option or
+  `MCM_PREPARED` is `0`, `off`, `no` or `false`. A hook already wired the
+  plain way, with no switch set, stays plain. In the stage table, stages 2
+  to 5 and 8 are on by default; each one whose acceptance number is not met
+  carries a note saying why and how to turn it off. Unprompted producers
+  (#301) and ranking feedback (#303) stay off. `--wake` no longer needs
+  `--prepared`.
 
 ### Fixed
 - **The hand-over file is read from its tail only** (#383). It only grows
