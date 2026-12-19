@@ -695,3 +695,13 @@ func TestARefusedFileIsLoggedWithItsReason(t *testing.T) {
 		t.Fatalf("%q %v", text, hookEvent(t, root, "work"))
 	}
 }
+
+func TestTheSwitchTableSaysWhatTheWorkStateDefaultDoes(t *testing.T) {
+	os.Unsetenv("MCM_WORK_STATE")
+	os.Unsetenv("CLAUDE_PLUGIN_OPTION_WORK_STATE")
+	for _, s := range loadSwitchDoc(t).Stages {
+		if s.Switch == "WORK_STATE" && s.OnByDefault != workStateOn() {
+			t.Errorf("the table says on by default %v, the hook does %v", s.OnByDefault, workStateOn())
+		}
+	}
+}

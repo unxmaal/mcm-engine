@@ -1,4 +1,4 @@
-"""#356 step 2: the built Go hook shows a beads tracker's claimed and ready work at session start, behind MCM_WORK_STATE."""
+"""#356 step 2: the built Go hook shows a beads tracker's claimed and ready work at session start; MCM_WORK_STATE=0 turns it off."""
 from __future__ import annotations
 
 import json
@@ -166,9 +166,10 @@ def test_the_python_hook_keeps_what_the_go_hook_remembers(tmp_path, monkeypatch)
     assert after["s1"]["work_seen"] == seen and after["s1"]["builtin_calls"] == 3
 
 
-def test_hook_switches_lists_the_switch_as_off():
+def test_hook_switches_lists_the_switch_as_on_by_default():
     p = subprocess.run([sys.executable, "-m", "mcm_engine.cli", "hook-switches", "--json"], capture_output=True, text=True,
                        encoding="utf-8")
     assert p.returncode == 0, p.stderr
     (row,) = [s for s in json.loads(p.stdout) if s["switch"] == "WORK_STATE"]
-    assert (row["issue"], row["on_by_default"], row["default"]) == (356, False, "unset")
+    assert (row["issue"], row["on_by_default"], row["default"]) == (356, True, "unset")
+    assert row["note"]
