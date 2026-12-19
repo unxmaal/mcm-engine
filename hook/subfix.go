@@ -9,7 +9,10 @@ import (
 )
 
 // A fix a subagent made and left unstored is handed to its parent once (#373).
-const handoverMax = 32
+const (
+	handoverMax   = 32
+	handoverLines = 5
+)
 
 type handover struct {
 	Key   string  `json:"key"`
