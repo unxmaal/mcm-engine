@@ -39,7 +39,6 @@ versioning.
   title to be about the kind (the word among its first three), or another
   word tied to the call. Dockerfile, Makefile and the other narrow kinds
   are unchanged.
-
 - **A subagent sees the marks its session already has** (#395). Rule marks
   ("an issue was seen", "fetched") were kept per agent, so every subagent
   started with none: the issue-before-code reminder was shown 41 times
