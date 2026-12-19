@@ -20,6 +20,11 @@ versioning.
   written to fail first, not a defect met. It draws no "A fix was not
   stored." The ask also names the command that failed, not the one that
   passed.
+- **Subagent hand-overs come as one note at the end of the turn** (#388).
+  A fix a subagent left unstored was handed to its parent one at a time, on
+  the parent's tool calls. Now a tool call carries none; when the parent's
+  turn ends, every one not yet shown is listed in a single note (five lines,
+  then "and N more"). The ask made to the subagent itself is unchanged.
 
 ### Fixed
 - **The hand-over file is read from its tail only** (#383). It only grows

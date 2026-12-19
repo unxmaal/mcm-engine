@@ -129,10 +129,6 @@ func fixNote(event, s map[string]any, cwd string) (out string, rec map[string]an
 		markFix(s, f)
 		return fixDraft(*f), rec
 	}
-	if h := pendingHandover(event, s, cwd, true); h != nil {
-		markHandover(cwd, pyStr(event["session_id"]), h)
-		return handoverDraft(*h), map[string]any{"at": "handover", "agent_type": h.Type}
-	}
 	return "", nil
 }
 
@@ -164,9 +160,11 @@ func runStop(raw []byte) int {
 	if f := pendingFix(event, s, cwd, 0); f != nil {
 		markFix(s, f)
 		rec["fix"], text = fixKey(*f), fixDraft(*f)
-	} else if h := pendingHandover(event, s, cwd, false); h != nil {
-		markHandover(cwd, pyStr(event["session_id"]), h)
-		rec["at"], rec["agent_type"], text = "handover", h.Type, handoverDraft(*h)
+	} else if hs := pendingHandovers(event, s, cwd); len(hs) > 0 {
+		for i := range hs {
+			markHandover(cwd, pyStr(event["session_id"]), &hs[i])
+		}
+		rec["at"], rec["agent_type"], rec["fixes"], text = "handover", hs[0].Type, len(hs), handoverNote(hs)
 	} else {
 		return 0
 	}

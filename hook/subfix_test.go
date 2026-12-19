@@ -146,6 +146,11 @@ func parentRead(t *testing.T, root string) string {
 	})
 }
 
+func parentStop(t *testing.T, root string) string {
+	t.Helper()
+	return captured(t, func() { runStop(stopEvent(root, false)) })
+}
+
 func TestSubagentStopDraftsItsUnstoredFixOnceThenHandsItToTheParent(t *testing.T) {
 	root := project(t)
 	t.Setenv("MCM_PREPARED", "1")
@@ -155,20 +160,20 @@ func TestSubagentStopDraftsItsUnstoredFixOnceThenHandsItToTheParent(t *testing.T
 	if !strings.Contains(out, `"block"`) || !strings.Contains(out, "KeyError") {
 		t.Fatalf("no draft at the subagent's stop: %q", out)
 	}
-	if early := parentRead(t, root); strings.Contains(early, "KeyError") {
-		t.Errorf("handed to the parent while the subagent could still store it: %q", early)
-	}
 	if again := captured(t, func() { runSubagentStop(subStop(root, parent, sub, true)) }); again != "" {
 		t.Errorf("the subagent was held twice: %q", again)
 	}
 	if inside := captured(t, func() { runPreToolUse(subTool(root, parent)) }); strings.Contains(inside, "subagent") {
 		t.Errorf("a subagent was handed a hand-over: %q", inside)
 	}
-	got := parentRead(t, root)
-	if !strings.Contains(got, "KeyError") || !strings.Contains(got, "subagent") || !strings.Contains(got, "general-purpose") {
+	if call := parentRead(t, root); strings.Contains(call, "KeyError") || strings.Contains(call, "subagent") {
+		t.Errorf("a tool call of the parent carried a hand-over: %q", call)
+	}
+	got := parentStop(t, root)
+	if !strings.Contains(got, "KeyError") || !strings.Contains(got, "A subagent (general-purpose) made a fix and did not store it.") {
 		t.Fatalf("the parent was not handed the subagent's fix: %q", got)
 	}
-	if twice := parentRead(t, root); strings.Contains(twice, "KeyError") {
+	if twice := parentStop(t, root) + parentRead(t, root); strings.Contains(twice, "KeyError") {
 		t.Errorf("handed over twice: %q", twice)
 	}
 	log, _ := os.ReadFile(eventsPath(root))
@@ -192,7 +197,7 @@ func TestASubagentThatStoresAfterTheDraftHandsNothingOver(t *testing.T) {
 	f.WriteString(sideLines(kb("k", "add_rule")))
 	f.Close()
 	captured(t, func() { runSubagentStop(subStop(root, parent, sub, true)) })
-	if got := parentRead(t, root); strings.Contains(got, "KeyError") {
+	if got := parentStop(t, root); strings.Contains(got, "KeyError") {
 		t.Errorf("a stored fix was handed over: %q", got)
 	}
 }
@@ -230,22 +235,6 @@ func TestTheParentsStopHandsOverASubagentFixWhenNoToolCallFollows(t *testing.T) 
 	}
 }
 
-func TestASubagentThatNeverRunsAgainStillHandsItsFixOver(t *testing.T) {
-	root := project(t)
-	t.Setenv("MCM_PREPARED", "1")
-	t.Setenv("MCM_MCP_URL", "")
-	parent, sub := subagentRun(t, root, redA, editA, greenA)
-	captured(t, func() { runSubagentStop(subStop(root, parent, sub, false)) })
-	if early := parentRead(t, root); strings.Contains(early, "KeyError") {
-		t.Fatalf("handed over at once, while the held subagent may still store it: %q", early)
-	}
-	defer func(old int64) { handoverWait = old }(handoverWait)
-	handoverWait = 0
-	if got := parentRead(t, root); !strings.Contains(got, "KeyError") || !strings.Contains(got, "subagent") {
-		t.Fatalf("a subagent held once and never run again handed nothing over: %q", got)
-	}
-}
-
 func TestAHeldSubagentThatThenStoresIsNotHandedOverLater(t *testing.T) {
 	root := project(t)
 	t.Setenv("MCM_PREPARED", "1")
@@ -259,9 +248,7 @@ func TestAHeldSubagentThatThenStoresIsNotHandedOverLater(t *testing.T) {
 	f.WriteString(sideLines(kb("k", "add_rule")))
 	f.Close()
 	captured(t, func() { runSubagentStop(subStop(root, parent, sub, true)) })
-	defer func(old int64) { handoverWait = old }(handoverWait)
-	handoverWait = 0
-	if got := parentRead(t, root); strings.Contains(got, "KeyError") {
+	if got := parentStop(t, root); strings.Contains(got, "KeyError") {
 		t.Errorf("a fix stored after the hold was handed over: %q", got)
 	}
 }
@@ -290,7 +277,34 @@ func manyHandovers(t *testing.T, root string, n int) {
 	}
 }
 
-func TestManyHandoversAreEachShownOnceAndThenNoMore(t *testing.T) {
+func TestSeveralHandoversComeAsOneNoteAtTheEndOfTheTurn(t *testing.T) {
+	root := project(t)
+	t.Setenv("MCM_PREPARED", "1")
+	t.Setenv("MCM_MCP_URL", "")
+	subagentRun(t, root, idle(1))
+	manyHandovers(t, root, 3)
+	if call := parentRead(t, root); strings.Contains(call, "cmd-") {
+		t.Fatalf("a tool call of the parent carried a hand-over: %q", call)
+	}
+	out := parentStop(t, root)
+	for _, want := range []string{`"block"`, "Subagents made 3 fixes and did not store them.", "cmd-0-end", "cmd-1-end", "cmd-2-end", "general-purpose", "add_rule"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the note lacks %q: %q", want, out)
+		}
+	}
+	if strings.Contains(out, "more") {
+		t.Errorf("three fit, yet the note says more: %q", out)
+	}
+	if again := parentStop(t, root); again != "" {
+		t.Errorf("handed over twice: %q", again)
+	}
+	log, _ := os.ReadFile(eventsPath(root))
+	if strings.Count(string(log), `"at":"handover"`) != 1 || !strings.Contains(string(log), `"fixes":3`) {
+		t.Errorf("events:\n%s", log)
+	}
+}
+
+func TestManyHandoversAreOneShortNoteAndThenNoMore(t *testing.T) {
 	root := project(t)
 	t.Setenv("MCM_PREPARED", "1")
 	t.Setenv("MCM_MCP_URL", "")
@@ -300,36 +314,25 @@ func TestManyHandoversAreEachShownOnceAndThenNoMore(t *testing.T) {
 	writeState(sp, map[string]any{"s1": map[string]any{"builtin_calls": int64(0), "last_reset_at": nowEpoch(),
 		"first_seen_at": nowISO(), "fix_shown": own}}, "s1")
 	manyHandovers(t, root, 40)
-	seen := map[string]int{}
-	for i := 0; i < 120; i++ {
-		out := parentRead(t, root)
-		if at := strings.Index(out, "cmd-"); at >= 0 {
-			seen[out[at:at+strings.Index(out[at:], "-end")]]++
-		} else if i < 30 {
-			t.Fatalf("call %d handed nothing over: %q", i, out)
-		}
+	out := parentStop(t, root)
+	if n := strings.Count(out, "cmd-"); n != handoverLines {
+		t.Errorf("the note lists %d fixes, want %d: %q", n, handoverLines, out)
 	}
-	for cmd, n := range seen {
-		if n != 1 {
-			t.Errorf("%s was handed over %d times", cmd, n)
-		}
+	if !strings.Contains(out, "Subagents made 32 fixes") || !strings.Contains(out, "and 27 more") {
+		t.Errorf("the note does not count what it left out: %q", out)
 	}
-	if len(seen) < 30 {
-		t.Errorf("only %d of 40 hand-overs were shown", len(seen))
+	if len(out) > 2600 {
+		t.Errorf("the note is %d bytes", len(out))
+	}
+	for i := 0; i < 5; i++ {
+		if again := parentStop(t, root) + parentRead(t, root); strings.Contains(again, "cmd-") {
+			t.Fatalf("a hand-over came back: %q", again)
+		}
 	}
 	state := readState(sp)
 	s, _ := state["s1"].(map[string]any)
 	if kept, _ := s["fix_shown"].([]any); len(kept) != len(own) {
 		t.Errorf("hand-overs crowded the session's own shown list: %v", kept)
-	}
-	for i := 0; i < 5; i++ {
-		markFix(s, &picFix{Sig: "later", At: int64(100 + i)})
-	}
-	writeState(sp, state, "s1")
-	for i := 0; i < 10; i++ {
-		if out := parentRead(t, root); strings.Contains(out, "cmd-") {
-			t.Fatalf("an old hand-over came back after the session's own fixes: %q", out)
-		}
 	}
 }
 
@@ -346,7 +349,7 @@ func TestAHandoverShownByTheOldListIsNotShownAgainWhenTheListMovesOn(t *testing.
 	sp := statePath(root)
 	entry := map[string]any{"builtin_calls": int64(0), "last_reset_at": nowEpoch(), "first_seen_at": nowISO(), "fix_shown": old}
 	writeState(sp, map[string]any{"s1": entry}, "s1")
-	if out := parentRead(t, root); strings.Contains(out, "cmd-") {
+	if out := parentStop(t, root); strings.Contains(out, "cmd-") {
 		t.Fatalf("shown again while still on the old list: %q", out)
 	}
 	state := readState(sp)
@@ -354,7 +357,7 @@ func TestAHandoverShownByTheOldListIsNotShownAgainWhenTheListMovesOn(t *testing.
 	s["fix_shown"] = []any{}
 	writeState(sp, state, "s1")
 	for i := 0; i < 4; i++ {
-		if out := parentRead(t, root); strings.Contains(out, "cmd-") {
+		if out := parentStop(t, root); strings.Contains(out, "cmd-") {
 			t.Fatalf("shown again once the old list moved on: %q", out)
 		}
 	}
