@@ -13,6 +13,13 @@ versioning.
   and SubagentStop blocks and the asks inside subagent files, and prints how
   often a store follows any call, as the rate to compare against.
 
+### Changed
+- **Subagent hand-overs come as one note at the end of the turn** (#388).
+  A fix a subagent left unstored was handed to its parent one at a time, on
+  the parent's tool calls. Now a tool call carries none; when the parent's
+  turn ends, every one not yet shown is listed in a single note (five lines,
+  then "and N more"). The ask made to the subagent itself is unchanged.
+
 ### Fixed
 - **The hand-over file is read from its tail only** (#383). It only grows
   and was parsed whole on every tool call of the parent session. The hook
