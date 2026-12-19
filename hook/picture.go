@@ -15,6 +15,7 @@ import (
 const (
 	picVersion      = 7
 	fixesMax        = 5
+	testEditsMax    = 4
 	shelfMax        = 6
 	fixFilesMax     = 6
 	fixStoreWindow  = 15
@@ -53,6 +54,13 @@ type picTrail struct {
 	Edits    []string `json:"edits,omitempty"`
 	Edited   bool     `json:"edited,omitempty"`
 	Reported bool     `json:"reported,omitempty"`
+	Planned  bool     `json:"planned,omitempty"`
+}
+
+// picTestEdit is a test file written and not yet seen to pass (#386).
+type picTestEdit struct {
+	Path string `json:"path"`
+	At   int64  `json:"at"`
 }
 
 // picFix is a command that failed and then passed with an edit between (#299).
@@ -120,6 +128,7 @@ type picture struct {
 	Shown    []picShown         `json:"shown,omitempty"`
 	Verdicts []picVerdict       `json:"verdicts,omitempty"`
 	Side     bool               `json:"side,omitempty"`
+	Tests    []picTestEdit      `json:"test_edits,omitempty"`
 	partial  []byte
 }
 
@@ -142,18 +151,20 @@ var (
 		"mkdir", "touch", "find", "git", "gh", "test", "true", "false", "sleep", "export", "set", "source", "jq", "tee", "diff", "date", "pwd", "which", "for", "done", "fi",
 		"case", "esac", "read", "kill", "pkill", "pgrep", "ps", "chmod", "ln", "open", "curl", "wget", "perl", "python", "python3", "node", "sh", "bash", "zsh", "stat", "du", "df",
 		"basename", "dirname", "local", "return", "exit", "wait", "trap", "unset", "eval", "type", "less", "file", "xxd", "tar", "ssh", "scp", "rsync", "lsof", "launchctl", "defaults", "sqlite3", "psql", "mysql", "redis-cli")
-	picUndoRE   = regexp.MustCompile(`\.bak\b|\.orig\b|\bgit stash\b|\bgit (?:checkout|restore) (?:-q )?(?:-- |\S*[/.]\S)|\b(?:red|mut)\.py\b|(?i:mutat|red.?proof|\b(?:broken|restored|reverted)\b)`)
-	picSigpipe  = "Exit code 141"
-	picKeywords = set("do", "then", "else", "elif", "if", "while", "until", "{")
-	picWriteRE  = regexp.MustCompile(`write_(?:text|bytes)\(|writeFileSync\(|open\([^)\n]*['"][wa]b?['"]`)
-	picErrRE    = regexp.MustCompile(`(?i)\b(?:error|failed|refused|denied|not found|no such file|traceback|cannot|fatal|timed out|unreachable)\b`)
-	picExitRE   = regexp.MustCompile(`(?m)^Exit code \d+$`)
-	picBrokenRE = regexp.MustCompile(`(?i)\b(?:bug|broken|fail(?:s|ed|ing|ure)?|errors?|crash(?:es|ed|ing)?|not working|doesn'?t work|won'?t|will not|can'?t|cannot|could ?n[o']t|unable to|why (?:is|does|did|are|do)|debug|regression)\b`)
-	picScriptRE = regexp.MustCompile(`\.(?:py|sh|js|ts|rb|pl)$`)
-	picShells   = set("bash", "sh", "zsh", "node", "ruby", "perl", "deno", "bun")
-	picSpanRE   = regexp.MustCompile(`^[\d.]+[smhd]?$`)
-	picAssignRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
-	picSidRE    = regexp.MustCompile(`[^A-Za-z0-9._-]`)
+	picUndoRE     = regexp.MustCompile(`\.bak\b|\.orig\b|\bgit stash\b|\bgit (?:checkout|restore) (?:-q )?(?:-- |\S*[/.]\S)|\b(?:red|mut)\.py\b|(?i:mutat|red.?proof|\b(?:broken|restored|reverted)\b)`)
+	picSigpipe    = "Exit code 141"
+	picKeywords   = set("do", "then", "else", "elif", "if", "while", "until", "{")
+	picRedirectRE = regexp.MustCompile(`(?:[^<>&\d]>>?|\btee(?:\s+-a)?)\s*["']?([^\s"'<>|;&()]+)`)
+	picCodeExt    = set(".py", ".go", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".rb", ".rs", ".java", ".kt", ".swift", ".c", ".cc", ".cpp", ".cs", ".php", ".ex", ".exs", ".sh", ".bats", ".lua", ".scala")
+	picWriteRE    = regexp.MustCompile(`write_(?:text|bytes)\(|writeFileSync\(|open\([^)\n]*['"][wa]b?['"]`)
+	picErrRE      = regexp.MustCompile(`(?i)\b(?:error|failed|refused|denied|not found|no such file|traceback|cannot|fatal|timed out|unreachable)\b`)
+	picExitRE     = regexp.MustCompile(`(?m)^Exit code \d+$`)
+	picBrokenRE   = regexp.MustCompile(`(?i)\b(?:bug|broken|fail(?:s|ed|ing|ure)?|errors?|crash(?:es|ed|ing)?|not working|doesn'?t work|won'?t|will not|can'?t|cannot|could ?n[o']t|unable to|why (?:is|does|did|are|do)|debug|regression)\b`)
+	picScriptRE   = regexp.MustCompile(`\.(?:py|sh|js|ts|rb|pl)$`)
+	picShells     = set("bash", "sh", "zsh", "node", "ruby", "perl", "deno", "bun")
+	picSpanRE     = regexp.MustCompile(`^[\d.]+[smhd]?$`)
+	picAssignRE   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
+	picSidRE      = regexp.MustCompile(`[^A-Za-z0-9._-]`)
 
 	picRefusals = []string{"Permission for this action", "PreToolUse:", "The user doesn't want to",
 		"The server-side auto mode", "<tool_use_error>Blocked", "[Request interrupted"}
@@ -695,6 +706,9 @@ func (p *picture) toolUse(b map[string]any) {
 		cmd, _ := input["command"].(string)
 		kinds, call = picBash(cmd)
 		call.Cmd = cutRunes(pyStrip(cmd), fixCmdRunes)
+		for _, m := range picRedirectRE.FindAllStringSubmatch(commandLine(cmd), -1) {
+			p.testEdit(m[1])
+		}
 		for _, k := range kinds {
 			if k == "edit" && !call.Late {
 				p.edited("")
@@ -713,6 +727,7 @@ func (p *picture) toolUse(b map[string]any) {
 		call.Kind, call.Sig = "edit", "edit:"+path
 		p.touch(path, true)
 		p.edited(path)
+		p.testEdit(path)
 	case picReadTools[name]:
 		call.Kind = "read"
 		p.touch(path, false)
@@ -863,12 +878,13 @@ func (p *picture) toolResult(b map[string]any) {
 				trail.Opened = f.Opened
 			}
 			trail.Edited, trail.Reported, carried = trail.Edited || f.Edited, trail.Reported || f.Reported, carried || f.Tests
+			trail.Planned = trail.Planned || f.Planned
 			for _, e := range f.Edits {
 				trail.Edits = addFile(trail.Edits, e)
 			}
-			if closed = closed || ok; ok && f.Edited && !unshown {
+			if closed = closed || ok; ok && f.Edited && !unshown && !f.Planned {
 				inCall = false
-				p.fixed(picFix{Sig: f.Sig, Cmd: call.Cmd, Text: f.Text, Term: f.Term, Files: f.Edits,
+				p.fixed(picFix{Sig: f.Sig, Cmd: firstOf(f.Cmd, call.Cmd), Text: f.Text, Term: f.Term, Files: f.Edits,
 					Opened: f.Opened, At: call.At, Reported: f.Reported})
 			}
 		}
@@ -883,8 +899,12 @@ func (p *picture) toolResult(b map[string]any) {
 	if closed {
 		trail = picTrail{Opened: call.At}
 	}
+	if passed && passTests && !failTests {
+		p.Tests = nil
+	}
 	if failed {
 		term, _ := failureTerm(scan, "Bash")
+		trail.Planned = trail.Planned || failTests && p.plannedRed(call)
 		p.Open = append(p.Open, picFailure{Sig: call.Sig, Progs: call.Progs, Targets: call.Targets, Wide: call.Wide, Cmd: call.Cmd,
 			Text: cutRunes(shown, picTextBytes), Term: term, Tests: failTests, Lint: failLint && !failTests && !(carried && !closed), At: call.At, picTrail: trail})
 	} else if call.Kind == "wrap" && !isErr {
@@ -896,6 +916,56 @@ func (p *picture) toolResult(b map[string]any) {
 	if call.Late {
 		p.edited("")
 	}
+}
+
+// testFile says whether path is named as a test's source file.
+func testFile(path string) bool {
+	base := strings.ToLower(path[strings.LastIndexAny(path, `/\\`)+1:])
+	dot := strings.LastIndex(base, ".")
+	if dot <= 0 || !picCodeExt[base[dot:]] {
+		return false
+	}
+	stem := base[:strings.Index(base, ".")]
+	return strings.HasPrefix(stem, "test_") || strings.HasSuffix(stem, "_test") || strings.HasSuffix(stem, "_spec") ||
+		strings.Contains(base, ".test.") || strings.Contains(base, ".spec.")
+}
+
+func (p *picture) testEdit(path string) {
+	if !testFile(path) {
+		return
+	}
+	if p.Tests = append(p.Tests, picTestEdit{slashed(path), p.Calls}); len(p.Tests) > testEditsMax {
+		p.Tests = p.Tests[1:]
+	}
+}
+
+// plannedRed says whether this failing test run follows a test file written for it.
+func (p *picture) plannedRed(call picCall) bool {
+	for _, e := range p.Tests {
+		if call.At-e.At > failureMaxAge {
+			continue
+		}
+		if call.Wide || len(call.Targets) == 0 {
+			return true
+		}
+		for _, t := range call.Targets {
+			if i := strings.Index(t, "::"); i >= 0 {
+				t = t[:i]
+			}
+			t = strings.Trim(strings.TrimSuffix(strings.TrimPrefix(slashed(t), "./"), "..."), "/")
+			if t == "" || t == "." || strings.Contains(e.Path, t) || strings.Contains(t, e.Path[strings.LastIndex(e.Path, "/")+1:]) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func firstOf(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
 }
 
 func (p *picture) fixed(f picFix) {
