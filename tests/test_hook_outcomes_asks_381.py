@@ -13,6 +13,8 @@ DRAFT = ("[mcm-engine] A fix was not stored. `uv run pytest -q` failed with:\n  
          "and passed after edits to a.py.\nIf it would bite again, store it now with add_rule.")
 HANDED = DRAFT.replace("A fix was not stored.", "A subagent (general-purpose) made a fix and did not store it.")
 BARE = DRAFT.replace("A fix was not stored.", "A subagent made a fix and did not store it.")
+MANY = ("[mcm-engine] Subagents made 3 fixes and did not store them.\n  - (general-purpose) `go test ./x` failed with: "
+        "boom; passed after edits to a.go\nStore any that would bite again with add_rule.")
 RULE = "mcp__mcm-engine__add_rule"
 
 
@@ -68,7 +70,7 @@ def test_a_stop_block_is_read_and_says_where_it_was_asked():
     assert (row["kind"], row["where"], row["outcome"]) == ("fix_draft", "subagent_stop", "no_followup")
 
 
-@pytest.mark.parametrize("text", [HANDED, BARE])
+@pytest.mark.parametrize("text", [HANDED, BARE, MANY])
 def test_a_hand_over_is_its_own_kind_at_a_tool_call_and_at_the_stop(text):
     row = one(use("t1"), note("t1", text), res("t1"), use("t2", RULE))
     assert (row["kind"], row["where"], row["outcome"]) == ("handover", "pretool", "stored")
@@ -119,6 +121,7 @@ def test_the_two_message_heads_are_the_ones_the_go_hook_writes():
     sub = (HOOK / "subfix.go").read_text(encoding="utf-8")
     who = re.search(r'who := "([^"]+)"', sub).group(1)
     assert (who + " ").startswith(heads["handover"][0]) and 'who+" made a fix' in sub
+    assert '"[mcm-engine] ' + heads["handover"][1] in sub
 
 
 def test_the_report_gives_how_often_a_store_follows_any_call_as_the_control():

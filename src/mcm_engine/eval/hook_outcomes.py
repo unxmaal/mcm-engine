@@ -24,7 +24,7 @@ KINDS = (
     ("brief", ("From the parent session:",)),
     ("picture", ("Where this session stood before the compaction",)),
     ("fix_draft", ("A fix was not stored.",)),
-    ("handover", ("A subagent ",)),
+    ("handover", ("A subagent ", "Subagents made ")),
 )
 FIX_KINDS = ("fix_draft", "handover")
 STORE_TOOLS = ("add_rule", "add_knowledge", "add_negative", "promote_to_rule", "record_decision")

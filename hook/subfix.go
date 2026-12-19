@@ -5,11 +5,17 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 )
 
 // A fix a subagent made and left unstored is handed to its parent once (#373).
-const handoverMax = 32
+const (
+	handoverMax   = 32
+	handoverLines = 5
+	handoverCmd   = 120
+	handoverText  = 160
+)
 
 type handover struct {
 	Key   string  `json:"key"`
@@ -96,14 +102,14 @@ func storedSince(h handover, cwd, session string) bool {
 	return false
 }
 
-// pendingHandover is the oldest subagent fix the main thread has not been handed, or nothing.
-// With wait, a subagent that was just held is given handoverWait seconds to store it first.
-func pendingHandover(event, s map[string]any, cwd string, wait bool) *handover {
+// pendingHandovers are the subagent fixes the main thread has not been handed, oldest first.
+func pendingHandovers(event, s map[string]any, cwd string) []handover {
 	session, _ := event["session_id"].(string)
 	if session == "" || agentID(event) != "" {
 		return nil
 	}
 	shown, _ := s["fix_shown"].([]any)
+	var out []handover
 	for _, h := range readHandovers(handoverPath(cwd, session)) {
 		seen := false
 		for _, k := range shown {
@@ -112,12 +118,12 @@ func pendingHandover(event, s map[string]any, cwd string, wait bool) *handover {
 		if seen && !h.Shown {
 			markHandover(cwd, session, &h)
 		}
-		if seen || h.Shown || (wait && !h.Final && float64(nowEpoch())-h.At < float64(handoverWait)) || storedSince(h, cwd, session) {
+		if seen || h.Shown || storedSince(h, cwd, session) {
 			continue
 		}
-		return &h
+		out = append(out, h)
 	}
-	return nil
+	return out
 }
 
 // markHandover writes shown into the hand-over file, which has no cap to fall out of (#377).
@@ -131,6 +137,32 @@ func handoverDraft(h handover) string {
 		who += " (" + h.Type + ")"
 	}
 	return strings.Replace(fixDraft(h.Fix), "A fix was not stored.", who+" made a fix and did not store it.", 1)
+}
+
+// handoverNote is one note for every pending hand-over (#388).
+func handoverNote(hs []handover) string {
+	if len(hs) == 1 {
+		return handoverDraft(hs[0])
+	}
+	out := "[mcm-engine] Subagents made " + strconv.Itoa(len(hs)) + " fixes and did not store them."
+	for i, h := range hs {
+		if i == handoverLines {
+			out += "\n  and " + strconv.Itoa(len(hs)-i) + " more"
+			break
+		}
+		lines := pySplitLines(pyStrip(h.Fix.Text))
+		if len(lines) > 1 {
+			lines = lines[:1]
+		}
+		who := ""
+		if h.Type != "" {
+			who = "(" + h.Type + ") "
+		}
+		out += "\n  - " + who + "`" + cutRunes(h.Fix.Cmd, handoverCmd) + "` failed with: " +
+			cutRunes(strings.Join(lines, ""), handoverText) + "; passed after " + fixEdits(h.Fix)
+	}
+	return out + "\nStore any that would bite again with add_rule: the error text, the cause and the change, all in `content`." +
+		" If none is worth keeping, carry on."
 }
 
 // runSubagentStop asks a stopping subagent once for its unstored fix; what it leaves unstored goes to the parent.
@@ -182,5 +214,3 @@ func runSubagentStop(raw []byte) int {
 	}
 	return 0
 }
-
-var handoverWait int64 = 45

@@ -14,6 +14,17 @@ versioning.
   often a store follows any call, as the rate to compare against.
 
 ### Changed
+- **The fix ask no longer fires on a planned red** (#386). A test run that
+  fails after its test file was written in the session (by an edit tool, a
+  shell redirect or `tee`), with no passing test run between, is a test
+  written to fail first, not a defect met. It draws no "A fix was not
+  stored." The ask also names the command that failed, not the one that
+  passed.
+- **Subagent hand-overs come as one note at the end of the turn** (#388).
+  A fix a subagent left unstored was handed to its parent one at a time, on
+  the parent's tool calls. Now a tool call carries none; when the parent's
+  turn ends, every one not yet shown is listed in a single note (five lines,
+  then "and N more"). The ask made to the subagent itself is unchanged.
 - **The failure lookup shows only a solid match, and little of it** (#390,
   prepared mode). After a failed call the hook searched one word of the
   error and showed all that came back: about 5 KB and 10 entries. Now an
