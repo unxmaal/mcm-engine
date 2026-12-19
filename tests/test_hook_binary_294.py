@@ -192,6 +192,17 @@ def test_cli_hook_build_bench_and_install(dist, tmp_path):
     assert p.returncode == 0, p.stderr
     snippet = json.loads(p.stdout[p.stdout.index("{"):])
     assert (tmp_path / "bin").as_posix() in snippet["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+    assert "prepared hook" in snippet["hooks"]["PreToolUse"][0]["hooks"][0]["command"], "prepared is the default"
+    assert any(h.get("async") and h["command"].endswith(" prepare") for group in snippet["hooks"]["PostToolUse"] for h in group["hooks"])
+    base = ("install-hook", "--from-dir", str(out), "--version", "1.2.3", "--dir", str(tmp_path / "bin"))
+    said = _cli(*base, "--prepared")
+    assert said.returncode == 0 and json.loads(said.stdout[said.stdout.index("{"):]) == snippet
+    plain = _cli(*base, "--plain")
+    assert plain.returncode == 0, plain.stderr
+    assert "prepare" not in plain.stdout[plain.stdout.index("{"):]
+    for both in (("--plain", "--prepared"), ("--plain", "--wake")):
+        refused = _cli(*base, *both)
+        assert refused.returncode == 2 and "Traceback" not in refused.stderr and "--plain" in refused.stderr
     p = _cli("install-hook", "--from-dir", str(tmp_path / "missing"), "--version", "1.2.3", "--dir", str(tmp_path / "b2"))
     assert p.returncode == 1 and "Traceback" not in p.stderr and p.stderr.strip()
 

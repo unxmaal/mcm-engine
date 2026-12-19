@@ -388,7 +388,7 @@ def test_with_the_switch_off_the_plugin_form_is_the_plain_hook_and_the_rest_do_n
     said = wrote = 0
     with _Counter() as server:
         for mine, theirs in _plugin_calls(wake):
-            off = {"MCM_MCP_URL": server.url}
+            off = {"MCM_MCP_URL": server.url, "MCM_PREPARED": "0"}
             server.hits.clear()
             out, files = _run_in_fresh_project(host, tmp_path / "p", mine, off)
             if mine[-1] in PLAIN_ONLY:
@@ -400,25 +400,37 @@ def test_with_the_switch_off_the_plugin_form_is_the_plain_hook_and_the_rest_do_n
                 wrote += bool(files)
             else:
                 assert (out, files, server.hits) == (b"", set(), []), mine
-            for word in ("0", "off", ""):
+            for word in ("off", "no", "false", "maybe"):
                 assert _run_in_fresh_project(host, tmp_path / "p", mine, {**off, "MCM_PREPARED": word}) == (out, files), (mine, word)
+            option = {"MCM_MCP_URL": server.url, "CLAUDE_PLUGIN_OPTION_PREPARED": "0"}
+            assert _run_in_fresh_project(host, tmp_path / "p", mine, option) == (out, files), mine
     assert said >= 1 and wrote >= 3
 
 
 @pytest.mark.parametrize("wake", [False, True])
-@pytest.mark.parametrize("switch", ["MCM_PREPARED", "CLAUDE_PLUGIN_OPTION_PREPARED"])
-def test_with_the_switch_on_the_plugin_form_is_the_prepared_hook(dist, tmp_path, wake, switch):
+@pytest.mark.parametrize("env", [{}, {"MCM_PREPARED": ""}, {"CLAUDE_PLUGIN_OPTION_PREPARED": ""}, {"MCM_PREPARED": "1"},
+                                 {"CLAUDE_PLUGIN_OPTION_PREPARED": "1"}])
+def test_the_plugin_form_is_the_prepared_hook_unless_switched_off(dist, tmp_path, wake, env):
     host = dist / hookbin.asset_name(*hookbin.host_target())
     differs = 0
     for mine, theirs in _plugin_calls(wake):
-        got = _run_in_fresh_project(host, tmp_path / "p", mine, {switch: "1"})
+        got = _run_in_fresh_project(host, tmp_path / "p", mine, env)
         assert got == _run_in_fresh_project(host, tmp_path / "p", theirs, {}), (mine, theirs)
-        differs += got != _run_in_fresh_project(host, tmp_path / "p", mine, {})
+        differs += got != _run_in_fresh_project(host, tmp_path / "p", mine, {"MCM_PREPARED": "0"})
     assert differs >= 4
+
+
+def test_a_hook_wired_the_plain_way_stays_plain_with_no_switch(dist, tmp_path):
+    host = dist / hookbin.asset_name(*hookbin.host_target())
+    for name in ("hook", "stop", "subagent-start", "session-start"):
+        assert _run_in_fresh_project(host, tmp_path / "p", [name], {}) == \
+            _run_in_fresh_project(host, tmp_path / "p", [name], {"MCM_PREPARED": "0"}), name
 
 
 def test_the_prepared_option_says_what_it_turns_on():
     doc = _switches()
     (option,) = [o for o in doc["options"] if o["name"] == "PREPARED"]
-    assert "already" not in option["description"] and option["description"].startswith("1 ")
+    assert "already" not in option["description"] and "0 turns" in option["description"]
+    assert all(s["on_by_default"] for s in doc["stages"] if s["switch"] == "PREPARED")
+    assert not any(s["on_by_default"] for s in doc["stages"] if s["switch"] in ("COGNITION", "FEEDBACK"))
     assert all("plugin" in s["values"] for s in doc["stages"] if s["switch"] == "PREPARED")
