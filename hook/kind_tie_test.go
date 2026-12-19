@@ -66,3 +66,17 @@ func TestANarrowKindStillAdmitsOnTheKindAlone(t *testing.T) {
 		t.Errorf("admitted %q", got)
 	}
 }
+
+func TestEveryLooseKindIsAWordTheKindTableGives(t *testing.T) {
+	given := map[string]bool{}
+	for _, p := range []string{"/r/tests/test_a.py", "/r/a_test.py", "/r/a_test.go", "/r/run.sh", "/r/run.bash"} {
+		for _, w := range kindWords(p) {
+			given[w] = true
+		}
+	}
+	for w := range looseKinds {
+		if !given[w] {
+			t.Errorf("loose kind %q is not a word kindWords gives, so its rule never applies", w)
+		}
+	}
+}
