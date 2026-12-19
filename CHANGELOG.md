@@ -6,6 +6,8 @@ versioning.
 
 ## [Unreleased]
 
+## [5.3.0] — 2026-12-19
+
 ### Added
 - **`hook-outcomes` scores the asks for an unstored fix and subagent
   hand-overs** (#381): `stored`, `reported`, `not_stored` or `no_followup`

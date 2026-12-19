@@ -3,9 +3,9 @@ name: mcm-engine
 description: Shared, correctness-weighted team knowledge for AI coding agents, served over MCP.
 type: application
 # Chart version. Bump on chart changes independently of the app.
-version: 1.0.2
+version: 1.0.3
 # Tracks the mcm-engine image this chart defaults to.
-appVersion: "5.2.0"
+appVersion: "5.3.0"
 home: https://github.com/unxmaal/mcm-engine
 sources:
   - https://github.com/unxmaal/mcm-engine
