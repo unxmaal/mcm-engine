@@ -31,6 +31,21 @@ versioning.
   entry must share two distinct words with the error line, one of them in
   its head line; at most two are shown, head line and summary only. With
   nothing solid it says nothing and logs `weak`.
+- **A test file or shell script no longer admits every entry that names
+  its kind** (#324, prepared mode). An entry was shown on a write just for
+  saying "test", "pytest" or "shell". Live, 12-16 to 12-19: 116 lessons
+  inside subagents against 12 in main sessions, nearly all on test files
+  and mostly from other projects. For those kinds an entry now needs its
+  title to be about the kind (the word among its first three), or another
+  word tied to the call. Dockerfile, Makefile and the other narrow kinds
+  are unchanged.
+- **A subagent sees the marks its session already has** (#395). Rule marks
+  ("an issue was seen", "fetched") were kept per agent, so every subagent
+  started with none: the issue-before-code reminder was shown 41 times
+  inside subagents in four days and once in a main session. A condition on
+  a mark now reads the subagent's own marks and its session's. A mark a
+  subagent sets or clears stays its own, and a once-only note is still
+  said once to each subagent.
 
 ### Fixed
 - **The hand-over file is read from its tail only** (#383). It only grows

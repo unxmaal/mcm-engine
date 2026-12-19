@@ -60,7 +60,7 @@ func said(o ruleOutcome) string {
 }
 
 func outcomeOf(table *ruleTable, tool string, input, s map[string]any, cwd string) string {
-	return said(table.outcome(newCall(tool, input, s, cwd), s, nowEpoch()))
+	return said(table.outcome(newCall(tool, input, s, nil, cwd), s, nowEpoch()))
 }
 
 func bashIn(cmd string) map[string]any { return map[string]any{"command": cmd} }

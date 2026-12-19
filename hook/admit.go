@@ -24,6 +24,7 @@ const (
 	admitContentBytes = 2000
 	admitContentTerms = 8
 	admitAskTerms     = 12
+	kindLead          = 3
 )
 
 type admitted struct {
@@ -39,6 +40,28 @@ type extraTerm struct {
 	term   string
 	weight float64
 	from   string
+}
+
+// looseKinds name so many entries that one of them must also be tied to the call by another word (#324).
+var looseKinds = map[string]bool{"test": true, "pytest": true, "shell": true}
+
+// leadsWith says whether a title is about the kind: one of the words is among its first kindLead, after a "name:" prefix.
+func leadsWith(title string, words []string) bool {
+	low := strings.ToLower(title)
+	if i := strings.Index(low, ": "); i > 0 && !strings.ContainsAny(low[:i], " \t") {
+		low = low[i+2:]
+	}
+	head := strings.Fields(low)
+	if len(head) > kindLead {
+		head = head[:kindLead]
+	}
+	lead := strings.Join(head, " ")
+	for _, w := range words {
+		if hitLower(w, lead) {
+			return true
+		}
+	}
+	return false
 }
 
 // kindWords are the words an entry would use for the kind of file at path.
@@ -420,10 +443,21 @@ func scoreWith(c *candFile, at *actionTerms, extras []extraTerm, askText string,
 		sum += out[i].score
 		sq += out[i].score * out[i].score
 	}
+	var loose []string
+	var others []extraTerm
+	for _, e := range extras {
+		if e.from == "kind" {
+			if looseKinds[e.term] {
+				loose = append(loose, e.term)
+			}
+		} else {
+			others = append(others, e)
+		}
+	}
 	rest := float64(len(out) - 1)
 	for i := range out {
 		w := out[i].why
-		out[i].byKind = w["kind_title"] > 0
+		out[i].byKind = w["kind_title"] > 0 && (len(loose) == 0 || leadsWith(out[i].title, loose) || tied(at, others, out[i].title, out[i].body) >= 1)
 		if len(out) < admitSetMin {
 			w["tied"] = tied(at, extras, out[i].title, out[i].body) + w["ask_title"]
 		}
