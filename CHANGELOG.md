@@ -12,6 +12,10 @@ versioning.
   by the asked agent's next five calls, per place asked. It now reads Stop
   and SubagentStop blocks and the asks inside subagent files, and prints how
   often a store follows any call, as the rate to compare against.
+- **`mcm-engine search-bench`** (#385): times one `search` split into its
+  parts and counts its store calls, then times N searches one after
+  another, at once through the one-at-a-time limit, and at once without it.
+  On a copy of a Postgres template it found about 150 store calls a search.
 
 ### Changed
 - **The fix ask no longer fires on a planned red** (#386). A test run that
