@@ -343,6 +343,8 @@ func runSessionEnd(raw []byte) int {
 	return 0
 }
 
+const failureShowMax = 2
+
 func kbSearch(query, cwd string) string {
 	return searchHits(callOne(cwd, "search", map[string]any{
 		"query": query, "scope": "all", "limit": searchLimit, "detail": "summary"}, searchTimeout))
