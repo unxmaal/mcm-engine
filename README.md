@@ -341,6 +341,7 @@ find_duplicate_rules / find_conflicting_rules   →   review   →   supersede_r
 | `mcm-engine hook-fixes TRANSCRIPT... --hook-cmd BIN` | Replays real transcripts through the Go hook and lists the fixes it sees (#299): a check that failed, a change, then the same check passing. Prints how many were stored within reach and how many had the error reported first. `--sample N --windows M --out FILE` writes detections and plain stretches of transcript for a reader to label; `--labels FILE` scores the hook against those labels, and `--min-recall` / `--max-false` exit 1 when it falls short. |
 | `mcm-engine hook-build [--out DIR] [--host-only]` | Cross-compile the Go hook in `hook/` to `mcm-hook-<os>-<arch>` for Linux, macOS and Windows on amd64 and arm64, and write `SHA256SUMS`. Needs Go. CI runs it on every push and attaches the files to the release on a `v*` tag. |
 | `mcm-engine hook-bench [--hook-cmd CMD \| --dist DIR]` | Time all six hook commands with no server, with a start-only line for comparison. `--budget-ms N` exits 1 when a command's p95 is over N. With neither option it times this install's Python hook. |
+| `mcm-engine hook-marketplace [--version X] [--out FILE]` | Write the plugin marketplace file this repository serves (`.claude-plugin/marketplace.json`): one entry per platform, each the zip attached to the release for `X` (default: this package's version) (#304) |
 | `mcm-engine install-hook [--version X] [--dir DIR]` | Download `mcm-hook` for this machine from the release for `X` (default: this package's version), check it against `SHA256SUMS`, install it to `DIR` (default `~/.local/bin`) and print the `settings.json` hooks block that uses it: prepared mode, unless `--plain` is given. `--from-dir` installs from a `hook-build` directory. |
 
 **Nightly hygiene (cron / k8s CronJob):**
@@ -703,9 +704,16 @@ that lists them with their checksums. Each plugin holds the binary under `libexe
 that starts it directly, with no shell. `mcm-engine hook-plugin --out DIR` builds the same thing
 locally, and `claude --plugin-dir DIR/mcm-hook-<os>-<arch>` tries it for one session. The plugin's
 options (`prepared`, `cognition`, `feedback`, `kb_rules`, `count_nag`, `mcp_url`, `mcp_token`) are
-read where the matching `MCM_` variable is unset. Installed with no options it behaves as the plain
-hook; `prepared` set to 1 turns the prepared mode on. `mcm-engine hook-switches` lists every stage's
-switch, its default and whether its acceptance number is met. The opencode adapter in
+read where the matching `MCM_` variable is unset. Installed with no options it runs in prepared mode;
+`prepared` set to 0 gives the plain hook. `mcm-engine hook-switches` lists every stage's
+switch, its default and whether its acceptance number is met.
+
+This repository is the marketplace: `claude plugin marketplace add unxmaal/mcm-engine`, then
+`claude plugin install mcm-hook-<os>-<arch>@mcm-engine`. The file is `.claude-plugin/marketplace.json`,
+written by `mcm-engine hook-marketplace` in the release PR and held to the version in `pyproject.toml` by
+a test. It names the zips of that release without checksums, since they do not exist until the tag is
+built; the `marketplace.json` attached to the release has them, as does `install-hook`. The release
+download URL itself cannot be added as a marketplace: Claude Code takes a github.com URL for a repository. The opencode adapter in
 `examples/opencode/` drives the same binary on the five events opencode has (prompt, session start,
 before and after a tool call, tool failure). `install-hook` remains for hosts without plugins.
 

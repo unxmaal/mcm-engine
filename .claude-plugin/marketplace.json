@@ -1,0 +1,63 @@
+{
+  "name": "mcm-engine",
+  "owner": {
+    "name": "unxmaal"
+  },
+  "description": "The mcm-engine hook, one plugin per system. Install the one that matches this machine.",
+  "plugins": [
+    {
+      "name": "mcm-hook-linux-amd64",
+      "source": {
+        "source": "archive",
+        "url": "https://github.com/unxmaal/mcm-engine/releases/download/v5.3.0/mcm-hook-linux-amd64.zip"
+      },
+      "version": "5.3.0",
+      "description": "mcm-engine hook for linux amd64: looks things up in the knowledge base before a tool call needs them."
+    },
+    {
+      "name": "mcm-hook-linux-arm64",
+      "source": {
+        "source": "archive",
+        "url": "https://github.com/unxmaal/mcm-engine/releases/download/v5.3.0/mcm-hook-linux-arm64.zip"
+      },
+      "version": "5.3.0",
+      "description": "mcm-engine hook for linux arm64: looks things up in the knowledge base before a tool call needs them."
+    },
+    {
+      "name": "mcm-hook-darwin-amd64",
+      "source": {
+        "source": "archive",
+        "url": "https://github.com/unxmaal/mcm-engine/releases/download/v5.3.0/mcm-hook-darwin-amd64.zip"
+      },
+      "version": "5.3.0",
+      "description": "mcm-engine hook for darwin amd64: looks things up in the knowledge base before a tool call needs them."
+    },
+    {
+      "name": "mcm-hook-darwin-arm64",
+      "source": {
+        "source": "archive",
+        "url": "https://github.com/unxmaal/mcm-engine/releases/download/v5.3.0/mcm-hook-darwin-arm64.zip"
+      },
+      "version": "5.3.0",
+      "description": "mcm-engine hook for darwin arm64: looks things up in the knowledge base before a tool call needs them."
+    },
+    {
+      "name": "mcm-hook-windows-amd64",
+      "source": {
+        "source": "archive",
+        "url": "https://github.com/unxmaal/mcm-engine/releases/download/v5.3.0/mcm-hook-windows-amd64.zip"
+      },
+      "version": "5.3.0",
+      "description": "mcm-engine hook for windows amd64: looks things up in the knowledge base before a tool call needs them."
+    },
+    {
+      "name": "mcm-hook-windows-arm64",
+      "source": {
+        "source": "archive",
+        "url": "https://github.com/unxmaal/mcm-engine/releases/download/v5.3.0/mcm-hook-windows-arm64.zip"
+      },
+      "version": "5.3.0",
+      "description": "mcm-engine hook for windows arm64: looks things up in the knowledge base before a tool call needs them."
+    }
+  ]
+}
