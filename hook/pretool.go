@@ -570,7 +570,7 @@ func runPreToolUse(raw []byte) int {
 		s["last_reset_at"] = now
 	}
 
-	rows := rulesOutcome(tool, event, s, cwd, now)
+	rows := rulesOutcome(tool, event, s, sessionMarks(state, event), cwd, now)
 	if denied := rows.deny; denied != nil {
 		appendEvent(eventsPath(cwd), map[string]any{
 			"ts": nowEpoch(), "session_id": sessionID, "tool": tool, "action": "deny", "pattern": denied.ID,

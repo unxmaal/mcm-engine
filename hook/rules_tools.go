@@ -16,11 +16,12 @@ const (
 	kindCommand = 1 << iota
 	kindFile
 
-	contentCap   = 64 << 10
-	flagCap      = 64
-	flagsKey     = "rule_flags"
-	saidPrefix   = "said:"
-	rulesFileCap = 1 << 20
+	contentCap    = 64 << 10
+	flagCap       = 64
+	flagsKey      = "rule_flags"
+	saidPrefix    = "said:"
+	clearedPrefix = "cleared:"
+	rulesFileCap  = 1 << 20
 )
 
 var flagNameRE = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
@@ -133,6 +134,7 @@ type ruleCall struct {
 	tool  string
 	input map[string]any
 	flags map[string]any
+	above map[string]any
 
 	root, lex, real          string
 	rootSet, lexSet, realSet bool
@@ -140,7 +142,7 @@ type ruleCall struct {
 	textsSet                 bool
 }
 
-func newCall(tool string, input, s map[string]any, cwd string) *ruleCall {
+func newCall(tool string, input, s, above map[string]any, cwd string) *ruleCall {
 	c := &ruleCall{denyContext: denyContext{cwd: cwd}, tool: ruleTool(tool), input: input}
 	if ef, ok := s["edited_files"].(map[string]any); ok {
 		for p := range ef {
@@ -148,7 +150,30 @@ func newCall(tool string, input, s map[string]any, cwd string) *ruleCall {
 		}
 	}
 	c.flags, _ = s[flagsKey].(map[string]any)
+	c.above = above
 	return c
+}
+
+// marked reads a mark from the agent's own flags, then from its session's (#395).
+func (c *ruleCall) marked(name string) bool {
+	if hasFlag(c.flags, name) {
+		return true
+	}
+	return !strings.HasPrefix(name, saidPrefix) && !hasFlag(c.flags, clearedPrefix+name) && hasFlag(c.above, name)
+}
+
+// sessionMarks are the main thread's flags when the event is a subagent's, else nothing.
+func sessionMarks(state map[string]any, event map[string]any) map[string]any {
+	if agentID(event) == "" {
+		return nil
+	}
+	above := map[string]any{}
+	if v, ok := event["session_id"]; ok {
+		above["session_id"] = v
+	}
+	main, _ := state[agentKey(above)].(map[string]any)
+	flags, _ := main[flagsKey].(map[string]any)
+	return flags
 }
 
 func (c *ruleCall) spoke(r *rule) bool { return r.Once && hasFlag(c.flags, saidPrefix+r.ID) }
@@ -364,9 +389,17 @@ func (t *ruleTable) outcome(c *ruleCall, s map[string]any, now epoch) (o ruleOut
 			for _, name := range r.Set {
 				setFlag(s, name, now)
 			}
+			for _, name := range r.Clear {
+				if hasFlag(c.above, name) {
+					setFlag(s, clearedPrefix+name, now)
+				}
+			}
 			if flags, ok := s[flagsKey].(map[string]any); ok {
 				for _, name := range r.Clear {
 					delete(flags, name)
+				}
+				for _, name := range r.Set {
+					delete(flags, clearedPrefix+name)
 				}
 			}
 			o.applied = append(o.applied, r)
@@ -451,7 +484,7 @@ func tableFor(tool, cwd string) *ruleTable {
 	return tableOf(docs, kbAt)
 }
 
-func rulesOutcome(tool string, event, s map[string]any, cwd string, now epoch) (o ruleOutcome) {
+func rulesOutcome(tool string, event, s, above map[string]any, cwd string, now epoch) (o ruleOutcome) {
 	defer func() {
 		if recover() != nil {
 			o = ruleOutcome{}
@@ -461,5 +494,5 @@ func rulesOutcome(tool string, event, s map[string]any, cwd string, now epoch) (
 	if table == nil {
 		return o
 	}
-	return table.outcome(newCall(tool, toolInput(event), s, cwd), s, now)
+	return table.outcome(newCall(tool, toolInput(event), s, above, cwd), s, now)
 }

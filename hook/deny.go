@@ -241,5 +241,5 @@ func joinPath(base, p string) string {
 }
 
 func bashDenial(tool string, event, s map[string]any, cwd string) *rule {
-	return rulesOutcome(tool, event, s, cwd, nowEpoch()).deny
+	return rulesOutcome(tool, event, s, nil, cwd, nowEpoch()).deny
 }
