@@ -251,6 +251,35 @@ func hasAnyPrefix(s string, prefixes []string) bool {
 
 // failureTerm is (term, "") to search, or ("", why) to skip.
 func failureTerm(errorText, toolName string) (string, string) {
+	text, why := errorLineOf(errorText, toolName)
+	if why != "" {
+		return "", why
+	}
+	if term := pickTerm(text); term != "" {
+		return term, ""
+	}
+	return "", "no_term"
+}
+
+// failureWords are the distinct words of the failure's own line that can tell one error from another.
+func failureWords(errorText, toolName string, max int) []string {
+	text, _ := errorLineOf(errorText, toolName)
+	var out []string
+	seen := map[string]bool{}
+	for _, w := range wordRE.FindAllString(text, -1) {
+		low := strings.ToLower(w)
+		if runeLen(low) < 4 || seen[low] || !usable(w) || stopWords[low] || genericTerm(low) {
+			continue
+		}
+		if seen[low] = true; len(out) < max {
+			out = append(out, low)
+		}
+	}
+	return out
+}
+
+// errorLineOf is (the line of the error to read, "") or ("", why) to skip.
+func errorLineOf(errorText, toolName string) (string, string) {
 	if hasAnyPrefix(pyLstrip(errorText), harnessPrefixes) {
 		return "", "harness"
 	}
@@ -277,10 +306,7 @@ func failureTerm(errorText, toolName string) (string, string) {
 			text = lines[0]
 		}
 	}
-	if term := pickTerm(relPathScan.blank(stripLocations(text))); term != "" {
-		return term, ""
-	}
-	return "", "no_term"
+	return relPathScan.blank(stripLocations(text)), ""
 }
 
 // promptTerm is (term, "") to search, or ("", why) to skip.
