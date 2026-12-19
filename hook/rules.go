@@ -600,7 +600,7 @@ func (c *cond) eval(p *parsedCmd, i int) bool {
 	if c.pipelineEnd != nil && !c.pipelineEnd[p.segs[p.pipelineEnd(i)].op] {
 		return false
 	}
-	if c.Flag != nil && hasFlag(p.call.flags, c.Flag.Set+c.Flag.Unset) != (c.Flag.Set != "") {
+	if c.Flag != nil && p.call.marked(c.Flag.Set+c.Flag.Unset) != (c.Flag.Set != "") {
 		return false
 	}
 	if c.Path != nil && !p.call.pathOK(c.Path) {
