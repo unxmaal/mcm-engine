@@ -13,6 +13,14 @@ versioning.
   and SubagentStop blocks and the asks inside subagent files, and prints how
   often a store follows any call, as the rate to compare against.
 
+### Changed
+- **The fix ask no longer fires on a planned red** (#386). A test run that
+  fails after its test file was written in the session (by an edit tool, a
+  shell redirect or `tee`), with no passing test run between, is a test
+  written to fail first, not a defect met. It draws no "A fix was not
+  stored." The ask also names the command that failed, not the one that
+  passed.
+
 ### Fixed
 - **The hand-over file is read from its tail only** (#383). It only grows
   and was parsed whole on every tool call of the parent session. The hook

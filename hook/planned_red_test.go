@@ -63,3 +63,42 @@ func TestAnEditToAFileThatIsNotATestHidesNothing(t *testing.T) {
 		t.Errorf("fixes = %+v", p.Fixes)
 	}
 }
+
+func TestATestWrittenByAShellRedirectIsAPlannedRedToo(t *testing.T) {
+	for _, cmd := range []string{
+		"cat > tests/test_a.py <<'EOF'\ndef test_x(): assert tier()\nEOF",
+		"cd /p && cat >> tests/test_a.py <<'EOF'\ndef test_x(): assert tier()\nEOF",
+		"printf 'x' | tee tests/test_a.py",
+	} {
+		write := bash("w", cmd) + tRes("w", "", false)
+		if p := feed(tAsk("x"), write, redA, editA, greenA); len(p.Fixes) != 0 {
+			t.Errorf("%q: a planned red was called a fix: %+v", cmd, p.Fixes)
+		}
+	}
+	other := bash("w", "cat > notes/plan.txt <<'EOF'\ntest_a.py is next\nEOF") + tRes("w", "", false)
+	if p := feed(tAsk("x"), other, redA, editA, greenA); len(p.Fixes) != 1 {
+		t.Errorf("a redirect to a file that is not a test hid the fix: %+v", p.Fixes)
+	}
+}
+
+func TestAFixNamesTheCommandThatFailedNotTheOneThatPassed(t *testing.T) {
+	green := bash("c", "python3 patch.py && uv run pytest tests/test_a.py -q") + tRes("c", "1 passed", false)
+	p := feed(tAsk("x"), redA, editA, green)
+	if len(p.Fixes) != 1 || p.Fixes[0].Cmd != "uv run pytest tests/test_a.py -q" {
+		t.Errorf("fixes = %+v", p.Fixes)
+	}
+}
+
+func TestALogNamedLikeATestIsNotATestFile(t *testing.T) {
+	log := bash("w", "uv run pytest -q 2>&1 | tee tmp/test_a.log") + tRes("w", "1 passed", false)
+	out := bash("v", "echo start > tmp/test_run.txt") + tRes("v", "", false)
+	if p := feed(tAsk("x"), log, out, redA, editA, greenA); len(p.Fixes) != 1 {
+		t.Errorf("a log written by a redirect hid the fix: %+v", p.Fixes)
+	}
+	for path, want := range map[string]bool{"/p/tests/test_a.py": true, "/p/x_test.go": true, "/p/a.test.ts": true, "/p/a_spec.rb": true,
+		"/p/tmp/test_a.log": false, "/p/test_plan.md": false, "/p/test_out": false, "/p/src/contest.py": false} {
+		if testFile(path) != want {
+			t.Errorf("testFile(%q) = %v", path, !want)
+		}
+	}
+}
