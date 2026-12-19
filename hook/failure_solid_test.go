@@ -66,3 +66,13 @@ func TestThePlainHooksFailureLookupIsUnchanged(t *testing.T) {
 		t.Errorf("the plain hook's recorded behaviour changed: %q", out)
 	}
 }
+
+func TestAnEntryThatSharesWordsOnlyInItsBodyIsTurnedAway(t *testing.T) {
+	root := project(t)
+	t.Setenv("MCM_PREPARED", "1")
+	body := "[KNOWLEDGE/FINDING #108] svg lane: three methods measured\n  the model raised TypeError once; unhashable type\n  Match: typeerror unhashable"
+	fakeKB(t, func(string) string { return body })
+	if out := captured(t, func() { runPostToolUseFailure(failedBash(root, listError)) }); out != "" {
+		t.Errorf("an entry whose title says nothing of the error was shown: %q", out)
+	}
+}

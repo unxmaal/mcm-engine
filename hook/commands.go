@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -343,7 +344,51 @@ func runSessionEnd(raw []byte) int {
 	return 0
 }
 
-const failureShowMax = 2
+const (
+	failureShowMax   = 2
+	failureMinShared = 2
+	failureWordsMax  = 16
+	failureEntryMax  = 420
+)
+
+// solidHits keeps the entries that share enough words with the failure, one of them in the head line, best first (#390).
+func solidHits(result string, words []string) (kept []string, turnedAway int) {
+	type scored struct {
+		block string
+		n     int
+	}
+	var good []scored
+	for _, block := range entryBlocks(result) {
+		low, n, titled := strings.ToLower(block), 0, false
+		head := low
+		if i := strings.Index(low, "\n"); i >= 0 {
+			head = low[:i]
+		}
+		for _, w := range words {
+			if hitLower(w, low) {
+				n++
+				titled = titled || hitLower(w, head)
+			}
+		}
+		if n < failureMinShared || !titled {
+			turnedAway++
+			continue
+		}
+		good = append(good, scored{block, n})
+	}
+	sort.SliceStable(good, func(i, j int) bool { return good[i].n > good[j].n })
+	for i, g := range good {
+		if i == failureShowMax {
+			break
+		}
+		lines := strings.Split(g.block, "\n")
+		if len(lines) > 2 {
+			lines = lines[:2]
+		}
+		kept = append(kept, cutBytes(strings.Join(lines, "\n"), failureEntryMax))
+	}
+	return kept, turnedAway
+}
 
 func kbSearch(query, cwd string) string {
 	return searchHits(callOne(cwd, "search", map[string]any{
@@ -615,6 +660,15 @@ func runPostToolUseFailure(raw []byte) int {
 	if result == "" {
 		log("none", query)
 		return 0
+	}
+	if prepared() {
+		kept, away := solidHits(result, failureWords(text, tool, failureWordsMax))
+		if len(kept) == 0 {
+			appendEvent(eventsPath(cwd), map[string]any{"ts": nowEpoch(), "session_id": sessionIDOf(event),
+				"tool": toolRaw, "action": "failure_lookup", "status": "weak", "query": query, "turned_away": away})
+			return 0
+		}
+		result = strings.Join(kept, "\n") + "\n(fetch a body with get_entry(\"<type>\", <id>).)"
 	}
 	log("injected", query)
 	emit(map[string]any{"hookEventName": "PostToolUseFailure", "additionalContext": "[mcm-engine] This failure may match known errors/fixes; auto-retrieved for '" +

@@ -13,6 +13,14 @@ versioning.
   and SubagentStop blocks and the asks inside subagent files, and prints how
   often a store follows any call, as the rate to compare against.
 
+### Changed
+- **The failure lookup shows only a solid match, and little of it** (#390,
+  prepared mode). After a failed call the hook searched one word of the
+  error and showed all that came back: about 5 KB and 10 entries. Now an
+  entry must share two distinct words with the error line, one of them in
+  its head line; at most two are shown, head line and summary only. With
+  nothing solid it says nothing and logs `weak`.
+
 ### Fixed
 - **The hand-over file is read from its tail only** (#383). It only grows
   and was parsed whole on every tool call of the parent session. The hook
