@@ -25,6 +25,12 @@ versioning.
   the parent's tool calls. Now a tool call carries none; when the parent's
   turn ends, every one not yet shown is listed in a single note (five lines,
   then "and N more"). The ask made to the subagent itself is unchanged.
+- **The failure lookup shows only a solid match, and little of it** (#390,
+  prepared mode). After a failed call the hook searched one word of the
+  error and showed all that came back: about 5 KB and 10 entries. Now an
+  entry must share two distinct words with the error line, one of them in
+  its head line; at most two are shown, head line and summary only. With
+  nothing solid it says nothing and logs `weak`.
 
 ### Fixed
 - **The hand-over file is read from its tail only** (#383). It only grows
