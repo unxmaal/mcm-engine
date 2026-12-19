@@ -46,6 +46,11 @@ versioning.
   a mark now reads the subagent's own marks and its session's. A mark a
   subagent sets or clears stays its own, and a once-only note is still
   said once to each subagent.
+- **Work state is on by default** (#356). Session start, and the start
+  after a compaction, show what is claimed and ready in the project's
+  `.beads/issues.jsonl`. With no tracker file nothing is shown and nothing
+  is logged. `MCM_WORK_STATE=0` (or `off`, `no`, `false`) turns it off; it
+  used to need `MCM_WORK_STATE=1`.
 
 ### Fixed
 - **The hand-over file is read from its tail only** (#383). It only grows
