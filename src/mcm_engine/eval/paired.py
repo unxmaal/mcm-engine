@@ -401,22 +401,39 @@ def _free_port() -> int:
 
 
 @contextmanager
-def scratch_kb(dsn: str, template: str, engine_bin: str, root: Path,
-               ready_timeout: float = 120) -> Iterator[str]:
+def scratch_database(dsn: str, template: str, prefix: str = "pe") -> Iterator[tuple[str, str]]:
+    """A copy of ``template`` on ``dsn``'s server, dropped afterwards; yields its name and DSN."""
     import psycopg
     from psycopg import sql
     from psycopg.conninfo import make_conninfo
 
-    name = f"pe_{uuid.uuid4().hex[:12]}"
+    name = f"{prefix}_{uuid.uuid4().hex[:12]}"
+    admin = psycopg.connect(dsn, autocommit=True)
+    try:
+        admin.execute(sql.SQL("CREATE DATABASE {} TEMPLATE {}").format(
+            sql.Identifier(name), sql.Identifier(template)))
+        try:
+            yield name, make_conninfo(dsn, dbname=name)
+        finally:
+            admin.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(name)))
+    finally:
+        admin.close()
+
+
+@contextmanager
+def scratch_kb(dsn: str, template: str, engine_bin: str, root: Path,
+               ready_timeout: float = 120) -> Iterator[str]:
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)
-    admin = psycopg.connect(dsn, autocommit=True)
-    admin.execute(sql.SQL("CREATE DATABASE {} TEMPLATE {}").format(
-        sql.Identifier(name), sql.Identifier(template)))
+    with scratch_database(dsn, template) as (name, copy_dsn):
+        yield from _serve_scratch(name, copy_dsn, engine_bin, root, ready_timeout)
+
+
+def _serve_scratch(name: str, copy_dsn: str, engine_bin: str, root: Path, ready_timeout: float) -> Iterator[str]:
     port = _free_port()
     env = {**os.environ, "MCM_PROJECT_NAME": "paired-eval", "MCM_BACKENDS_STORAGE": "postgres",
            "MCM_BACKENDS_SEARCH": "postgres", "MCM_BACKENDS_COUNTERS": "postgres",
-           "MCM_POSTGRES_DSN": make_conninfo(dsn, dbname=name)}
+           "MCM_POSTGRES_DSN": copy_dsn}
     log = (root / f"{name}.log").open("w", encoding="utf-8")
     proc = subprocess.Popen([engine_bin, "serve", "--port", str(port), "--transport",
                              "streamable-http", "--project-root", str(root)],
@@ -439,5 +456,3 @@ def scratch_kb(dsn: str, template: str, engine_bin: str, root: Path,
         except subprocess.TimeoutExpired:
             proc.kill()
         log.close()
-        admin.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(name)))
-        admin.close()
