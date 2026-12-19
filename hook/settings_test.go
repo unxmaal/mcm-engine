@@ -40,10 +40,11 @@ func loadSwitchDoc(t *testing.T) switchDoc {
 	return doc
 }
 
-// onBeforeAcceptance are the stages that were made the default before this table existed.
+// onBeforeAcceptance are the stages on by default without a met acceptance: each needs an off switch and a note.
 var onBeforeAcceptance = map[string]string{
-	"1": "the count nag was retired in #295 and MCM_COUNT_NAG=1 brings it back",
-	"6": "stored hook rows can only add to the embedded table and MCM_KB_RULES=0 turns them off",
+	"1":    "the count nag was retired in #295 and MCM_COUNT_NAG=1 brings it back",
+	"6":    "stored hook rows can only add to the embedded table and MCM_KB_RULES=0 turns them off",
+	"work": "silent with no tracker, a bounded block once per session start, and MCM_WORK_STATE=0 turns it off (#292, 2026-12-19)",
 }
 
 func TestAPluginOptionIsReadOnlyWhenTheSettingIsUnset(t *testing.T) {

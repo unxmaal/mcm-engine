@@ -350,7 +350,7 @@ func workBlockAt(path, root, why string, now time.Time, limit int) (string, map[
 
 func workStateOn() bool {
 	switch strings.ToLower(pyStrip(settingValue("WORK_STATE"))) {
-	case "1", "true", "on", "yes":
+	case "", "1", "true", "on", "yes":
 		return true
 	}
 	return false

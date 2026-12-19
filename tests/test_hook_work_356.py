@@ -1,4 +1,4 @@
-"""#356 step 2: the built Go hook shows a beads tracker's claimed and ready work at session start, behind MCM_WORK_STATE."""
+"""#356 step 2: the built Go hook shows a beads tracker's claimed and ready work at session start; MCM_WORK_STATE=0 turns it off."""
 from __future__ import annotations
 
 import json
@@ -70,14 +70,25 @@ def test_the_built_hook_shows_what_the_tools_own_commands_list(binary, tmp_path,
 
 @needs_go
 @pytest.mark.parametrize("words", [(), ("prepared",)])
-@pytest.mark.parametrize("env", [{}, {"MCM_WORK_STATE": ""}, {"MCM_WORK_STATE": "0"}, {"CLAUDE_PLUGIN_OPTION_WORK_STATE": ""}])
-def test_off_is_the_default_and_a_tracker_then_changes_nothing(binary, tmp_path, env, words):
+@pytest.mark.parametrize("env", [{"MCM_WORK_STATE": "0"}, {"MCM_WORK_STATE": "off"}, {"CLAUDE_PLUGIN_OPTION_WORK_STATE": "0"}])
+def test_switched_off_a_tracker_changes_nothing(binary, tmp_path, env, words):
     plain = _start(binary, _project(tmp_path, "plain"), env, words=words)
     root = _project(tmp_path, "tracked", "br")
     assert _start(binary, root, env, words=words) == plain
     assert _rows(root) == []
     assert "Work state" in _start(binary, root, {"CLAUDE_PLUGIN_OPTION_WORK_STATE": "1"}, words=words), \
         "the fixture proves nothing unless the switch shows the block here"
+
+
+@needs_go
+@pytest.mark.parametrize("words", [(), ("prepared",)])
+@pytest.mark.parametrize("env", [{}, {"MCM_WORK_STATE": ""}, {"CLAUDE_PLUGIN_OPTION_WORK_STATE": ""}])
+def test_on_is_the_default_and_without_a_tracker_nothing_changes(binary, tmp_path, env, words):
+    root = _project(tmp_path, "tracked", "br")
+    assert "Work state" in _start(binary, root, env, words=words)
+    bare = _project(tmp_path, "plain")
+    assert _start(binary, bare, env, words=words) == _start(binary, bare, {"MCM_WORK_STATE": "0"}, words=words)
+    assert _rows(bare) == []
 
 
 def _call(binary, home, cwd, env, *, tool="Bash", tool_input=None, session="s1"):
@@ -155,9 +166,10 @@ def test_the_python_hook_keeps_what_the_go_hook_remembers(tmp_path, monkeypatch)
     assert after["s1"]["work_seen"] == seen and after["s1"]["builtin_calls"] == 3
 
 
-def test_hook_switches_lists_the_switch_as_off():
+def test_hook_switches_lists_the_switch_as_on_by_default():
     p = subprocess.run([sys.executable, "-m", "mcm_engine.cli", "hook-switches", "--json"], capture_output=True, text=True,
                        encoding="utf-8")
     assert p.returncode == 0, p.stderr
     (row,) = [s for s in json.loads(p.stdout) if s["switch"] == "WORK_STATE"]
-    assert (row["issue"], row["on_by_default"], row["default"]) == (356, False, "unset")
+    assert (row["issue"], row["on_by_default"], row["default"]) == (356, True, "unset")
+    assert row["note"]

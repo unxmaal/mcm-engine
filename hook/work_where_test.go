@@ -392,15 +392,13 @@ func TestWithTheSwitchOffNothingIsRememberedOrShownAndNoFileIsTouched(t *testing
 		hookSays(t, slashDir(t, repo), "Bash", bashIn("ls"))
 		hookSays(t, slashDir(t, parent), "Edit", editIn(slashDir(t, filepath.Join(repo, "src", "a.go"))))
 	}
-	for _, value := range []string{"", "0", "off", "no", "false", "live", "2"} {
+	for _, value := range []string{"0", "off", "no", "false", "live", "2"} {
 		t.Setenv("MCM_WORK_STATE", value)
 		calls()
 		if got := workAdded(t, parent, "compact"); got != "" {
 			t.Errorf("MCM_WORK_STATE=%q: %q", value, got)
 		}
 	}
-	os.Unsetenv("MCM_WORK_STATE")
-	calls()
 	if _, has := stateDoc(t, parent)["s1"]["work_seen"]; has || *stats != 0 || *opens != 0 {
 		t.Fatalf("off: state %v, %d stats, %d opens", stateDoc(t, parent)["s1"], *stats, *opens)
 	}
