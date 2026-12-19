@@ -40,6 +40,14 @@ versioning.
   word tied to the call. Dockerfile, Makefile and the other narrow kinds
   are unchanged.
 
+- **A subagent sees the marks its session already has** (#395). Rule marks
+  ("an issue was seen", "fetched") were kept per agent, so every subagent
+  started with none: the issue-before-code reminder was shown 41 times
+  inside subagents in four days and once in a main session. A condition on
+  a mark now reads the subagent's own marks and its session's. A mark a
+  subagent sets or clears stays its own, and a once-only note is still
+  said once to each subagent.
+
 ### Fixed
 - **The hand-over file is read from its tail only** (#383). It only grows
   and was parsed whole on every tool call of the parent session. The hook
