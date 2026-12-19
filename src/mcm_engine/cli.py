@@ -878,8 +878,8 @@ def cmd_install_hook(args):
     """Install the Go hook binary for this machine and print the settings that use it (#294)."""
     from . import hookbin
 
-    if args.wake and not args.prepared:
-        print("install-hook: --wake needs --prepared", file=sys.stderr)
+    if args.plain and (args.prepared or args.wake):
+        print("install-hook: --plain goes with neither --prepared nor --wake", file=sys.stderr)
         sys.exit(2)
     dest = Path(args.dir).expanduser() if args.dir else Path.home() / ".local" / "bin"
     try:
@@ -889,7 +889,7 @@ def cmd_install_hook(args):
         print(f"install-hook: {e}", file=sys.stderr)
         sys.exit(1)
     print(f"installed {path}\nhooks block for settings.json:")
-    print(json.dumps(hookbin.settings_snippet(path, prepared=args.prepared, wake=args.wake), indent=2))
+    print(json.dumps(hookbin.settings_snippet(path, prepared=not args.plain, wake=args.wake), indent=2))
 
 
 def cmd_paired_eval(args):
@@ -2198,9 +2198,12 @@ def main():
     ih_parser.add_argument("--dir", default="", help="where to put it; defaults to ~/.local/bin")
     ih_parser.add_argument("--from-dir", default="", help="install from a hook-build directory, not a release")
     ih_parser.add_argument("--prepared", action="store_true",
-                           help="print settings where the blocking hooks read a file a background prepare fills (#297)")
+                           help="the default since #396, kept so old commands still run: the blocking hooks read a "
+                                "file a background prepare fills (#297)")
+    ih_parser.add_argument("--plain", action="store_true",
+                           help="print the settings of the plain hook, which asks the store on the blocking path")
     ih_parser.add_argument("--wake", action="store_true",
-                           help="with --prepared: add the cognition-wake hook (asyncRewake), which can give the model "
+                           help="add the cognition-wake hook (asyncRewake), which can give the model "
                                 "a turn nobody asked for when a decision's basis changed (#301)")
     ih_parser.set_defaults(func=cmd_install_hook)
 

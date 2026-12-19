@@ -340,7 +340,7 @@ find_duplicate_rules / find_conflicting_rules   →   review   →   supersede_r
 | `mcm-engine hook-fixes TRANSCRIPT... --hook-cmd BIN` | Replays real transcripts through the Go hook and lists the fixes it sees (#299): a check that failed, a change, then the same check passing. Prints how many were stored within reach and how many had the error reported first. `--sample N --windows M --out FILE` writes detections and plain stretches of transcript for a reader to label; `--labels FILE` scores the hook against those labels, and `--min-recall` / `--max-false` exit 1 when it falls short. |
 | `mcm-engine hook-build [--out DIR] [--host-only]` | Cross-compile the Go hook in `hook/` to `mcm-hook-<os>-<arch>` for Linux, macOS and Windows on amd64 and arm64, and write `SHA256SUMS`. Needs Go. CI runs it on every push and attaches the files to the release on a `v*` tag. |
 | `mcm-engine hook-bench [--hook-cmd CMD \| --dist DIR]` | Time all six hook commands with no server, with a start-only line for comparison. `--budget-ms N` exits 1 when a command's p95 is over N. With neither option it times this install's Python hook. |
-| `mcm-engine install-hook [--version X] [--dir DIR]` | Download `mcm-hook` for this machine from the release for `X` (default: this package's version), check it against `SHA256SUMS`, install it to `DIR` (default `~/.local/bin`) and print the `settings.json` hooks block that uses it. `--from-dir` installs from a `hook-build` directory. |
+| `mcm-engine install-hook [--version X] [--dir DIR]` | Download `mcm-hook` for this machine from the release for `X` (default: this package's version), check it against `SHA256SUMS`, install it to `DIR` (default `~/.local/bin`) and print the `settings.json` hooks block that uses it: prepared mode, unless `--plain` is given. `--from-dir` installs from a `hook-build` directory. |
 
 **Nightly hygiene (cron / k8s CronJob):**
 
@@ -451,7 +451,7 @@ Add to `~/.claude/settings.json` or a project's `.claude/settings.local.json`:
   minutes and three prompts apart, and never the same fact twice in 30 days. The line is at most
   320 bytes, built from fixed templates and typed ids. It never goes into an ask or a deny. Every
   opportunity, scan, candidate decision and notice is an event, with the reason for silence.
-  `install-hook --prepared --wake` adds a second hook that can wake the model, and only for a
+  `install-hook --wake` adds a second hook that can wake the model, and only for a
   decision whose basis was replaced or expired; it is not installed by default because it gives
   the model a turn nobody asked for. `hook-bench --cognition` times the live path.
 
@@ -637,7 +637,7 @@ re-indexes on every query (O(N)), so it is not suitable for production query loa
 | `MCM_MCP_URL` / `MCM_MCP_TOKEN` | MCP endpoint and bearer token the hooks, `ingest --remote` and the scripts call |
 | `MCM_RULES_DIR` | rules tree `scripts/import_rules.py` reads (default `~/projects/rules`) |
 | `MCM_COVERAGE_GATE` | `0` turns off the hook's look-first gate on consequential operations |
-| `MCM_PREPARED` | Go hook only. `1` (or the word `prepared` before the command, as in `mcm-hook prepared hook`) makes `PreToolUse` and `UserPromptSubmit` read the candidates file that `mcm-hook prepare` wrote and make no network call. Off by default |
+| `MCM_PREPARED` | Go hook only. `1` (or the word `prepared` before the command, as in `mcm-hook prepared hook`) makes `PreToolUse` and `UserPromptSubmit` read the candidates file that `mcm-hook prepare` wrote and make no network call. `install-hook` writes that word and the plugin runs prepared unless this is `0`, `off`, `no` or `false`; a hook wired without the word stays plain (#396) |
 | `MCM_COUNT_NAG` | `1` restores the hook's count nag: "STOP" after 8 built-in calls with no KB read, a reminder every 8 more. Off by default since #295 |
 | `MCM_RULES_FILE` | Go hook only. A JSON file of hook rows read after the embedded table and `<project>/.claude/mcm-rules.json`; a row with a known `id` replaces it, `{"id": ..., "off": true}` removes it. See `examples/hook-rules/house-rules.json`. A missing or unparsable file is ignored |
 | `MCM_KB_RULES` | Go hook only. `0` turns off hook rows from the knowledge base: `list_triggers` is not fetched and `<project>/.claude/mcm-rules.cache.json` is not read. Default on. |
@@ -708,7 +708,8 @@ switch, its default and whether its acceptance number is met. The opencode adapt
 `examples/opencode/` drives the same binary on the five events opencode has (prompt, session start,
 before and after a tool call, tool failure). `install-hook` remains for hosts without plugins.
 
-`mcm-engine install-hook --prepared` prints settings for the prepared mode (#297). There the
+`mcm-engine install-hook` prints settings for the prepared mode (#297), and `--plain` those of
+the plain hook, which asks the store on the blocking path. In prepared mode the
 blocking hooks make no network call: `mcm-hook prepare` runs in the background (`"async": true`)
 after each prompt and each tool call, builds up to twelve searches from the open failure, the
 call at hand, the words of recent calls, the files in play, the last assistant text and the ask,
@@ -728,7 +729,7 @@ The same picture notices a fix (#299). A check is any command whose result shows
 lint marks. When one fails, something is changed, and the same check then passes, the hook keeps
 the command, the error text and the files changed. If nothing is stored in the next few calls, it
 says so once, with a draft to store: on a later tool call, or at the end of the turn through the
-`Stop` hook that `install-hook --prepared` adds. The agent decides whether it is worth keeping. A
+`Stop` hook that `install-hook` adds. The agent decides whether it is worth keeping. A
 break-and-restore run made to prove a test is not counted. `mcm-engine hook-fixes` measures it
 against a reader's labels.
 

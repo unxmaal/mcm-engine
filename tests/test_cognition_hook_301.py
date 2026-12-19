@@ -64,8 +64,10 @@ def test_install_hook_prints_the_wake_hook_only_with_the_flag(tmp_path):
     hooks = json.loads(p.stdout.split("settings.json:\n", 1)[1])["hooks"]["UserPromptSubmit"][0]["hooks"]
     assert [h.get("asyncRewake") for h in hooks] == [None, None, True]
     assert hooks[2]["command"].endswith("prepared cognition-wake") and hooks[1]["command"].endswith("noscan prepare")
-    p = _cli(*base[:-1], "--wake")
-    assert p.returncode != 0 and "--prepared" in p.stderr
+    alone = _cli(*base[:-1], "--wake")
+    assert alone.returncode == 0 and alone.stdout == p.stdout, "prepared is the default, so --wake needs no other flag"
+    refused = _cli(*base[:-1], "--plain", "--wake")
+    assert refused.returncode != 0 and "--plain" in refused.stderr
 
 
 @needs_go
