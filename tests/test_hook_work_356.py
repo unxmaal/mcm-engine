@@ -70,14 +70,25 @@ def test_the_built_hook_shows_what_the_tools_own_commands_list(binary, tmp_path,
 
 @needs_go
 @pytest.mark.parametrize("words", [(), ("prepared",)])
-@pytest.mark.parametrize("env", [{}, {"MCM_WORK_STATE": ""}, {"MCM_WORK_STATE": "0"}, {"CLAUDE_PLUGIN_OPTION_WORK_STATE": ""}])
-def test_off_is_the_default_and_a_tracker_then_changes_nothing(binary, tmp_path, env, words):
+@pytest.mark.parametrize("env", [{"MCM_WORK_STATE": "0"}, {"MCM_WORK_STATE": "off"}, {"CLAUDE_PLUGIN_OPTION_WORK_STATE": "0"}])
+def test_switched_off_a_tracker_changes_nothing(binary, tmp_path, env, words):
     plain = _start(binary, _project(tmp_path, "plain"), env, words=words)
     root = _project(tmp_path, "tracked", "br")
     assert _start(binary, root, env, words=words) == plain
     assert _rows(root) == []
     assert "Work state" in _start(binary, root, {"CLAUDE_PLUGIN_OPTION_WORK_STATE": "1"}, words=words), \
         "the fixture proves nothing unless the switch shows the block here"
+
+
+@needs_go
+@pytest.mark.parametrize("words", [(), ("prepared",)])
+@pytest.mark.parametrize("env", [{}, {"MCM_WORK_STATE": ""}, {"CLAUDE_PLUGIN_OPTION_WORK_STATE": ""}])
+def test_on_is_the_default_and_without_a_tracker_nothing_changes(binary, tmp_path, env, words):
+    root = _project(tmp_path, "tracked", "br")
+    assert "Work state" in _start(binary, root, env, words=words)
+    bare = _project(tmp_path, "plain")
+    assert _start(binary, bare, env, words=words) == _start(binary, bare, {"MCM_WORK_STATE": "0"}, words=words)
+    assert _rows(bare) == []
 
 
 def _call(binary, home, cwd, env, *, tool="Bash", tool_input=None, session="s1"):

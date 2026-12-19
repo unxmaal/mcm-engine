@@ -528,7 +528,7 @@ func TestWithTheSwitchOffNothingIsAddedAndTheFileIsNotOpened(t *testing.T) {
 	t.Setenv("MCM_PREPARED", "")
 	os.Unsetenv("CLAUDE_PLUGIN_OPTION_WORK_STATE")
 	opens := countOpens(t)
-	for _, value := range []string{"", "0", "off", "no", "false", "live", "2"} {
+	for _, value := range []string{"0", "off", "no", "false", " OFF ", "live", "2"} {
 		t.Setenv("MCM_WORK_STATE", value)
 		if got := sha(captured(t, func() { runSessionStart(sessionStart(root, "startup", "")) })); got != startupSHA {
 			t.Errorf("MCM_WORK_STATE=%q changed a session start", value)
@@ -537,12 +537,38 @@ func TestWithTheSwitchOffNothingIsAddedAndTheFileIsNotOpened(t *testing.T) {
 			t.Errorf("MCM_WORK_STATE=%q changed a compaction", value)
 		}
 	}
-	os.Unsetenv("MCM_WORK_STATE")
-	if got := sha(captured(t, func() { runSessionStart(sessionStart(root, "startup", "")) })); got != startupSHA {
-		t.Error("unset changed a session start")
-	}
 	if *opens != 0 || hookEvent(t, root, "work") != nil {
 		t.Fatalf("the file was opened %d times; row %v", *opens, hookEvent(t, root, "work"))
+	}
+}
+
+func TestWorkStateIsOnUnlessSwitchedOff(t *testing.T) {
+	root, _ := beadsProject(t, string(beadsFixture(t, "br", "issues.jsonl")))
+	t.Setenv("MCM_MCP_URL", "")
+	t.Setenv("MCM_PREPARED", "")
+	os.Unsetenv("CLAUDE_PLUGIN_OPTION_WORK_STATE")
+	shown := func() bool {
+		return strings.Contains(captured(t, func() { runSessionStart(sessionStart(root, "startup", "")) }), "Work state")
+	}
+	os.Unsetenv("MCM_WORK_STATE")
+	if !shown() {
+		t.Error("unset: the block was not shown")
+	}
+	t.Setenv("MCM_WORK_STATE", "")
+	if !shown() {
+		t.Error("empty: the block was not shown")
+	}
+	t.Setenv("MCM_WORK_STATE", "0")
+	if shown() {
+		t.Error("0: the block was shown")
+	}
+	plain := project(t)
+	os.Unsetenv("MCM_WORK_STATE")
+	if got := sha(captured(t, func() { runSessionStart(sessionStart(plain, "startup", "")) })); got != startupSHA {
+		t.Error("with no tracker, the default changed a session start")
+	}
+	if hookEvent(t, plain, "work") != nil {
+		t.Errorf("with no tracker a row was logged: %v", hookEvent(t, plain, "work"))
 	}
 }
 
