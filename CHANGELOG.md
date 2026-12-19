@@ -6,6 +6,13 @@ versioning.
 
 ## [Unreleased]
 
+### Added
+- **`hook-outcomes` scores the asks for an unstored fix and subagent
+  hand-overs** (#381): `stored`, `reported`, `not_stored` or `no_followup`
+  by the asked agent's next five calls, per place asked. It now reads Stop
+  and SubagentStop blocks and the asks inside subagent files, and prints how
+  often a store follows any call, as the rate to compare against.
+
 ### Fixed
 - **The hand-over file is read from its tail only** (#383). It only grows
   and was parsed whole on every tool call of the parent session. The hook

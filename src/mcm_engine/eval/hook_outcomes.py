@@ -23,7 +23,12 @@ KINDS = (
     ("deny", ("DENIED (",)),
     ("brief", ("From the parent session:",)),
     ("picture", ("Where this session stood before the compaction",)),
+    ("fix_draft", ("A fix was not stored.",)),
+    ("handover", ("A subagent ",)),
 )
+FIX_KINDS = ("fix_draft", "handover")
+STORE_TOOLS = ("add_rule", "add_knowledge", "add_negative", "promote_to_rule", "record_decision")
+WHERE = {"PreToolUse": "pretool", "Stop": "stop", "SubagentStop": "subagent_stop"}
 UNJUDGED = ("no_followup", "unmeasurable", "unknown")
 GATE_SUBS = (("count", ("STOP.", "reminder: still no look-first")), ("risk", ("consequential op on",)),
              ("gap", ("consultation gap:",)))
@@ -146,6 +151,22 @@ def _opened(records: list[dict], pos: int, refs: list[str], calls: list[dict], r
 
 class Rows(list):
     repeated = 0
+    window = 0
+    base: dict = {}
+
+
+def _store_base(calls: list[dict], window: int) -> dict:
+    """Per thread kind, [calls followed by a store within the window, calls with any call after them]."""
+    by_agent: dict = {}
+    for c in calls:
+        by_agent.setdefault(c["agent"], []).append(_suffix(c["name"]) in STORE_TOOLS)
+    out = {"main": [0, 0], "subagent": [0, 0]}
+    for agent, seq in by_agent.items():
+        cell = out["subagent" if agent else "main"]
+        for i in range(len(seq) - 1):
+            cell[0] += any(seq[i + 1:i + 1 + window])
+            cell[1] += 1
+    return out
 
 
 def _label(records: list[dict], window: int, session: str) -> Rows:
@@ -186,6 +207,11 @@ def _label(records: list[dict], window: int, session: str) -> Rows:
                     pending.append((pos, event, tid, kind_of(message, event), message, None))
                 for m in _NOTICE_RE.finditer(str(text)):
                     pending.append((pos, event, tid, NOTICE, m.group(0), ("context", m.group(1))))
+        elif typ == "hook_blocking_error":
+            for text in _strings(att.get("blockingError")):
+                for message in split_messages(text):
+                    if kind_of(message, event) in FIX_KINDS:
+                        pending.append((pos, event, tid, kind_of(message, event), message, None))
         elif typ == "hook_success" and "permissionDecision" in str(att.get("stdout")):
             try:
                 hso = json.loads(att["stdout"]).get("hookSpecificOutput") or {}
@@ -213,7 +239,7 @@ def _label(records: list[dict], window: int, session: str) -> Rows:
             denied.add(item[2])
         once.append(item)
     rows = Rows()
-    rows.repeated = repeated
+    rows.repeated, rows.window, rows.base = repeated, window, _store_base(calls, window)
     for pos, event, tid, kind, message, deny in once:
         after = max(pos, result_at.get(tid, pos))
         nxt = [c for c in calls if c["pos"] > after]
@@ -232,6 +258,14 @@ def _label(records: list[dict], window: int, session: str) -> Rows:
         row = {"_key": key, "session": session, "event": event, "tool_use_id": tid, "kind": kind, "ids": ids,
                "fetched": any(i in got for i in ids), "fetched_ids": [i for i in ids if i in got],
                "at": _stamp(records[pos])}
+        if kind in FIX_KINDS:
+            mine = [_suffix(c["name"]) for c in nxt if c["agent"] == records[pos].get("agentId")][:window]
+            row["where"] = WHERE.get(event, event or "unknown")
+            row["subagent"] = bool(records[pos].get("agentId"))
+            row["outcome"] = ("stored" if any(n in STORE_TOOLS for n in mine) else
+                              "reported" if "report_error" in mine else "not_stored" if mine else "no_followup")
+            rows.append(row)
+            continue
         if kind == "brief":
             mine = [c for c in nxt if c["agent"] == records[pos].get("agentId")][:window]
             row["fetched"] = any(_fetched_id(c) in ids and not result.get(c["id"]) for c in mine)
@@ -328,13 +362,16 @@ def label_paths(paths: Iterable[Path], *, window: int = 5) -> list[dict]:
             files.extend(inner)
             briefs.update(inner)
     seen, rows = set(), Rows()
+    rows.window, rows.base = window, {"main": [0, 0], "subagent": [0, 0]}
     for f in files:
         labelled = _label(load_records(f), window, f.stem)
+        for group, (hit, n) in labelled.base.items():
+            rows.base[group] = [rows.base[group][0] + hit, rows.base[group][1] + n]
         if f not in briefs:
             rows.repeated += labelled.repeated
         for row in labelled:
             key = row.pop("_key")
-            if f in briefs and row["kind"] != "brief":
+            if f in briefs and row["kind"] not in ("brief", *FIX_KINDS):
                 continue
             if key is not None and key in seen:
                 continue
@@ -345,8 +382,11 @@ def label_paths(paths: Iterable[Path], *, window: int = 5) -> list[dict]:
 
 def summarize(rows: list[dict]) -> dict:
     by_kind: dict[str, dict[str, int]] = {}
-    lost, subs = {}, {}
+    lost, subs, asks = {}, {}, {}
     for r in rows:
+        if r["kind"] in FIX_KINDS:
+            place = asks.setdefault(f"{r['kind']} {r['where']}" + (" (subagent)" if r.get("subagent") else ""), {})
+            place[r["outcome"]] = place.get(r["outcome"], 0) + 1
         if r.get("sub"):
             subs[r["sub"]] = subs.get(r["sub"], 0) + 1
         if r["outcome"] == "lost":
@@ -358,7 +398,8 @@ def summarize(rows: list[dict]) -> dict:
     labelled = sum(n for v in by_kind.values() for o, n in v.items() if o not in UNJUDGED)
     return {"sessions": len({r["session"] for r in rows}), "messages": messages, "labelled": labelled,
             "coverage": round(labelled / messages, 4) if messages else None, "by_kind": by_kind, "lost": lost,
-            "gate_subs": subs, "repeated_calls": getattr(rows, "repeated", 0)}
+            "gate_subs": subs, "fix_asks": asks,
+            "store_base": {"window": getattr(rows, "window", 0), **getattr(rows, "base", {})}, "repeated_calls": getattr(rows, "repeated", 0)}
 
 
 def format_report(rep: dict) -> str:
@@ -373,6 +414,17 @@ def format_report(rep: dict) -> str:
     if gates:
         count = rep["gate_subs"].get("count", 0)
         lines.append(f"count nags {count} of {gates} gate messages ({count / gates:.0%})")
+    if rep.get("fix_asks"):
+        lines.append("fix asks, by where the agent was asked:")
+        for place, outcomes in rep["fix_asks"].items():
+            total = sum(outcomes.values())
+            parts = ", ".join(f"{o} {n}" for o, n in sorted(outcomes.items(), key=lambda kv: -kv[1]))
+            lines.append(f"  {place:<36}{total:>5}  {parts}")
+        base = rep.get("store_base") or {}
+        cells = [f"{g} {base[g][0]} of {base[g][1]} ({base[g][0] / base[g][1]:.0%})"
+                 for g in ("main", "subagent") if base.get(g, [0, 0])[1]]
+        if cells:
+            lines.append(f"a store within {base['window']} calls of any call: " + ", ".join(cells))
     if rep["coverage"] is not None:
         lines.append(f"labelled: {rep['labelled']} of {rep['messages']} ({rep['coverage']:.1%})")
     for kind, n in rep["lost"].items():
