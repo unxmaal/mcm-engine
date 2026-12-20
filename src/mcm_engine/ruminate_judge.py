@@ -24,6 +24,7 @@ CANDIDATE_CHARS = env_int("MCM_RUMINATE_CANDIDATE_CHARS", 800)
 PACKET_CANDIDATES = env_int("MCM_RUMINATE_PACKET_CANDIDATES", 8)
 MAX_FAILURES = env_int("MCM_RUMINATE_MAX_FAILURES", 3)
 NONE_STRONG = env_int("MCM_RUMINATE_NONE_STRONG", 2)
+RELATED_MAX = env_int("MCM_RUMINATE_RELATED_MAX", 5)
 LOCAL_SUFFIXES = (".local", ".lan", ".internal", ".home.arpa")
 MARKS = "marks"
 
@@ -45,6 +46,11 @@ def _name(ref: tuple) -> str:
 def revision(e) -> str:
     """What a tie was judged on: a digest of the entry's text, not of its counters."""
     return hashlib.sha256(ruminate.text_of(e).encode("utf-8")).hexdigest()[:16]
+
+
+def question_rev() -> str:
+    """A digest of what the judge is asked, so an answer to an older wording is not taken for this one."""
+    return hashlib.sha256(f"{SYSTEM}|{ANCHOR_CHARS}|{CANDIDATE_CHARS}".encode("utf-8")).hexdigest()[:8]
 
 
 def _excerpt(text: str, tokens: Iterable[str], cap: int) -> str:
@@ -154,11 +160,18 @@ def _open_problem(e) -> bool:
 class _Asker:
     """Asks the model about one pair and keeps the counts; three failures in a row stop the run."""
 
-    def __init__(self, ask: Optional[Callable[[dict], str]]):
+    def __init__(self, ask: Optional[Callable[[dict], str]], remembered: Optional[Mapping] = None):
         self.ask, self.asked, self.unclear, self.failed, self.streak, self.stopped = ask, 0, 0, 0, 0, ""
+        self.remembered, self.recalled, self.verdicts = remembered or {}, 0, []
 
     def answers(self, problem, note, tie) -> bool:
         if self.ask is None or self.stopped or not _open_problem(problem) or policy_for(note.kind).answer_facet:
+            return False
+        key = ((note.kind, note.id), (problem.kind, problem.id))
+        revs = (revision(note), revision(problem))
+        # Only a no is taken from memory: a yes whose link is gone was undone, and is asked afresh.
+        if self.remembered.get(key) == ("no", *revs):
+            self.recalled += 1
             return False
         self.asked += 1
         try:
@@ -171,32 +184,40 @@ class _Asker:
             return False
         self.streak = 0
         self.unclear += said is None
+        if said is not None:
+            self.verdicts.append({"source": _name(key[0]), "target": _name(key[1]), "verdict": "yes" if said else "no",
+                                  "source_rev": revs[0], "target_rev": revs[1]})
         return bool(said)
 
     def counts(self) -> dict:
-        return {"asked": self.asked, "unclear": self.unclear, "failed": self.failed, "stopped": self.stopped}
+        return {"asked": self.asked, "remembered": self.recalled, "unclear": self.unclear, "failed": self.failed,
+                "stopped": self.stopped}
 
 
 def run(source, ask: Optional[Callable[[dict], str]], identity: str, *, project: str = "",
         limit: Optional[int] = None, anchors: Optional[Iterable[tuple]] = None, skip: Iterable = (),
-        clock: Callable[[], float] = time.monotonic) -> dict:
+        remembered: Optional[Mapping] = None, clock: Callable[[], float] = time.monotonic) -> dict:
     """Read each entry's shortlist, open problems first. A model's yes makes a note the fix of a problem; enough
-    shared file names and identifiers make a pair related. Returns findings and writes nothing; skip names pairs not to read."""
+    shared file names and identifiers make a pair related, up to RELATED_MAX an entry. Writes nothing. skip names
+    pairs not to read; remembered maps (note, problem) to (verdict, note rev, problem rev) from earlier runs.
+    limit counts the entries that had something new to judge or find."""
     started = clock()
     entries = ruminate.corpus(source, project=project)
     by_ref = {(e.kind, e.id): e for e in entries}
-    tied = set()
+    tied, related = set(), Counter()
     for rel in source.relations():
         a = (getattr(rel.source_type, "value", rel.source_type), rel.source_id)
         b = (getattr(rel.target_type, "value", rel.target_type), rel.target_id)
         tied |= {(a, b), (b, a)}
+        if rel.relation == "related":
+            related.update((a, b))
     for a, b in (tuple(p) for p in skip):
         tied |= {(a, b), (b, a)}
     lists = ruminate.shortlists(entries)
     wanted = set(anchors) if anchors is not None else None
     order = sorted((e for e in entries if (e.kind, e.id) in lists and (wanted is None or (e.kind, e.id) in wanted)),
                    key=lambda e: (not _open_problem(e), _stamp(e) if _open_problem(e) else "", e.kind, e.id))
-    asker, found, read = _Asker(ask), {}, 0
+    asker, found, read = _Asker(ask, remembered), {}, 0
 
     def note(a, b, relation, reason, judge):
         found.setdefault(frozenset((a, b)), {
@@ -209,17 +230,21 @@ def run(source, ask: Optional[Callable[[dict], str]], identity: str, *, project:
             continue
         if asker.stopped or (limit is not None and read >= limit):
             break
-        read += 1
+        before = (asker.asked, len(found))
         for tie in ties:
+            pair = frozenset((ref, tie.ref))
             if asker.answers(anchor, by_ref[tie.ref], tie):
-                found.pop(frozenset((ref, tie.ref)), None)
+                if found.pop(pair, None):
+                    related.subtract(pair)
                 note(tie.ref, ref, "fixes", "the judge read the note as the cause or fix of the problem", identity)
-            elif by_marks(tie):
+            elif by_marks(tie) and pair not in found and max(related[ref], related[tie.ref]) < RELATED_MAX:
                 a, b = sorted((ref, tie.ref))
                 note(a, b, "related", "shares " + ", ".join(by_marks(tie)), MARKS)
+                related.update(pair)
+        read += (asker.asked, len(found)) != before
     doc = {"judge": identity, "project": project, "entries": read, **asker.counts(), "written": 0,
            "findings": sorted(found.values(), key=lambda f: (f["source"], f["target"])),
-           "seconds": round(clock() - started, 3)}
+           "verdicts": asker.verdicts, "seconds": round(clock() - started, 3)}
     return doc
 
 
@@ -303,7 +328,8 @@ def format_run(doc: dict) -> str:
              f"{n} finding{'' if n == 1 else 's'}, "
              + (f"{doc['written']} written as run {doc['run_id']}" if doc.get("run_id") else "nothing written"),
              "  by relation: " + (", ".join(f"{k} {by[k]}" for k in sorted(by)) or "none"),
-             f"  model asked {doc['asked']} times; unclear answers: {doc['unclear']}; failures: {doc['failed']}"]
+             f"  model asked {doc['asked']} times; answered from earlier runs: {doc['remembered']}; "
+             f"unclear answers: {doc['unclear']}; failures: {doc['failed']}"]
     if doc["stopped"]:
         lines.append(f"  stopped early: {doc['stopped']}")
     return "\n".join(lines)

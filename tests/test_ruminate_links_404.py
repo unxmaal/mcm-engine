@@ -58,7 +58,7 @@ def test_a_written_finding_is_a_relation_that_says_who_made_it_and_on_what(ctx):
     s = ctx.storage
     old, later = pair(s)
     doc, out = go(s)
-    assert out == {"run_id": "run-a", "written": 1, "refused": 0}
+    assert out == {"run_id": "run-a", "written": 1, "refused": 0, "recorded": 1}
     assert rels(s) == {(r(later), r(old), "fixes")}
     (o,) = s.list_relation_origins()
     assert (o.origin, o.run_id) == ("ruminator:fake:test", "run-a")
@@ -133,7 +133,7 @@ def test_a_finding_the_store_refuses_is_counted_and_not_called_written(ctx):
     old, later = pair(s)
     doc = rj.run(ruminate.reads_of(s), lambda q: "YES", "fake:test")
     s.delete_entry("rule", later[1])
-    assert rl.write(s, doc, "run-a") == {"run_id": "run-a", "written": 0, "refused": 1}
+    assert rl.write(s, doc, "run-a") == {"run_id": "run-a", "written": 0, "refused": 1, "recorded": 1}
     assert rels(s) == set() and s.list_relation_origins() == []
 
 
