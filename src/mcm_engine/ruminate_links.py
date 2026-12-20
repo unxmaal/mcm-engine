@@ -11,6 +11,7 @@ from . import ruminate, ruminate_judge
 from .backends import Capability, EntityType, RelationRow, VerdictRow
 
 STALE = "stale"
+REMOVED = "removed"
 STATES = ("standing", "stale", "removed")
 
 
@@ -44,7 +45,7 @@ def _ends(o) -> tuple:
 def settled(storage) -> set:
     """Pairs the ruminator linked and did not end itself: standing, or removed by someone. Not to be judged again."""
     _need(storage)
-    return {frozenset(_ends(o)) for o in storage.list_relation_origins() if not o.ended_reason}
+    return {frozenset(_ends(o)) for o in storage.list_relation_origins() if o.ended_reason in (None, "", REMOVED)}
 
 
 def _remembers(storage) -> bool:
@@ -92,13 +93,16 @@ def undo(storage, run_id: str) -> int:
 
 
 def _states(storage, reads) -> list:
-    """Each link the ruminator made and did not end, with where it stands now."""
+    """Each link the ruminator made and did not end itself, with where it stands now."""
     revs = {(e.kind, e.id): ruminate_judge.revision(e) for e in ruminate.corpus(reads)}
     present = {(str(getattr(x.source_type, "value", x.source_type)), x.source_id,
                 str(getattr(x.target_type, "value", x.target_type)), x.target_id, x.relation)
                for x in storage.iter_relations()}
     out = []
     for o in storage.list_relation_origins():
+        if o.ended_reason == REMOVED:
+            out.append((o, "removed"))
+            continue
         if o.ended_reason:
             continue
         a, b = _ends(o)
@@ -121,7 +125,7 @@ def audit(storage, reads) -> dict:
         return {"links": 0, **{s: 0 for s in STATES}}
     total, by_origin, by_run, ended = blank(), {}, {}, {}
     for o in storage.list_relation_origins():
-        if o.ended_reason:
+        if o.ended_reason and o.ended_reason != REMOVED:
             ended[o.ended_reason] = ended.get(o.ended_reason, 0) + 1
     for o, state in _states(storage, reads):
         for bucket in (total, by_origin.setdefault(o.origin, blank()), by_run.setdefault(o.run_id, blank())):

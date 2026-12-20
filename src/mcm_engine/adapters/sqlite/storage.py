@@ -681,13 +681,17 @@ class SqliteStorage(TypedEntries):
         target_type: EntityType, target_id: int, relation: str,
         *, caller: Optional[str] = None,
     ) -> int:
-        cur = self._db.execute_write(
-            "DELETE FROM relations WHERE source_type = ? AND source_id = ? "
-            "AND target_type = ? AND target_id = ? AND relation = ?",
-            (source_type.value, source_id, target_type.value, target_id, relation),
-        )
-        self._db.commit()
-        return cur.rowcount
+        link = (source_type.value, source_id, target_type.value, target_id, relation)
+        with self.transaction():
+            n = self._db.execute_write(
+                "DELETE FROM relations WHERE source_type = ? AND source_id = ? "
+                "AND target_type = ? AND target_id = ? AND relation = ?", link).rowcount
+            if n:  # #413: an inferred link someone removed is recorded as removed, then
+                self._db.execute_write(
+                    "UPDATE relation_origins SET ended_reason = 'removed', ended_at = datetime('now') "
+                    "WHERE ended_reason IS NULL AND source_type = ? AND source_id = ? "
+                    "AND target_type = ? AND target_id = ? AND relation = ?", link)
+        return n
 
     def list_outgoing_relations(
         self, source_type: EntityType, source_id: int,

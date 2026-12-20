@@ -92,6 +92,12 @@ versioning.
   in the same way and with the same two limits, and leaves the version at 28.
 
 ### Fixed
+
+- **A removed inferred link made again by hand is yours** (#413). Removing a
+  relation now records, on the ruminator's origin row for it, that it was
+  removed. Before, the old row matched a later hand-made link, so `ruminate
+  undo` and `ruminate links --settle` could delete it and the report counted
+  it as the ruminator's.
 - The README said the plugin runs the plain hook unless `prepared` is set. Since
   5.3.0 it runs prepared unless `prepared` is 0.
 

@@ -192,7 +192,7 @@ def test_an_origin_outlives_its_relation_and_still_says_what_the_link_was(ctx):
     assert live(s, [a, b]) == set()
     rows = s.list_relation_origins(run_id="run-1")
     assert [(pair(o), o.source_rev, o.ended_reason) for o in rows] == [
-        (kk(a, b), "aaa", None), (kk(c, b, "fixes"), None, None)]
+        (kk(a, b), "aaa", "removed"), (kk(c, b, "fixes"), None, None)]
 
 
 @pytest.mark.parametrize("undo", ["end", "run"])
@@ -207,9 +207,9 @@ def test_a_hand_made_relation_that_took_a_removed_ones_id_is_left_alone(ctx, und
         assert hand == inferred  # SQLite hands the id of the newest relation deleted to the next
     (o,) = s.list_relation_origins()
     if undo == "end":
-        assert s.end_relation_origins([o.id], "entry changed") == 1
+        assert s.end_relation_origins([o.id], "entry changed") == 0
         (after,) = s.list_relation_origins()
-        assert (pair(after), after.ended_reason) == (kk(a, b), "entry changed")
+        assert (pair(after), after.ended_reason) == (kk(a, b), "removed")
     else:
         assert s.delete_relations_by_run("run-1") == 0
         assert s.list_relation_origins() == []
@@ -277,8 +277,8 @@ def test_ending_a_link_a_person_removed_deletes_nothing(ctx):
     hand = link(s, a, c)
     assert s.delete_relation(K, a, K, b, "related") == 1
     (o,) = s.list_relation_origins()
-    assert (o.ended_reason, o.ended_at) == (None, None)
-    assert s.end_relation_origins([o.id], "entry changed") == 1
+    assert o.ended_reason == "removed" and o.ended_at is not None
+    assert s.end_relation_origins([o.id], "entry changed") == 0
     assert live(s, ids) == {hand}
 
 
