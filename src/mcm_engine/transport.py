@@ -28,6 +28,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Mount, Route
 
+from . import api as _api
 from . import tokens as _tokens
 from .principal import reset_principal as _reset_principal
 from .principal import set_principal as _set_principal
@@ -252,6 +253,7 @@ def build_asgi_app(server: Any, *, transport: str = "sse") -> Starlette:
         Route("/healthz", _liveness),
         Route("/readyz", _make_readyz(server)),
         Route("/v1/claims", _make_claims_endpoint(server), methods=["POST"]),
+        *_api.routes(server),
         Mount("/", app=mcp_app),
     ]
 

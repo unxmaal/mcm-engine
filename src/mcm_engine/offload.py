@@ -12,7 +12,8 @@ import anyio.to_thread
 
 def offloading(mcp) -> None:
     """Make every sync tool registered on ``mcp`` from now on run in a worker
-    thread, serialized. The plain function stays at ``tool.fn.__wrapped__``."""
+    thread, serialized. The plain function stays at ``tool.fn.__wrapped__``,
+    and is what the decorator hands back, so a tool can call a sibling (#425)."""
     register = mcp.tool
     state: dict = {}
 
@@ -26,14 +27,16 @@ def offloading(mcp) -> None:
 
         def wrap(fn):
             if inspect.iscoroutinefunction(fn):
-                return decorate(fn)
+                decorate(fn)
+                return fn
 
             @functools.wraps(fn)
             async def offloaded(*a, **k):
                 return await anyio.to_thread.run_sync(
                     functools.partial(fn, *a, **k), limiter=limiter())
 
-            return decorate(offloaded)
+            decorate(offloaded)
+            return fn
 
         return wrap
 
