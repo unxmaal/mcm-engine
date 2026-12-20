@@ -21,6 +21,14 @@ versioning.
   words with it, with no model. Both read through the path that changes no
   hit counter.
 
+- **Search follows links for every kind** (#404, step 5). `search` and
+  `report_error` used to follow relations from rule to rule only. They now
+  follow one hop from any hit to any kind, once every kind's own hits are
+  known, so a hit is never repeated as a link. An entry that fixes a hit is
+  marked `[answers ERROR #n]`; a link the ruminator inferred says `[may
+  answer ERROR #n]` or `[may be related]`, and at most
+  `MCM_SEARCH_LINKED_CAP` (3) of those are shown per kind. `ruminate recall`
+  measures the gain.
 - **`ruminate run --write`, `ruminate links` and `ruminate undo`** (#404,
   step 4). `--write` stores a run's ties as relations, each with who made it,
   a run id and a digest of both entries. `ruminate links` counts them as

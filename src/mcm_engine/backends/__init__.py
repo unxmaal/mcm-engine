@@ -675,8 +675,10 @@ class StorageBackend(Protocol):
         relation exists or an end names no entry. ``row.id`` is not used."""
         ...
 
-    def list_relation_origins(self, *, run_id: Optional[str] = None) -> list[RelationOriginRow]:
-        """Capability RELATION_ORIGIN: ordered by origin id; includes ended rows and rows whose relation is gone."""
+    def list_relation_origins(self, *, run_id: Optional[str] = None,
+                              touching: Optional[tuple] = None) -> list[RelationOriginRow]:
+        """Capability RELATION_ORIGIN: ordered by origin id; includes ended rows and rows whose relation is gone.
+        ``touching`` is a (kind, id) that must be one end."""
         ...
 
     def end_relation_origins(self, origin_ids: Sequence[int], reason: str) -> int:

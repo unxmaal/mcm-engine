@@ -171,8 +171,8 @@ def test_related_rules_read_entries(ctx, monkeypatch):
         id=0, source_type=EntityType.RULE, source_id=ids["r1"],
         target_type=EntityType.RULE, target_id=ids["r2"], relation="related"))
     monkeypatch.setenv("MCM_ENTRY_MODEL", "legacy")
-    out = search_mod._spread_related_rules(
-        [(1.0, "x", ids["r1"])], s, ctx.counters, include_archived=False, cap=3)
+    out = search_mod._spread_linked(
+        EntityType.RULE, [(1.0, "x", ids["r1"])], s, ctx.counters, include_archived=False, cap=3)
     assert len(out) == 1 and f"[RULE #{ids['r2']}][related]" in out[0]
 
 

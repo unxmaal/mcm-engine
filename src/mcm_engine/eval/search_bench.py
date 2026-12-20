@@ -21,7 +21,7 @@ _LEAVES: dict[str, tuple[str, tuple[str, ...]]] = {
     "outcome_read": ("storage", ("list_outcomes",)),
     "counter_read": ("counters", ("last_flushed_snapshot",)),
     "hit_write": ("counters", ("increment",)),
-    "related": ("storage", ("list_outgoing_relations", "list_incoming_relations")),
+    "related": ("storage", ("list_outgoing_relations", "list_incoming_relations", "list_relation_origins")),
     "tracker": ("tracker", ("record_call", "record_coverage", "get_nudge")),
 }
 # score_render: the rest of the time inside the search itself. dispatch: the rest of the tool call.

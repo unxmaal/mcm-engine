@@ -231,6 +231,24 @@ def cmd_ruminate_links(args):
     print(_json.dumps(doc, indent=2) if args.json else ruminate_links.format_audit(doc))
 
 
+def cmd_ruminate_recall(args):
+    """Count how often a search for a problem shows the note that fixes it, links followed and not (#404)."""
+    import json as _json
+    from . import ruminate_links
+    from .jsonl import lines as jsonl_lines
+    from .replay_queries import open_context
+
+    _ruminate_storage(args)
+    try:
+        pairs = None if not args.labels else [
+            _json.loads(line) for line in jsonl_lines(Path(args.labels).read_text(encoding="utf-8"))]
+        doc = ruminate_links.recall(open_context(args.store, ensure=False), pairs)
+    except (ruminate_links.LinkError, OSError, ValueError) as e:
+        print(f"ruminate recall: {e}", file=sys.stderr)
+        sys.exit(2)
+    print(_json.dumps(doc, indent=2) if args.json else ruminate_links.format_recall(doc))
+
+
 def cmd_ruminate_undo(args):
     """Remove every link one run made (#404)."""
     import json as _json
@@ -2393,6 +2411,8 @@ def main():
                         help="store the ties as relations marked as the ruminator's; see ruminate links and undo")
     ru_links = ru_sub.add_parser("links", help="count how the ruminator's links have fared")
     ru_links.add_argument("--settle", action="store_true", help="end the links whose entries changed or left")
+    ru_recall = ru_sub.add_parser("recall", help="count how often searching a problem shows the note that fixes it")
+    ru_recall.add_argument("--labels", default="", help="labelled pairs to use in place of the inferred fixes links")
     ru_undo = ru_sub.add_parser("undo", help="remove every link one run made")
     ru_undo.add_argument("--run", required=True, help="the run id that ruminate run --write printed")
     ru_sample = ru_sub.add_parser("sample", help="write pairs to label by hand, for scoring a judge")
@@ -2404,9 +2424,9 @@ def main():
     ru_eval.add_argument("--judge", default="local", choices=("none", "local", "hosted"))
     for sp, fn in ((ru_survey, cmd_ruminate_survey), (ru_short, cmd_ruminate_shortlist), (ru_run, cmd_ruminate_run),
                    (ru_sample, cmd_ruminate_sample), (ru_eval, cmd_ruminate_eval), (ru_links, cmd_ruminate_links),
-                   (ru_undo, cmd_ruminate_undo)):
+                   (ru_undo, cmd_ruminate_undo), (ru_recall, cmd_ruminate_recall)):
         sp.add_argument("--store", required=True, help="a SQLite file or a Postgres DSN")
-        if sp not in (ru_links, ru_undo):
+        if sp not in (ru_links, ru_undo, ru_recall):
             sp.add_argument("--project", default="", help="only this project's entries and those with none")
         sp.add_argument("--json", action="store_true")
         sp.set_defaults(func=fn)

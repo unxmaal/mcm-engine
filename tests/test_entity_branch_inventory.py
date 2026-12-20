@@ -79,10 +79,10 @@ EXPECTED: dict[str, tuple[int, int, int]] = {
     "testing/conformance.py": (3, 0, 0),
     "tools/corpus.py": (0, 12, 0),
     "tools/rules.py": (0, 0, 3),
-    "tools/search.py": (2, 3, 0),
+    "tools/search.py": (0, 3, 0),
     "typed.py": (0, 4, 0),
 }
-EXPECTED_TOTAL = (10, 67, 4)
+EXPECTED_TOTAL = (8, 67, 4)
 
 
 def _all_sites() -> dict[str, tuple[int, int, int]]:

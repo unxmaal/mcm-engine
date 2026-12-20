@@ -1146,11 +1146,14 @@ class PostgresStorage(TypedEntries):
                 (*link, origin, run_id, source_rev, target_rev))
         return new_id
 
-    def list_relation_origins(self, *, run_id: Optional[str] = None) -> list[RelationOriginRow]:
+    def list_relation_origins(self, *, run_id: Optional[str] = None,
+                              touching: Optional[tuple] = None) -> list[RelationOriginRow]:
+        kind, eid = touching or (None, None)
         with self._conn.cursor() as cur:
             cur.execute(
-                "SELECT * FROM relation_origins WHERE (%s::text IS NULL OR run_id = %s) "
-                "ORDER BY id", (run_id, run_id))
+                "SELECT * FROM relation_origins WHERE (%s::text IS NULL OR run_id = %s) AND (%s::text IS NULL "
+                "OR (source_type = %s AND source_id = %s) OR (target_type = %s AND target_id = %s)) "
+                "ORDER BY id", (run_id, run_id, kind, kind, eid, kind, eid))
             rows = cur.fetchall()
         return [RelationOriginRow(
             id=r["id"], source_type=r["source_type"], source_id=r["source_id"],

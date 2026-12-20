@@ -14,6 +14,7 @@ from typing import Iterable, Literal, get_args
 from mcp.server.fastmcp import FastMCP
 
 from ..backends import (
+    Capability,
     CounterStore,
     EntityType,
     SearchBackend,
@@ -269,39 +270,66 @@ def _score_and_format_entry(
     return composite, text
 
 
-def _spread_related_rules(top, storage, counters, *, include_archived, cap, detail="summary"):
-    """One-hop spreading activation (#35): surface rules LINKED to the direct
-    hits (via the relations graph) that the query itself missed on tokens.
-    Returns formatted strings marked ``[related]`` to append AFTER the direct
-    hits — they are never re-scored above a direct hit, only appended. Read-only;
-    value scales with how many links exist in the corpus."""
-    seen = {eid for _, _, eid in top}
-    neighbor_ids: list[int] = []
-    for _, _, rid in top:
+# Most inferred links one kind's hits bring along (#404). 0 shows none.
+def _linked_cap() -> int:
+    return max(0, env_int("MCM_SEARCH_LINKED_CAP", 3))
+
+
+def _inferred_links(storage, etype, eid) -> set | None:
+    """The links of an entry that the ruminator made; None when the store could not say."""
+    if Capability.RELATION_ORIGIN not in getattr(storage, "capabilities", ()):
+        return set()
+    try:
+        rows = storage.list_relation_origins(touching=(etype.value, eid))
+    except Exception:
+        return None
+    return {(o.source_type, o.source_id, o.target_type, o.target_id, o.relation) for o in rows if not o.ended_reason}
+
+
+def _spread_linked(etype, top, storage, counters, *, include_archived, cap, detail="summary", shown=None):
+    """One hop over the relations graph from the direct hits (#35, #404): entries of any kind linked to a hit,
+    appended after the hits and never ranked above one. An entry that fixes a hit is marked as answering it,
+    anything else as related; a link the ruminator inferred says "may", and those are capped apart. Read-only."""
+    shown = set() if shown is None else shown
+    skip = {(etype, eid) for _, _, eid in top} | shown
+    answers, hand, guessed_answers, guessed = [], [], [], []
+    for _, _, hid in top:
         try:
-            outs = storage.list_outgoing_relations(EntityType.RULE, rid)
-            ins = storage.list_incoming_relations(EntityType.RULE, rid)
+            outs = storage.list_outgoing_relations(etype, hid)
+            ins = storage.list_incoming_relations(etype, hid)
         except Exception:
             continue
-        for rel in outs:
-            if rel.target_type is EntityType.RULE and rel.target_id not in seen:
-                seen.add(rel.target_id)
-                neighbor_ids.append(rel.target_id)
-        for rel in ins:
-            if rel.source_type is EntityType.RULE and rel.source_id not in seen:
-                seen.add(rel.source_id)
-                neighbor_ids.append(rel.source_id)
-    related: list[str] = []
-    for nid in neighbor_ids[:cap]:
-        hit = SearchHit(entity_type=EntityType.RULE, entity_id=nid, score=0.0)
-        res = _score_and_format_entry(hit, storage, counters, "", 0.0, include_archived, detail)
-        if res is None:  # archived / superseded / missing -> not surfaced
+        if not outs and not ins:
             continue
-        _, formatted = res
-        # Insert [related] after the "[RULE #<id>]" tag (close the tag's first
-        # ']') — the id is now inside the tag, so a bare "[RULE]" no longer matches.
-        related.append(formatted.replace("]", "][related]", 1))
-    return related
+        inferred = _inferred_links(storage, etype, hid)
+        for rel, incoming in [(r, False) for r in outs] + [(r, True) for r in ins]:
+            other = (rel.source_type, rel.source_id) if incoming else (rel.target_type, rel.target_id)
+            if other in skip:
+                continue
+            guess = inferred is None or (rel.source_type.value, rel.source_id, rel.target_type.value,
+                                         rel.target_id, rel.relation) in inferred
+            if rel.relation == "fixes" and incoming:
+                word = "may answer" if guess else "answers"
+                (guessed_answers if guess else answers).append((other, f"[{word} {etype.name} #{hid}]"))
+            elif guess and rel.relation == "fixes":
+                continue
+            else:
+                (guessed if guess else hand).append((other, "[may be related]" if guess else "[related]"))
+            skip.add(other)
+    out: list[str] = []
+    for bucket, room in (((answers + hand), cap), ((guessed_answers + guessed), _linked_cap())):
+        for (otype, oid), tag in bucket:
+            if room <= 0:
+                break
+            hit = SearchHit(entity_type=otype, entity_id=oid, score=0.0)
+            res = _score_and_format_entry(hit, storage, counters, "", 0.0, include_archived, detail)
+            if res is None:  # archived / superseded / missing -> not surfaced
+                continue
+            room -= 1
+            shown.add((otype, oid))
+            # After the "[RULE #<id>]" tag: the id is inside it, so a bare "[RULE]" no longer matches.
+            out.append(res[1].replace("]", "]" + tag, 1))
+    return out
 
 
 # Most candidates one scope will pull while filling a filtered page (#243).
@@ -323,6 +351,7 @@ def _scope_block(
     detail: DetailLevel = "summary",
     ids_out: list | None = None,
     or_fallback: bool | None = None,
+    tops: dict | None = None,
 ) -> list[str]:
     """Search one entity scope and return formatted result strings.
     ``or_fallback`` (#201) is passed to a natural-mode backend only; None
@@ -389,10 +418,11 @@ def _scope_block(
                 log(f"search: hit-count bump skipped for {etype.name} #{eid} ({e})")
 
     out_lines = [f for _, f, _ in top]
-    if policy.governed and top:
-        out_lines += _spread_related_rules(
-            top, storage, counters, include_archived=include_archived, cap=limit,
-            detail=detail,
+    if tops is not None:
+        tops[etype] = (top, limit, detail)
+    elif top:
+        out_lines += _spread_linked(
+            etype, top, storage, counters, include_archived=include_archived, cap=limit, detail=detail,
         )
     return out_lines
 
@@ -425,6 +455,7 @@ def _collect_scopes(
 
     def run(or_fallback: bool | None, ids: list | None) -> dict[EntityType, list[str]]:
         out: dict[EntityType, list[str]] = {}
+        tops: dict = {}
         for etype in _SCOPE_ORDER:
             if etype not in entity_types:
                 continue
@@ -444,8 +475,14 @@ def _collect_scopes(
                 project="" if policy.governed else project,
                 min_rank=gate, bump_counters=policy.tracks_hits,
                 include_archived=include_archived, detail=d, ids_out=ids,
-                or_fallback=or_fallback,
+                or_fallback=or_fallback, tops=tops,
             )
+        # Links are followed once every kind's own hits are known, so a hit is never repeated as a link.
+        shown = {(et, eid) for et, (top, _, _) in tops.items() for _, _, eid in top}
+        for et, (top, cap, d) in tops.items():
+            if top:
+                out[et] += _spread_linked(et, top, storage, counters, include_archived=include_archived,
+                                          cap=cap, detail=d, shown=shown)
         return out
 
     # Issue #201: a natural-mode backend decides its OR fallback per call, so

@@ -727,10 +727,13 @@ class SqliteStorage(TypedEntries):
                 (*link, origin, run_id, source_rev, target_rev))
         return new_id
 
-    def list_relation_origins(self, *, run_id: Optional[str] = None) -> list[RelationOriginRow]:
+    def list_relation_origins(self, *, run_id: Optional[str] = None,
+                              touching: Optional[tuple] = None) -> list[RelationOriginRow]:
+        kind, eid = touching or (None, None)
         rows = self._db.execute(
-            "SELECT * FROM relation_origins WHERE (? IS NULL OR run_id = ?) ORDER BY id",
-            (run_id, run_id)).fetchall()
+            "SELECT * FROM relation_origins WHERE (? IS NULL OR run_id = ?) AND (? IS NULL "
+            "OR (source_type = ? AND source_id = ?) OR (target_type = ? AND target_id = ?)) ORDER BY id",
+            (run_id, run_id, kind, kind, eid, kind, eid)).fetchall()
         return [RelationOriginRow(
             id=r["id"], source_type=r["source_type"], source_id=r["source_id"],
             target_type=r["target_type"], target_id=r["target_id"], relation=r["relation"],
