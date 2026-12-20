@@ -34,6 +34,11 @@ versioning.
   unclear answer is now recorded as `unclear`; only a no is taken from memory.
 
 ### Fixed
+- **The no-model rule reads an entry's whole shortlist** (#426). It stopped at
+  the eighth candidate, so a pair sharing two file names or identifiers further
+  down was never linked. Only a question to the model now counts toward the
+  eight. A pair the model has yet to answer is left for the problem's own turn
+  and is not linked from the note's side first.
 - **Candidates past an entry's first 8 are asked** (#421). A pair the judge had
   said no to kept its place among the 8 read per entry, so the rest of a longer
   shortlist was never put to the model. A remembered no no longer counts.

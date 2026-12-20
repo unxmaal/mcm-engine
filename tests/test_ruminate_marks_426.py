@@ -87,3 +87,10 @@ def test_once_the_model_said_no_the_pair_may_be_linked_by_what_it_shares(s):
     key, revs = rj._pair(by_ref[p], by_ref[t])
     doc = run(s, lambda q: "NO", "fake:test", remembered={key: ("no", *revs)})
     assert (frozenset((name(p), name(t))), "related") in ties(doc)
+
+
+def test_a_full_packet_of_questions_does_not_hide_a_pair_the_model_is_never_asked_about(s):
+    p, t, _ = far_pair(s, lambda x: err(s, "the thing broke " + x), lambda x: err(s, "second failure happened " + x))
+    doc = run(s, lambda q: "NO", "fake:test")
+    assert doc["asked"] == 2 * rj.PACKET_CANDIDATES
+    assert (frozenset((name(p), name(t))), "related") in ties(doc)
