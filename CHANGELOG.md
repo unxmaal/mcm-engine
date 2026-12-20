@@ -21,6 +21,15 @@ versioning.
   words with it, with no model. Both read through the path that changes no
   hit counter.
 
+- **`mcm-engine ruminate run`** (#404, step 3). A judge reads each entry with
+  its shortlist and names ties, open problems first. `--judge local` (the
+  default) asks a model on this machine or network, `hosted` one elsewhere,
+  `none` no model at all. `local` refuses an address off the network, so
+  entry text leaves it only when `hosted` is chosen by name. Entries reach the
+  judge as data; a tie to an entry it was not shown, or of a kind that would
+  replace an entry, is refused and counted. This step prints findings and
+  writes no relation.
+
 ### Fixed
 - The README said the plugin runs the plain hook unless `prepared` is set. Since
   5.3.0 it runs prepared unless `prepared` is 0.
