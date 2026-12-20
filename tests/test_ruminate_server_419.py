@@ -68,14 +68,16 @@ def client(tools, judge=ME, answer=says, *, limit=0) -> dict:
     """What a client does: fetch questions, answer each, post them, until none is left; then the no-model pass."""
     run_id, asked, rounds = "", 0, 0
     while True:
-        got = call(tools, "ruminate_questions", judge=judge, limit=limit)
+        got = call(tools, "ruminate_questions", judge=judge, limit=limit, run_id=run_id)
         assert "error" not in got, got
         if not got["questions"]:
             break
         rounds += 1
         assert rounds < 50, "the questions never ran out"
         answers = [{"source": q["source"], "target": q["target"], "source_rev": q["source_rev"],
-                    "target_rev": q["target_rev"], "verdict": answer(q["user"]).lower()} for q in got["questions"]]
+                    "target_rev": q["target_rev"],
+                    "verdict": {True: "yes", False: "no", None: "unclear"}[rj.verdict(answer(q["user"]))]}
+                   for q in got["questions"]]
         asked += len(answers)
         out = call(tools, "ruminate_answers", judge=judge, answers=answers, question_rev=got["question_rev"],
                    run_id=run_id)
@@ -266,22 +268,36 @@ def test_a_stopped_client_picks_up_where_it_left_off(ctx, tools):
     assert rest["asked"] == 3 and out["run_id"] != rest["run_id"]
 
 
-@pytest.mark.gauntlet("a-fact-about-the-harness-recorded-as-a-verdict-on-the-subject",
-                      site="src/mcm_engine/ruminate_judge.py:_Replay.reply")
 def test_an_unclear_or_failed_answer_writes_nothing_and_is_asked_again(ctx, tools):
     s = ctx.storage
     err(s, "frob_relay.py snark_buffer overflowed", days=9)
     rule(s, "frob", "frob_relay.py snark_buffer is sized at start", days=61)
-    for word in ("unclear", "failed"):
+    for word in ("failed", "unclear"):
         got = call(tools, "ruminate_questions", judge=ME)
         (q,) = got["questions"]
         out = call(tools, "ruminate_answers", judge=ME, question_rev=got["question_rev"],
                    answers=[{**{k: q[k] for k in ("source", "target", "source_rev", "target_rev")}, "verdict": word}])
-        assert out["written"] == 0 and out["recorded"] == 0 and out[word] == 1 and out["refused"] == {}
+        assert out["written"] == 0 and out[word] == 1 and out["refused"] == {}
+        assert out["recorded"] == (word == "unclear")
         marks = call(tools, "ruminate_marks", judge=ME, run_id=out["run_id"])
         assert marks["written"] == 0 and marks["waiting"] == 1
-        assert list(s.iter_relations()) == [] and s.list_verdicts() == []
+        assert list(s.iter_relations()) == []
+        assert [v.verdict for v in s.list_verdicts()] == ["unclear"] * (word == "unclear")
+    assert len(call(tools, "ruminate_questions", judge=ME)["questions"]) == 1
     assert call(tools, "ruminate_marks", judge="none")["written"] == 1
+
+
+def test_a_model_that_never_gives_a_yes_or_no_does_not_keep_the_client_on_the_same_pairs(ctx, tools):
+    s = ctx.storage
+    for n in range(5):
+        pair(s, n)
+    out = client(tools, answer=lambda user: "perhaps", limit=2)
+    assert out["asked"] == 5 and out["rounds"] == 3
+    assert list(s.iter_relations()) == []
+    again = client(tools, answer=lambda user: "NO", limit=2)
+    assert again["asked"] == 5 and again["run_id"] != out["run_id"]
+    assert client(tools)["asked"] == 0
+    assert call(tools, "ruminate_questions", judge=ME, run_id="mine")["error"] == "bad_run"
 
 
 @pytest.mark.gauntlet("a-fact-about-the-harness-recorded-as-a-verdict-on-the-subject",
@@ -338,13 +354,17 @@ def test_a_run_can_be_taken_back_and_counted_through_the_tools(ctx, tools):
     fixture(s)
     out = client(tools)
     audit = call(tools, "ruminate_links")
-    assert audit == rl.audit(s, ruminate.reads_of(s)) and audit["links"] == audit["standing"] > 0
+    want = rl.audit(s, ruminate.reads_of(s))
+    assert audit == {**want, "text": rl.format_audit(want)} and audit["links"] == audit["standing"] > 0
     assert audit["by_run"][out["run_id"]]["links"] == audit["links"]
-    assert call(tools, "ruminate_survey") == ruminate.survey(ruminate.reads_of(s))
+    want = ruminate.survey(ruminate.reads_of(s))
+    assert call(tools, "ruminate_survey") == {**want, "text": ruminate.format_survey(want)}
     recall = call(tools, "ruminate_recall", pairs=1)
     assert recall["pairs"] == 1 and recall["shown_with_links"] >= recall["shown_without_links"]
+    assert recall["text"] == rl.format_recall(recall)
     gone = call(tools, "ruminate_undo", run_id=out["run_id"])
-    assert gone == {"run_id": out["run_id"], "removed": audit["links"]}
+    assert gone == {"run_id": out["run_id"], "removed": audit["links"],
+                    "text": f"Run {out['run_id']}: {audit['links']} links removed"}
     assert list(s.iter_relations()) == []
     assert call(tools, "ruminate_undo", run_id="nonsense")["error"] == "bad_run"
 
@@ -357,10 +377,25 @@ def test_settling_ends_the_stale_links_only_when_asked(ctx, tools):
     assert call(tools, "ruminate_links")["stale"] == 1 and len(list(s.iter_relations())) == 1
     out = call(tools, "ruminate_links", settle=True)
     assert out["settled"] == 1 and out["stale"] == 0 and list(s.iter_relations()) == []
+    assert out["text"].startswith("Ended 1 stale link\nLinks the ruminator made")
 
 
-@pytest.mark.gauntlet("a-copy-whose-key-leaves-out-an-input-or-that-nothing-invalidates",
-                      site="src/mcm_engine/ruminate_steps.py:_lists")
+def test_a_writing_step_says_what_it_did_in_a_line_a_client_can_print(ctx, tools):
+    s = ctx.storage
+    fixture(s)
+    got = call(tools, "ruminate_questions", judge=ME)
+    answers = [{**{k: q[k] for k in ("source", "target", "source_rev", "target_rev")},
+                "verdict": says(q["user"]).lower()} for q in got["questions"]]
+    out = call(tools, "ruminate_answers", judge=ME, question_rev=got["question_rev"], answers=answers)
+    assert out["text"] == (f"Run {out['run_id']}, judge {ME}: 5 answers taken; 2 fixes links written; "
+                           "5 remembered; unclear 0; failed 0; refused 0")
+    marks = call(tools, "ruminate_marks", judge=ME, run_id=out["run_id"])
+    assert marks["text"] == (f"Run {out['run_id']}: {marks['written']} related links written from shared file names "
+                             "and identifiers; 0 pairs wait for the model")
+    assert "text" not in call(tools, "ruminate_questions", judge=ME)
+    assert set(call(tools, "ruminate_undo", run_id="nonsense")) == {"error", "detail"}
+
+
 def test_the_kept_shortlists_follow_every_change_to_the_entries(ctx, tools, monkeypatch):
     from mcm_engine import ruminate_steps as steps
     s = ctx.storage
@@ -376,6 +411,9 @@ def test_the_kept_shortlists_follow_every_change_to_the_entries(ctx, tools, monk
     assert len(call(tools, "ruminate_questions", judge=ME)["questions"]) == 2 and len(built) == 2
     s.update_entry("rule", later[1], body="nothing shared any more")
     assert len(call(tools, "ruminate_questions", judge=ME)["questions"]) == 1 and len(built) == 3
+    monkeypatch.setattr(ruminate, "PER_ANCHOR", ruminate.PER_ANCHOR + 1)
+    call(tools, "ruminate_questions", judge=ME)
+    assert len(built) == 4
 
 
 def test_a_store_that_cannot_hold_origins_says_so(ctx, tools, monkeypatch):

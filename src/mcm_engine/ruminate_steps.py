@@ -1,0 +1,151 @@
+"""Rumination as a server takes it (#419): questions out, answers in, then the no-model pass."""
+from __future__ import annotations
+
+import hashlib
+import re
+from typing import Iterable
+
+from . import ruminate, ruminate_judge as rj, ruminate_links as rl
+from .tunables import env_int
+
+VERSION = 1
+QUESTIONS_BATCH = env_int("MCM_RUMINATE_QUESTIONS_BATCH", 20)
+QUESTIONS_MAX = env_int("MCM_RUMINATE_QUESTIONS_MAX", 50)
+QUESTIONS_BYTES = env_int("MCM_RUMINATE_QUESTIONS_BYTES", 65536)
+RECALL_MAX = 200
+SAID = ("yes", "no", "unclear", "failed")
+JUDGE = re.compile(r"none|local:\S+|hosted:[^\s:]+:\S+")
+RUN_ID = re.compile(r"rum-\d{8}T\d{6}Z-[0-9a-f]{8}")
+_NAME = re.compile(r"([a-z]+)#(\d+)")
+_KEPT: dict = {}
+
+
+class StepError(RuntimeError):
+    """A call the server will not act on; code is what the client reads."""
+
+    def __init__(self, code: str, detail: str):
+        super().__init__(detail)
+        self.code = code
+
+
+def _lists(entries) -> dict:
+    """The shortlists of these entries, built once for as long as no entry's text, kind or id changes."""
+    knobs = (ruminate.PER_ANCHOR, ruminate.RARE_STRONG, ruminate.RARE_STRONG_SHARE, ruminate.RARE_WORD,
+             ruminate.RARE_WORD_SHARE, ruminate.MIN_WORDS, sorted(ruminate.WEIGHT.items()))
+    key = hashlib.sha256("|".join([repr(knobs)] + [f"{e.kind}#{e.id}:{rj.revision(e)}" for e in entries])
+                         .encode("utf-8")).hexdigest()
+    if _KEPT.get("key") != key:
+        lists = ruminate.shortlists(entries)
+        _KEPT.clear()
+        _KEPT.update(key=key, lists=lists)
+    return _KEPT["lists"]
+
+
+def _judge(judge: str) -> str:
+    if not isinstance(judge, str) or not JUDGE.fullmatch(judge):
+        raise StepError("bad_judge", "judge is none, local:MODEL or hosted:HOST:MODEL")
+    return judge
+
+
+def claim(storage, run_id: str, judge: str) -> str:
+    """A new run id, or the given one when it is this server's kind and no other judge's run."""
+    if not run_id:
+        return rl.new_run_id()
+    if not isinstance(run_id, str) or not RUN_ID.fullmatch(run_id):
+        raise StepError("bad_run", "run_id is not one this server gave; leave it empty to start a run")
+    if judge == "none":
+        return run_id
+    makers = {o.origin for o in storage.list_relation_origins(run_id=run_id)} - {f"ruminator:{rj.MARKS}"}
+    judges = {v.judge.rsplit("#", 1)[0] for v in storage.list_verdicts() if v.run_id == run_id} \
+        if rl._remembers(storage) else set()
+    if makers - {f"ruminator:{judge}"} or judges - {judge}:
+        raise StepError("bad_run", "that run belongs to another judge")
+    return run_id
+
+
+def questions(storage, judge: str, *, limit: int = 0, project: str = "", run_id: str = "") -> dict:
+    """The next pairs this judge has not answered, as the model is to be sent them. Reads only. With a run
+    named, a pair that run already got an unclear answer on is not sent again."""
+    judge = _judge(judge)
+    skip = rl.settled(storage)
+    seen = {}
+    if run_id and judge != "none" and rl._remembers(storage):
+        claim(storage, run_id, judge)
+        seen = {((v.source_type, v.source_id), (v.target_type, v.target_id)): (v.source_rev, v.target_rev)
+                for v in storage.list_verdicts(judge=rl.memory_of(judge))
+                if v.run_id == run_id and v.verdict == "unclear"}
+    elif run_id:
+        claim(storage, run_id, judge)
+    head = {"version": VERSION, "judge": judge, "question_rev": rj.question_rev(), "system": rj.SYSTEM}
+    if judge == "none":
+        return {**head, "questions": [], "more": False, "remembered": 0}
+    n = max(1, min(limit if limit and limit > 0 else QUESTIONS_BATCH, QUESTIONS_MAX))
+    asker = rj.Collect(rl.remembered(storage, judge), n, QUESTIONS_BYTES, seen)
+    rj.run(ruminate.reads_of(storage), None, judge, project=project, skip=skip, asker=asker, shortlists=_lists)
+    return {**head, "questions": asker.questions, "more": asker.stopped == "batch", "remembered": asker.recalled}
+
+
+def _posted(rows: Iterable) -> tuple:
+    posted, bad = {}, 0
+    for row in rows:
+        names = [_NAME.fullmatch(str(row.get(k, ""))) for k in ("source", "target")] if isinstance(row, dict) else []
+        if (not names or not all(names) or any(m.group(1) not in ruminate.KINDS for m in names)
+                or row.get("verdict") not in SAID
+                or not all(isinstance(row.get(k), str) for k in ("source_rev", "target_rev"))):
+            bad += 1
+            continue
+        key = tuple((m.group(1), int(m.group(2))) for m in names)
+        posted[key] = (row["verdict"], row["source_rev"], row["target_rev"])
+    return posted, bad
+
+
+def answers(storage, judge: str, rows: list, *, question_rev: str, run_id: str = "", project: str = "") -> dict:
+    """Record what the model said: a yes becomes a fixes link, a yes or no is remembered. An answer whose
+    entries changed since it was asked, or that was never open, is refused and counted."""
+    judge = _judge(judge)
+    if judge == "none":
+        raise StepError("bad_judge", "none asks nothing, so it has no answers")
+    if question_rev != rj.question_rev():
+        raise StepError("question_changed", "the question's wording changed; fetch the questions again")
+    if not isinstance(rows, list) or len(rows) > QUESTIONS_MAX:
+        raise StepError("too_many", f"at most {QUESTIONS_MAX} answers a call")
+    skip = rl.settled(storage)
+    run_id = claim(storage, run_id, judge)
+    posted, bad = _posted(rows)
+    asker = rj.Replay(rl.remembered(storage, judge), posted)
+    doc = rj.run(ruminate.reads_of(storage), None, judge, project=project, anchors={key[1] for key in posted},
+                 skip=skip, asker=asker, shortlists=_lists)
+    doc["findings"] = [f for f in doc["findings"] if f["relation"] == "fixes"]
+    out = rl.write(storage, doc, run_id)
+    refused = {"changed": asker.changed, "not_pending": len(posted) - len(asker.used), "bad": bad,
+               "exists": out["refused"]}
+    text = (f"Run {run_id}, judge {judge}: {len(rows)} answers taken; {out['written']} fixes links written; "
+            f"{out['recorded']} remembered; unclear {asker.unclear}; failed {asker.failed}; "
+            f"refused {sum(refused.values())}")
+    return {"version": VERSION, "run_id": run_id, "judge": judge, "written": out["written"],
+            "recorded": out["recorded"], "unclear": asker.unclear, "failed": asker.failed,
+            "refused": {k: v for k, v in refused.items() if v}, "text": text}
+
+
+def marks(storage, judge: str = "none", *, run_id: str = "", limit: int = 0, project: str = "") -> dict:
+    """The no-model pass: pairs that share enough file names and identifiers become related. With a model
+    judge named, a pair that still waits for its answer is left alone."""
+    judge = _judge(judge)
+    skip = rl.settled(storage)
+    run_id = claim(storage, run_id, judge)
+    asker = rj._Asker(None) if judge == "none" else rj.Replay(rl.remembered(storage, judge), {})
+    doc = rj.run(ruminate.reads_of(storage), None, judge, project=project, limit=limit if limit and limit > 0 else None,
+                 skip=skip, asker=asker, shortlists=_lists)
+    doc["verdicts"] = []
+    out = rl.write(storage, doc, run_id)
+    text = (f"Run {run_id}: {out['written']} related links written from shared file names and identifiers; "
+            f"{asker.waiting} pairs wait for the model")
+    return {"version": VERSION, "run_id": run_id, "judge": judge, "written": out["written"],
+            "refused": out["refused"], "entries": doc["entries"], "waiting": asker.waiting, "text": text}
+
+
+def undo(storage, run_id: str) -> dict:
+    if not isinstance(run_id, str) or not RUN_ID.fullmatch(run_id):
+        raise StepError("bad_run", "run_id is not one this server gave")
+    n = rl.undo(storage, run_id)
+    return {"run_id": run_id, "removed": n, "text": f"Run {run_id}: {n} links removed"}

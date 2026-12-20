@@ -173,9 +173,10 @@ def _query(e, df: dict) -> str:
     return " ".join(words[:2])
 
 
-def recall(ctx, pairs: Optional[list] = None, *, limit: int = 10) -> dict:
+def recall(ctx, pairs: Optional[list] = None, *, limit: int = 10, most: Optional[int] = None) -> dict:
     """For each problem and the note said to fix it: does a search on the problem's own rarest words show the
-    note, with inferred links followed and without. Pairs default to the inferred fixes links still in place."""
+    note, with inferred links followed and without. Pairs default to the inferred fixes links still in place;
+    most stops after that many."""
     from .tools import search as search_mod
 
     reads = ruminate.reads_of(ctx.storage)
@@ -210,6 +211,8 @@ def recall(ctx, pairs: Optional[list] = None, *, limit: int = 10) -> dict:
         query = _query(entries[problem], df) if problem in entries and note in entries else ""
         if not query:
             continue
+        if most is not None and n >= most:
+            break
         n += 1
         found += shows(query, problem, "0")
         before += shows(query, note, "0")

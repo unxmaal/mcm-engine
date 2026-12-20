@@ -81,7 +81,7 @@ def test_an_unclear_answer_or_a_failure_is_not_remembered(ctx):
     s = ctx.storage
     pair(s)
     _, out, _ = go(s, lambda q: "perhaps")
-    assert out["recorded"] == 0
+    assert out["recorded"] == 1 and [v.verdict for v in s.list_verdicts()] == ["unclear"]
 
     def down(q):
         raise rj.JudgeError("timed out")

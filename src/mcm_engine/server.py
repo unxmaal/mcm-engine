@@ -18,6 +18,7 @@ from .response_sizes import ResponseSizes
 from .tracker import ScopedTracker
 from .tools.corpus import register_corpus_tools
 from .tools.cognition import register_cognition_tools
+from .tools.ruminate import register_ruminate_tools
 from .tools.decisions import register_decisions_tools
 from .tools.knowledge import register_knowledge_tools
 from .tools.metrics import register_metrics_tools
@@ -221,6 +222,7 @@ class MCMServer:
         )
 
         register_cognition_tools(self.mcp, self.ctx, config.project_name)
+        register_ruminate_tools(self.mcp, self.ctx)
 
         sizes = self.response_sizes
 
