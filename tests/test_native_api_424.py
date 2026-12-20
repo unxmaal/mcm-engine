@@ -486,3 +486,28 @@ def test_arguments_in_the_query_string_and_other_methods_are_refused_in_json(tmp
         r = client.request(method, "/api/v1/call/search")
         assert (r.status_code, r.json()["error"]) == (405, "method_not_allowed"), method
     assert client.head("/api/v1/call/search").status_code == 405
+
+
+@pytest.mark.parametrize("wrap", ["offloading", "recording", "both"])
+def test_each_tool_wrapper_hands_back_the_function_as_written(wrap):
+    from mcp.server.fastmcp import FastMCP
+
+    from mcm_engine.offload import offloading
+    from mcm_engine.response_sizes import ResponseSizes
+
+    mcp = FastMCP("wrapped")
+    if wrap in ("offloading", "both"):
+        offloading(mcp)
+    if wrap in ("recording", "both"):
+        ResponseSizes().recording(mcp)
+
+    @mcp.tool()
+    def inner(n: int) -> str:
+        return f"inner {n}"
+
+    @mcp.tool()
+    def outer(n: int) -> str:
+        return "outer " + inner(n)
+
+    assert not inspect.iscoroutinefunction(inner) and inner(2) == "inner 2"
+    assert _mcp_text(asyncio.run(mcp.call_tool("outer", {"n": 3}))) == "outer inner 3"
