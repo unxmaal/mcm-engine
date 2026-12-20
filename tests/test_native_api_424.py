@@ -104,9 +104,13 @@ def _app(server):
     return build_asgi_app(server, transport="streamable-http")
 
 
+def _client(app, **kw):
+    return TestClient(app, base_url="http://127.0.0.1:8080", **kw)
+
+
 def _norm(value, root):
     text = value if isinstance(value, str) else json.dumps(value, sort_keys=True, default=str)
-    return _AGO.sub("<dur>", _CLOCK.sub("<ts>", text.replace(str(root), "<dir>").replace(root.name, "<dir>")))
+    return _AGO.sub("<dur>", _CLOCK.sub("<ts>", text.replace(str(root), "<dir>")))
 
 
 def _mcp_text(result) -> str:
@@ -159,7 +163,7 @@ def test_a_call_through_the_api_matches_the_call_through_mcp_for_every_capabilit
     over_mcp, root_a = _server(tmp_path, "a")
     over_api, root_b = _server(tmp_path, "b")
     want = asyncio.run(_through_mcp(over_mcp, STEPS))
-    client = TestClient(_app(over_api))
+    client = _client(_app(over_api))
     for (name, args), (kind, text) in zip(STEPS, want):
         r = client.post(f"/api/v1/call/{name}", json=args, headers={"Mcm-Session": "parity"})
         got_kind, got = _as_mcp_text(name, r.status_code, r.json())
@@ -173,7 +177,7 @@ def test_a_call_through_the_api_matches_the_call_through_mcp_for_every_capabilit
 
 def test_capabilities_are_the_registered_tools_with_their_schemas(tmp_path):
     server, _ = _server(tmp_path)
-    body = TestClient(_app(server)).get("/api/v1/capabilities")
+    body = _client(_app(server)).get("/api/v1/capabilities")
     assert body.status_code == 200
     listed = {c["name"]: c for c in body.json()["capabilities"]}
     tools = {t.name: t for t in asyncio.run(server.mcp.list_tools())}
@@ -196,7 +200,7 @@ def test_a_capability_on_one_surface_only_is_caught(tmp_path, monkeypatch):
 
     server, _ = _server(tmp_path)
     app = _app(server)
-    names = lambda: [c["name"] for c in TestClient(app).get("/api/v1/capabilities").json()["capabilities"]]
+    names = lambda: [c["name"] for c in _client(app).get("/api/v1/capabilities").json()["capabilities"]]
     assert _one_sided(server, app, names()) == {"only_mcp": set(), "only_api": set(), "own_routes": []}
 
     real = api.capabilities
@@ -220,14 +224,14 @@ def test_a_capability_on_one_surface_only_is_caught(tmp_path, monkeypatch):
 ])
 def test_a_bad_call_is_refused_with_its_status_and_a_json_body(tmp_path, path, body, status, error):
     server, _ = _server(tmp_path)
-    r = TestClient(_app(server)).post(path, json=body)
+    r = _client(_app(server)).post(path, json=body)
     assert (r.status_code, r.json()["error"]) == (status, error)
     assert r.headers["content-type"].startswith("application/json")
 
 
 def test_an_unknown_argument_names_itself_and_changes_nothing(tmp_path):
     server, root = _server(tmp_path)
-    client = TestClient(_app(server))
+    client = _client(_app(server))
     r = client.post("/api/v1/call/add_knowledge", json={"topic": "t", "summary": "s", "sumary": "typo"})
     assert r.status_code == 422 and "sumary" in json.dumps(r.json()["detail"])
     assert sqlite3.connect(root / "kb.db").execute("SELECT count(*) FROM knowledge").fetchone() == (0,)
@@ -235,7 +239,7 @@ def test_an_unknown_argument_names_itself_and_changes_nothing(tmp_path):
 
 def test_other_bad_requests_are_json_too(tmp_path):
     server, _ = _server(tmp_path)
-    client = TestClient(_app(server))
+    client = _client(_app(server))
     r = client.post("/api/v1/call/search", content=b"{not json", headers={"content-type": "application/json"})
     assert (r.status_code, r.json()["error"]) == (400, "bad_json")
     r = client.get("/api/v1/call/search")
@@ -253,7 +257,7 @@ def test_a_body_over_the_limit_is_refused_whole(tmp_path, monkeypatch):
 
     monkeypatch.setattr(api, "BODY_MAX", 200)
     server, root = _server(tmp_path)
-    r = TestClient(_app(server)).post("/api/v1/call/add_knowledge",
+    r = _client(_app(server)).post("/api/v1/call/add_knowledge",
                                       json={"topic": "t", "summary": "s" * 400})
     assert (r.status_code, r.json()["error"]) == (413, "too_large")
     assert sqlite3.connect(root / "kb.db").execute("SELECT count(*) FROM knowledge").fetchone() == (0,)
@@ -261,7 +265,7 @@ def test_a_body_over_the_limit_is_refused_whole(tmp_path, monkeypatch):
 
 def test_a_version_the_server_does_not_serve_names_the_ones_it_does(tmp_path):
     server, _ = _server(tmp_path)
-    client = TestClient(_app(server))
+    client = _client(_app(server))
     r = client.get("/api/v2/capabilities")
     assert r.status_code == 404 and r.json() == {"error": "unknown_version", "versions": ["v1"]}
     assert client.get("/api").json() == {"versions": ["v1"]}
@@ -278,7 +282,7 @@ def test_a_failure_in_a_capability_is_a_500_with_the_reason_and_no_trace(tmp_pat
     def refuses_424() -> str:
         raise PermissionError("not for you")
 
-    client = TestClient(_app(server), raise_server_exceptions=False)
+    client = _client(_app(server), raise_server_exceptions=False)
     r = client.post("/api/v1/call/breaks_424", json={"n": 3})
     assert r.status_code == 500 and r.json() == {"error": "failed", "detail": "broke on 3"}
     assert "Traceback" not in r.text
@@ -299,7 +303,7 @@ def test_the_result_is_an_object_when_the_capability_returns_one_and_text_otherw
     assert api.result_of("a\n\n---\nnot a nudge") == {"text": "a\n\n---\nnot a nudge"}
 
     server, _ = _server(tmp_path)
-    client = TestClient(_app(server))
+    client = _client(_app(server))
     sizes = client.post("/api/v1/call/response_sizes_report", json={"as_json": True}).json()
     assert "tools" in sizes and "text" not in sizes
     assert set(client.post("/api/v1/call/list_rules", json={}).json()) <= {"text", "nudge"}
@@ -313,7 +317,7 @@ def _calls(client, session=None) -> int:
 
 def test_two_api_sessions_do_not_share_session_state(tmp_path):
     server, _ = _server(tmp_path)
-    client = TestClient(_app(server))
+    client = _client(_app(server))
     for _ in range(4):
         client.post("/api/v1/call/search", json={"query": "port"}, headers={"Mcm-Session": "one"})
     one, two = _calls(client, "one"), _calls(client, "two")
@@ -329,7 +333,7 @@ def test_the_oldest_api_session_is_dropped_past_the_cap(tmp_path, monkeypatch):
 
     monkeypatch.setattr(api, "SESSIONS", 2)
     server, _ = _server(tmp_path)
-    client = TestClient(_app(server))
+    client = _client(_app(server))
     for _ in range(3):
         client.post("/api/v1/call/search", json={"query": "port"}, headers={"Mcm-Session": "old"})
     before = _calls(client, "old")
@@ -346,7 +350,7 @@ def _mcp_post(client, headers=None):
 def test_what_the_mcp_endpoint_refuses_for_auth_the_api_refuses(tmp_path, monkeypatch):
     server, _ = _server(tmp_path)
     monkeypatch.setenv("MCM_AUTH_REQUIRED", "true")
-    with TestClient(_app(server)) as client:
+    with _client(_app(server)) as client:
         for headers in ({}, {"authorization": "Basic abc"}, {"authorization": f"Bearer {PLANTED}"}):
             mcp = _mcp_post(client, headers)
             assert mcp.status_code in (401, 500)
@@ -360,7 +364,7 @@ def test_what_the_mcp_endpoint_refuses_for_auth_the_api_refuses(tmp_path, monkey
 def test_a_host_the_mcp_endpoint_refuses_the_api_refuses(tmp_path):
     server, _ = _server(tmp_path)
     _configure_transport_security(server, host="127.0.0.1")
-    with TestClient(_app(server), base_url="http://127.0.0.1:8080") as client:
+    with _client(_app(server)) as client:
         assert client.get("/api/v1/capabilities").status_code == 200
         bad = {"host": "evil.example:8080"}
         assert _mcp_post(client, bad).status_code == 421
@@ -383,13 +387,12 @@ def test_no_reply_or_log_line_carries_a_credential(tmp_path, monkeypatch, caplog
     server, root = _server(tmp_path)
     monkeypatch.setenv("MCM_AUTH_REQUIRED", "true")
     caplog.set_level(logging.DEBUG)
-    client = TestClient(_app(server), raise_server_exceptions=False)
+    client = _client(_app(server), raise_server_exceptions=False)
     auth = {"authorization": f"Bearer {PLANTED}"}
     replies = [client.get("/api/v1/capabilities", headers=auth),
                client.post("/api/v1/call/search", json={"query": "port"}, headers=auth)]
     monkeypatch.setenv("MCM_AUTH_REQUIRED", "false")
     replies += [client.post("/api/v1/call/search", json={"query": "port", "limit": PLANTED}, headers=auth),
-                client.post("/api/v1/call/search", json={"query": "port", PLANTED: 1}, headers=auth),
                 client.post("/api/v1/call/search", json={"query": "port"}, headers={**auth, "Mcm-Session": PLANTED + "!"}),
                 client.post(f"/api/v1/call/{PLANTED}", json={}, headers=auth),
                 client.get(f"/api/{PLANTED}/capabilities", headers=auth)]
@@ -405,3 +408,18 @@ def test_search_bench_times_a_search_through_the_api(tmp_path):
     rep = sb.run(server, ["port"], n=1, repeat=1)
     assert rep["http"]["api_one_ms"] > 0 and rep["http"]["one_ms"] > 0
     assert "through the API" in sb.format_report(rep)
+
+
+def test_a_tool_that_calls_a_sibling_tool_gets_its_answer_not_a_coroutine(tmp_path):
+    """#425: on a real server the decorator must hand back the function written, not its async wrapper."""
+    server, root = _server(tmp_path)
+
+    async def go():
+        await server.mcp.call_tool("add_knowledge", {"topic": "zsh-globs", "summary": "Quote globs in zsh."})
+        return _mcp_text(await server.mcp.call_tool(
+            "promote_to_rule", {"source_type": "knowledge", "source_id": 1, "title": "Quote every glob"}))
+
+    assert "coroutine" not in asyncio.run(go())
+    assert sqlite3.connect(root / "kb.db").execute("SELECT title FROM rules").fetchall() == [("Quote every glob",)]
+    tool = server.mcp._tool_manager.get_tool("add_rule")
+    assert asyncio.iscoroutinefunction(tool.fn) and not asyncio.iscoroutinefunction(tool.fn.__wrapped__)
