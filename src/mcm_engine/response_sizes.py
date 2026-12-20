@@ -95,7 +95,8 @@ class ResponseSizes:
                     self.record(name, result)
                     return result
 
-                return decorate(recorded)
+                decorate(recorded)
+                return fn
 
             return wrap
 

@@ -7,6 +7,7 @@ from pathlib import Path
 
 from mcp.server.fastmcp import FastMCP
 
+from .api import current_session
 from .config import MCMConfig
 from .db import KnowledgeDB, log, set_log_path
 from .entries import EntriesBackfillError
@@ -249,6 +250,9 @@ class MCMServer:
         connection for both stdio and streamable-HTTP, so trackers evict when the
         session ends. Never raises — a resolution failure falls back to the shared
         default tracker rather than taking down a tool call."""
+        via_api = current_session()
+        if via_api is not None:
+            return via_api
         try:
             ctx = self.mcp.get_context()
             return getattr(ctx, "session", None)

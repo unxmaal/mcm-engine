@@ -7,6 +7,13 @@ versioning.
 ## [Unreleased]
 
 ### Added
+- **Native API v1** (#424, step 2 of #422). Every capability the MCP tools
+  offer is served as plain HTTP JSON under `/api/v1/` from the same
+  registration: `GET /api/v1/capabilities` gives each one's JSON Schema and
+  `POST /api/v1/call/NAME` runs it. Replies and errors are always JSON
+  objects, a `Mcm-Session` header gives a client the state one MCP session
+  has, and auth and the `Host` check are the MCP endpoint's. `search-bench`
+  times a search through it beside MCP.
 - **Rumination through the server** (#419, server half). Seven MCP tools hold the
   store side: `ruminate_survey`, `ruminate_questions`, `ruminate_answers`,
   `ruminate_marks`, `ruminate_links`, `ruminate_undo`, `ruminate_recall`. A client
@@ -26,13 +33,6 @@ versioning.
   (`ruminate sample --of duplicates` writes them); `--fetched` counts the
   dead weight that a real session opened, from a `click-labels` file.
 
-### Changed
-- **A pair the model gave no yes or no on is left alone** (#419). An unclear
-  answer or a judge failure used to fall through to the shared-marks rule, which
-  could write a `related` link and so keep the pair from being asked again. Now
-  the pair waits for the next run, and `ruminate run` prints how many wait. An
-  unclear answer is now recorded as `unclear`; only a no is taken from memory.
-
 ### Fixed
 - **Searches at the same moment on one SQLite store** (#427). The store's lock
   covered running a statement but not reading its rows, so a second thread could
@@ -42,12 +42,23 @@ versioning.
   about the query's wording fell back to plain matching, a failing plugin scope
   was left out, and links that could not be read were skipped. The first now
   raises; the other two add a line to the result saying what failed.
+- **`promote_to_rule` works on a running server** (#425). It called
+  `add_rule` by name and got back a coroutine, because the tool decorator
+  handed back its async wrapper; no rule was written. The decorator now
+  hands back the function as written.
 - **Candidates past an entry's first 8 are asked** (#421). A pair the judge had
   said no to kept its place among the 8 read per entry, so the rest of a longer
   shortlist was never put to the model. A remembered no no longer counts.
 - **`ruminate recall` no longer sets `MCM_SEARCH_LINKED_CAP` while it runs**
   (#419). In a server that changed search for every request at that moment; the
   cap is now passed to the search as an argument.
+
+### Changed
+- **A pair the model gave no yes or no on is left alone** (#419). An unclear
+  answer or a judge failure used to fall through to the shared-marks rule, which
+  could write a `related` link and so keep the pair from being asked again. Now
+  the pair waits for the next run, and `ruminate run` prints how many wait. An
+  unclear answer is now recorded as `unclear`; only a no is taken from memory.
 
 ## [5.4.0] — 2026-12-20
 
