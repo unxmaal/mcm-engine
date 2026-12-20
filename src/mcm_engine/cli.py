@@ -184,6 +184,22 @@ def cmd_ruminate_shortlist(args):
         print(f"{c['ref']}\t{c['score']}\t" + ", ".join(f"{k}:{t}" for k, t in c["reasons"]))
 
 
+def cmd_ruminate_run(args):
+    """Judge each entry's shortlist and print the ties found (#404). Writes no relation."""
+    import json as _json
+    import os
+    from . import ruminate_judge
+
+    try:
+        judge, identity = ruminate_judge.make_judge(args.judge, os.environ)
+    except ruminate_judge.JudgeError as e:
+        print(f"ruminate run: {e}", file=sys.stderr)
+        sys.exit(2)
+    doc = ruminate_judge.run(_ruminate_source(args), judge, identity, project=args.project, limit=args.limit)
+    print(_json.dumps(doc, indent=2) if args.json else ruminate_judge.format_run(doc))
+    sys.exit(1 if doc["stopped"] else 0)
+
+
 def cmd_cognition_scan(args):
     """One manual scan for unprompted observations (#301): counts and references, nothing written."""
     import json as _json
@@ -2296,7 +2312,12 @@ def main():
     ru_survey = ru_sub.add_parser("survey", help="counts: entries with no relation, errors with no answer")
     ru_short = ru_sub.add_parser("shortlist", help="the entries one entry may be tied to, and why")
     ru_short.add_argument("ref", help="an entry, as kind#id (error#12)")
-    for sp, fn in ((ru_survey, cmd_ruminate_survey), (ru_short, cmd_ruminate_shortlist)):
+    ru_run = ru_sub.add_parser("run", help="judge each entry's shortlist and print the ties found; writes nothing")
+    ru_run.add_argument("--judge", default="local", choices=("none", "local", "hosted"),
+                        help="none: no model, shared file names and identifiers only; local: a model on this "
+                             "machine or network; hosted: a model elsewhere, which is sent entry text")
+    ru_run.add_argument("--limit", type=int, default=None, help="read at most this many entries, open problems first")
+    for sp, fn in ((ru_survey, cmd_ruminate_survey), (ru_short, cmd_ruminate_shortlist), (ru_run, cmd_ruminate_run)):
         sp.add_argument("--store", required=True, help="a SQLite file or a Postgres DSN")
         sp.add_argument("--project", default="", help="only this project's entries and those with none")
         sp.add_argument("--json", action="store_true")
