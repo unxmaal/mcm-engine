@@ -456,6 +456,11 @@ method shapes (preliminary — Phase 0 will refine):
 - `insert_relation(RelationRow) -> int | None`  (None on UNIQUE violation)
 - `list_outgoing_relations(source_type, source_id, limit=None) -> list[Row]`  (`limit` with capability `relation_limit`, #330)
 - `list_incoming_relations(target_type, target_id, limit=None) -> list[Row]`
+- `insert_relation_with_origin(RelationRow, origin, run_id, source_rev, target_rev) -> int | None`  (capability `relation_origin`, #404)
+- `list_relation_origins(run_id=None) -> list[RelationOriginRow]`
+- `end_relation_origins(origin_ids, reason) -> int`
+- `delete_relations_by_run(run_id) -> int`
+- `copy_relation_origin(RelationOriginRow) -> None`
 
 **Sessions + snapshots:**
 - `insert_session(SessionRow) -> int`
@@ -996,3 +1001,16 @@ reads `entries` and consults it for visibility, rank terms and the hit text.
   `list_incoming_relations` share one `_relations` statement; with `limit` it
   ends `ORDER BY id LIMIT ?`.
 - `adapters/postgres/storage.py`: 57 → 56. Same, as one `cur.execute`.
+
+## Addendum: a relation's origin and run (issue #404)
+
+- `adapters/sqlite/storage.py`: 55 → 63 and `adapters/postgres/storage.py`:
+  56 → 64. `insert_relation_with_origin` is two INSERTs in one transaction
+  (the relation, then its origin row); `list_relation_origins` one SELECT;
+  `end_relation_origins` a DELETE of the matching relations and an UPDATE that
+  stamps the rows; `delete_relations_by_run` two DELETEs (the run's relations,
+  then its origin rows); `copy_relation_origin` one INSERT. Every match is on
+  the five link columns, never on a relation id.
+- `schema.py`: 80, unchanged in count. Schema 27 adds the `relation_origins`
+  table and its two indexes to the `CORE_SCHEMA` text, so the v26→v27
+  migration has no statement of its own.

@@ -21,7 +21,7 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
-from typing import Any, Iterator, Literal, Optional, Protocol, get_args, runtime_checkable
+from typing import Any, Iterator, Literal, Optional, Protocol, Sequence, get_args, runtime_checkable
 
 #: Bumped on any breaking change to the Protocol classes or row dataclasses.
 #: Adapters declare the version they were built against; mismatch raises at
@@ -113,6 +113,9 @@ class Capability(StrEnum):
 
     #: Storage adapter's relation reads take limit= and apply it in the query, lowest ids first (#330).
     RELATION_LIMIT = "relation_limit"
+
+    #: Storage adapter records who made a relation and in which run, and deletes a run's relations (#404).
+    RELATION_ORIGIN = "relation_origin"
 
 
 # ---------------------------------------------------------------------------
@@ -359,6 +362,25 @@ class RelationRow:
     relation: str
     note: Optional[str] = None
     created_at: Optional[datetime] = None
+
+
+@dataclass
+class RelationOriginRow:
+    """Who made a link and in which run (#404). The five link columns name the
+    link, never a relation id; the row outlives its relation."""
+    id: int
+    source_type: str
+    source_id: int
+    target_type: str
+    target_id: int
+    relation: str
+    origin: str
+    run_id: str
+    source_rev: Optional[str] = None
+    target_rev: Optional[str] = None
+    created_at: Optional[datetime] = None
+    ended_reason: Optional[str] = None
+    ended_at: Optional[datetime] = None
 
 
 @dataclass
@@ -643,6 +665,35 @@ class StorageBackend(Protocol):
         self, target_type: EntityType, target_id: int,
         *, caller: Optional[str] = None, limit: Optional[int] = None,
     ) -> list[RelationRow]: ...
+
+    def insert_relation_with_origin(
+        self, row: RelationRow, origin: str, run_id: str,
+        source_rev: Optional[str], target_rev: Optional[str],
+    ) -> Optional[int]:
+        """Capability RELATION_ORIGIN: insert the relation and its origin row
+        atomically. Returns the relation id, or None with nothing written if the
+        relation exists or an end names no entry. ``row.id`` is not used."""
+        ...
+
+    def list_relation_origins(self, *, run_id: Optional[str] = None) -> list[RelationOriginRow]:
+        """Capability RELATION_ORIGIN: ordered by origin id; includes ended rows and rows whose relation is gone."""
+        ...
+
+    def end_relation_origins(self, origin_ids: Sequence[int], reason: str) -> int:
+        """Capability RELATION_ORIGIN: for each origin row not already ended,
+        delete the relation with its five link columns if there is one and stamp
+        the row, atomically. Returns the number of rows stamped."""
+        ...
+
+    def delete_relations_by_run(self, run_id: str) -> int:
+        """Capability RELATION_ORIGIN: delete the relations whose link matches an
+        un-ended origin row of the run, then all the run's origin rows,
+        atomically. Returns the number of relations deleted."""
+        ...
+
+    def copy_relation_origin(self, row: RelationOriginRow) -> None:
+        """Capability RELATION_ORIGIN: store one origin row as it is, id included, for a store copy."""
+        ...
 
     # ---- Sessions + snapshots ----
     def insert_session(self, row: SessionRow) -> int: ...

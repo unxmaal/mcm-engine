@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from .db import KnowledgeDB, log
 
-CORE_VERSION = 26
+CORE_VERSION = 27
 
 # Unified entries (issue #179, 4.0 program #176): additive expand-step tables
 # beside the four legacy tables. One row per (kind, id); facets_json carries
@@ -536,6 +536,28 @@ CREATE INDEX IF NOT EXISTS idx_relations_source
 CREATE INDEX IF NOT EXISTS idx_relations_target
     ON relations(target_type, target_id);
 
+-- v27 (#404): who made a link and in which run. A row names its link by the
+-- five columns, not by relations.id, which SQLite reuses; it has no foreign
+-- key and outlives its relation.
+CREATE TABLE IF NOT EXISTS relation_origins (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    source_type TEXT NOT NULL,
+    source_id INTEGER NOT NULL,
+    target_type TEXT NOT NULL,
+    target_id INTEGER NOT NULL,
+    relation TEXT NOT NULL,
+    origin TEXT NOT NULL,
+    run_id TEXT NOT NULL,
+    source_rev TEXT,
+    target_rev TEXT,
+    created_at TEXT DEFAULT (datetime('now')),
+    ended_reason TEXT,
+    ended_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_relation_origins_run ON relation_origins (run_id);
+CREATE INDEX IF NOT EXISTS idx_relation_origins_link
+    ON relation_origins (source_type, source_id, target_type, target_id, relation);
+
 -- Numbered mid-session checkpoints
 CREATE TABLE IF NOT EXISTS snapshots (
     id INTEGER PRIMARY KEY,
@@ -1059,6 +1081,11 @@ def _migrate_v25_to_v26(db: KnowledgeDB) -> None:
     log("Migration v25->v26: rule_outcomes.kind")
 
 
+def _migrate_v26_to_v27(db: KnowledgeDB) -> None:
+    """v26 -> v27: the relation_origins table (issue #404), applied via CORE_SCHEMA."""
+    log("Migration v26->v27: relation_origins table (applied via CORE_SCHEMA)")
+
+
 def _migrate_v24_to_v25(db: KnowledgeDB) -> None:
     """v24 -> v25: the quarantine table (issue #275), applied via CORE_SCHEMA. The
     storage adapter moves any recalled rule into it and renews the triggers."""
@@ -1098,6 +1125,7 @@ _MIGRATIONS = [
     (23, 24, _migrate_v23_to_v24),
     (24, 25, _migrate_v24_to_v25),
     (25, 26, _migrate_v25_to_v26),
+    (26, 27, _migrate_v26_to_v27),
 ]
 
 
