@@ -4,11 +4,12 @@ from __future__ import annotations
 import math
 import re
 from collections import Counter, defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from typing import Any, Callable, Iterable, Optional
 
-from .backends import Entry
+from .backends import Entry, ErrorRow, KnowledgeRow, NegativeRow, RuleRow
 from .cognition import storage_reads
+from .hooks.terms import TOOL_NAMES
 from .policies import policy_for
 from .schema import ENTRY_KINDS as KINDS
 from .tunables import env_float, env_int
@@ -21,6 +22,7 @@ RARE_WORD = env_int("MCM_RUMINATE_RARE_WORD", 3)
 RARE_WORD_SHARE = env_float("MCM_RUMINATE_RARE_WORD_SHARE", 0.005)
 MIN_WORDS = env_int("MCM_RUMINATE_MIN_WORDS", 3)
 NOT_TEXT = frozenset({"content_hash", "created_by", "updated_by", "archived_at", "category", "scope", "file_path"})
+OWN_WORDS = TOOL_NAMES | {f.name for row in (Entry, KnowledgeRow, NegativeRow, ErrorRow, RuleRow) for f in fields(row)}
 WEIGHT = {"path": 2.0, "ident": 1.5, "issue": 1.0, "word": 1.0}
 
 _PATH = re.compile(r"(?<![\w.-])(?:[\w.-]+/)*([\w-]+(?:\.[\w-]+)*\.(?:py|go|sh|json|ya?ml|toml|sql|tsx?|jsx?|tf|rs|c|h|"
@@ -95,13 +97,15 @@ def _admit(reasons: list) -> bool:
 
 
 def shortlists(entries: Iterable[Entry], *, per_anchor: Optional[int] = None) -> dict:
-    """Per entry, the entries it shares rare marks with, strongest first. No pair is read that shares none."""
+    """Per entry, the entries it shares rare marks with, strongest first. No pair is read that shares none,
+    and the store's own field and tool names are not marks."""
     cap = PER_ANCHOR if per_anchor is None else per_anchor
     marks = {(e.kind, e.id): signals(text_of(e)) for e in entries}
     n, posting = len(marks), defaultdict(list)
     for ref in sorted(marks):
         for mark in marks[ref]:
-            posting[mark].append(ref)
+            if mark[1] not in OWN_WORDS:
+                posting[mark].append(ref)
     shared: dict = defaultdict(lambda: defaultdict(list))
     for mark, refs in posting.items():
         if len(refs) < 2 or not _rare(len(refs), n, mark[0]):
