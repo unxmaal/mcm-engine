@@ -246,3 +246,40 @@ def test_the_commands_write_report_settle_and_undo(ctx):
     undone = cli("undo", "--run", doc["run_id"], "--json")
     assert undone.returncode == 0 and json.loads(undone.stdout) == {"run_id": doc["run_id"], "removed": 1}
     assert len(list(open_context(ctx.store).storage.iter_relations())) == 0
+
+
+def test_a_removed_link_made_again_by_hand_is_not_the_ruminators(ctx):
+    s = ctx.storage
+    old, later = pair(s)
+    go(s)
+    unlink(s, later, old, "fixes")
+    (o,) = s.list_relation_origins()
+    assert o.ended_reason == "removed" and o.ended_at is not None
+    link(s, later, old, "fixes")
+    doc = audit(s)
+    assert (doc["links"], doc["standing"], doc["removed"], doc["ended"]) == (1, 0, 1, {})
+    assert doc["by_origin"]["ruminator:fake:test"]["removed"] == 1 and doc["by_run"]["run-a"]["removed"] == 1
+    assert rl.settle(s, ruminate.reads_of(s)) == 0 and rl.undo(s, "run-a") == 0
+    assert rels(s) == {(r(later), r(old), "fixes")}
+
+
+def test_removing_a_hand_made_link_stamps_nothing(ctx):
+    s = ctx.storage
+    a, b = know(s, "aaa_notes", "x"), know(s, "bbb_notes", "y")
+    link(s, a, b, "related")
+    unlink(s, a, b, "related")
+    assert s.list_relation_origins() == [] and audit(s)["links"] == 0
+
+
+def test_a_link_removed_before_this_version_still_counts_as_removed_and_is_not_made_again(ctx):
+    s = ctx.storage
+    from mcm_engine.backends import RelationOriginRow
+
+    old, later = pair(s)
+    s.copy_relation_origin(RelationOriginRow(id=0, source_type="rule", source_id=later[1], target_type="error",
+                                             target_id=old[1], relation="fixes", origin="ruminator:fake:test",
+                                             run_id="run-a", source_rev="x", target_rev="y"))
+    assert audit(s)["removed"] == 1
+    seen = []
+    again, out = go(s, ask=lambda q: seen.append(q) or "YES", run_id="run-b")
+    assert seen == [] and out["written"] == 0

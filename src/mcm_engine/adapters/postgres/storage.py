@@ -1102,15 +1102,17 @@ class PostgresStorage(TypedEntries):
         target_type: EntityType, target_id: int, relation: str,
         *, caller: Optional[str] = None,
     ) -> int:
-        with self._conn.cursor() as cur:
+        link = (source_type.value, source_id, target_type.value, target_id, relation)
+        with self.transaction(), self._conn.cursor() as cur:
             cur.execute(
                 "DELETE FROM relations WHERE source_type = %s AND source_id = %s "
-                "AND target_type = %s AND target_id = %s AND relation = %s",
-                (source_type.value, source_id, target_type.value, target_id,
-                 relation),
-            )
+                "AND target_type = %s AND target_id = %s AND relation = %s", link)
             n = cur.rowcount
-        self._commit()
+            if n:  # #413: an inferred link someone removed is recorded as removed, then
+                cur.execute(
+                    "UPDATE relation_origins SET ended_reason = 'removed', ended_at = now() "
+                    "WHERE ended_reason IS NULL AND source_type = %s AND source_id = %s "
+                    "AND target_type = %s AND target_id = %s AND relation = %s", link)
         return n
 
     def list_outgoing_relations(
