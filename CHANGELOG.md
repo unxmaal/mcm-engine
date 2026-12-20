@@ -6,6 +6,8 @@ versioning.
 
 ## [Unreleased]
 
+## [5.4.0] — 2026-12-20
+
 ### Added
 - **The repository is the plugin marketplace** (#304). `claude plugin marketplace
   add unxmaal/mcm-engine`, then `claude plugin install
