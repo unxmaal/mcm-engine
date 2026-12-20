@@ -263,14 +263,42 @@ def cmd_ruminate_undo(args):
     print(_json.dumps({"run_id": args.run, "removed": n}) if args.json else f"{n} links of run {args.run} removed")
 
 
+def cmd_ruminate_report(args):
+    """Propose duplicates and dead weight (#418). Writes nothing."""
+    import json as _json
+    import os
+    from datetime import datetime, timezone
+    from . import ruminate_judge, ruminate_report
+    from .jsonl import lines as jsonl_lines
+
+    try:
+        now = datetime.fromisoformat(args.as_of).replace(tzinfo=timezone.utc) if args.as_of else None
+        judge, identity = ruminate_judge.make_judge(args.judge, os.environ, ruminate_report.SAME)
+        if args.labels:
+            labels = [_json.loads(line) for line in jsonl_lines(Path(args.labels).read_text(encoding="utf-8"))
+                      if line.strip()]
+            doc = ruminate_report.evaluate(_ruminate_source(args), judge, identity, labels, project=args.project)
+            print(_json.dumps(doc, indent=2) if args.json else ruminate_report.format_eval(doc))
+            return
+        fetched = ruminate_report.fetched_refs(args.fetched) if args.fetched else None
+        doc = ruminate_report.report(_ruminate_source(args), judge, identity, project=args.project, limit=args.limit,
+                                     days=args.days, now=now, fetched=fetched)
+    except (ruminate_judge.JudgeError, OSError, ValueError, KeyError) as e:
+        print(f"ruminate report: {e}", file=sys.stderr)
+        sys.exit(2)
+    print(_json.dumps(doc, indent=2) if args.json else ruminate_report.format_report(doc))
+
+
 def cmd_ruminate_sample(args):
     """Write pairs to label by hand (#404): open problems, each with its first candidate and one other."""
     import json as _json
-    from . import ruminate_judge
+    from . import ruminate_judge, ruminate_report
 
-    rows = ruminate_judge.sample(_ruminate_source(args), n=args.n, seed=args.seed, project=args.project)
+    of = ruminate_report if args.of == "duplicates" else ruminate_judge
+    rows = of.sample(_ruminate_source(args), n=args.n, seed=args.seed, project=args.project)
     Path(args.out).write_text("".join(_json.dumps(r) + "\n" for r in rows), encoding="utf-8", newline="\n")
-    print(f"{len(rows)} pairs written to {args.out}; set each label to a relation or none")
+    print(f"{len(rows)} pairs written to {args.out}; set each label to "
+          + ("duplicate or distinct" if args.of == "duplicates" else "a relation or none"))
 
 
 def cmd_ruminate_eval(args):
@@ -2420,10 +2448,27 @@ def main():
     ru_sample.add_argument("--n", type=int, default=60)
     ru_sample.add_argument("--seed", type=int, default=0)
     ru_sample.add_argument("--out", required=True, help="a JSON-lines file: source, target, label")
+    ru_sample.add_argument("--of", default="fixes", choices=("fixes", "duplicates"),
+                           help="fixes: a problem and a note that may answer it; duplicates: two entries of one "
+                                "kind, to label duplicate or distinct for ruminate report --labels")
     ru_eval = ru_sub.add_parser("eval", help="score a judge against hand-labelled pairs; writes nothing")
     ru_eval.add_argument("--labels", required=True, help="the labelled JSON-lines file")
     ru_eval.add_argument("--judge", default="local", choices=("none", "local", "hosted"))
+    ru_report = ru_sub.add_parser("report", help="propose duplicates and dead weight for someone to act on; "
+                                                 "writes nothing")
+    ru_report.add_argument("--judge", default="none", choices=("none", "local", "hosted"),
+                           help="none: only what dedup calls a near-duplicate; local or hosted: also ask a model "
+                                "whether two entries record the same thing")
+    ru_report.add_argument("--limit", type=int, default=None, help="ask the model at most this many times")
+    ru_report.add_argument("--days", type=int, default=None,
+                           help="dead weight is older and unused for longer than this (MCM_RUMINATE_DEAD_DAYS, 90)")
+    ru_report.add_argument("--as-of", default="", help="count ages as of this date (YYYY-MM-DD), for an old copy")
+    ru_report.add_argument("--fetched", default="",
+                           help="a click-labels file: count the dead weight a session opened, and leave it out")
+    ru_report.add_argument("--labels", default="",
+                           help="score the duplicate call on pairs labelled duplicate or distinct, and print that")
     for sp, fn in ((ru_survey, cmd_ruminate_survey), (ru_short, cmd_ruminate_shortlist), (ru_run, cmd_ruminate_run),
+                   (ru_report, cmd_ruminate_report),
                    (ru_sample, cmd_ruminate_sample), (ru_eval, cmd_ruminate_eval), (ru_links, cmd_ruminate_links),
                    (ru_undo, cmd_ruminate_undo), (ru_recall, cmd_ruminate_recall)):
         sp.add_argument("--store", required=True, help="a SQLite file or a Postgres DSN")

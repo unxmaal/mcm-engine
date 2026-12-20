@@ -6,6 +6,17 @@ versioning.
 
 ## [Unreleased]
 
+### Added
+- **`mcm-engine ruminate report`** (#418, part of #404). Proposes duplicates
+  and dead weight for a person or agent to act on, and writes nothing.
+  Duplicates are pairs of one kind from the shortlists that `dedup` calls
+  near-duplicates or that a judge (`--judge local|hosted`) reads as the same
+  note. Dead weight is a live entry older than `MCM_RUMINATE_DEAD_DAYS` (90)
+  that was never hit or not since, never reinforced, not pinned and in no
+  relation. `--labels` scores the duplicate call on labelled pairs
+  (`ruminate sample --of duplicates` writes them); `--fetched` counts the
+  dead weight that a real session opened, from a `click-labels` file.
+
 ## [5.4.0] — 2026-12-20
 
 ### Added

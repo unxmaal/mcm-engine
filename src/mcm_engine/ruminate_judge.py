@@ -100,12 +100,13 @@ def _is_local(host: str, declared: Iterable[str]) -> bool:
     return ip.is_loopback or ip.is_private or ip.is_link_local
 
 
-def _model_judge(url: str, model: str, key: str, timeout: float, max_tokens: int) -> Callable[[dict], str]:
+def _model_judge(url: str, model: str, key: str, timeout: float, max_tokens: int,
+                 system: Optional[str] = None) -> Callable[[dict], str]:
     endpoint = url.rstrip("/") + "/chat/completions"
 
     def ask(q: dict) -> str:
         body = json.dumps({"model": model, "temperature": 0, "max_tokens": max_tokens,
-                           "messages": [{"role": "system", "content": SYSTEM},
+                           "messages": [{"role": "system", "content": system or SYSTEM},
                                         {"role": "user", "content": json.dumps(q)}]}).encode("utf-8")
         headers = {"Content-Type": "application/json", **({"Authorization": f"Bearer {key}"} if key else {})}
         try:
@@ -120,9 +121,9 @@ def _model_judge(url: str, model: str, key: str, timeout: float, max_tokens: int
     return ask
 
 
-def make_judge(mode: str, env: Mapping[str, str]) -> tuple:
+def make_judge(mode: str, env: Mapping[str, str], system: Optional[str] = None) -> tuple:
     """The model to ask for a mode (None for none) and the name it is recorded under. A model off this network
-    is only used as hosted."""
+    is only used as hosted. system replaces the question it is asked."""
     if mode not in MODES:
         raise JudgeError(f"judge {mode!r} is not one of none, local, hosted")
     if mode == "none":
@@ -144,7 +145,7 @@ def make_judge(mode: str, env: Mapping[str, str]) -> tuple:
         except ValueError:
             return default
     ask = _model_judge(url, model, env.get("MCM_RUMINATE_JUDGE_KEY", ""), number("MCM_RUMINATE_JUDGE_TIMEOUT", 120.0),
-                       int(number("MCM_RUMINATE_JUDGE_MAX_TOKENS", 16)))
+                       int(number("MCM_RUMINATE_JUDGE_MAX_TOKENS", 16)), system)
     return ask, f"local:{model}" if mode == "local" else f"hosted:{host}:{model}"
 
 
