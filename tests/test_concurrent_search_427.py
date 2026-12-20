@@ -170,24 +170,28 @@ def test_a_plugin_search_that_failed_is_said_and_not_left_out(lite, scoped, monk
     assert "search failed" in find(lite, query="nothingmatchesthis", scopes=[scope])
 
 
+def test_a_scope_with_no_label_that_failed_is_still_said(lite):
+    seed(lite.storage, 1)
+    assert "[plugin] search failed: AttributeError" in find(lite, scopes=[object()])
+
+
 def test_a_plugin_search_that_worked_says_nothing_of_failure(lite, scoped):
     _, scope = scoped
     seed(lite.storage, 1)
     assert "search failed" not in find(lite, scopes=[])
 
 
-def test_links_that_could_not_be_read_are_reported_and_the_hits_stay(lite, monkeypatch, capsys):
+def test_links_that_could_not_be_read_are_said_and_the_hits_stay(lite, monkeypatch):
     s = lite.storage
     old = err(s, "quaxolotl handshake reset")
     fix = rule(s, "zubblefish pool", "reuse sockets in the zubblefish pool")
     link(s, fix, old, "fixes")
-    assert "zubblefish" in find(lite)
+    assert "zubblefish" in find(lite) and "links not read" not in find(lite)
 
     def broken(*a, **kw):
         raise sqlite3.OperationalError("database is locked")
 
     monkeypatch.setattr(s, "list_outgoing_relations", broken)
-    capsys.readouterr()
     out = find(lite)
     assert f"ERROR #{old[1]}" in out and "zubblefish" not in out
-    assert "links of error #%d could not be read: database is locked" % old[1] in capsys.readouterr().err
+    assert f"[links not read: ERROR #{old[1]}] OperationalError: database is locked" in out

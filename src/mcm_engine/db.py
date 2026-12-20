@@ -97,6 +97,42 @@ def build_like_patterns(query: str) -> list[str]:
     return [f"%{t}%" for t in terms if t]
 
 
+class Fetched:
+    """What a statement gave, read in full while the connection lock was held (#427)."""
+
+    def __init__(self, cur: sqlite3.Cursor):
+        self.description = cur.description
+        self._rows = cur.fetchall() if cur.description is not None else []
+        self.lastrowid, self.rowcount = cur.lastrowid, cur.rowcount
+        self._at = 0
+
+    def fetchone(self):
+        if self._at >= len(self._rows):
+            return None
+        self._at += 1
+        return self._rows[self._at - 1]
+
+    def fetchmany(self, size: int = 1) -> list:
+        rows = self._rows[self._at:self._at + size]
+        self._at += len(rows)
+        return rows
+
+    def fetchall(self) -> list:
+        return self.fetchmany(len(self._rows))
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        row = self.fetchone()
+        if row is None:
+            raise StopIteration
+        return row
+
+    def close(self) -> None:
+        self._at = len(self._rows)
+
+
 class KnowledgeDB:
     """SQLite wrapper for all knowledge DB operations.
 
@@ -153,7 +189,7 @@ class KnowledgeDB:
                 pass
             self.conn = self._open_connection()
 
-    def execute_write(self, sql: str, params: tuple = ()) -> sqlite3.Cursor:
+    def execute_write(self, sql: str, params: tuple = ()) -> Fetched:
         """Execute a write statement with one retry on readonly/locked errors.
 
         The reconnect-and-retry is skipped inside a transaction() block: a
@@ -163,13 +199,13 @@ class KnowledgeDB:
         """
         with self._lock:
             try:
-                return self.conn.execute(sql, params)
+                return Fetched(self.conn.execute(sql, params))
             except sqlite3.OperationalError as e:
                 err = str(e).lower()
                 if ("readonly" in err or "locked" in err) and self._tx_depth == 0:
                     log(f"Write failed ({e}), reconnecting and retrying")
                     self._reconnect()
-                    return self.conn.execute(sql, params)
+                    return Fetched(self.conn.execute(sql, params))
                 raise
             except sqlite3.IntegrityError:
                 # A refused write must not leave its transaction open: that
@@ -242,10 +278,10 @@ class KnowledgeDB:
             else:
                 self.end_transaction(commit=True)
 
-    def execute(self, sql: str, params: tuple = ()) -> sqlite3.Cursor:
-        """Execute a read query."""
+    def execute(self, sql: str, params: tuple = ()) -> Fetched:
+        """Run a read and fetch every row before the lock is let go, so no other thread steps the statement."""
         with self._lock:
-            return self.conn.execute(sql, params)
+            return Fetched(self.conn.execute(sql, params))
 
     def executescript(self, sql: str) -> None:
         """Execute a multi-statement SQL script."""

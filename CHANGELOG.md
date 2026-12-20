@@ -34,6 +34,14 @@ versioning.
   unclear answer is now recorded as `unclear`; only a no is taken from memory.
 
 ### Fixed
+- **Searches at the same moment on one SQLite store** (#427). The store's lock
+  covered running a statement but not reading its rows, so a second thread could
+  step the first one's statement: a search raised, or took rows from another
+  query. Every row is now read before the lock is let go. Three places on the
+  search path also showed a failed read as no hits: an index error that was not
+  about the query's wording fell back to plain matching, a failing plugin scope
+  was left out, and links that could not be read were skipped. The first now
+  raises; the other two add a line to the result saying what failed.
 - **Candidates past an entry's first 8 are asked** (#421). A pair the judge had
   said no to kept its place among the 8 read per entry, so the rest of a longer
   shortlist was never put to the model. A remembered no no longer counts.
