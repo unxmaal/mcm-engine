@@ -22,12 +22,13 @@ class KindPolicy:
     tracks_hits: bool      # search bumps hit_count / last_hit_at
     composite_rank: bool   # full composite rank; else pinned-only
     governed: bool         # rule-only lifecycle: archive / recall / outcomes / related spreading
+    answer_facet: Optional[str] = None  # a problem kind names the facet that holds its own answer (#404)
 
 
 POLICIES: dict[str, KindPolicy] = {
     "knowledge": KindPolicy("knowledge", "KNOWLEDGE", True, True, False),
-    "negative":  KindPolicy("negative", "NEGATIVE", False, False, False),
-    "error":     KindPolicy("error", "ERROR", False, False, False),
+    "negative":  KindPolicy("negative", "NEGATIVE", False, False, False, "correct_approach"),
+    "error":     KindPolicy("error", "ERROR", False, False, False, "fix"),
     "rule":      KindPolicy("rule", "RULE", True, True, True),
 }
 

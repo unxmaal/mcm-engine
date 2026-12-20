@@ -1,0 +1,178 @@
+"""Rumination, the model-free part (#404): what is untied, and which entries may be tied to which."""
+from __future__ import annotations
+
+import math
+import re
+from collections import Counter, defaultdict
+from dataclasses import dataclass
+from typing import Any, Callable, Iterable, Optional
+
+from .backends import Entry
+from .cognition import storage_reads
+from .policies import policy_for
+from .schema import ENTRY_KINDS as KINDS
+from .tunables import env_float, env_int
+
+PAGE = 500
+PER_ANCHOR = env_int("MCM_RUMINATE_PER_ANCHOR", 20)
+RARE_STRONG = env_int("MCM_RUMINATE_RARE_STRONG", 12)
+RARE_STRONG_SHARE = env_float("MCM_RUMINATE_RARE_STRONG_SHARE", 0.01)
+RARE_WORD = env_int("MCM_RUMINATE_RARE_WORD", 3)
+RARE_WORD_SHARE = env_float("MCM_RUMINATE_RARE_WORD_SHARE", 0.005)
+MIN_WORDS = env_int("MCM_RUMINATE_MIN_WORDS", 3)
+NOT_TEXT = frozenset({"content_hash", "created_by", "updated_by", "archived_at", "category", "scope", "file_path"})
+WEIGHT = {"path": 2.0, "ident": 1.5, "issue": 1.0, "word": 1.0}
+
+_PATH = re.compile(r"(?<![\w.-])(?:[\w.-]+/)*([\w-]+(?:\.[\w-]+)*\.(?:py|go|sh|json|ya?ml|toml|sql|tsx?|jsx?|tf|rs|c|h|"
+                   r"md|txt|cfg|ini|lock|sqlite))(?![\w-])")
+_IDENT = re.compile(r"(?<![\w.])(?:[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+|[a-z]+[0-9]*(?:[A-Z][a-z0-9]+)+)(?![\w])")
+_ISSUE = re.compile(r"(?<![\w&])#(\d{1,6})(?!\w)")
+_WORD = re.compile(r"[a-z][a-z0-9]{2,}")
+
+
+@dataclass(frozen=True)
+class Tie:
+    ref: tuple
+    score: float
+    reasons: tuple
+
+
+@dataclass(frozen=True)
+class Source:
+    page: Callable[[str, int, int], list]
+    relations: Callable[[], Iterable]
+
+
+def reads_of(storage) -> Source:
+    """Reads that change no counter: pages of entries, and every relation in one pass."""
+    return Source(page=storage_reads(storage).page, relations=storage.iter_relations)
+
+
+def _live(e: Entry) -> bool:
+    return (e.status or "active") == "active" and e.superseded_by is None and not (e.facets or {}).get("archived")
+
+
+def corpus(reads, *, project: str = "") -> list[Entry]:
+    """Every live entry, or one project's and those with no project."""
+    page, out = reads.page, []
+    for kind in KINDS:
+        after = 0
+        while True:
+            rows = page(kind, after, PAGE)
+            out += [e for e in rows if _live(e) and (not project or not e.project or e.project == project)]
+            if len(rows) < PAGE:
+                break
+            after = rows[-1].id
+    return out
+
+
+def text_of(e: Entry) -> str:
+    parts = [e.title, e.summary, e.body, e.tags]
+    parts += [v for k, v in sorted((e.facets or {}).items()) if isinstance(v, str) and k not in NOT_TEXT]
+    return "\n".join(p for p in parts if p)
+
+
+def signals(text: str) -> set:
+    """The (class, token) marks of a text: file names, identifiers, issue numbers and words, each span counted once."""
+    out = {("path", m.group(1).lower()) for m in _PATH.finditer(text)}
+    rest = _PATH.sub(" ", text)
+    out |= {("ident", m.group(0).lower()) for m in _IDENT.finditer(rest)}
+    rest = _IDENT.sub(" ", rest)
+    out |= {("issue", "#" + m.group(1)) for m in _ISSUE.finditer(rest)}
+    return out | {("word", w) for w in _WORD.findall(_ISSUE.sub(" ", rest).lower())}
+
+
+def _rare(df: int, n: int, cls: str) -> bool:
+    if cls == "word":
+        return df <= max(RARE_WORD, int(n * RARE_WORD_SHARE))
+    return df <= max(RARE_STRONG, int(n * RARE_STRONG_SHARE))
+
+
+def _admit(reasons: list) -> bool:
+    classes = Counter(c for c, _ in reasons)
+    return bool(classes["path"] or classes["ident"] or (classes["issue"] and len(reasons) > 1)
+                or classes["word"] >= MIN_WORDS)
+
+
+def shortlists(entries: Iterable[Entry], *, per_anchor: Optional[int] = None) -> dict:
+    """Per entry, the entries it shares rare marks with, strongest first. No pair is read that shares none."""
+    cap = PER_ANCHOR if per_anchor is None else per_anchor
+    marks = {(e.kind, e.id): signals(text_of(e)) for e in entries}
+    n, posting = len(marks), defaultdict(list)
+    for ref in sorted(marks):
+        for mark in marks[ref]:
+            posting[mark].append(ref)
+    shared: dict = defaultdict(lambda: defaultdict(list))
+    for mark, refs in posting.items():
+        if len(refs) < 2 or not _rare(len(refs), n, mark[0]):
+            continue
+        for a in refs:
+            for b in refs:
+                if a != b:
+                    shared[a][b].append(mark)
+    out = {}
+    for a in sorted(shared):
+        ties = []
+        for b, reasons in shared[a].items():
+            if _admit(reasons):
+                score = sum(WEIGHT[c] * math.log(1 + n / len(posting[(c, t)])) for c, t in reasons)
+                ties.append(Tie(b, round(score, 4), tuple(sorted(reasons))))
+        ties.sort(key=lambda t: (-t.score, t.ref))
+        if ties:
+            out[a] = ties[:cap]
+    return out
+
+
+def _stamp(e: Entry) -> Any:
+    return e.created_at.isoformat() if hasattr(e.created_at, "isoformat") else str(e.created_at or "")
+
+
+def survey(reads, *, project: str = "") -> dict:
+    """Counts only: entries, relations, what has no tie, and which problems (errors, negatives) have no answer."""
+    entries = corpus(reads, project=project)
+    by_ref = {(e.kind, e.id): e for e in entries}
+    tied, fixed, relations = set(), set(), 0
+    for rel in reads.relations():
+        a = (getattr(rel.source_type, "value", rel.source_type), rel.source_id)
+        b = (getattr(rel.target_type, "value", rel.target_type), rel.target_id)
+        if a in by_ref and b in by_ref:
+            relations += 1
+            tied |= {a, b}
+            if rel.relation == "fixes":
+                fixed.add(b)
+    lists = shortlists(entries)
+    facet = {k: policy_for(k).answer_facet for k in KINDS}
+    problems = [e for e in entries if facet[e.kind]]
+    own = {(e.kind, e.id) for e in problems if ((e.facets or {}).get(facet[e.kind]) or "").strip()}
+    open_ = [e for e in problems if (e.kind, e.id) not in own and (e.kind, e.id) not in fixed]
+    later = sum(1 for e in open_ if any(
+        not facet[t.ref[0]] and _stamp(by_ref[t.ref]) >= _stamp(e) for t in lists.get((e.kind, e.id), [])))
+    reasons = Counter(c for ties in lists.values() for t in ties for c in {c for c, _ in t.reasons})
+    return {
+        "project": project,
+        "entries": {k: sum(1 for e in entries if e.kind == k) for k in KINDS},
+        "relations": relations,
+        "untied": {k: sum(1 for e in entries if e.kind == k and (e.kind, e.id) not in tied) for k in KINDS},
+        "problems": {"total": len(problems), "own_answer": len(own), "fixes_link": len(fixed - own),
+                   "open": len(open_), "open_with_later_candidate": later},
+        "shortlist": {"per_anchor": PER_ANCHOR, "anchors_with_candidates": len(lists),
+                      "pairs": sum(len(v) for v in lists.values()),
+                      "by_reason": {c: reasons[c] for c in WEIGHT}},
+    }
+
+
+def format_survey(doc: dict) -> str:
+    total = sum(doc["entries"].values())
+    untied = sum(doc["untied"].values())
+    err, short = doc["problems"], doc["shortlist"]
+    lines = [f"Rumination survey{' for ' + doc['project'] if doc['project'] else ''}: "
+             f"{total} live entries, {doc['relations']} relations",
+             f"  with no tie: {untied} of {total} ("
+             + ", ".join(f"{k} {doc['untied'][k]}/{doc['entries'][k]}" for k in KINDS) + ")",
+             f"  problems with no answer: {err['open']} of {err['total']} "
+             f"(own answer text {err['own_answer']}, fixes link {err['fixes_link']})",
+             f"  of those, with a later entry on the shortlist: {err['open_with_later_candidate']}",
+             f"  shortlist: {short['anchors_with_candidates']} entries have candidates, {short['pairs']} pairs "
+             f"at {short['per_anchor']} per entry ("
+             + ", ".join(f"{c} {short['by_reason'][c]}" for c in WEIGHT) + ")"]
+    return "\n".join(lines)

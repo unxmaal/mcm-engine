@@ -14,6 +14,13 @@ versioning.
   hook-marketplace` writes it and a test fails when it is behind, so a release
   PR regenerates it.
 
+- **`mcm-engine ruminate survey` and `ruminate shortlist`** (#404, steps 1 and
+  2). The survey counts the live entries that have no relation and the
+  problems (errors, negatives) with no answer. The shortlist names, for one
+  entry, the entries that share a rare file name, identifier, issue number or
+  words with it, with no model. Both read through the path that changes no
+  hit counter.
+
 ### Fixed
 - The README said the plugin runs the plain hook unless `prepared` is set. Since
   5.3.0 it runs prepared unless `prepared` is 0.
