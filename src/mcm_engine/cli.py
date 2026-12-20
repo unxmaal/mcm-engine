@@ -145,6 +145,45 @@ def cmd_consolidate(args):
     print(format_report(rep))
 
 
+def _ruminate_source(args):
+    from . import ruminate
+    from .replay_queries import open_context
+    if "://" not in args.store and not Path(args.store).is_file():
+        print(f"ruminate: no store at {args.store}", file=sys.stderr)
+        sys.exit(2)
+    return ruminate.reads_of(open_context(args.store, ensure=False).storage)
+
+
+def cmd_ruminate_survey(args):
+    """Counts of what is untied and which errors have no answer (#404). Reads only."""
+    import json as _json
+    from . import ruminate
+
+    doc = ruminate.survey(_ruminate_source(args), project=args.project)
+    print(_json.dumps(doc, indent=2) if args.json else ruminate.format_survey(doc))
+
+
+def cmd_ruminate_shortlist(args):
+    """The entries one entry may be tied to, with the marks they share (#404). Reads only."""
+    import json as _json
+    from . import ruminate
+
+    kind, _, num = args.ref.partition("#")
+    ref = (kind, int(num)) if kind in ruminate.KINDS and num.isdigit() else None
+    entries = ruminate.corpus(_ruminate_source(args), project=args.project)
+    if ref is None or ref not in {(e.kind, e.id) for e in entries}:
+        print(f"ruminate shortlist: no live entry {args.ref}", file=sys.stderr)
+        sys.exit(2)
+    ties = ruminate.shortlists(entries).get(ref, [])
+    doc = {"ref": args.ref, "candidates": [{"ref": f"{t.ref[0]}#{t.ref[1]}", "score": t.score,
+                                            "reasons": [list(r) for r in t.reasons]} for t in ties]}
+    if args.json:
+        print(_json.dumps(doc, indent=2))
+        return
+    for c in doc["candidates"]:
+        print(f"{c['ref']}\t{c['score']}\t" + ", ".join(f"{k}:{t}" for k, t in c["reasons"]))
+
+
 def cmd_cognition_scan(args):
     """One manual scan for unprompted observations (#301): counts and references, nothing written."""
     import json as _json
@@ -2249,6 +2288,19 @@ def main():
     hm_parser.add_argument("--out", default=".claude-plugin/marketplace.json")
     hm_parser.add_argument("--version", default="", help="defaults to this package's version")
     hm_parser.set_defaults(func=cmd_hook_marketplace)
+
+    ru_parser = subparsers.add_parser(
+        "ruminate", help="Look over the stored entries between sessions (#404): what is untied, and "
+                         "what may be tied to what. Reads only; changes no counter.")
+    ru_sub = ru_parser.add_subparsers(dest="ruminate_cmd", required=True)
+    ru_survey = ru_sub.add_parser("survey", help="counts: entries with no relation, errors with no answer")
+    ru_short = ru_sub.add_parser("shortlist", help="the entries one entry may be tied to, and why")
+    ru_short.add_argument("ref", help="an entry, as kind#id (error#12)")
+    for sp, fn in ((ru_survey, cmd_ruminate_survey), (ru_short, cmd_ruminate_shortlist)):
+        sp.add_argument("--store", required=True, help="a SQLite file or a Postgres DSN")
+        sp.add_argument("--project", default="", help="only this project's entries and those with none")
+        sp.add_argument("--json", action="store_true")
+        sp.set_defaults(func=fn)
 
     hs_parser = subparsers.add_parser(
         "hook-switches", help="List each smart-hook stage's switch, its default and whether "
