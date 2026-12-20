@@ -21,6 +21,14 @@ versioning.
   words with it, with no model. Both read through the path that changes no
   hit counter.
 
+- **A run remembers what the judge said no to** (#404, step 6). `ruminate
+  run --write` records each answer with a digest of both entries, the judge
+  and the wording asked. A later run does not ask again about a pair that
+  got a no, unless one of those changed. `--limit` now counts entries that
+  had new work, so limited runs move through the store. An entry gets at
+  most `MCM_RUMINATE_RELATED_MAX` (5) `related` links from shared marks.
+  On a scratch copy a second run asked 5 questions where the first asked
+  2,091.
 - **Search follows links for every kind** (#404, step 5). `search` and
   `report_error` used to follow relations from rule to rule only. They now
   follow one hop from any hit to any kind, once every kind's own hits are

@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from . import ruminate, ruminate_judge
-from .backends import Capability, EntityType, RelationRow
+from .backends import Capability, EntityType, RelationRow, VerdictRow
 
 STALE = "stale"
 STATES = ("standing", "stale", "removed")
@@ -47,8 +47,25 @@ def settled(storage) -> set:
     return {frozenset(_ends(o)) for o in storage.list_relation_origins() if not o.ended_reason}
 
 
+def _remembers(storage) -> bool:
+    return Capability.RUMINATE_VERDICTS in getattr(storage, "capabilities", ())
+
+
+def memory_of(judge: str) -> str:
+    """The name answers are kept under: the judge and the wording it was asked."""
+    return f"{judge}#{ruminate_judge.question_rev()}"
+
+
+def remembered(storage, judge: str) -> dict:
+    """What this judge answered to this wording before: (note, problem) to (verdict, note rev, problem rev)."""
+    if not _remembers(storage):
+        return {}
+    return {((v.source_type, v.source_id), (v.target_type, v.target_id)): (v.verdict, v.source_rev, v.target_rev)
+            for v in storage.list_verdicts(judge=memory_of(judge))}
+
+
 def write(storage, doc: dict, run_id: str) -> dict:
-    """Store each finding as a relation with its origin, in one step each."""
+    """Store each finding as a relation with its origin, in one step each, then what the judge answered."""
     _need(storage)
     written = refused = 0
     for f in doc["findings"]:
@@ -59,7 +76,14 @@ def write(storage, doc: dict, run_id: str) -> dict:
                                                    f["source_rev"], f["target_rev"])
         written += bool(made)
         refused += not made
-    return {"run_id": run_id, "written": written, "refused": refused}
+    rows = []
+    for v in doc.get("verdicts", ()) if _remembers(storage) else ():
+        a, b = _ref(v["source"]), _ref(v["target"])
+        rows.append(VerdictRow(source_type=a[0], source_id=a[1], target_type=b[0], target_id=b[1], judge=memory_of(doc["judge"]),
+                               verdict=v["verdict"], source_rev=v["source_rev"], target_rev=v["target_rev"],
+                               run_id=run_id))
+    return {"run_id": run_id, "written": written, "refused": refused,
+            "recorded": storage.record_verdicts(rows) if rows else 0}
 
 
 def undo(storage, run_id: str) -> int:

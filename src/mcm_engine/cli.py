@@ -203,9 +203,10 @@ def cmd_ruminate_run(args):
     try:
         skip = ruminate_links.settled(storage) if args.write else ()
         doc = ruminate_judge.run(ruminate.reads_of(storage), judge, identity, project=args.project, limit=args.limit,
-                                 skip=skip)
+                                 skip=skip, remembered=ruminate_links.remembered(storage, identity))
         if args.write:
             doc.update(ruminate_links.write(storage, doc, ruminate_links.new_run_id()))
+        doc.pop("verdicts")
     except ruminate_links.LinkError as e:
         print(f"ruminate run: {e}", file=sys.stderr)
         sys.exit(2)
