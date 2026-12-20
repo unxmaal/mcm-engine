@@ -1,6 +1,8 @@
 """#404 step 4: a run's findings stored as relations that say who made them, and can be undone, ended and counted."""
 from __future__ import annotations
 
+import os
+import re
 import secrets
 from datetime import datetime, timezone
 from typing import Optional
@@ -121,3 +123,78 @@ def format_audit(doc: dict) -> str:
     lines += ["By who made them"] + [line(k, v) for k, v in sorted(doc["by_origin"].items())]
     lines += ["By run"] + [line(k, v) for k, v in sorted(doc["by_run"].items())]
     return "\n".join(lines)
+
+
+class _Still:
+    """A counter store that reads and never writes."""
+
+    def __init__(self, inner):
+        self._inner = inner
+
+    def increment(self, *args, **kwargs) -> None:
+        return None
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+
+def _query(e, df: dict) -> str:
+    """The two rarest plain words of an entry, as a search for it would be typed."""
+    words = sorted({t for k, t in ruminate.signals(ruminate.text_of(e)) if k == "word" and t.isalpha()},
+                   key=lambda t: (df.get(t, 0), t))
+    return " ".join(words[:2])
+
+
+def recall(ctx, pairs: Optional[list] = None, *, limit: int = 10) -> dict:
+    """For each problem and the note said to fix it: does a search on the problem's own rarest words show the
+    note, with inferred links followed and without. Pairs default to the inferred fixes links still in place."""
+    from .tools import search as search_mod
+
+    reads = ruminate.reads_of(ctx.storage)
+    entries = {(e.kind, e.id): e for e in ruminate.corpus(reads)}
+    if pairs is None:
+        pairs = [{"source": f"{a[0]}#{a[1]}", "target": f"{b[0]}#{b[1]}", "label": o.relation}
+                 for o, state in _states(ctx.storage, reads) if state != "removed" for a, b in [_ends(o)]]
+    df: dict = {}
+    for e in entries.values():
+        for k, t in ruminate.signals(ruminate.text_of(e)):
+            if k == "word":
+                df[t] = df.get(t, 0) + 1
+    counters = _Still(ctx.counters)
+
+    def shows(query: str, ref: tuple, cap: str) -> bool:
+        old = os.environ.get("MCM_SEARCH_LINKED_CAP")
+        os.environ["MCM_SEARCH_LINKED_CAP"] = cap
+        try:
+            out = search_mod._search_all_scopes(ctx.search, ctx.storage, counters, query, limit, [],
+                                                min_rank=0.0, project="")
+        finally:
+            if old is None:
+                del os.environ["MCM_SEARCH_LINKED_CAP"]
+            else:
+                os.environ["MCM_SEARCH_LINKED_CAP"] = old
+        return re.search(rf"\[{ref[0].upper()}(/\w+)? #{ref[1]}\]", out) is not None
+    n = found = before = after = 0
+    for row in pairs:
+        if row.get("label") != "fixes":
+            continue
+        note, problem = _ref(row["source"]), _ref(row["target"])
+        query = _query(entries[problem], df) if problem in entries and note in entries else ""
+        if not query:
+            continue
+        n += 1
+        found += shows(query, problem, "0")
+        before += shows(query, note, "0")
+        after += shows(query, note, str(max(1, search_mod._linked_cap())))
+    return {"pairs": n, "problem_found": found, "shown_without_links": before, "shown_with_links": after,
+            "share_without_links": round(before / n, 4) if n else None,
+            "share_with_links": round(after / n, 4) if n else None}
+
+
+def format_recall(doc: dict) -> str:
+    n = doc["pairs"]
+    return "\n".join([
+        f"Searching each of {n} problems by its own two rarest words",
+        f"  the problem itself is among the hits: {doc['problem_found']} of {n}",
+        f"  the note that fixes it is shown, links not followed: {doc['shown_without_links']} of {n}",
+        f"  the note that fixes it is shown, links followed: {doc['shown_with_links']} of {n}"])
