@@ -7,6 +7,14 @@ versioning.
 ## [Unreleased]
 
 ### Added
+- **Native API v1** (#424, step 2 of #422). Every capability the MCP tools
+  offer is served as plain HTTP JSON under `/api/v1/` from the same
+  registration: `GET /api/v1/capabilities` gives each one's JSON Schema and
+  `POST /api/v1/call/NAME` runs it. Replies and errors are always JSON
+  objects, a `Mcm-Session` header gives a client the state one MCP session
+  has, and auth and the `Host` check are the MCP endpoint's. `search-bench`
+  times a search through it beside MCP.
+
 - **`mcm-engine ruminate report`** (#418, part of #404). Proposes duplicates
   and dead weight for a person or agent to act on, and writes nothing.
   Duplicates are pairs of one kind from the shortlists that `dedup` calls
@@ -16,6 +24,12 @@ versioning.
   relation. `--labels` scores the duplicate call on labelled pairs
   (`ruminate sample --of duplicates` writes them); `--fetched` counts the
   dead weight that a real session opened, from a `click-labels` file.
+
+### Fixed
+- **`promote_to_rule` works on a running server** (#425). It called
+  `add_rule` by name and got back a coroutine, because the tool decorator
+  handed back its async wrapper; no rule was written. The decorator now
+  hands back the function as written.
 
 ## [5.4.0] — 2026-12-20
 

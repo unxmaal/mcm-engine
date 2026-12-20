@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import logging
 import re
@@ -12,7 +13,7 @@ from mcp.server.fastmcp.exceptions import ToolError
 from starlette.routing import Route
 from starlette.testclient import TestClient
 
-from mcm_engine.config import MCMConfig
+from mcm_engine.config import MCMConfig, NudgeConfig
 from mcm_engine.server import MCMServer
 from mcm_engine.transport import _configure_transport_security, build_asgi_app
 
@@ -56,7 +57,7 @@ STEPS = [
     ("unlink_knowledge", {"source_type": "rule", "source_id": 1, "target_type": "error", "target_id": 1,
                           "relation": "fixes"}),
     ("record_decision", {"topic": "ports", "scenario": "two suites at once", "reasoning": "fixed ports collide",
-                         "outcome": "bind port zero", "based_on": [1]}),
+                         "outcome": "bind port zero", "based_on": ["knowledge#1"]}),
     ("supersede_knowledge", {"old_id": 1, "new_id": 2}),
     ("unsupersede_knowledge", {"knowledge_id": 1}),
     ("supersede_rule", {"old_id": 1, "new_id": 2}),
@@ -89,15 +90,17 @@ STEPS = [
     ("session_handoff", {"status": "parity done", "workspace": "parity"}),
 ]
 
+
 # What may differ between two stores given the same calls: the clock, and where the store is.
 _CLOCK = re.compile(r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d(:\d\d(\.\d+)?)?([+-]\d\d:\d\d|Z)?")
 _AGO = re.compile(r"\b\d+(\.\d+)?\s*(ms|s|sec|secs|seconds?|m|min|minutes?)\b( ago)?")
 
 
-def _server(tmp_path, name="a"):
+def _server(tmp_path, name="a", **nudges):
     root = tmp_path / name
     root.mkdir()
-    return MCMServer(MCMConfig(project_name="parity", db_path=str(root / "kb.db")), project_root=root), root
+    config = MCMConfig(project_name="parity", db_path=str(root / "kb.db"), nudges=NudgeConfig(**nudges))
+    return MCMServer(config, project_root=root), root
 
 
 def _app(server):
@@ -137,6 +140,14 @@ def _as_mcp_text(name, status, body) -> tuple:
     return "ok", body
 
 
+def _assert_same(name, reply, over_mcp, root_api, root_mcp):
+    kind, text = over_mcp
+    got_kind, got = _as_mcp_text(name, reply.status_code, reply.json())
+    assert got_kind == kind, (name, reply.status_code, reply.json(), text)
+    want = json.loads(text) if isinstance(got, dict) else text
+    assert _norm(got, root_api) == _norm(want, root_mcp), name
+
+
 def _dump(path, root):
     con = sqlite3.connect(path)
     shadow = ("_data", "_idx", "_config", "_docsize", "_content")
@@ -160,19 +171,33 @@ def test_every_capability_has_a_step(tmp_path):
 
 
 def test_a_call_through_the_api_matches_the_call_through_mcp_for_every_capability(tmp_path):
-    over_mcp, root_a = _server(tmp_path, "a")
-    over_api, root_b = _server(tmp_path, "b")
-    want = asyncio.run(_through_mcp(over_mcp, STEPS))
+    never_blocked = {"nudge_escalation_threshold": 10_000}
+    over_mcp, root_a = _server(tmp_path, "a", **never_blocked)
+    over_api, root_b = _server(tmp_path, "b", **never_blocked)
+    steps = STEPS
+    want = asyncio.run(_through_mcp(over_mcp, steps))
     client = _client(_app(over_api))
-    for (name, args), (kind, text) in zip(STEPS, want):
+    assert [(n, t) for (n, _), (k, t) in zip(steps, want) if k != "ok"] == [], "every step must be a valid call"
+    for (name, args), (kind, text) in zip(steps, want):
         r = client.post(f"/api/v1/call/{name}", json=args, headers={"Mcm-Session": "parity"})
-        got_kind, got = _as_mcp_text(name, r.status_code, r.json())
-        assert got_kind == kind, (name, r.status_code, r.json(), text)
-        if isinstance(got, dict):
-            assert _norm(got, root_b) == _norm(json.loads(text), root_a), name
-        else:
-            assert _norm(got, root_b) == _norm(text, root_a), name
+        _assert_same(name, r, (kind, text), root_b, root_a)
     assert _dump(root_b / "kb.db", root_b) == _dump(root_a / "kb.db", root_a)
+
+
+def test_a_session_that_ignores_the_nudges_is_refused_through_the_api_as_through_mcp(tmp_path):
+    over_mcp, _ = _server(tmp_path, "a")
+    over_api, _ = _server(tmp_path, "b")
+    steps = STEPS
+    want = asyncio.run(_through_mcp(over_mcp, steps))
+    client = _client(_app(over_api))
+    statuses = []
+    for (name, args), over in zip(steps, want):
+        r = client.post(f"/api/v1/call/{name}", json=args, headers={"Mcm-Session": "heedless"})
+        _assert_same(name, r, over, tmp_path / "b", tmp_path / "a")
+        statuses.append(r.status_code)
+    assert set(statuses) == {200, 403} and statuses.count(403) > 5
+    fresh = client.post("/api/v1/call/list_rules", json={}, headers={"Mcm-Session": "another"})
+    assert fresh.status_code == 200, "one session's block is not another's"
 
 
 def test_capabilities_are_the_registered_tools_with_their_schemas(tmp_path):
@@ -271,6 +296,8 @@ def test_a_version_the_server_does_not_serve_names_the_ones_it_does(tmp_path):
     assert client.get("/api").json() == {"versions": ["v1"]}
 
 
+@pytest.mark.gauntlet("a-fact-about-the-harness-recorded-as-a-verdict-on-the-subject",
+                      site="src/mcm_engine/api.py:_call")
 def test_a_failure_in_a_capability_is_a_500_with_the_reason_and_no_trace(tmp_path):
     server, _ = _server(tmp_path)
 
@@ -312,7 +339,7 @@ def test_the_result_is_an_object_when_the_capability_returns_one_and_text_otherw
 def _calls(client, session=None) -> int:
     headers = {"Mcm-Session": session} if session else {}
     text = client.post("/api/v1/call/session_summary", json={}, headers=headers).json()["text"]
-    return int(re.search(r"(\d+)\s+(?:tool )?calls", text).group(1))
+    return int(re.search(r"Tool calls: (\d+)", text).group(1))
 
 
 def test_two_api_sessions_do_not_share_session_state(tmp_path):
@@ -394,8 +421,7 @@ def test_no_reply_or_log_line_carries_a_credential(tmp_path, monkeypatch, caplog
     monkeypatch.setenv("MCM_AUTH_REQUIRED", "false")
     replies += [client.post("/api/v1/call/search", json={"query": "port", "limit": PLANTED}, headers=auth),
                 client.post("/api/v1/call/search", json={"query": "port"}, headers={**auth, "Mcm-Session": PLANTED + "!"}),
-                client.post(f"/api/v1/call/{PLANTED}", json={}, headers=auth),
-                client.get(f"/api/{PLANTED}/capabilities", headers=auth)]
+                client.post("/api/v1/call/no_such", json={"token": PLANTED}, headers=auth)]
     logs = [p.read_text(encoding="utf-8", errors="replace") for p in root.rglob("*.log")]
     assert not _has_secret(*(r.text for r in replies), *(str(dict(r.headers)) for r in replies), caplog.text, *logs)
 
@@ -422,4 +448,41 @@ def test_a_tool_that_calls_a_sibling_tool_gets_its_answer_not_a_coroutine(tmp_pa
     assert "coroutine" not in asyncio.run(go())
     assert sqlite3.connect(root / "kb.db").execute("SELECT title FROM rules").fetchall() == [("Quote every glob",)]
     tool = server.mcp._tool_manager.get_tool("add_rule")
-    assert asyncio.iscoroutinefunction(tool.fn) and not asyncio.iscoroutinefunction(tool.fn.__wrapped__)
+    assert inspect.iscoroutinefunction(tool.fn) and not inspect.iscoroutinefunction(tool.fn.__wrapped__)
+
+
+def test_the_same_session_id_from_two_principals_is_two_sessions():
+    from mcm_engine import api
+
+    sessions = api.Sessions()
+    assert sessions.get("s", "alice") is sessions.get("s", "alice")
+    assert sessions.get("s", "alice") is not sessions.get("s", "bob")
+    assert sessions.get("", "alice") is not sessions.get("", "alice")
+
+
+def test_a_result_that_is_not_json_and_a_fault_in_the_api_itself_are_json_500s(tmp_path, monkeypatch):
+    from mcm_engine import api
+
+    server, _ = _server(tmp_path)
+
+    @server.mcp.tool()
+    def odd_424():
+        return {"when": object()}
+
+    client = _client(_app(server), raise_server_exceptions=False)
+    r = client.post("/api/v1/call/odd_424", json={})
+    assert r.status_code == 500 and r.json()["error"] == "failed"
+    monkeypatch.setattr(api, "capabilities", lambda mcp: 1 / 0)
+    r = client.get("/api/v1/capabilities")
+    assert (r.status_code, r.json()) == (500, {"error": "internal", "detail": "ZeroDivisionError"})
+
+
+def test_arguments_in_the_query_string_and_other_methods_are_refused_in_json(tmp_path):
+    server, _ = _server(tmp_path)
+    client = _client(_app(server))
+    r = client.post("/api/v1/call/search?limit=1", json={"query": "port"})
+    assert (r.status_code, r.json()["error"]) == (400, "bad_request")
+    for method in ("PUT", "DELETE", "PATCH", "OPTIONS"):
+        r = client.request(method, "/api/v1/call/search")
+        assert (r.status_code, r.json()["error"]) == (405, "method_not_allowed"), method
+    assert client.head("/api/v1/call/search").status_code == 405

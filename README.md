@@ -200,6 +200,43 @@ mcm-engine serve --project-root /path/to/project \
   `--no-dns-rebinding-protection`.
 - `GET /healthz` (liveness) and `GET /readyz` (per-adapter readiness) are always mounted.
 - Optional bearer-token auth: `MCM_AUTH_REQUIRED=true` (mint tokens with `mcm-engine mint-token`).
+- The native API is served beside the MCP endpoint, under `/api/v1/` (below).
+
+#### The native API (v1)
+
+Every capability the MCP tools offer is also reachable as plain HTTP JSON, from the same
+registration: a tool added to the server appears in both with no second definition (#424).
+A program that is not an agent (a hook, a batch job, an admin script) can use it without
+speaking MCP.
+
+- `GET /api` lists the versions served. A path under a version the server does not serve
+  is a `404` whose body names the ones it does. A change that breaks a client gets a new
+  version; `v1` only gains capabilities and optional arguments.
+- `GET /api/v1/capabilities` is the schema: `{"api": "v1", "capabilities": [{"name",
+  "description", "arguments"}]}`, where `arguments` is the JSON Schema of that capability's
+  arguments, the same one MCP clients are given.
+- `POST /api/v1/call/NAME` with `Content-Type: application/json` and a JSON object of
+  arguments runs it. The reply is always a JSON object: where the capability returns a
+  JSON object, that object; otherwise `{"text": "..."}`, with a server nudge, when there is
+  one, apart in `"nudge"`.
+- Errors are JSON, `{"error": CODE, ...}`: `404 unknown_capability`, `422 bad_arguments`
+  (`detail` lists each argument and what is wrong with it; an unknown argument is refused,
+  not ignored, and values are never echoed), `403 refused` (the server will not run it now,
+  for example a session blocked until it stores or searches), `500 failed` (the capability
+  raised; `detail` is its message), `500 internal`, and `400 bad_json`, `400 bad_session`,
+  `400 bad_request`, `405 method_not_allowed`, `413 too_large`, `415 bad_content_type`.
+- Sessions: send `Mcm-Session: ID` (1 to 128 of letters, digits, `.`, `_`, `:`, `-`) and
+  calls with the same id share the state one MCP session has: call counts, nudges, the
+  checkpoint reminder. An id belongs to the token that sent it. A call with no id is its own
+  session. The server keeps the newest `MCM_API_SESSIONS` ids and forgets the oldest.
+- Auth and the `Host` check are the MCP endpoint's: the same bearer token when
+  `MCM_AUTH_REQUIRED=true`, the same `421` for a host not allowed.
+
+```sh
+curl -s http://127.0.0.1:8080/api/v1/capabilities
+curl -s -H 'Content-Type: application/json' -H 'Mcm-Session: admin-1' \
+     -d '{"query": "port", "limit": 3}' http://127.0.0.1:8080/api/v1/call/search
+```
 
 Point a client at it:
 
@@ -662,6 +699,7 @@ re-indexes on every query (O(N)), so it is not suitable for production query loa
 | `MCM_NEG_ERR_SUMMARY_CAP` | negative and error hits shown per all-scope summary search (default 3) |
 | `MCM_SEARCH_LINKED_CAP` | 3 | `search` and `report_error` follow relations one hop from each hit and append the linked entries, of any kind, after the hits. A link made by hand shows as `[answers ERROR #n]` or `[related]`; one the ruminator inferred shows as `[may answer ERROR #n]` or `[may be related]`. This is the most inferred links one kind's hits bring along, answers first; 0 shows none. Links made by hand are bounded by the search's own limit (#404) |
 | `MCM_REPORT_ERROR_BUDGET` | byte budget for the matches `report_error` returns (default 3500, `0` = no budget) |
+| `MCM_API_SESSIONS` / `MCM_API_BODY_MAX` | the native API: how many named sessions the server remembers (1024), and the largest request body in bytes (8388608) |
 | `MCM_SIFT_MAX_SPANS` / `MCM_EXPORT_PAGE_MAX` / `MCM_SCROLL_PAGE_MAX` | per-call caps for `sift_candidates` (25), `export_rules` (200), `scroll_entries` (100) |
 | `MCM_SEARCH_RANK_THRESHOLD` / `MCM_SEARCH_STALE_DAYS` / `MCM_SEARCH_EXPIRED_PENALTY` | search cut-off score (1.0), days until a hit is tagged stale (90), rank factor for expired entries (0.1) |
 | `MCM_SCORE_*` | ranking weights and saturations, unvalidated guesses kept sweepable: `W_RELEVANCE` 2.0, `W_HIT` 0.1, `W_REINFORCEMENT` 0.3, `W_CORRECTNESS` 0.5, `W_RECENCY` 0.3, `W_IMPORTANCE` 0.5, `W_SCOPE` 0.1, `PINNED_WEIGHT` 2.0, `HIT_SATURATION` 10, `REINFORCEMENT_SATURATION` 3, `CORRECTNESS_SCALE` 2, `RECENCY_WINDOW_DAYS` 30, `RECENCY_MAX_BONUS` 1 |
