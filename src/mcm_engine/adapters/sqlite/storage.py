@@ -39,6 +39,7 @@ from ...backends import (
     SessionRow,
     SnapshotRow,
     StorageIdentity,
+    VerdictRow,
 )
 from ...db import KnowledgeDB, log
 from ...schema import INTEGRITY_TRIGGERS, VERSION_SQL, migrate_core
@@ -234,7 +235,8 @@ class SqliteStorage(TypedEntries):
 
     CONTRACT_VERSION: int = CONTRACT_VERSION
     capabilities: set[Capability] = {
-        Capability.SESSION_HISTORY, Capability.RELATION_LIMIT, Capability.RELATION_ORIGIN}
+        Capability.SESSION_HISTORY, Capability.RELATION_LIMIT, Capability.RELATION_ORIGIN,
+        Capability.RUMINATE_VERDICTS}
 
     def __init__(self, db_path: str | Any = ":memory:", db: Optional[KnowledgeDB] = None):
         # Either share a KnowledgeDB instance with sibling adapters, or
@@ -772,6 +774,33 @@ class SqliteStorage(TypedEntries):
              row.relation, row.origin, row.run_id, row.source_rev, row.target_rev,
              _iso(row.created_at), row.ended_reason, _iso(row.ended_at)))
         self._db.commit()
+
+    def record_verdicts(self, rows: Sequence[VerdictRow]) -> int:
+        rows = list(rows)
+        if not rows:
+            return 0
+        with self.transaction():
+            for r in rows:
+                self._db.execute_write(
+                    "INSERT INTO ruminate_verdicts (source_type, source_id, target_type, target_id, judge, verdict, source_rev, target_rev, "
+                    "run_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now'))) "
+                    "ON CONFLICT (source_type, source_id, target_type, target_id, judge) DO UPDATE SET "
+                    "verdict = excluded.verdict, source_rev = excluded.source_rev, "
+                    "target_rev = excluded.target_rev, run_id = excluded.run_id, "
+                    "created_at = excluded.created_at",
+                    (r.source_type, r.source_id, r.target_type, r.target_id, r.judge, r.verdict,
+                     r.source_rev, r.target_rev, r.run_id, _iso(r.created_at)))
+        return len(rows)
+
+    def list_verdicts(self, *, judge: Optional[str] = None) -> list[VerdictRow]:
+        rows = self._db.execute(
+            "SELECT * FROM ruminate_verdicts WHERE (? IS NULL OR judge = ?) ORDER BY id",
+            (judge, judge)).fetchall()
+        return [VerdictRow(
+            id=r["id"], source_type=r["source_type"], source_id=r["source_id"],
+            target_type=r["target_type"], target_id=r["target_id"], judge=r["judge"],
+            verdict=r["verdict"], source_rev=r["source_rev"], target_rev=r["target_rev"],
+            run_id=r["run_id"], created_at=_parse_dt(r["created_at"])) for r in rows]
 
     # ---- Sessions + snapshots ----
 

@@ -113,7 +113,8 @@ changes that truly affect the always-required surface.
 
 `list_sessions` and the `limit=` of the relation reads (#330) were added this way, behind
 `session_history` and `relation_limit`; the version stayed 2. The relation
-origin methods (#404) are behind `relation_origin` in the same way.
+origin methods (#404) are behind `relation_origin` in the same way, and
+`record_verdicts` and `list_verdicts` (#404) behind `ruminate_verdicts`.
 
 ## How adapters declare compatibility
 

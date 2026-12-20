@@ -179,6 +179,10 @@ def migrate(
         for origin in source.list_relation_origins():
             dest.copy_relation_origin(origin)
 
+    # What the judge answered (#404), in id order; the destination numbers them again.
+    if all(Capability.RUMINATE_VERDICTS in getattr(s, "capabilities", ()) for s in (source, dest)):
+        dest.record_verdicts(source.list_verdicts())
+
     # Advance every IDENTITY past MAX(id) so future inserts don't collide.
     dest.bump_sequences()
     return report

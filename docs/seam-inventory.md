@@ -461,6 +461,8 @@ method shapes (preliminary — Phase 0 will refine):
 - `end_relation_origins(origin_ids, reason) -> int`
 - `delete_relations_by_run(run_id) -> int`
 - `copy_relation_origin(RelationOriginRow) -> None`
+- `record_verdicts(Sequence[VerdictRow]) -> int`  (capability `ruminate_verdicts`, #404)
+- `list_verdicts(judge=None) -> list[VerdictRow]`
 
 **Sessions + snapshots:**
 - `insert_session(SessionRow) -> int`
@@ -1014,3 +1016,13 @@ reads `entries` and consults it for visibility, rank terms and the hit text.
 - `schema.py`: 80, unchanged in count. Schema 27 adds the `relation_origins`
   table and its two indexes to the `CORE_SCHEMA` text, so the v26→v27
   migration has no statement of its own.
+
+## Addendum: the judge's verdict for a pair (issue #404)
+
+- `adapters/sqlite/storage.py`: 63 → 65 and `adapters/postgres/storage.py`:
+  64 → 66. `record_verdicts` is one upsert on the five key columns, run once
+  per row inside one transaction on SQLite and as one `executemany` on
+  Postgres; `list_verdicts` one SELECT.
+- `schema.py`: 80, unchanged in count. Schema 28 adds the `ruminate_verdicts`
+  table to the `CORE_SCHEMA` text, so the v27→v28 migration has no statement
+  of its own.
