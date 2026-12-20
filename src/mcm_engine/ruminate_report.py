@@ -35,9 +35,8 @@ def candidates(entries: Iterable) -> list:
     """Pairs of one kind from the shortlists, each once, most alike first."""
     best: dict = {}
     for a, ties in ruminate.shortlists(entries).items():
-        for t in ties[:PACKET_CANDIDATES]:
-            if t.ref[0] == a[0]:
-                best.setdefault(tuple(sorted((a, t.ref))), t)
+        for t in [t for t in ties if t.ref[0] == a[0]][:PACKET_CANDIDATES]:
+            best.setdefault(tuple(sorted((a, t.ref))), t)
     return sorted(best.items(), key=lambda kv: (-kv[1].score, kv[0]))
 
 

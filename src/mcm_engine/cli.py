@@ -275,6 +275,10 @@ def cmd_ruminate_report(args):
         now = datetime.fromisoformat(args.as_of).replace(tzinfo=timezone.utc) if args.as_of else None
         judge, identity = ruminate_judge.make_judge(args.judge, os.environ, ruminate_report.SAME)
         if args.labels:
+            unused = [f for f, v in (("--limit", args.limit), ("--days", args.days), ("--as-of", args.as_of),
+                                     ("--fetched", args.fetched)) if v not in (None, "")]
+            if unused:
+                raise ValueError(f"{', '.join(unused)} would be ignored with --labels, which only scores the pairs")
             labels = [_json.loads(line) for line in jsonl_lines(Path(args.labels).read_text(encoding="utf-8"))
                       if line.strip()]
             doc = ruminate_report.evaluate(_ruminate_source(args), judge, identity, labels, project=args.project)

@@ -96,6 +96,16 @@ def test_entries_of_different_kinds_are_never_asked_about(ctx):
     assert pairs(report(s, judge)) == [] and judge.seen == []
 
 
+def test_a_same_kind_candidate_below_stronger_ones_of_another_kind_is_still_read(ctx):
+    s = ctx.storage
+    filler(s)
+    a = rule(s, "first", "zeta_pool.py feeds zeta_widget through zeta_loader.py", days=1)
+    b = rule(s, "second", "keep zeta_pool.py small", days=2)
+    for i in range(rj.PACKET_CANDIDATES + 1):
+        err(s, f"crash {i} in zeta_pool.py when zeta_widget is read by zeta_loader.py")
+    assert (r(a), r(b)) in pairs(report(s, Judge("YES")))
+
+
 def test_with_no_judge_only_what_dedup_calls_a_near_duplicate_is_proposed(ctx):
     s = ctx.storage
     filler(s)
@@ -257,3 +267,6 @@ def test_the_command_prints_counts_first_and_json_on_request(tmp_path):
     assert _cli("sample", "--store", store, "--of", "duplicates", "--n", "1", "--out", str(sample)).returncode == 0
     assert json.loads(sample.read_text(encoding="utf-8").splitlines()[0])["label"] == ""
     assert _cli("report", "--store", store, "--as-of", "soon").returncode == 2
+    for extra in (("--limit", "3"), ("--days", "9"), ("--as-of", "2027-01-01"), ("--fetched", str(labels))):
+        refused = _cli("report", "--store", store, "--labels", str(labels), *extra)
+        assert refused.returncode == 2 and extra[0] in refused.stderr
