@@ -158,50 +158,121 @@ def _open_problem(e) -> bool:
     return bool(facet) and not ((e.facets or {}).get(facet) or "").strip()
 
 
+def askable(problem, note) -> bool:
+    """A pair a model is asked about: a problem with no answer of its own, and a note that is not a problem."""
+    return _open_problem(problem) and not policy_for(note.kind).answer_facet
+
+
+def _pair(problem, note) -> tuple:
+    return ((note.kind, note.id), (problem.kind, problem.id)), (revision(note), revision(problem))
+
+
 class _Asker:
-    """Asks the model about one pair and keeps the counts; three failures in a row stop the run."""
+    """Takes one pair to the model and keeps the counts; three failures in a row stop the run."""
+    patient = False
 
     def __init__(self, ask: Optional[Callable[[dict], str]], remembered: Optional[Mapping] = None):
         self.ask, self.asked, self.unclear, self.failed, self.streak, self.stopped = ask, 0, 0, 0, 0, ""
-        self.remembered, self.recalled, self.verdicts = remembered or {}, 0, []
+        self.remembered, self.recalled, self.verdicts, self.waiting = remembered or {}, 0, [], 0
 
-    def answers(self, problem, note, tie) -> bool:
-        if self.ask is None or self.stopped or not _open_problem(problem) or policy_for(note.kind).answer_facet:
-            return False
-        key = ((note.kind, note.id), (problem.kind, problem.id))
-        revs = (revision(note), revision(problem))
-        # Only a no is taken from memory: a yes whose link is gone was undone, and is asked afresh.
-        if self.remembered.get(key) == ("no", *revs):
-            self.recalled += 1
-            return False
-        self.asked += 1
+    def reply(self, problem, note, tie) -> str:
+        """yes, no, unclear or failed; nothing when the pair was not put to the model."""
         try:
             said = verdict(self.ask(question(problem, note, tie)))
         except JudgeError:
+            return "failed"
+        return "unclear" if said is None else "yes" if said else "no"
+
+    def knows(self, problem, note) -> bool:
+        """This judge already said no to the pair as it reads now."""
+        if self.ask is None or not askable(problem, note):
+            return False
+        key, revs = _pair(problem, note)
+        return self.remembered.get(key) == ("no", *revs)
+
+    def answers(self, problem, note, tie) -> Optional[bool]:
+        """True for a yes, False when the no-model rule may decide the pair, None while it waits for the model."""
+        if self.ask is None or not askable(problem, note):
+            return False
+        key, revs = _pair(problem, note)
+        # Only a no is taken from memory: a yes whose link is gone was undone, and is asked afresh.
+        if self.knows(problem, note):
+            self.recalled += 1
+            return False
+        said = "" if self.stopped else self.reply(problem, note, tie)
+        self.asked += bool(said)
+        if said == "failed":
             self.failed += 1
             self.streak += 1
-            if self.streak >= MAX_FAILURES:
+            if self.streak >= MAX_FAILURES and not self.patient:
                 self.stopped = "judge_failed"
-            return False
-        self.streak = 0
-        self.unclear += said is None
-        if said is not None:
-            self.verdicts.append({"source": _name(key[0]), "target": _name(key[1]), "verdict": "yes" if said else "no",
+        elif said:
+            self.streak = 0
+        self.unclear += said == "unclear"
+        if said in ("yes", "no", "unclear"):
+            self.verdicts.append({"source": _name(key[0]), "target": _name(key[1]), "verdict": said,
                                   "source_rev": revs[0], "target_rev": revs[1]})
-        return bool(said)
+        if said not in ("yes", "no"):
+            self.waiting += 1
+            return None
+        return said == "yes"
 
     def counts(self) -> dict:
         return {"asked": self.asked, "remembered": self.recalled, "unclear": self.unclear, "failed": self.failed,
-                "stopped": self.stopped}
+                "waiting": self.waiting, "stopped": self.stopped}
+
+
+class Collect(_Asker):
+    """Gathers what a model would be asked, up to a count and a size, and asks nothing."""
+
+    def __init__(self, remembered: Optional[Mapping], limit: int, room: int, seen: Optional[Mapping] = None):
+        super().__init__(lambda q: "", remembered)
+        self.questions, self.limit, self.room, self.seen = [], limit, room, seen or {}
+
+    def reply(self, problem, note, tie) -> str:
+        key, revs = _pair(problem, note)
+        if self.seen.get(key) == revs:
+            return ""
+        user = json.dumps(question(problem, note, tie))
+        size = len(user.encode("utf-8"))
+        if len(self.questions) >= self.limit or (self.questions and size > self.room):
+            self.stopped = "batch"
+            return ""
+        self.room -= size
+        self.questions.append({"source": _name(key[0]), "target": _name(key[1]), "user": user,
+                               "source_rev": revs[0], "target_rev": revs[1]})
+        return ""
+
+
+class Replay(_Asker):
+    """Takes each pair's answer from what a client posted; a pair with none waits."""
+    patient = True
+
+    def __init__(self, remembered: Optional[Mapping], posted: Mapping):
+        super().__init__(lambda q: "", remembered)
+        self.posted, self.used, self.changed = posted, set(), 0
+
+    def reply(self, problem, note, tie) -> str:
+        key, revs = _pair(problem, note)
+        if key not in self.posted:
+            return ""
+        said, *theirs = self.posted[key]
+        self.used.add(key)
+        if tuple(theirs) != revs:
+            self.changed += 1
+            return ""
+        return said
 
 
 def run(source, ask: Optional[Callable[[dict], str]], identity: str, *, project: str = "",
         limit: Optional[int] = None, anchors: Optional[Iterable[tuple]] = None, skip: Iterable = (),
-        remembered: Optional[Mapping] = None, clock: Callable[[], float] = time.monotonic) -> dict:
+        remembered: Optional[Mapping] = None, clock: Callable[[], float] = time.monotonic,
+        asker: Optional[_Asker] = None, shortlists: Optional[Callable] = None) -> dict:
     """Read each entry's shortlist, open problems first. A model's yes makes a note the fix of a problem; enough
     shared file names and identifiers make a pair related, up to RELATED_MAX an entry. Writes nothing. skip names
     pairs not to read; remembered maps (note, problem) to (verdict, note rev, problem rev) from earlier runs.
-    limit counts the entries that had something new to judge or find."""
+    limit counts the entries that had something new to judge or find. A pair the model gave no yes or no on
+    is left as it was, for the next run. asker stands in for the model: Collect or Replay."""
     started = clock()
     entries = ruminate.corpus(source, project=project)
     by_ref = {(e.kind, e.id): e for e in entries}
@@ -214,11 +285,11 @@ def run(source, ask: Optional[Callable[[dict], str]], identity: str, *, project:
             related.update((a, b))
     for a, b in (tuple(p) for p in skip):
         tied |= {(a, b), (b, a)}
-    lists = ruminate.shortlists(entries)
+    lists = (shortlists or ruminate.shortlists)(entries)
     wanted = set(anchors) if anchors is not None else None
     order = sorted((e for e in entries if (e.kind, e.id) in lists and (wanted is None or (e.kind, e.id) in wanted)),
                    key=lambda e: (not _open_problem(e), _stamp(e) if _open_problem(e) else "", e.kind, e.id))
-    asker, found, read = _Asker(ask, remembered), {}, 0
+    asker, found, read, held = asker or _Asker(ask, remembered), {}, 0, set()
 
     def note(a, b, relation, reason, judge):
         found.setdefault(frozenset((a, b)), {
@@ -226,7 +297,16 @@ def run(source, ask: Optional[Callable[[dict], str]], identity: str, *, project:
             "source_rev": revision(by_ref[a]), "target_rev": revision(by_ref[b])})
     for anchor in order:
         ref = (anchor.kind, anchor.id)
-        ties = [t for t in lists[ref] if (ref, t.ref) not in tied][:PACKET_CANDIDATES]
+        ties, room = [], PACKET_CANDIDATES
+        for t in lists[ref]:
+            if (ref, t.ref) in tied:
+                continue
+            # A pair already answered no costs the model nothing, so it does not use up the packet (#421).
+            if not asker.knows(anchor, by_ref[t.ref]):
+                if not room:
+                    break
+                room -= 1
+            ties.append(t)
         if not ties:
             continue
         if asker.stopped or (limit is not None and read >= limit):
@@ -234,11 +314,14 @@ def run(source, ask: Optional[Callable[[dict], str]], identity: str, *, project:
         before = (asker.asked, len(found))
         for tie in ties:
             pair = frozenset((ref, tie.ref))
-            if asker.answers(anchor, by_ref[tie.ref], tie):
+            said = asker.answers(anchor, by_ref[tie.ref], tie)
+            if said:
                 if found.pop(pair, None):
                     related.subtract(pair)
                 note(tie.ref, ref, "fixes", "the judge read the note as the cause or fix of the problem", identity)
-            elif by_marks(tie) and pair not in found and max(related[ref], related[tie.ref]) < RELATED_MAX:
+            elif said is None:
+                held.add(pair)
+            elif by_marks(tie) and pair not in found and pair not in held and max(related[ref], related[tie.ref]) < RELATED_MAX:
                 a, b = sorted((ref, tie.ref))
                 note(a, b, "related", "shares " + ", ".join(by_marks(tie)), MARKS)
                 related.update(pair)
@@ -317,6 +400,8 @@ def format_eval(doc: dict) -> str:
              f"{pct(doc['same_relation'])}",
              f"  called fixes: {doc['fixes_said']}; of those, labelled fixes: {pct(doc['fixes_precision'])}",
              f"  model asked {doc['asked']} times; unclear answers: {doc['unclear']}; failures: {doc['failed']}"]
+    if doc.get("waiting"):
+        lines.append(f"  pairs left for the next run, with no yes or no from the model: {doc['waiting']}")
     if doc["stopped"]:
         lines.append(f"  stopped early: {doc['stopped']}")
     return "\n".join(lines)
@@ -331,6 +416,8 @@ def format_run(doc: dict) -> str:
              "  by relation: " + (", ".join(f"{k} {by[k]}" for k in sorted(by)) or "none"),
              f"  model asked {doc['asked']} times; answered from earlier runs: {doc['remembered']}; "
              f"unclear answers: {doc['unclear']}; failures: {doc['failed']}"]
+    if doc.get("waiting"):
+        lines.append(f"  pairs left for the next run, with no yes or no from the model: {doc['waiting']}")
     if doc["stopped"]:
         lines.append(f"  stopped early: {doc['stopped']}")
     return "\n".join(lines)

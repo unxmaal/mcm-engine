@@ -7,6 +7,15 @@ versioning.
 ## [Unreleased]
 
 ### Added
+- **Rumination through the server** (#419, server half). Seven MCP tools hold the
+  store side: `ruminate_survey`, `ruminate_questions`, `ruminate_answers`,
+  `ruminate_marks`, `ruminate_links`, `ruminate_undo`, `ruminate_recall`. A client
+  fetches questions, asks its model, and posts the answers; it needs no database
+  access. An answer is refused when either entry or the question's wording changed
+  since it was asked. The tools and `ruminate run --store --write` walk the same
+  loop and write the same links. `MCM_RUMINATE_QUESTIONS_BATCH`, `_MAX` and
+  `_BYTES` bound one call.
+
 - **`mcm-engine ruminate report`** (#418, part of #404). Proposes duplicates
   and dead weight for a person or agent to act on, and writes nothing.
   Duplicates are pairs of one kind from the shortlists that `dedup` calls
@@ -16,6 +25,21 @@ versioning.
   relation. `--labels` scores the duplicate call on labelled pairs
   (`ruminate sample --of duplicates` writes them); `--fetched` counts the
   dead weight that a real session opened, from a `click-labels` file.
+
+### Changed
+- **A pair the model gave no yes or no on is left alone** (#419). An unclear
+  answer or a judge failure used to fall through to the shared-marks rule, which
+  could write a `related` link and so keep the pair from being asked again. Now
+  the pair waits for the next run, and `ruminate run` prints how many wait. An
+  unclear answer is now recorded as `unclear`; only a no is taken from memory.
+
+### Fixed
+- **Candidates past an entry's first 8 are asked** (#421). A pair the judge had
+  said no to kept its place among the 8 read per entry, so the rest of a longer
+  shortlist was never put to the model. A remembered no no longer counts.
+- **`ruminate recall` no longer sets `MCM_SEARCH_LINKED_CAP` while it runs**
+  (#419). In a server that changed search for every request at that moment; the
+  cap is now passed to the search as an argument.
 
 ## [5.4.0] — 2026-12-20
 

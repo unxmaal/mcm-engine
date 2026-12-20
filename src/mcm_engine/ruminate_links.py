@@ -1,7 +1,6 @@
 """#404 step 4: a run's findings stored as relations that say who made them, and can be undone, ended and counted."""
 from __future__ import annotations
 
-import os
 import re
 import secrets
 from datetime import datetime, timezone
@@ -173,9 +172,10 @@ def _query(e, df: dict) -> str:
     return " ".join(words[:2])
 
 
-def recall(ctx, pairs: Optional[list] = None, *, limit: int = 10) -> dict:
+def recall(ctx, pairs: Optional[list] = None, *, limit: int = 10, most: Optional[int] = None) -> dict:
     """For each problem and the note said to fix it: does a search on the problem's own rarest words show the
-    note, with inferred links followed and without. Pairs default to the inferred fixes links still in place."""
+    note, with inferred links followed and without. Pairs default to the inferred fixes links still in place;
+    most stops after that many."""
     from .tools import search as search_mod
 
     reads = ruminate.reads_of(ctx.storage)
@@ -190,17 +190,9 @@ def recall(ctx, pairs: Optional[list] = None, *, limit: int = 10) -> dict:
                 df[t] = df.get(t, 0) + 1
     counters = _Still(ctx.counters)
 
-    def shows(query: str, ref: tuple, cap: str) -> bool:
-        old = os.environ.get("MCM_SEARCH_LINKED_CAP")
-        os.environ["MCM_SEARCH_LINKED_CAP"] = cap
-        try:
-            out = search_mod._search_all_scopes(ctx.search, ctx.storage, counters, query, limit, [],
-                                                min_rank=0.0, project="")
-        finally:
-            if old is None:
-                del os.environ["MCM_SEARCH_LINKED_CAP"]
-            else:
-                os.environ["MCM_SEARCH_LINKED_CAP"] = old
+    def shows(query: str, ref: tuple, cap: int) -> bool:
+        out = search_mod._search_all_scopes(ctx.search, ctx.storage, counters, query, limit, [],
+                                            min_rank=0.0, project="", linked_cap=cap)
         return re.search(rf"\[{ref[0].upper()}(/\w+)? #{ref[1]}\]", out) is not None
     n = found = before = after = 0
     for row in pairs:
@@ -210,10 +202,12 @@ def recall(ctx, pairs: Optional[list] = None, *, limit: int = 10) -> dict:
         query = _query(entries[problem], df) if problem in entries and note in entries else ""
         if not query:
             continue
+        if most is not None and n >= most:
+            break
         n += 1
-        found += shows(query, problem, "0")
-        before += shows(query, note, "0")
-        after += shows(query, note, str(max(1, search_mod._linked_cap())))
+        found += shows(query, problem, 0)
+        before += shows(query, note, 0)
+        after += shows(query, note, max(1, search_mod._linked_cap()))
     return {"pairs": n, "problem_found": found, "shown_without_links": before, "shown_with_links": after,
             "share_without_links": round(before / n, 4) if n else None,
             "share_with_links": round(after / n, 4) if n else None}
