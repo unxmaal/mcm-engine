@@ -215,10 +215,10 @@ def cmd_ruminate_eval(args):
     import json as _json
     import os
     from . import ruminate_judge
+    from .jsonl import lines as jsonl_lines
 
     try:
-        labels = [_json.loads(line) for line in Path(args.labels).read_text(encoding="utf-8").splitlines()
-                  if line.strip()]
+        labels = [_json.loads(line) for line in jsonl_lines(Path(args.labels).read_text(encoding="utf-8"))]
         judge, identity = ruminate_judge.make_judge(args.judge, os.environ)
         doc = ruminate_judge.evaluate(_ruminate_source(args), judge, identity, labels, project=args.project)
     except (ruminate_judge.JudgeError, OSError, ValueError) as e:
