@@ -61,6 +61,15 @@ versioning.
   person removed an inferred link. `mcm-engine migrate` copies the rows.
   Nothing writes them yet.
 
+- **The judge's verdict for a pair is kept** (#404). A new table,
+  `ruminate_verdicts`, holds one row per note, problem and judge: the
+  verdict, a digest of each text as judged, and the run. Storage adapters that
+  declare `ruminate_verdicts` take `record_verdicts(rows)`, which stores a
+  batch in one transaction and replaces the row of a pair and judge already
+  stored, and `list_verdicts(judge=)`. A row has no tie to its entries and
+  stays when one is deleted. `mcm-engine migrate` copies the rows and numbers
+  them again. Nothing writes them yet.
+
 ### Migration
 - **Schema 27 (#404).** Additive: one new table, `relation_origins`, with two
   indexes. No existing table or column changes. A 5.x image of schema 26 still
@@ -69,6 +78,10 @@ versioning.
   on that older image: `replay-queries` without `--prepare` refuses any store
   whose schema is not its own, and `mcm-engine migrate` from it does not copy
   the new table.
+- **Schema 28 (#404).** Additive: one new table, `ruminate_verdicts`, with a
+  unique key on its pair and judge. No existing table or column changes. An
+  older image, of schema 26 or 27, keeps serving against the migrated store
+  in the same way and with the same two limits, and leaves the version at 28.
 
 ### Fixed
 - The README said the plugin runs the plain hook unless `prepared` is set. Since

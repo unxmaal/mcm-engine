@@ -297,7 +297,7 @@ def test_a_schema_26_store_migrates_and_keeps_its_relations(backend, tmp_path):
     assert len(before) == 2 and "relation_origins" not in _tables(store)
 
     s = open_context(store).storage
-    assert _raw(store, VERSION_SQL, fetch=True)[0][0] == CORE_VERSION == 27
+    assert _raw(store, VERSION_SQL, fetch=True)[0][0] == CORE_VERSION
     assert "relation_origins" in _tables(store)
     assert _raw(store, RELATIONS_SQL, fetch=True) == before
     assert s.list_relation_origins() == []
@@ -326,7 +326,7 @@ def test_a_build_of_schema_26_still_starts_on_the_migrated_store(tmp_path, monke
     del s
     monkeypatch.setattr(schema, "CORE_VERSION", 26)
     old = open_context(store).storage
-    assert _raw(store, VERSION_SQL, fetch=True)[0][0] == 27
+    assert _raw(store, VERSION_SQL, fetch=True)[0][0] == CORE_VERSION
     assert len(old.list_outgoing_relations(K, a)) == 1
     assert old.delete_relation(K, a, K, b, "related") == 1
     assert link(old, b, a)

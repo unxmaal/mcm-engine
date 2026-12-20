@@ -121,6 +121,25 @@ A `StorageBackend` records who made a link and in which run (#404).
 - **Honest fallback:** the caller writes no inferred relation, since it could
   not be told from a hand-made one or undone by run.
 
+### `Capability.RUMINATE_VERDICTS`
+
+A `StorageBackend` keeps what a judge answered for a pair of entries (#404).
+
+- **Implies:** a `ruminate_verdicts` row is one answer for a note
+  (`source_type`, `source_id`), a problem (`target_type`, `target_id`) and a
+  `judge`, and the table holds one row per those five columns. It carries the
+  `verdict`, a digest of each text judged (`source_rev`, `target_rev`), a
+  `run_id` and `created_at`. It has no foreign key: a row whose entry is gone
+  stays and its reader ignores it. `record_verdicts(rows)` stores the rows in
+  one transaction and returns the number given; a row whose five columns are
+  already stored replaces that row's verdict, revs, `run_id` and `created_at`
+  and keeps its id; an empty sequence writes nothing and returns 0; a
+  `created_at` of `None` is now. `list_verdicts(judge=None)` returns the rows
+  ordered by id.
+- **Declared by:** `SqliteStorage`, `PostgresStorage`.
+- **Honest fallback:** the caller keeps no verdicts and asks the judge again
+  about every pair on every run.
+
 ## Why an enum and not a method on the Protocol
 
 Two alternatives we rejected:

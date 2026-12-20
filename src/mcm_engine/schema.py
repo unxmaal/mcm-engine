@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from .db import KnowledgeDB, log
 
-CORE_VERSION = 27
+CORE_VERSION = 28
 
 # Unified entries (issue #179, 4.0 program #176): additive expand-step tables
 # beside the four legacy tables. One row per (kind, id); facets_json carries
@@ -558,6 +558,23 @@ CREATE INDEX IF NOT EXISTS idx_relation_origins_run ON relation_origins (run_id)
 CREATE INDEX IF NOT EXISTS idx_relation_origins_link
     ON relation_origins (source_type, source_id, target_type, target_id, relation);
 
+-- v28 (#404): what a judge answered for a note (source) and a problem
+-- (target). No foreign key: a row whose entry is gone is ignored by its reader.
+CREATE TABLE IF NOT EXISTS ruminate_verdicts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    source_type TEXT NOT NULL,
+    source_id INTEGER NOT NULL,
+    target_type TEXT NOT NULL,
+    target_id INTEGER NOT NULL,
+    judge TEXT NOT NULL,
+    verdict TEXT NOT NULL,
+    source_rev TEXT NOT NULL,
+    target_rev TEXT NOT NULL,
+    run_id TEXT,
+    created_at TEXT DEFAULT (datetime('now')),
+    UNIQUE(source_type, source_id, target_type, target_id, judge)
+);
+
 -- Numbered mid-session checkpoints
 CREATE TABLE IF NOT EXISTS snapshots (
     id INTEGER PRIMARY KEY,
@@ -1086,6 +1103,11 @@ def _migrate_v26_to_v27(db: KnowledgeDB) -> None:
     log("Migration v26->v27: relation_origins table (applied via CORE_SCHEMA)")
 
 
+def _migrate_v27_to_v28(db: KnowledgeDB) -> None:
+    """v27 -> v28: the ruminate_verdicts table (issue #404), applied via CORE_SCHEMA."""
+    log("Migration v27->v28: ruminate_verdicts table (applied via CORE_SCHEMA)")
+
+
 def _migrate_v24_to_v25(db: KnowledgeDB) -> None:
     """v24 -> v25: the quarantine table (issue #275), applied via CORE_SCHEMA. The
     storage adapter moves any recalled rule into it and renews the triggers."""
@@ -1126,6 +1148,7 @@ _MIGRATIONS = [
     (24, 25, _migrate_v24_to_v25),
     (25, 26, _migrate_v25_to_v26),
     (26, 27, _migrate_v26_to_v27),
+    (27, 28, _migrate_v27_to_v28),
 ]
 
 

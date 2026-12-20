@@ -117,6 +117,9 @@ class Capability(StrEnum):
     #: Storage adapter records who made a relation and in which run, and deletes a run's relations (#404).
     RELATION_ORIGIN = "relation_origin"
 
+    #: Storage adapter keeps what a judge answered for a pair of entries, one row per pair and judge (#404).
+    RUMINATE_VERDICTS = "ruminate_verdicts"
+
 
 # ---------------------------------------------------------------------------
 # Row dataclasses — the boundary shape between engine and adapter.
@@ -381,6 +384,23 @@ class RelationOriginRow:
     created_at: Optional[datetime] = None
     ended_reason: Optional[str] = None
     ended_at: Optional[datetime] = None
+
+
+@dataclass
+class VerdictRow:
+    """What a judge answered for a note (source) and a problem (target) (#404).
+    The revs are digests of the text judged; the row names no entry by key."""
+    source_type: str
+    source_id: int
+    target_type: str
+    target_id: int
+    judge: str
+    verdict: str
+    source_rev: str
+    target_rev: str
+    run_id: Optional[str] = None
+    id: int = 0
+    created_at: Optional[datetime] = None
 
 
 @dataclass
@@ -695,6 +715,17 @@ class StorageBackend(Protocol):
 
     def copy_relation_origin(self, row: RelationOriginRow) -> None:
         """Capability RELATION_ORIGIN: store one origin row as it is, id included, for a store copy."""
+        ...
+
+    def record_verdicts(self, rows: Sequence[VerdictRow]) -> int:
+        """Capability RUMINATE_VERDICTS: store the rows in one transaction. A row
+        whose source, target and judge are already stored replaces that row's
+        verdict, revs, run_id and created_at. ``row.id`` is not used; a
+        ``created_at`` of None is now. Returns the number of rows given."""
+        ...
+
+    def list_verdicts(self, *, judge: Optional[str] = None) -> list[VerdictRow]:
+        """Capability RUMINATE_VERDICTS: ordered by id; includes rows whose entry is gone."""
         ...
 
     # ---- Sessions + snapshots ----
