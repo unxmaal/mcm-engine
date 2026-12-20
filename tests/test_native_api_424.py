@@ -22,7 +22,7 @@ RULE = {"title": "Bind port zero in tests", "keywords": "port, tests",
         "content": "Ask the system for a free port; a fixed one collides when two suites run."}
 RULE_2 = {"title": "Quote globs in zsh", "keywords": "zsh, glob",
           "content": "An unquoted star with no match stops the command in zsh."}
-KN = ("knowledge", 1)
+JUDGE = "local:fake"
 
 # Every capability, in an order where the ids each step names already exist. A capability with no step fails
 # test_every_capability_has_a_step, so a new one cannot skip the comparison.
@@ -36,8 +36,22 @@ STEPS = [
     ("add_rule", RULE),
     ("add_rule", RULE_2),
     ("import_rules", {"rules": [{"title": "Log to a file", "keywords": "logs", "content": "Long output goes to a file."}]}),
+    ("report_error", {"error_text": "w1_widget crashed on start", "context": "widget service"}),
+    ("add_rule", {"title": "Warm the widget", "keywords": "w1", "content": "w1_widget needs a warm cache before start."}),
     ("search", {"query": "port", "limit": 5}),
     ("search", {"query": "port", "limit": 5, "detail": "full"}),
+    ("ruminate_survey", {}),
+    ("ruminate_questions", {"judge": JUDGE}),
+    ("ruminate_answers", lambda seen: {
+        "judge": JUDGE, "question_rev": seen["ruminate_questions"]["question_rev"],
+        "answers": [{**{k: q[k] for k in ("source", "target", "source_rev", "target_rev")},
+                     "verdict": "yes" if "w1_widget" in q["user"] else "no"}
+                    for q in seen["ruminate_questions"]["questions"]]}),
+    ("ruminate_marks", lambda seen: {"judge": JUDGE, "run_id": seen["ruminate_answers"]["run_id"]}),
+    ("ruminate_links", {}),
+    ("ruminate_recall", {"pairs": 5}),
+    ("ruminate_undo", lambda seen: {"run_id": seen["ruminate_answers"]["run_id"]}),
+    ("ruminate_links", {"settle": True}),
     ("get_entry", {"entity_type": "knowledge", "entry_id": 1}),
     ("scroll_entries", {"entity_type": "knowledge", "limit": 5}),
     ("read_rule", {"file_path": "rules/none.md"}),
@@ -91,7 +105,8 @@ STEPS = [
 ]
 
 
-# What may differ between two stores given the same calls: the clock, and where the store is.
+# What may differ between two stores given the same calls: the clock, where the store is, and a run's minted id.
+_RUN = re.compile(r"rum-\d{8}T\d{6}Z-[0-9a-f]{8}")
 _CLOCK = re.compile(r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d(:\d\d(\.\d+)?)?([+-]\d\d:\d\d|Z)?")
 _AGO = re.compile(r"\b\d+(\.\d+)?\s*(ms|s|sec|secs|seconds?|m|min|minutes?)\b( ago)?")
 
@@ -113,7 +128,7 @@ def _client(app, **kw):
 
 def _norm(value, root):
     text = value if isinstance(value, str) else json.dumps(value, sort_keys=True, default=str)
-    return _AGO.sub("<dur>", _CLOCK.sub("<ts>", text.replace(str(root), "<dir>")))
+    return _AGO.sub("<dur>", _CLOCK.sub("<ts>", _RUN.sub("<run>", text.replace(str(root), "<dir>"))))
 
 
 def _mcp_text(result) -> str:
@@ -121,14 +136,37 @@ def _mcp_text(result) -> str:
     return "".join(b.text for b in blocks)
 
 
+def _args(args, seen):
+    return args(seen) if callable(args) else args
+
+
+def _note(seen, name, value):
+    """Keep a step's reply, as an object when it is one, for a later step whose arguments depend on it."""
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            pass
+    seen[name] = value
+
+
 async def _through_mcp(server, steps):
-    out = []
+    out, seen = [], {}
     for name, args in steps:
         try:
-            out.append(("ok", _mcp_text(await server.mcp.call_tool(name, args))))
+            out.append(("ok", _mcp_text(await server.mcp.call_tool(name, _args(args, seen)))))
+            _note(seen, name, out[-1][1])
         except ToolError as e:
             out.append(("failed", str(e)))
     return out
+
+
+def _through_api(client, steps, session):
+    seen = {}
+    for name, args in steps:
+        reply = client.post(f"/api/v1/call/{name}", json=_args(args, seen), headers={"Mcm-Session": session})
+        _note(seen, name, reply.json())
+        yield name, reply
 
 
 def _as_mcp_text(name, status, body) -> tuple:
@@ -178,21 +216,22 @@ def test_a_call_through_the_api_matches_the_call_through_mcp_for_every_capabilit
     want = asyncio.run(_through_mcp(over_mcp, steps))
     client = _client(_app(over_api))
     assert [(n, t) for (n, _), (k, t) in zip(steps, want) if k != "ok"] == [], "every step must be a valid call"
-    for (name, args), (kind, text) in zip(steps, want):
-        r = client.post(f"/api/v1/call/{name}", json=args, headers={"Mcm-Session": "parity"})
-        _assert_same(name, r, (kind, text), root_b, root_a)
+    for (name, r), over in zip(_through_api(client, steps, "parity"), want):
+        _assert_same(name, r, over, root_b, root_a)
+    asked = json.loads(want[[n for n, _ in steps].index("ruminate_questions")][1])["questions"]
+    wrote = json.loads(want[[n for n, _ in steps].index("ruminate_answers")][1])
+    assert asked and wrote["written"] >= 1, "the rumination steps must ask a real question and write a real link"
     assert _dump(root_b / "kb.db", root_b) == _dump(root_a / "kb.db", root_a)
 
 
 def test_a_session_that_ignores_the_nudges_is_refused_through_the_api_as_through_mcp(tmp_path):
     over_mcp, _ = _server(tmp_path, "a")
     over_api, _ = _server(tmp_path, "b")
-    steps = STEPS
+    steps = [s for s in STEPS if not callable(s[1])]
     want = asyncio.run(_through_mcp(over_mcp, steps))
     client = _client(_app(over_api))
     statuses = []
-    for (name, args), over in zip(steps, want):
-        r = client.post(f"/api/v1/call/{name}", json=args, headers={"Mcm-Session": "heedless"})
+    for (name, r), over in zip(_through_api(client, steps, "heedless"), want):
         _assert_same(name, r, over, tmp_path / "b", tmp_path / "a")
         statuses.append(r.status_code)
     assert set(statuses) == {200, 403} and statuses.count(403) > 5
@@ -433,6 +472,8 @@ def test_search_bench_times_a_search_through_the_api(tmp_path):
     asyncio.run(server.mcp.call_tool("add_knowledge", {"topic": "port-zero", "summary": "Tests bind port zero."}))
     rep = sb.run(server, ["port"], n=1, repeat=1)
     assert rep["http"]["api_one_ms"] > 0 and rep["http"]["one_ms"] > 0
+    assert rep["http"]["api_in_flight"] == 1
+    assert rep["http"]["api_same_ids"] is True and rep["http"]["api_serial_same_ids"] is True
     assert "through the API" in sb.format_report(rep)
 
 
@@ -511,3 +552,41 @@ def test_each_tool_wrapper_hands_back_the_function_as_written(wrap):
 
     assert not inspect.iscoroutinefunction(inner) and inner(2) == "inner 2"
     assert _mcp_text(asyncio.run(mcp.call_tool("outer", {"n": 3}))) == "outer inner 3"
+
+
+def test_the_library_internals_the_api_leans_on_are_still_there(tmp_path):
+    """The API has no registration of its own: it reads FastMCP's. If the library moves one of these, say which."""
+    import inspect as _inspect
+
+    from mcp.server.fastmcp.tools.base import Tool
+    from mcp.server.transport_security import TransportSecurityMiddleware
+
+    server, _ = _server(tmp_path)
+    mcp = server.mcp
+    why = "mcm_engine.api needs {} of the mcp library ({}); it moved, so the native API cannot {}"
+    manager = getattr(mcp, "_tool_manager", None)
+    assert manager is not None, why.format("FastMCP._tool_manager", "private", "find any capability")
+    for name, use in (("list_tools", "list capabilities"), ("get_tool", "look one up")):
+        assert callable(getattr(manager, name, None)), why.format(f"ToolManager.{name}", "private", use)
+    tool = manager.get_tool("search")
+    assert isinstance(tool, Tool) and manager.get_tool("no_such_tool") is None, \
+        why.format("ToolManager.get_tool returning None for an unknown name", "private", "answer 404")
+    assert isinstance(getattr(tool, "parameters", None), dict) and "properties" in tool.parameters, \
+        why.format("Tool.parameters", "the JSON Schema", "publish schemas or refuse unknown arguments")
+    meta = getattr(tool, "fn_metadata", None)
+    assert hasattr(meta, "arg_model") and callable(getattr(meta, "pre_parse_json", None)), \
+        why.format("Tool.fn_metadata.arg_model and .pre_parse_json", "private", "tell bad arguments (422) from a failure")
+    assert list(_inspect.signature(Tool.run).parameters)[:3] == ["self", "arguments", "context"], \
+        why.format("Tool.run(arguments, context)", "internal", "run a capability")
+    with pytest.raises(ToolError) as caught:
+        asyncio.run(Tool.from_function(lambda: 1 / 0, name="boom").run({}))
+    assert isinstance(caught.value.__cause__, ZeroDivisionError), \
+        why.format("ToolError.__cause__ carrying the tool's own exception", "internal", "tell refused (403) from failed")
+    assert hasattr(mcp.settings, "transport_security"), \
+        why.format("FastMCP.settings.transport_security", "public setting", "apply the MCP host check")
+    check = _inspect.signature(TransportSecurityMiddleware.validate_request)
+    assert list(check.parameters) == ["self", "request", "is_post"] and _inspect.iscoroutinefunction(
+        TransportSecurityMiddleware.validate_request), \
+        why.format("TransportSecurityMiddleware.validate_request(request, is_post)", "internal", "apply the MCP host check")
+    assert callable(getattr(mcp, "get_context", None)) and callable(getattr(mcp, "tool", None)), \
+        why.format("FastMCP.get_context and FastMCP.tool", "public", "pass a context or wrap registration (offload, sizes)")

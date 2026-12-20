@@ -264,13 +264,23 @@ async def _http(server, probe: Probe, queries: list[str], repeat: int, limit: in
         await lookup(queries[:1])
         await through_api(queries[:1])
         session, one, many, api_one, api_many = [], [], [], [], []
-        peak = 0
+        peak = api_peak = 0
+        api_same = api_serial_same = True
         for _ in range(repeat):
             session.append(await lookup([]))
             for q in dict.fromkeys(queries):
                 one.append(await lookup([q]))
+            probe.take()
+            for q in queries:
                 api_one.append(await through_api([q]))
+            want = _ids_by_query(probe.take()["found"])
+            for q in reversed(queries):  # the control: a search moves hit counts, so order alone can change a result
+                api_one.append(await through_api([q]))
+            api_serial_same = (_ids_by_query(probe.take()["found"]) == want) and api_serial_same
             api_many.append(await through_api(queries))
+            got = probe.take()
+            api_peak = max(api_peak, got["peak"])
+            api_same = (_ids_by_query(got["found"]) == want) and api_same
             probe.take()
             many.append(await lookup(queries))
             peak = max(peak, probe.take()["peak"])
@@ -280,7 +290,8 @@ async def _http(server, probe: Probe, queries: list[str], repeat: int, limit: in
     one_ms, n_ms = statistics.median(one), statistics.median(many)
     return {"n": len(queries), "session_ms": statistics.median(session), "one_ms": one_ms,
             "n_ms": n_ms, "in_flight": peak, "n_over_one": n_ms / one_ms,
-            "api_one_ms": statistics.median(api_one), "api_n_ms": statistics.median(api_many)}
+            "api_one_ms": statistics.median(api_one), "api_n_ms": statistics.median(api_many),
+            "api_in_flight": api_peak, "api_same_ids": api_same, "api_serial_same_ids": api_serial_same}
 
 
 async def _run(server, queries, n, repeat, limit, http) -> dict:
@@ -350,6 +361,9 @@ def format_report(rep: dict) -> str:
             f"{http['n_over_one']:.2f}x one search, {http['in_flight']} running at a time",
             f"over HTTP, through the API, no session to open, median of {rep['repeat']}",
             f"  {'1 search':<26}{http['api_one_ms']:>9.1f} ms",
-            f"  {f'{n} searches at once':<26}{http['api_n_ms']:>9.1f} ms",
+            f"  {f'{n} searches at once':<26}{http['api_n_ms']:>9.1f} ms  "
+            f"{http['api_in_flight']} running at a time, "
+            f"same entries found: {'yes' if http['api_same_ids'] else 'NO'} "
+            f"(one after another in the other order: {'yes' if http['api_serial_same_ids'] else 'NO'})",
         ]
     return "\n".join(lines)
