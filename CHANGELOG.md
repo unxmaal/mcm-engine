@@ -21,14 +21,16 @@ versioning.
   words with it, with no model. Both read through the path that changes no
   hit counter.
 
-- **`mcm-engine ruminate run`** (#404, step 3). A judge reads each entry with
-  its shortlist and names ties, open problems first. `--judge local` (the
-  default) asks a model on this machine or network, `hosted` one elsewhere,
-  `none` no model at all. `local` refuses an address off the network, so
-  entry text leaves it only when `hosted` is chosen by name. Entries reach the
-  judge as data; a tie to an entry it was not shown, or of a kind that would
-  replace an entry, is refused and counted. This step prints findings and
-  writes no relation.
+- **`mcm-engine ruminate run`, `ruminate sample` and `ruminate eval`** (#404,
+  step 3). `run` reads each entry with its shortlist, open problems first, and
+  prints the ties found; it writes no relation. For an open problem and a
+  note the model is asked one yes/no question: does the note record the cause
+  or the fix of this exact problem. A yes is a `fixes` finding. A pair that
+  shares two file names or identifiers is `related` with no model. `--judge
+  local` (the default) asks a model on this machine or network and refuses
+  any other address, `hosted` one elsewhere, `none` asks nothing. `sample`
+  writes pairs to label by hand and `eval` scores a judge against them. The
+  store's own field and tool names no longer tie entries.
 
 - **A relation's origin and run** (#404). A new table, `relation_origins`,
   records for a link what made it, in which run, and the content hash of both

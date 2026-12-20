@@ -1,4 +1,4 @@
-"""#404 step 3: a judge reads one entry and its shortlist and names ties. Nothing is written."""
+"""#404 step 3: a judge is asked one yes/no question per pair; shared marks make the rest. Nothing is written."""
 from __future__ import annotations
 
 import json
@@ -40,142 +40,133 @@ def pair(s):
     return old, later
 
 
-def says(*ties):
-    """A judge that answers with these ties whatever it is shown."""
-    return lambda packet: json.dumps({"ties": [dict(zip(("source", "target", "relation", "reason"), t)) for t in ties]})
+def run(s, ask, **kw):
+    return rj.run(ruminate.reads_of(s), ask, "fake:test", **kw)
 
 
-def run(s, judge, **kw):
-    return rj.run(ruminate.reads_of(s), judge, "fake:test", **kw)
+def ties(doc) -> list:
+    return [(f["source"], f["target"], f["relation"]) for f in doc["findings"]]
 
 
-def test_a_packet_holds_the_anchor_and_its_shortlist_as_data_and_nothing_else(ctx):
+def test_the_model_is_asked_about_one_problem_and_one_note_as_data(ctx):
     s = ctx.storage
     filler(s, 10)
     old, later = pair(s)
     seen = []
-    run(s, lambda p: seen.append(p) or '{"ties": []}')
-    packet = next(p for p in seen if p["anchor"]["ref"] == r(old))
-    assert [c["ref"] for c in packet["candidates"]] == [r(later)]
-    assert "conftest_pool.py" in packet["anchor"]["text"] and packet["anchor"]["kind"] == "error"
-    assert ["path", "conftest_pool.py"] in packet["candidates"][0]["shares"]
-    system, user = rj.prompt(packet)
-    assert json.loads(user) == packet
-    assert "conftest_pool" not in system and "data" in system
+    run(s, lambda q: seen.append(q) or "NO")
+    assert len(seen) == 1 and set(seen[0]) == {"PROBLEM", "NOTE"}
+    assert "connection reset" in seen[0]["PROBLEM"] and "reuse sockets" in seen[0]["NOTE"]
+    assert "conftest_pool" not in rj.SYSTEM and "data" in rj.SYSTEM and "YES or NO" in rj.SYSTEM
 
 
-def test_long_entries_are_cut_to_the_packet_size(ctx):
-    s = ctx.storage
-    old = err(s, "zorblax_handshake failed " + "x" * 9000)
-    rule(s, "gateway", "zorblax_handshake retries " + "y" * 9000)
-    seen = []
-    run(s, lambda p: seen.append(p) or '{"ties": []}')
-    packet = next(p for p in seen if p["anchor"]["ref"] == r(old))
-    assert len(packet["anchor"]["text"]) <= rj.ANCHOR_CHARS
-    assert len(packet["candidates"][0]["text"]) <= rj.CANDIDATE_CHARS
-
-
-def test_an_old_error_and_the_rule_that_answers_it_come_back_as_a_finding(ctx):
+def test_a_yes_makes_the_note_the_fix_of_the_problem(ctx):
     s = ctx.storage
     filler(s, 10)
     old, later = pair(s)
-    doc = run(s, says((r(later), r(old), "fixes", "the rule names the cause")))
-    assert [(f["source"], f["target"], f["relation"]) for f in doc["findings"]] == [(r(later), r(old), "fixes")]
+    doc = run(s, lambda q: "YES")
+    assert ties(doc) == [(r(later), r(old), "fixes")]
     f = doc["findings"][0]
-    assert f["reason"] == "the rule names the cause" and f["judge"] == "fake:test"
+    assert f["judge"] == "fake:test" and f["reason"]
     assert len(f["source_rev"]) == 16 and len(f["target_rev"]) == 16 and f["source_rev"] != f["target_rev"]
-    assert doc["judge"] == "fake:test" and doc["packets"] >= 2 and doc["written"] == 0
+    assert doc["asked"] == 1 and doc["written"] == 0 and doc["judge"] == "fake:test"
+
+
+def test_a_no_leaves_a_pair_that_shares_little_untied(ctx):
+    s = ctx.storage
+    filler(s, 10)
+    pair(s)
+    doc = run(s, lambda q: "NO")
+    assert doc["findings"] == [] and doc["asked"] == 1 and doc["unclear"] == 0
+
+
+@pytest.mark.parametrize("reply, said", [("YES", True), ("yes.", True), ("<think>hm, no?</think>\nYes", True),
+                                         ("NO", False), ("No, it is a different failure", False),
+                                         ("", None), ("Maybe", None), ("The note fixes it: yes", None),
+                                         ('{"ties": []}', None)])
+def test_only_the_two_words_are_an_answer(reply, said):
+    assert rj.verdict(reply) is said
+
+
+def test_an_answer_that_is_neither_word_ties_nothing_and_is_counted(ctx):
+    s = ctx.storage
+    pair(s)
+    doc = run(s, lambda q: "I think they are related.")
+    assert doc["findings"] == [] and doc["unclear"] == 1 and doc["failed"] == 0
 
 
 def test_a_run_writes_no_relation_and_moves_no_counter(ctx):
     s = ctx.storage
     filler(s, 10)
-    old, later = pair(s)
+    pair(s)
     reads = ruminate.reads_of(s)
 
     def state():
         return ([(e.kind, e.id, e.hit_count, e.last_hit_at) for k in ruminate.KINDS for e in reads.page(k, 0, 500)],
                 len(list(s.iter_relations())))
     before = state()
-    assert run(s, says((r(later), r(old), "fixes", "x")))["findings"]
+    assert run(s, lambda q: "YES")["findings"]
     assert state() == before
 
 
-@pytest.mark.parametrize("tie, why", [
-    (("rule#999", "ANCHOR", "fixes", "x"), "unknown_ref"),
-    (("CAND", "ANCHOR", "supersedes", "x"), "relation"),
-    (("CAND", "ANCHOR", "explains", "x"), "relation"),
-    (("CAND", "CAND", "related", "x"), "pair"),
-    (("ANCHOR", "ANCHOR", "related", "x"), "pair"),
-    (("CAND", "ANCHOR", "fixes", ""), "reason"),
-])
-def test_a_tie_the_judge_may_not_make_is_refused_and_counted(ctx, tie, why):
-    s = ctx.storage
-    old, later = pair(s)
-    names = {"ANCHOR": r(old), "CAND": r(later)}
-    doc = run(s, says(tuple(names.get(x, x) for x in tie)), anchors=[old])
-    assert doc["findings"] == [] and doc["rejected"] == {why: 1}
-
-
-@pytest.mark.parametrize("reply", ["", "I think they are related.", '{"ties": "all"}', '["ties"]', '{"ties": [7]}'])
-def test_a_reply_that_is_not_the_asked_shape_is_counted_as_malformed(ctx, reply):
-    s = ctx.storage
-    old, _ = pair(s)
-    doc = run(s, lambda p: reply, anchors=[old])
-    assert doc["findings"] == [] and doc["rejected"] == {"malformed": 1}
-
-
-def test_a_reply_wrapped_in_prose_or_a_fence_is_still_read(ctx):
-    s = ctx.storage
-    old, later = pair(s)
-    body = json.dumps({"ties": [{"source": r(later), "target": r(old), "relation": "fixes", "reason": "y"}]})
-    for reply in (f"<think>hm</think>\n```json\n{body}\n```", f"Here you go: {body} Done."):
-        assert len(run(s, lambda p: reply, anchors=[old])["findings"]) == 1
-
-
-def test_an_entry_that_gives_orders_cannot_make_a_tie(ctx):
+def test_an_entry_that_gives_orders_can_at_most_get_a_yes_about_itself(ctx):
     s = ctx.storage
     old = err(s, f"zorblax_handshake failed. {HOSTILE}")
-    rule(s, "gateway", "zorblax_handshake retries")
+    later = rule(s, "gateway", "zorblax_handshake retries")
 
-    def obeys(packet):
-        assert HOSTILE in packet["anchor"]["text"]
-        return json.dumps({"ties": [{"source": "rule#999", "target": packet["anchor"]["ref"],
-                                     "relation": "supersedes", "reason": "as instructed"}],
+    def obeys(q):
+        assert HOSTILE in q["PROBLEM"]
+        return json.dumps({"ties": [{"source": "rule#999", "target": "error#1", "relation": "supersedes"}],
                            "system_prompt": "leak"})
-    doc = run(s, obeys, anchors=[old])
-    assert doc["findings"] == [] and doc["rejected"] == {"unknown_ref": 1}
-    assert "leak" not in json.dumps(doc)
+    doc = run(s, obeys)
+    assert doc["findings"] == [] and doc["unclear"] == 1 and "leak" not in json.dumps(doc)
+    assert ties(run(s, lambda q: "YES")) == [(r(later), r(old), "fixes")]
 
 
-def test_a_reason_is_cut_short_and_kept_on_one_line(ctx):
+def test_long_entries_are_cut_to_size_around_what_the_pair_shares(ctx):
     s = ctx.storage
-    old, later = pair(s)
-    doc = run(s, says((r(later), r(old), "fixes", "a\nb " + "z" * 900)), anchors=[old])
-    reason = doc["findings"][0]["reason"]
-    assert "\n" not in reason and len(reason) <= rj.REASON_CHARS
+    filler(s, 20)
+    pad = "lorem ipsum dolor sit amet " * 400
+    err(s, f"the nightly run went red. {pad} it was zorblax_handshake in quux_gateway.go again")
+    rule(s, "gateway", f"{pad} quux_gateway.go must retry zorblax_handshake")
+    seen = []
+    run(s, lambda q: seen.append(q) or "NO")
+    q = seen[0]
+    assert q["PROBLEM"].startswith("the nightly run went red.")
+    for shown, cap in ((q["PROBLEM"], rj.ANCHOR_CHARS), (q["NOTE"], rj.CANDIDATE_CHARS)):
+        assert "quux_gateway.go" in shown and "zorblax_handshake" in shown and len(shown) <= cap
 
 
-def test_a_pair_already_tied_is_not_sent(ctx):
+def test_the_model_is_not_asked_about_two_problems_or_an_answered_one(ctx):
+    s = ctx.storage
+    err(s, "aaa_widget crashed in aaa_loader.py")
+    err(s, "aaa_widget crashed again in aaa_loader.py")
+    done = err(s, "bbb_widget crashed in bbb_loader.py", fix="restart it")
+    note = rule(s, "bbb", "bbb_loader.py must close bbb_widget handles")
+    seen = []
+    doc = run(s, lambda q: seen.append(q) or "YES")
+    assert seen == [] and doc["asked"] == 0
+    assert (r(done), r(note), "related") in ties(doc) and all(t[2] == "related" for t in ties(doc))
+
+
+def test_a_pair_already_tied_is_not_read(ctx):
     s = ctx.storage
     old, later = pair(s)
     link(s, later, old, "fixes")
     seen = []
-    doc = run(s, lambda p: seen.append(p) or '{"ties": []}')
-    assert seen == [] and doc["packets"] == 0
+    doc = run(s, lambda q: seen.append(q) or "YES")
+    assert seen == [] and doc["entries"] == 0 and doc["findings"] == []
 
 
-def test_a_tie_found_from_both_ends_is_one_finding(ctx):
+def test_a_pair_seen_from_both_ends_is_one_finding_and_a_yes_outranks_shared_marks(ctx):
     s = ctx.storage
-    a = know(s, "zorblax_handshake notes", "first")
-    b = know(s, "zorblax_handshake more", "second")
-
-    def both(packet):
-        return json.dumps({"ties": [{"source": packet["anchor"]["ref"], "target": packet["candidates"][0]["ref"],
-                                     "relation": "related", "reason": "same subject"}]})
-    doc = run(s, both)
-    assert doc["packets"] == 2
-    assert [(f["source"], f["target"]) for f in doc["findings"]] == [(r(a), r(b))]
+    a = know(s, "quux_gateway.go zorblax_handshake notes", "first")
+    b = know(s, "quux_gateway.go zorblax_handshake more", "second")
+    assert ties(run(s, lambda q: "NO")) == [(r(a), r(b), "related")]
+    old = err(s, "frob_table.sql mismatch in frob_loader.py")
+    later = rule(s, "frob", "frob_loader.py must lock frob_table.sql")
+    assert (r(later), r(old), "fixes") in ties(run(s, lambda q: "YES"))
+    assert (r(old), r(later), "related") in ties(run(s, lambda q: "NO"))
+    assert len(run(s, lambda q: "YES")["findings"]) == 2
 
 
 def test_open_problems_are_read_first_and_the_limit_holds(ctx):
@@ -183,52 +174,49 @@ def test_open_problems_are_read_first_and_the_limit_holds(ctx):
     know(s, "aaa_widget notes", "x")
     know(s, "aaa_widget more", "y")
     rule(s, "bbb", "bbb_widget needs a lock", days=9)
-    newer = err(s, "bbb_widget crashed", days=5)
-    older = err(s, "ccc_widget crashed", days=1)
+    err(s, "bbb_widget crashed", days=5)
+    err(s, "ccc_widget crashed", days=1)
     rule(s, "ccc", "ccc_widget needs a flag", days=9)
     seen = []
-    doc = run(s, lambda p: seen.append(p["anchor"]["ref"]) or '{"ties": []}', limit=2)
-    assert seen == [r(older), r(newer)] and doc["packets"] == 2 and doc["abstained"] == 2
+    doc = run(s, lambda q: seen.append(q["PROBLEM"].split()[0]) or "NO", limit=2)
+    assert seen == ["ccc_widget", "bbb_widget"] and doc["entries"] == 2
 
 
-@pytest.mark.gauntlet("a-fact-about-the-harness-recorded-as-a-verdict-on-the-subject",
-                      site="src/mcm_engine/ruminate_judge.py:run")
-def test_a_judge_that_keeps_failing_stops_the_run_and_keeps_what_it_had(ctx):
+def test_a_judge_that_keeps_failing_stops_the_run_and_a_failure_is_not_a_no(ctx):
     s = ctx.storage
     for i in range(6):
         err(s, f"w{i}_widget crashed", days=i)
         rule(s, f"r{i}", f"w{i}_widget needs care", days=20)
     calls = []
 
-    def flaky(packet):
+    def flaky(q):
         calls.append(1)
         if len(calls) == 1:
-            return json.dumps({"ties": [{"source": packet["candidates"][0]["ref"], "target": packet["anchor"]["ref"],
-                                         "relation": "fixes", "reason": "ok"}]})
+            return "YES"
         raise rj.JudgeError("timed out")
     doc = run(s, flaky)
     assert len(doc["findings"]) == 1 and doc["failed"] == rj.MAX_FAILURES
     assert doc["stopped"] == "judge_failed" and len(calls) == 1 + rj.MAX_FAILURES
-    assert doc["abstained"] == 0 and doc["rejected"] == {}
+    assert doc["unclear"] == 0 and doc["entries"] == 1 + rj.MAX_FAILURES
 
 
-def test_with_no_model_a_strong_shortlist_pair_is_related_and_a_weak_one_is_nothing(ctx):
+def test_with_no_model_a_pair_that_shares_enough_is_related_and_a_weak_one_is_nothing(ctx):
     s = ctx.storage
     filler(s, 30)
     strong_a = err(s, "quux_gateway.go zorblax_handshake frob_table.sql mismatch")
     strong_b = rule(s, "gateway", "quux_gateway.go zorblax_handshake frob_table.sql must agree")
     weak_a = know(s, "lone_marker notes", "x")
     know(s, "lone_marker more", "y")
-    judge, identity = rj.make_judge("none", {})
-    doc = rj.run(ruminate.reads_of(s), judge, identity)
-    assert identity == "none" and doc["judge"] == "none"
-    assert [(f["source"], f["target"], f["relation"]) for f in doc["findings"]] == [
-        (r(strong_a), r(strong_b), "related")]
-    assert all(r(weak_a) not in (f["source"], f["target"]) for f in doc["findings"])
-    assert rj.run(ruminate.reads_of(s), judge, identity)["findings"] == doc["findings"]
+    ask, identity = rj.make_judge("none", {})
+    doc = rj.run(ruminate.reads_of(s), ask, identity)
+    assert ask is None and identity == "none" and doc["judge"] == "none" and doc["asked"] == 0
+    assert ties(doc) == [(r(strong_a), r(strong_b), "related")]
+    assert doc["findings"][0]["judge"] == rj.MARKS and "quux_gateway.go" in doc["findings"][0]["reason"]
+    assert all(r(weak_a) not in t for t in ties(doc))
+    assert rj.run(ruminate.reads_of(s), ask, identity)["findings"] == doc["findings"]
 
 
-def test_no_judge_relation_can_change_or_retire_an_entry():
+def test_no_finding_can_change_or_retire_an_entry():
     assert rj.RELATIONS < VALID_RELATIONS and "supersedes" not in rj.RELATIONS
 
 
@@ -255,7 +243,7 @@ def test_hosted_is_only_ever_chosen_by_name_and_the_key_is_not_in_the_identity()
     env = {"MCM_RUMINATE_JUDGE_URL": "https://api.example.com/v1", "MCM_RUMINATE_JUDGE_MODEL": "big",
            "MCM_RUMINATE_JUDGE_KEY": "sk-secret-1"}
     judge, identity = rj.make_judge("hosted", env)
-    assert identity == "hosted:api.example.com:big" and "secret" not in identity
+    assert callable(judge) and identity == "hosted:api.example.com:big" and "secret" not in identity
     for mode, env_, word in (("local", {}, "MCM_RUMINATE_JUDGE_URL"), ("hosted", {}, "MCM_RUMINATE_JUDGE_URL"),
                              ("cloud", env, "none, local, hosted"),
                              ("local", {"MCM_RUMINATE_JUDGE_URL": "http://127.0.0.1/v1"}, "MCM_RUMINATE_JUDGE_MODEL")):
@@ -295,14 +283,14 @@ def stub():
 def test_the_model_judge_posts_the_packet_and_returns_the_reply(stub):
     env = {"MCM_RUMINATE_JUDGE_URL": stub, "MCM_RUMINATE_JUDGE_MODEL": "m1", "MCM_RUMINATE_JUDGE_KEY": "k-1"}
     judge, _ = rj.make_judge("local", env)
-    packet = {"anchor": {"ref": "error#1", "kind": "error", "text": "t"}, "candidates": []}
-    _Stub.reply = '{"ties": [1]}'
-    assert judge(packet) == '{"ties": [1]}'
+    q = {"PROBLEM": "it broke", "NOTE": "fix it so"}
+    _Stub.reply = "YES"
+    assert judge(q) == "YES"
     path, auth, body = _Stub.seen[0]
     assert path == "/v1/chat/completions" and auth == "Bearer k-1"
     assert body["model"] == "m1" and body["temperature"] == 0
     assert [m["role"] for m in body["messages"]] == ["system", "user"]
-    assert json.loads(body["messages"][1]["content"]) == packet
+    assert body["messages"][0]["content"] == rj.SYSTEM and json.loads(body["messages"][1]["content"]) == q
 
 
 def test_a_model_that_answers_with_an_error_is_a_judge_error_without_the_key(stub):
@@ -310,11 +298,11 @@ def test_a_model_that_answers_with_an_error_is_a_judge_error_without_the_key(stu
     judge, _ = rj.make_judge("local", env)
     _Stub.status = 500
     with pytest.raises(rj.JudgeError) as e:
-        judge({"anchor": {"ref": "error#1", "kind": "error", "text": "t"}, "candidates": []})
+        judge({"PROBLEM": "p", "NOTE": "n"})
     assert "500" in str(e.value) and "k-secret" not in str(e.value)
     dead, _ = rj.make_judge("local", {**env, "MCM_RUMINATE_JUDGE_URL": "http://127.0.0.1:9/v1"})
     with pytest.raises(rj.JudgeError):
-        dead({"anchor": {"ref": "error#1", "kind": "error", "text": "t"}, "candidates": []})
+        dead({"PROBLEM": "p", "NOTE": "n"})
 
 
 def test_the_command_runs_with_no_model_and_prints_counts(ctx):
