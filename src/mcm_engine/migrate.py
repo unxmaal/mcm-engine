@@ -19,7 +19,7 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from urllib.parse import urlparse
 
-from .backends import EntityType, Entry, StorageBackend
+from .backends import Capability, EntityType, Entry, StorageBackend
 
 _REPORT_FIELD: dict[str, str] = {
     "knowledge": "knowledge", "negative": "negative", "error": "errors", "rule": "rules",
@@ -173,6 +173,11 @@ def migrate(
         # dest that shouldn't happen, but ignore quietly if it does.
         if result is not None:
             report.relations += 1
+
+    # Who made which link (#404); ids kept, so bump_sequences below covers them.
+    if all(Capability.RELATION_ORIGIN in getattr(s, "capabilities", ()) for s in (source, dest)):
+        for origin in source.list_relation_origins():
+            dest.copy_relation_origin(origin)
 
     # Advance every IDENTITY past MAX(id) so future inserts don't collide.
     dest.bump_sequences()

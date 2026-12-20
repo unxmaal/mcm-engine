@@ -112,7 +112,8 @@ should go through capabilities. Bumping `CONTRACT_VERSION` is reserved for
 changes that truly affect the always-required surface.
 
 `list_sessions` and the `limit=` of the relation reads (#330) were added this way, behind
-`session_history` and `relation_limit`; the version stayed 2.
+`session_history` and `relation_limit`; the version stayed 2. The relation
+origin methods (#404) are behind `relation_origin` in the same way.
 
 ## How adapters declare compatibility
 

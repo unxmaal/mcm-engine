@@ -96,6 +96,31 @@ A `StorageBackend` bounds a relation read in the query (#330).
 - **Honest fallback:** the caller does not pass `limit`, reads every row and
   cuts the list itself.
 
+### `Capability.RELATION_ORIGIN`
+
+A `StorageBackend` records who made a link and in which run (#404).
+
+- **Implies:** a `relation_origins` row names its link by `source_type`,
+  `source_id`, `target_type`, `target_id` and `relation`, never by a relation
+  id, which SQLite gives to the next relation once the newest is deleted.
+  `insert_relation_with_origin(row, origin, run_id, source_rev, target_rev)`
+  writes the relation and its origin row in one transaction and returns the
+  relation id; it returns `None` and writes nothing if the relation exists or
+  an end names no entry. `list_relation_origins(run_id=None)` returns the rows
+  ordered by origin id. `end_relation_origins(origin_ids, reason)` deletes
+  the relation of each origin row not already ended, if it is still there,
+  stamps `ended_reason` and `ended_at`, and returns the number of rows
+  stamped. `delete_relations_by_run(run_id)` deletes the relations whose link
+  matches an un-ended origin row of the run, then all the run's origin rows,
+  and returns the number of relations deleted. `copy_relation_origin(row)`
+  stores one row as it is, for a store copy. A relation deleted any other way
+  leaves its origin row un-ended: the record that a person removed an inferred
+  link. More than one origin row may name the same link. A relation with no
+  un-ended origin row was made by hand.
+- **Declared by:** `SqliteStorage`, `PostgresStorage`.
+- **Honest fallback:** the caller writes no inferred relation, since it could
+  not be told from a hand-made one or undone by run.
+
 ## Why an enum and not a method on the Protocol
 
 Two alternatives we rejected:

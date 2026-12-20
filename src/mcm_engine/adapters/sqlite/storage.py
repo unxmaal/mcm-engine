@@ -24,13 +24,14 @@ import sqlite3
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Iterator, Optional
+from typing import Any, Iterator, Optional, Sequence
 
 from ...backends import (
     CONTRACT_VERSION,
     Capability,
     EntityType,
     KnowledgeRow,
+    RelationOriginRow,
     RelationRow,
     RuleEventRow,
     RuleRow,
@@ -232,7 +233,8 @@ class SqliteStorage(TypedEntries):
     """StorageBackend implementation against SQLite + FTS5."""
 
     CONTRACT_VERSION: int = CONTRACT_VERSION
-    capabilities: set[Capability] = {Capability.SESSION_HISTORY, Capability.RELATION_LIMIT}
+    capabilities: set[Capability] = {
+        Capability.SESSION_HISTORY, Capability.RELATION_LIMIT, Capability.RELATION_ORIGIN}
 
     def __init__(self, db_path: str | Any = ":memory:", db: Optional[KnowledgeDB] = None):
         # Either share a KnowledgeDB instance with sibling adapters, or
@@ -705,6 +707,68 @@ class SqliteStorage(TypedEntries):
         if limit is not None:
             sql, params = sql + " ORDER BY id LIMIT ?", (*params, limit)
         return [_relation_from_row(r) for r in self._db.execute(sql, params).fetchall()]
+
+    def insert_relation_with_origin(
+        self, row: RelationRow, origin: str, run_id: str,
+        source_rev: Optional[str], target_rev: Optional[str],
+    ) -> Optional[int]:
+        link = (row.source_type.value, row.source_id, row.target_type.value, row.target_id,
+                row.relation)
+        with self.transaction():
+            try:
+                new_id = self._db.execute_write(
+                    "INSERT INTO relations (source_type, source_id, target_type, target_id, relation, note) VALUES (?, ?, ?, ?, ?, ?)",
+                    (*link, row.note)).lastrowid
+            except sqlite3.IntegrityError:
+                return None  # it exists, or an end names no entry; the statement wrote nothing
+            self._db.execute_write(
+                "INSERT INTO relation_origins (source_type, source_id, target_type, target_id, relation, origin, run_id, source_rev, target_rev) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (*link, origin, run_id, source_rev, target_rev))
+        return new_id
+
+    def list_relation_origins(self, *, run_id: Optional[str] = None) -> list[RelationOriginRow]:
+        rows = self._db.execute(
+            "SELECT * FROM relation_origins WHERE (? IS NULL OR run_id = ?) ORDER BY id",
+            (run_id, run_id)).fetchall()
+        return [RelationOriginRow(
+            id=r["id"], source_type=r["source_type"], source_id=r["source_id"],
+            target_type=r["target_type"], target_id=r["target_id"], relation=r["relation"],
+            origin=r["origin"], run_id=r["run_id"],
+            source_rev=r["source_rev"], target_rev=r["target_rev"],
+            created_at=_parse_dt(r["created_at"]), ended_reason=r["ended_reason"],
+            ended_at=_parse_dt(r["ended_at"])) for r in rows]
+
+    def end_relation_origins(self, origin_ids: Sequence[int], reason: str) -> int:
+        ids = _json.dumps([int(i) for i in origin_ids])
+        with self.transaction():
+            self._db.execute_write(
+                "DELETE FROM relations WHERE (source_type, source_id, target_type, target_id, relation) IN "
+                "(SELECT source_type, source_id, target_type, target_id, relation FROM relation_origins WHERE ended_reason IS NULL "
+                "AND id IN (SELECT value FROM json_each(?)))", (ids,))
+            return self._db.execute_write(
+                "UPDATE relation_origins SET ended_reason = ?, ended_at = datetime('now') "
+                "WHERE ended_reason IS NULL AND id IN (SELECT value FROM json_each(?))",
+                (reason, ids)).rowcount
+
+    def delete_relations_by_run(self, run_id: str) -> int:
+        with self.transaction():
+            n = self._db.execute_write(
+                "DELETE FROM relations WHERE (source_type, source_id, target_type, target_id, relation) IN "
+                "(SELECT source_type, source_id, target_type, target_id, relation FROM relation_origins WHERE run_id = ? AND ended_reason IS NULL)",
+                (run_id,)).rowcount
+            self._db.execute_write("DELETE FROM relation_origins WHERE run_id = ?", (run_id,))
+        return n
+
+    def copy_relation_origin(self, row: RelationOriginRow) -> None:
+        self._db.execute_write(
+            "INSERT INTO relation_origins (id, source_type, source_id, target_type, target_id, relation, origin, run_id, source_rev, target_rev, "
+            "created_at, ended_reason, ended_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')), ?, ?)",
+            (row.id or None, row.source_type, row.source_id, row.target_type, row.target_id,
+             row.relation, row.origin, row.run_id, row.source_rev, row.target_rev,
+             _iso(row.created_at), row.ended_reason, _iso(row.ended_at)))
+        self._db.commit()
 
     # ---- Sessions + snapshots ----
 

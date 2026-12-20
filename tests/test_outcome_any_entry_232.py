@@ -122,7 +122,7 @@ def test_outcomes_recorded_before_this_version_stay_with_their_rule(backend, tmp
     ctx = open_context(store)
     s = ctx.storage
     assert _raw(store, "SELECT version FROM _mcm_versions WHERE component = 'core'",
-                fetch=True)[0][0] == CORE_VERSION == 26
+                fetch=True)[0][0] == CORE_VERSION
     assert [a for a, _ in s.list_outcomes("rule", 1)] == ["judge", "judge2", "judge"]
     assert s.list_outcomes("knowledge", 1) == []
     assert sorted(_raw(store, "SELECT rule_id, actor FROM rule_outcomes WHERE kind = 'rule'",

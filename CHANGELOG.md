@@ -32,6 +32,28 @@ versioning.
   writes pairs to label by hand and `eval` scores a judge against them. The
   store's own field and tool names no longer tie entries.
 
+- **A relation's origin and run** (#404). A new table, `relation_origins`,
+  records for a link what made it, in which run, and the content hash of both
+  ends at the time. A row names its link by source, target and relation, not
+  by a relation id, which SQLite reuses. Storage adapters that declare
+  `relation_origin` take `insert_relation_with_origin` (the relation and its
+  origin in one transaction), `list_relation_origins(run_id=)`,
+  `end_relation_origins(origin_ids, reason)` (removes the relation and stamps
+  why) and `delete_relations_by_run(run_id)`, which removes one run's
+  relations and leaves hand-made ones and other runs. An origin row stays
+  un-ended when its relation is deleted any other way, as the record that a
+  person removed an inferred link. `mcm-engine migrate` copies the rows.
+  Nothing writes them yet.
+
+### Migration
+- **Schema 27 (#404).** Additive: one new table, `relation_origins`, with two
+  indexes. No existing table or column changes. A 5.x image of schema 26 still
+  starts and serves against the migrated store: it logs that the schema is
+  newer and runs without migrating, and leaves the version at 27. Two limits
+  on that older image: `replay-queries` without `--prepare` refuses any store
+  whose schema is not its own, and `mcm-engine migrate` from it does not copy
+  the new table.
+
 ### Fixed
 - The README said the plugin runs the plain hook unless `prepared` is set. Since
   5.3.0 it runs prepared unless `prepared` is 0.

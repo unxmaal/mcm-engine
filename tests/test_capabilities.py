@@ -75,7 +75,7 @@ def test_capability_values_are_lowercase_strings():
 
 # ---- what each reference adapter declares ----------------------------------
 
-STORAGE_CAPABILITIES = {"session_history", "relation_limit"}
+STORAGE_CAPABILITIES = {"session_history", "relation_limit", "relation_origin"}
 
 
 def test_the_relation_limit_is_in_the_statement_sqlite_runs(tmp_path):
