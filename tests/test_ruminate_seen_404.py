@@ -166,3 +166,14 @@ def test_the_command_remembers_and_prints_counts_not_verdicts(ctx):
     assert out.returncode == 0, out.stderr
     doc = json.loads(out.stdout)
     assert "verdicts" not in doc and doc["recorded"] == 0 and doc["remembered"] == 0 and doc["written"] == 1
+
+
+def test_a_problem_with_more_candidates_than_one_packet_is_read_to_the_end(ctx):
+    s = ctx.storage
+    err(s, "w0_widget crashed", days=1)
+    for i in range(11):
+        rule(s, f"note {i}", f"w0_widget needs care, part {i}", days=60 + i)
+    assert rj.PACKET_CANDIDATES == 8
+    asked = [go(s, lambda q: "NO", run_id=f"run-{n}")[2] for n in range(3)]
+    assert asked == [8, 3, 0]
+    assert len(s.list_verdicts(judge=rl.memory_of(ME))) == 11 and list(s.iter_relations()) == []

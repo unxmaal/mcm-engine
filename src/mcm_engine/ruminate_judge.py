@@ -100,12 +100,13 @@ def _is_local(host: str, declared: Iterable[str]) -> bool:
     return ip.is_loopback or ip.is_private or ip.is_link_local
 
 
-def _model_judge(url: str, model: str, key: str, timeout: float, max_tokens: int) -> Callable[[dict], str]:
+def _model_judge(url: str, model: str, key: str, timeout: float, max_tokens: int,
+                 system: Optional[str] = None) -> Callable[[dict], str]:
     endpoint = url.rstrip("/") + "/chat/completions"
 
     def ask(q: dict) -> str:
         body = json.dumps({"model": model, "temperature": 0, "max_tokens": max_tokens,
-                           "messages": [{"role": "system", "content": SYSTEM},
+                           "messages": [{"role": "system", "content": system or SYSTEM},
                                         {"role": "user", "content": json.dumps(q)}]}).encode("utf-8")
         headers = {"Content-Type": "application/json", **({"Authorization": f"Bearer {key}"} if key else {})}
         try:
@@ -120,9 +121,9 @@ def _model_judge(url: str, model: str, key: str, timeout: float, max_tokens: int
     return ask
 
 
-def make_judge(mode: str, env: Mapping[str, str]) -> tuple:
+def make_judge(mode: str, env: Mapping[str, str], system: Optional[str] = None) -> tuple:
     """The model to ask for a mode (None for none) and the name it is recorded under. A model off this network
-    is only used as hosted."""
+    is only used as hosted. system replaces the question it is asked."""
     if mode not in MODES:
         raise JudgeError(f"judge {mode!r} is not one of none, local, hosted")
     if mode == "none":
@@ -144,7 +145,7 @@ def make_judge(mode: str, env: Mapping[str, str]) -> tuple:
         except ValueError:
             return default
     ask = _model_judge(url, model, env.get("MCM_RUMINATE_JUDGE_KEY", ""), number("MCM_RUMINATE_JUDGE_TIMEOUT", 120.0),
-                       int(number("MCM_RUMINATE_JUDGE_MAX_TOKENS", 16)))
+                       int(number("MCM_RUMINATE_JUDGE_MAX_TOKENS", 16)), system)
     return ask, f"local:{model}" if mode == "local" else f"hosted:{host}:{model}"
 
 
@@ -182,13 +183,20 @@ class _Asker:
             return "failed"
         return "unclear" if said is None else "yes" if said else "no"
 
+    def knows(self, problem, note) -> bool:
+        """This judge already said no to the pair as it reads now."""
+        if self.ask is None or not askable(problem, note):
+            return False
+        key, revs = _pair(problem, note)
+        return self.remembered.get(key) == ("no", *revs)
+
     def answers(self, problem, note, tie) -> Optional[bool]:
         """True for a yes, False when the no-model rule may decide the pair, None while it waits for the model."""
         if self.ask is None or not askable(problem, note):
             return False
         key, revs = _pair(problem, note)
         # Only a no is taken from memory: a yes whose link is gone was undone, and is asked afresh.
-        if self.remembered.get(key) == ("no", *revs):
+        if self.knows(problem, note):
             self.recalled += 1
             return False
         said = "" if self.stopped else self.reply(problem, note, tie)
@@ -289,7 +297,16 @@ def run(source, ask: Optional[Callable[[dict], str]], identity: str, *, project:
             "source_rev": revision(by_ref[a]), "target_rev": revision(by_ref[b])})
     for anchor in order:
         ref = (anchor.kind, anchor.id)
-        ties = [t for t in lists[ref] if (ref, t.ref) not in tied][:PACKET_CANDIDATES]
+        ties, room = [], PACKET_CANDIDATES
+        for t in lists[ref]:
+            if (ref, t.ref) in tied:
+                continue
+            # A pair already answered no costs the model nothing, so it does not use up the packet (#421).
+            if not asker.knows(anchor, by_ref[t.ref]):
+                if not room:
+                    break
+                room -= 1
+            ties.append(t)
         if not ties:
             continue
         if asker.stopped or (limit is not None and read >= limit):

@@ -425,3 +425,60 @@ def test_a_store_that_cannot_hold_origins_says_so(ctx, tools, monkeypatch):
                      ("ruminate_links", {}), ("ruminate_undo", dict(run_id=rl.new_run_id()))):
         out = call(tools, name, **kw)
         assert out["error"] == "store" and "cannot record who made a relation" in out["detail"], name
+
+
+def test_recall_leaves_the_environment_alone(ctx, tools, monkeypatch):
+    from mcm_engine.tools import search as search_mod
+    pair(ctx.storage, 1)
+    client(tools)
+    real, during = search_mod._search_all_scopes, []
+
+    def watched(*a, **kw):
+        during.append((os.environ.get("MCM_SEARCH_LINKED_CAP"), kw.get("linked_cap")))
+        return real(*a, **kw)
+    monkeypatch.setattr(search_mod, "_search_all_scopes", watched)
+    for held_in_env, cap in (("7", 7), (None, 3)):
+        during.clear()
+        if held_in_env is None:
+            monkeypatch.delenv("MCM_SEARCH_LINKED_CAP", raising=False)
+        else:
+            monkeypatch.setenv("MCM_SEARCH_LINKED_CAP", held_in_env)
+        doc = rl.recall(ctx)
+        assert doc["pairs"] == 1 and (doc["shown_without_links"], doc["shown_with_links"]) == (0, 1)
+        assert during == [(held_in_env, 0), (held_in_env, 0), (held_in_env, cap)]
+        assert os.environ.get("MCM_SEARCH_LINKED_CAP") == held_in_env
+
+
+def test_a_search_that_starts_inside_another_keeps_its_own_link_cap(ctx, tools, monkeypatch):
+    from mcm_engine.tools import search as search_mod
+    s = ctx.storage
+    old, later = pair(s, 1)
+    client(tools)
+    first_inside, second_done, real, out = threading.Event(), threading.Event(), search_mod._inferred_links, {}
+
+    def held(*a, **kw):
+        if threading.current_thread().name == "first" and not first_inside.is_set():
+            first_inside.set()
+            assert second_done.wait(20)
+        return real(*a, **kw)
+    monkeypatch.setattr(search_mod, "_inferred_links", held)
+
+    def go(cap):
+        out[cap] = search_mod._search_all_scopes(ctx.search, s, rl._Still(ctx.counters), "crashed", 10, [],
+                                                 min_rank=0.0, project="", linked_cap=cap)
+    first = threading.Thread(target=go, args=(0,), name="first")
+    first.start()
+    assert first_inside.wait(20)
+    go(3)
+    second_done.set()
+    first.join(30)
+    assert f"[RULE #{later[1]}]" not in out[0] and f"#{old[1]}]" in out[0]
+    assert f"[may answer ERROR #{old[1]}]" in out[3]
+
+
+def test_a_client_is_sent_every_candidate_of_a_problem_not_only_the_first_packet(ctx, tools):
+    s = ctx.storage
+    err(s, "w0_widget crashed", days=1)
+    for i in range(11):
+        rule(s, f"note {i}", f"w0_widget needs care, part {i}", days=60 + i)
+    assert client(tools, answer=lambda user: "NO")["asked"] == 11

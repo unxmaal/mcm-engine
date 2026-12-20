@@ -20,7 +20,7 @@ import hashlib
 import math
 import re
 from collections import Counter
-from typing import Iterable
+from typing import Iterable, Optional
 
 from .tunables import env_float
 
@@ -109,10 +109,23 @@ class _UnionFind:
             self._parent[ra] = rb
 
 
+NEAR_DUPLICATE = 0.9
+
+
+def pair_similarity(a: str, b: str, *, signature=None, min_entropy: Optional[float] = None) -> Optional[float]:
+    """The estimate find_near_duplicates verifies one pair with; None when either text is too thin to compare."""
+    if min(shannon_entropy(a), shannon_entropy(b)) < (MIN_ENTROPY if min_entropy is None else min_entropy):
+        return None
+    if normalize(a) == normalize(b):
+        return 1.0
+    signature = signature or minhash_signature
+    return _signature_similarity(signature(a), signature(b))
+
+
 def find_near_duplicates(
     items: Iterable[tuple],
     *,
-    threshold: float = 0.9,
+    threshold: float = NEAR_DUPLICATE,
     num_perm: int = NUM_PERM,
     min_entropy: float = MIN_ENTROPY,
 ) -> list[list]:

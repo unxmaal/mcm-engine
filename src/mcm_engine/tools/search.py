@@ -286,7 +286,8 @@ def _inferred_links(storage, etype, eid) -> set | None:
     return {(o.source_type, o.source_id, o.target_type, o.target_id, o.relation) for o in rows if not o.ended_reason}
 
 
-def _spread_linked(etype, top, storage, counters, *, include_archived, cap, detail="summary", shown=None):
+def _spread_linked(etype, top, storage, counters, *, include_archived, cap, detail="summary", shown=None,
+                   linked_cap=None):
     """One hop over the relations graph from the direct hits (#35, #404): entries of any kind linked to a hit,
     appended after the hits and never ranked above one. An entry that fixes a hit is marked as answering it,
     anything else as related; a link the ruminator inferred says "may", and those are capped apart. Read-only."""
@@ -317,7 +318,8 @@ def _spread_linked(etype, top, storage, counters, *, include_archived, cap, deta
                 (guessed if guess else hand).append((other, "[may be related]" if guess else "[related]"))
             skip.add(other)
     out: list[str] = []
-    for bucket, room in (((answers + hand), cap), ((guessed_answers + guessed), _linked_cap())):
+    for bucket, room in (((answers + hand), cap), ((guessed_answers + guessed),
+                          _linked_cap() if linked_cap is None else max(0, linked_cap))):
         for (otype, oid), tag in bucket:
             if room <= 0:
                 break
@@ -444,6 +446,7 @@ def _collect_scopes(
     detail: DetailLevel = "summary",
     detail_by_type: dict | None = None,
     ids_out: list | None = None,
+    linked_cap: int | None = None,
 ) -> dict[EntityType, list[str]]:
     """Formatted hits per entity scope. ``detail_by_type`` overrides ``detail``
     for single scopes (report_error keeps errors at full detail)."""
@@ -482,7 +485,7 @@ def _collect_scopes(
         for et, (top, cap, d) in tops.items():
             if top:
                 out[et] += _spread_linked(et, top, storage, counters, include_archived=include_archived,
-                                          cap=cap, detail=d, shown=shown)
+                                          cap=cap, detail=d, shown=shown, linked_cap=linked_cap)
         return out
 
     # Issue #201: a natural-mode backend decides its OR fallback per call, so
@@ -515,12 +518,13 @@ def _search_all_scopes(
     detail: DetailLevel = "summary",
     ids_out: list | None = None,
     blocks_out: dict | None = None,
+    linked_cap: int | None = None,
 ) -> str:
-    """``blocks_out`` receives the rendered hits per kind."""
+    """``blocks_out`` receives the rendered hits per kind. ``linked_cap`` stands in for MCM_SEARCH_LINKED_CAP."""
     blocks = _collect_scopes(
         search_backend, storage, counters, query, limit,
         min_rank=min_rank, project=project, entity_types=entity_types,
-        include_archived=include_archived, detail=detail, ids_out=ids_out,
+        include_archived=include_archived, detail=detail, ids_out=ids_out, linked_cap=linked_cap,
     )
     results: list[str] = [hit for etype in _SCOPE_ORDER for hit in blocks.get(etype, [])]
     if blocks_out is not None:

@@ -74,8 +74,6 @@ def test_what_a_hit_was_inferred_to_fix_is_not_shown(ctx):
     assert "zubblefish" not in find(ctx, "quaxolotl")
 
 
-@pytest.mark.gauntlet("each-half-verified-against-its-own-spec-the-seam-against-nothing",
-                      site="env:MCM_SEARCH_LINKED_CAP")
 def test_inferred_links_are_capped_and_answers_come_first(ctx, monkeypatch):
     s = ctx.storage
     old = err(s, "quaxolotl handshake reset")
