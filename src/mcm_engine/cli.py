@@ -145,13 +145,17 @@ def cmd_consolidate(args):
     print(format_report(rep))
 
 
-def _ruminate_source(args):
-    from . import ruminate
+def _ruminate_storage(args):
     from .replay_queries import open_context
     if "://" not in args.store and not Path(args.store).is_file():
         print(f"ruminate: no store at {args.store}", file=sys.stderr)
         sys.exit(2)
-    return ruminate.reads_of(open_context(args.store, ensure=False).storage)
+    return open_context(args.store, ensure=False).storage
+
+
+def _ruminate_source(args):
+    from . import ruminate
+    return ruminate.reads_of(_ruminate_storage(args))
 
 
 def cmd_ruminate_survey(args):
@@ -185,19 +189,59 @@ def cmd_ruminate_shortlist(args):
 
 
 def cmd_ruminate_run(args):
-    """Judge each entry's shortlist and print the ties found (#404). Writes no relation."""
+    """Judge each entry's shortlist and print the ties found (#404); --write stores them as relations."""
     import json as _json
     import os
-    from . import ruminate_judge
+    from . import ruminate, ruminate_judge, ruminate_links
 
     try:
         judge, identity = ruminate_judge.make_judge(args.judge, os.environ)
     except ruminate_judge.JudgeError as e:
         print(f"ruminate run: {e}", file=sys.stderr)
         sys.exit(2)
-    doc = ruminate_judge.run(_ruminate_source(args), judge, identity, project=args.project, limit=args.limit)
+    storage = _ruminate_storage(args)
+    try:
+        skip = ruminate_links.settled(storage) if args.write else ()
+        doc = ruminate_judge.run(ruminate.reads_of(storage), judge, identity, project=args.project, limit=args.limit,
+                                 skip=skip)
+        if args.write:
+            doc.update(ruminate_links.write(storage, doc, ruminate_links.new_run_id()))
+    except ruminate_links.LinkError as e:
+        print(f"ruminate run: {e}", file=sys.stderr)
+        sys.exit(2)
     print(_json.dumps(doc, indent=2) if args.json else ruminate_judge.format_run(doc))
     sys.exit(1 if doc["stopped"] else 0)
+
+
+def cmd_ruminate_links(args):
+    """Count how the ruminator's links have fared (#404); --settle ends the stale ones."""
+    import json as _json
+    from . import ruminate, ruminate_links
+
+    storage = _ruminate_storage(args)
+    try:
+        if args.settle:
+            n = ruminate_links.settle(storage, ruminate.reads_of(storage))
+            print(_json.dumps({"ended": n}) if args.json else f"{n} stale links ended")
+            return
+        doc = ruminate_links.audit(storage, ruminate.reads_of(storage))
+    except ruminate_links.LinkError as e:
+        print(f"ruminate links: {e}", file=sys.stderr)
+        sys.exit(2)
+    print(_json.dumps(doc, indent=2) if args.json else ruminate_links.format_audit(doc))
+
+
+def cmd_ruminate_undo(args):
+    """Remove every link one run made (#404)."""
+    import json as _json
+    from . import ruminate_links
+
+    try:
+        n = ruminate_links.undo(_ruminate_storage(args), args.run)
+    except ruminate_links.LinkError as e:
+        print(f"ruminate undo: {e}", file=sys.stderr)
+        sys.exit(2)
+    print(_json.dumps({"run_id": args.run, "removed": n}) if args.json else f"{n} links of run {args.run} removed")
 
 
 def cmd_ruminate_sample(args):
@@ -2345,6 +2389,12 @@ def main():
                         help="none: no model, shared file names and identifiers only; local: a model on this "
                              "machine or network; hosted: a model elsewhere, which is sent entry text")
     ru_run.add_argument("--limit", type=int, default=None, help="read at most this many entries, open problems first")
+    ru_run.add_argument("--write", action="store_true",
+                        help="store the ties as relations marked as the ruminator's; see ruminate links and undo")
+    ru_links = ru_sub.add_parser("links", help="count how the ruminator's links have fared")
+    ru_links.add_argument("--settle", action="store_true", help="end the links whose entries changed or left")
+    ru_undo = ru_sub.add_parser("undo", help="remove every link one run made")
+    ru_undo.add_argument("--run", required=True, help="the run id that ruminate run --write printed")
     ru_sample = ru_sub.add_parser("sample", help="write pairs to label by hand, for scoring a judge")
     ru_sample.add_argument("--n", type=int, default=60)
     ru_sample.add_argument("--seed", type=int, default=0)
@@ -2353,9 +2403,11 @@ def main():
     ru_eval.add_argument("--labels", required=True, help="the labelled JSON-lines file")
     ru_eval.add_argument("--judge", default="local", choices=("none", "local", "hosted"))
     for sp, fn in ((ru_survey, cmd_ruminate_survey), (ru_short, cmd_ruminate_shortlist), (ru_run, cmd_ruminate_run),
-                   (ru_sample, cmd_ruminate_sample), (ru_eval, cmd_ruminate_eval)):
+                   (ru_sample, cmd_ruminate_sample), (ru_eval, cmd_ruminate_eval), (ru_links, cmd_ruminate_links),
+                   (ru_undo, cmd_ruminate_undo)):
         sp.add_argument("--store", required=True, help="a SQLite file or a Postgres DSN")
-        sp.add_argument("--project", default="", help="only this project's entries and those with none")
+        if sp not in (ru_links, ru_undo):
+            sp.add_argument("--project", default="", help="only this project's entries and those with none")
         sp.add_argument("--json", action="store_true")
         sp.set_defaults(func=fn)
 

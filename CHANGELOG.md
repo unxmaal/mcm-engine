@@ -21,6 +21,14 @@ versioning.
   words with it, with no model. Both read through the path that changes no
   hit counter.
 
+- **`ruminate run --write`, `ruminate links` and `ruminate undo`** (#404,
+  step 4). `--write` stores a run's ties as relations, each with who made it,
+  a run id and a digest of both entries. `ruminate links` counts them as
+  standing, stale or removed by someone, by maker and by run, and `--settle`
+  ends the stale ones. `ruminate undo --run ID` removes one run's links. A
+  pair the ruminator linked before is not judged again, so a link someone
+  removed is not made again. Hand-made relations are never counted or
+  touched.
 - **`mcm-engine ruminate run`, `ruminate sample` and `ruminate eval`** (#404,
   step 3). `run` reads each entry with its shortlist, open problems first, and
   prints the ties found; it writes no relation. For an open problem and a

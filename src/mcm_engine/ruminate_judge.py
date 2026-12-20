@@ -178,10 +178,10 @@ class _Asker:
 
 
 def run(source, ask: Optional[Callable[[dict], str]], identity: str, *, project: str = "",
-        limit: Optional[int] = None, anchors: Optional[Iterable[tuple]] = None,
+        limit: Optional[int] = None, anchors: Optional[Iterable[tuple]] = None, skip: Iterable = (),
         clock: Callable[[], float] = time.monotonic) -> dict:
     """Read each entry's shortlist, open problems first. A model's yes makes a note the fix of a problem; enough
-    shared file names and identifiers make a pair related. Returns findings; no relation is written."""
+    shared file names and identifiers make a pair related. Returns findings and writes nothing; skip names pairs not to read."""
     started = clock()
     entries = ruminate.corpus(source, project=project)
     by_ref = {(e.kind, e.id): e for e in entries}
@@ -189,6 +189,8 @@ def run(source, ask: Optional[Callable[[dict], str]], identity: str, *, project:
     for rel in source.relations():
         a = (getattr(rel.source_type, "value", rel.source_type), rel.source_id)
         b = (getattr(rel.target_type, "value", rel.target_type), rel.target_id)
+        tied |= {(a, b), (b, a)}
+    for a, b in (tuple(p) for p in skip):
         tied |= {(a, b), (b, a)}
     lists = ruminate.shortlists(entries)
     wanted = set(anchors) if anchors is not None else None
@@ -298,7 +300,8 @@ def format_run(doc: dict) -> str:
     by = Counter(f["relation"] for f in doc["findings"])
     n = len(doc["findings"])
     lines = [f"Rumination run, judge {doc['judge']}: {doc['entries']} entries read, "
-             f"{n} finding{'' if n == 1 else 's'}, nothing written",
+             f"{n} finding{'' if n == 1 else 's'}, "
+             + (f"{doc['written']} written as run {doc['run_id']}" if doc.get("run_id") else "nothing written"),
              "  by relation: " + (", ".join(f"{k} {by[k]}" for k in sorted(by)) or "none"),
              f"  model asked {doc['asked']} times; unclear answers: {doc['unclear']}; failures: {doc['failed']}"]
     if doc["stopped"]:
