@@ -161,6 +161,10 @@ def test_dead_weight_is_old_never_used_and_tied_to_nothing(ctx):
     one = next(e for e in doc["dead"]["entries"] if e["ref"] == r(long_ago))
     assert one["age_days"] == 400 and one["hit_count"] == 2 and one["last_hit_days"] == 395
     assert report(s)["dead"]["fetched"] is None and report(s)["dead"]["proposed"] == 3
+    assert doc["dead"]["older"] == 8
+    both = report(s, fetched={fetched, src, hit})["dead"]
+    assert both["fetched"] == 1 and both["fetched_of_kept"] == 2 and report(s)["dead"]["fetched_of_kept"] is None
+    assert doc["dead"]["kept"] == {"relation": 2, "pinned": 1, "reinforced": 1, "hit": 1, "fetched": 1}
 
 
 def test_days_moves_the_line_for_dead_weight(ctx):
