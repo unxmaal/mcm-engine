@@ -34,7 +34,8 @@ const (
 	rumBackoffMax   = 30 * time.Second
 	rumFailuresMax  = 100
 	rumBatchDefault = 10
-	rumUsageText    = `usage: mcm-hook ruminate run [--judge local|hosted|none] [--limit N] [--project P] [--run ID] [--batch N] [--json]
+	rumUsageText    = `usage: mcm-hook ruminate run [--judge local|hosted|none] [--limit N] [--project P] [--run ID] [--batch N] [--questions N] [--max-minutes N] [--unattended] [--json]
+       mcm-hook ruminate schedule --print|--install|--remove [--every 6h] [--judge local|hosted|none] [--questions N] [--max-minutes N] [--project P] [--os darwin|linux|cron|windows]
        mcm-hook ruminate report [--judge none|local|hosted] [--limit N] [--project P] [--days N] [--as-of YYYY-MM-DD] [--json]
        mcm-hook ruminate survey [--project P] [--json]
        mcm-hook ruminate links [--settle] [--json]
@@ -44,6 +45,7 @@ The judge is named by MCM_RUMINATE_JUDGE_URL and MCM_RUMINATE_JUDGE_MODEL; its k
 )
 
 var (
+	rumNow     = time.Now
 	rumBackoff = time.Second
 	// rumSleep waits between attempts; it returns early when the run is stopped.
 	rumSleep = func(ctx context.Context, d time.Duration) {
@@ -363,16 +365,27 @@ func rumJudge(e rumIO, mode string) (*judge, string, bool) {
 }
 
 func rumRun(ctx context.Context, e rumIO, flags map[string]string) int {
+	if _, unattended := flags["--unattended"]; unattended {
+		return rumUnattended(ctx, e, flags)
+	}
+	return rumRunTo(ctx, e, flags, &rumTally{})
+}
+
+// rumRunTo is one run; tally is what it did, also when it ended early.
+func rumRunTo(ctx context.Context, e rumIO, flags map[string]string, tally *rumTally) int {
 	mode := flags["--judge"]
 	if mode == "" {
 		mode = "local"
 	}
 	limit, ok1 := rumCount(flags, "--limit", 1<<30)
 	batch, ok2 := rumCount(flags, "--batch", 1<<20)
-	if !ok1 || !ok2 || !judgeModes[mode] {
+	questions, ok3 := rumCount(flags, "--questions", 1<<30)
+	minutes, ok4 := rumCount(flags, "--max-minutes", 7*24*60)
+	if !ok1 || !ok2 || !ok3 || !ok4 || !judgeModes[mode] {
 		fmt.Fprintln(e.err, rumUsageText)
 		return rumUsage
 	}
+	until := rumNow().Add(time.Duration(minutes) * time.Minute)
 	if batch == 0 {
 		batch = int(judgeAmount(settingValue("RUMINATE_BATCH"), rumBatchDefault))
 	}
@@ -400,7 +413,7 @@ func rumRun(ctx context.Context, e rumIO, flags map[string]string) int {
 		return rumEnd(e, fault)
 	}
 	asked := newAsker(j, e)
-	tally := rumTally{RunID: flags["--run"], Judge: identity, Refused: map[string]int{}}
+	*tally = rumTally{RunID: flags["--run"], Judge: identity, Refused: map[string]int{}}
 	_, asJSON := flags["--json"]
 	named := false
 	name := func(id string) {
@@ -438,6 +451,15 @@ func rumRun(ctx context.Context, e rumIO, flags map[string]string) int {
 			}
 			if limit > 0 && !targets[q.Target] && len(targets) >= limit {
 				full = true
+				break
+			}
+			// The bounds of one firing (#404): what is answered so far is posted, the rest waits for the next run.
+			if questions > 0 && tally.Asked >= questions {
+				full, tally.Stopped = true, "questions"
+				break
+			}
+			if minutes > 0 && !rumNow().Before(until) {
+				full, tally.Stopped = true, "time"
 				break
 			}
 			seen[key], targets[q.Target] = true, true
@@ -507,7 +529,9 @@ func rumRun(ctx context.Context, e rumIO, flags map[string]string) int {
 		name(wrote.RunID)
 		tally.Related, tally.Waiting, marked = wrote.Written, wrote.Waiting, wrote.Text
 	}
-	tally.Stopped = asked.stopped
+	if asked.stopped != "" {
+		tally.Stopped = asked.stopped
+	}
 	if asJSON {
 		enc, _ := json.Marshal(tally)
 		fmt.Fprintln(e.out, string(enc))
@@ -635,7 +659,10 @@ func rumPrint(ctx context.Context, e rumIO, flags map[string]string, name string
 }
 
 var rumTakes = map[string]map[string]bool{
-	"run":    {"--judge": true, "--limit": true, "--project": true, "--run": true, "--batch": true, "--json": false},
+	"run": {"--judge": true, "--limit": true, "--project": true, "--run": true, "--batch": true, "--json": false,
+		"--questions": true, "--max-minutes": true, "--unattended": false},
+	"schedule": {"--print": false, "--install": false, "--remove": false, "--every": true, "--judge": true, "--questions": true,
+		"--max-minutes": true, "--project": true, "--os": true},
 	"report": {"--judge": true, "--limit": true, "--project": true, "--days": true, "--as-of": true, "--json": false},
 	"survey": {"--project": true, "--json": false},
 	"links":  {"--settle": false, "--json": false},
@@ -658,6 +685,8 @@ func ruminate(ctx context.Context, e rumIO, args []string) int {
 		return rumRun(ctx, e, flags)
 	case "report":
 		return rumReport(ctx, e, flags)
+	case "schedule":
+		return rumScheduleCmd(e, flags)
 	case "survey":
 		return rumPrint(ctx, e, flags, "ruminate_survey", map[string]any{"project": flags["--project"]})
 	case "links":

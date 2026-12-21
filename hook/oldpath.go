@@ -40,19 +40,20 @@ const howToPair = "on the server run `mcm-engine pair --name NAME`, which prints
 
 // clientStatus is what `mcm-hook status` knows; no member is a secret.
 type clientStatus struct {
-	Path       string `json:"path"`
-	Server     string `json:"server"`
-	Source     string `json:"source"`
-	KeyMatches *bool  `json:"server_key_matches,omitempty"`
-	Accepted   bool   `json:"accepted"`
-	Name       string `json:"name,omitempty"`
-	Problem    string `json:"problem,omitempty"`
-	Ignored    string `json:"ignored,omitempty"`
-	Leftover   string `json:"old_address_still_set,omitempty"`
-	PairedOnly bool   `json:"paired_only"`
-	Default    bool   `json:"paired_only_default"`
-	From       string `json:"paired_only_from"`
-	Next       string `json:"next"`
+	Path       string    `json:"path"`
+	Server     string    `json:"server"`
+	Source     string    `json:"source"`
+	KeyMatches *bool     `json:"server_key_matches,omitempty"`
+	Accepted   bool      `json:"accepted"`
+	Name       string    `json:"name,omitempty"`
+	Problem    string    `json:"problem,omitempty"`
+	Ignored    string    `json:"ignored,omitempty"`
+	Leftover   string    `json:"old_address_still_set,omitempty"`
+	PairedOnly bool      `json:"paired_only"`
+	Default    bool      `json:"paired_only_default"`
+	From       string    `json:"paired_only_from"`
+	Next       string    `json:"next"`
+	Ruminate   *rumState `json:"ruminate,omitempty"`
 	lines      []string
 	code       int
 }
@@ -163,6 +164,9 @@ func statusTo(out io.Writer, args []string) int {
 		return 2
 	}
 	s := lookAround(file)
+	var scheduled []string
+	s.Ruminate, scheduled = rumStateLines()
+	s.lines = append(s.lines, scheduled...)
 	if asJSON {
 		raw, _ := json.MarshalIndent(s, "", "  ")
 		fmt.Fprintln(out, string(raw))
