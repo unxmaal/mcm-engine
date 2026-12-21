@@ -98,6 +98,14 @@ versioning.
   dead weight that a real session opened, from a `click-labels` file.
 
 ### Fixed
+- **`search-bench` no longer breaks every later streamed reply in its process**
+  (#437). It ran its HTTP server as the process's signal handler; the SSE
+  library reads a stopping server from that handler and sets a process-wide
+  flag it never clears, after which each streamed MCP reply ended unsent as a
+  500 `No response returned`. That was the flaky failure of the in-process
+  `/mcp` tests in CI. The bench's server now takes no signal handler
+  (`transport.quiet_server`), and the test suite fails the test that leaves
+  the flag set. A deployed server sets the flag only while it is stopping.
 - **A write to a SQLite store is one unit, whatever another thread does**
   (#434). A write method ran its statements and its commit as separate holds
   of the connection lock. Between two of them another thread's refused write
