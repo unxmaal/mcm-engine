@@ -146,3 +146,12 @@ def test_the_encrypted_port_can_be_turned_off_and_then_nothing_about_it_is_rende
     assert one(docs, "ConfigMap")["data"]["MCM_TLS_PORT"] == "0"
     assert not [v for v in engine(docs).get("volumes", []) if v["name"] == "identity"]
     assert render("mcm.tlsPort=0", "service.port=0", ok=False), "a server with no port published is refused"
+
+
+def test_the_server_waits_for_the_bundled_database_before_it_starts():
+    """#459: a server that starts first can stay not-ready; the chart does not let it start first."""
+    wait = engine(render())["initContainers"]
+    assert len(wait) == 1 and wait[0]["image"] == "postgres:16-alpine"
+    command = " ".join(wait[0]["command"])
+    assert "pg_isready" in command and "kb-mcm-engine-postgres" in command
+    assert "initContainers" not in engine(render("postgresql.enabled=false", "externalDatabase.dsn=postgresql://u:p@db/x"))

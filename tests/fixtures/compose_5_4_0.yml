@@ -1,0 +1,85 @@
+# The 5.4.0 examples/docker-compose.yml, with the image pinned to that release and the published ports
+# made settable so a test can run it beside other things (#455).
+# Example deployment stack for mcm-engine: Postgres + the daemon.
+#
+# The DB holds every rule. All durable
+# state (rules, knowledge, errors, sessions, snapshots) lives in Postgres, so the
+# app container needs no volume of its own.
+#
+# Usage:
+#   cp examples/.env.example examples/.env    # then edit the two required values
+#   docker compose -f examples/docker-compose.yml --env-file examples/.env up -d
+#
+# Clients then reach the streamable-http endpoint at http://<ALLOWED_HOSTS>:8080/mcp.
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: mcm
+      POSTGRES_DB: mcm
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mcm -d mcm"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  mcm-engine:
+    # :main tracks the latest build. Pin to a released tag (e.g. :3.5.0) for a
+    # reproducible deployment.
+    image: ${MCM_OLD_IMAGE:-ghcr.io/unxmaal/mcm-engine:5.4.0}
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      MCM_PROJECT_NAME: mcm
+      MCM_TRANSPORT: streamable-http          # clients hit /mcp (image default is sse)
+      MCM_ALLOWED_HOSTS: ${ALLOWED_HOSTS:?set ALLOWED_HOSTS in .env}
+      MCM_HOST: 0.0.0.0
+      MCM_PORT: 8080
+      MCM_BACKENDS_STORAGE: postgres
+      MCM_BACKENDS_COUNTERS: postgres
+      MCM_BACKENDS_SEARCH: postgres
+      # The session axis is in-memory only (live nudge counters, reset on restart);
+      # there is no postgres session adapter, so it is intentionally left unset.
+      MCM_POSTGRES_DSN: postgresql://mcm:${POSTGRES_PASSWORD}@postgres:5432/mcm
+      # MCM_AUTH_REQUIRED unset = auth off. Suitable for a trusted LAN only.
+    ports:
+      - "${MCM_PLAIN_PUBLISH:-8080}:8080"
+
+  # KB admin tuning UI (issue #64). Same image + same Postgres, different
+  # command: an editable rules grid at http://<host>:8090 for tuning the
+  # hierarchy axes (importance/scope/kind/category) with realtime colorize.
+  # It sits BESIDE the MCP on the shared storage library — reads go direct,
+  # writes go through the audited set_rule_metadata path. Trusted-LAN only:
+  # there is no auth in front of it, so do NOT publish 8090 to the internet.
+  mcm-admin:
+    image: ${MCM_OLD_IMAGE:-ghcr.io/unxmaal/mcm-engine:5.4.0}
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: ["sh", "-c", "exec mcm-engine admin --host 0.0.0.0 --port 8090"]
+    environment:
+      MCM_PROJECT_NAME: mcm
+      MCM_BACKENDS_STORAGE: postgres
+      MCM_BACKENDS_COUNTERS: postgres
+      MCM_BACKENDS_SEARCH: postgres
+      MCM_POSTGRES_DSN: postgresql://mcm:${POSTGRES_PASSWORD}@postgres:5432/mcm
+    # Override the image's baked healthcheck: it probes ${MCM_PORT} (8080), but
+    # the admin UI listens on 8090, so the default would always report unhealthy.
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8090/healthz || exit 1"]
+      interval: 10s
+      timeout: 3s
+      start_period: 15s
+      retries: 3
+    ports:
+      - "${MCM_ADMIN_PUBLISH:-8090}:8090"
+
+volumes:
+  pgdata:
