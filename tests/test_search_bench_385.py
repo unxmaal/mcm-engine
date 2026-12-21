@@ -13,6 +13,8 @@ from mcm_engine.eval import search_bench as sb
 from mcm_engine.server import MCMServer
 from mcm_engine.tools import search as search_mod
 
+from .pg_support import database_exists, recorded_copies
+
 
 @pytest.fixture
 def server(tmp_path):
@@ -225,15 +227,14 @@ def test_the_cli_runs_on_a_copy_of_a_template_and_drops_the_copy(capsys, monkeyp
         monkeypatch.setenv(key, "t")  # the command sets these; monkeypatch puts them back
     template = f"sb_tpl_{uuid.uuid4().hex[:10]}"
     with psycopg.connect(dsn, autocommit=True) as c:
-        names = lambda: {r[0] for r in c.execute("select datname from pg_database")}
+        made = recorded_copies(monkeypatch)
         c.execute(f'CREATE DATABASE "{template}"')
         try:
-            before = names()
             monkeypatch.setattr(sys, "argv", ["mcm-engine", "search-bench", "widget", "--n", "2", "--repeat", "1",
                                               "--kb-dsn", dsn, "--kb-template", template, "--json"])
             cli.main()
             rep = json.loads(capsys.readouterr().out)
-            assert names() == before
+            assert len(made) == 1 and not database_exists(dsn, made[0]) and database_exists(dsn, template)
         finally:
             c.execute(f'DROP DATABASE IF EXISTS "{template}" WITH (FORCE)')
     assert rep["store"].startswith(f"copy of {template} (postgres:")
