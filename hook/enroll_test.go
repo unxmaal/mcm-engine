@@ -23,36 +23,6 @@ import (
 	"time"
 )
 
-const pairPrefix = "mcm-pair-v1."
-
-type pairing struct {
-	URL     string `json:"url"`
-	Pin     string `json:"pin"`
-	Token   string `json:"token"`
-	Expires int64  `json:"expires"`
-}
-
-// parsePairing mirrors clients.parse_pairing: the prefix, then unpadded base64url of a JSON object.
-func parsePairing(text string) (pairing, error) {
-	var p pairing
-	text = strings.TrimSpace(text)
-	if !strings.HasPrefix(text, pairPrefix) {
-		return p, errors.New("not a pairing string")
-	}
-	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(text[len(pairPrefix):], "="))
-	if err != nil {
-		return p, errors.New("not a pairing string")
-	}
-	if err := json.Unmarshal(raw, &p); err != nil {
-		return p, errors.New("not a pairing string")
-	}
-	if !strings.HasPrefix(p.URL, "https://") || !strings.HasPrefix(p.Pin, "sha256:") || len(p.Pin) != 71 ||
-		!strings.Contains(p.Token, ".") || p.Expires <= 0 {
-		return p, errors.New("not a pairing string")
-	}
-	return p, nil
-}
-
 // enrollClient makes this client's key, proves it holds it, and comes back with the certificate the server signed.
 func enrollClient(p pairing) (tls.Certificate, int, string, error) {
 	var none tls.Certificate
@@ -104,21 +74,6 @@ func mutualClient(pin string, mine tls.Certificate) *http.Client {
 func pairingText(p pairing) string {
 	raw, _ := json.Marshal(p)
 	return pairPrefix + base64.RawURLEncoding.EncodeToString(raw)
-}
-
-func TestEnrollReadsAPairingStringAndRefusesAnythingElse(t *testing.T) {
-	want := pairing{URL: "https://kb.example:8443", Pin: "sha256:" + strings.Repeat("ab", 32), Token: "0011223344556677.secret", Expires: 1800000000}
-	got, err := parsePairing(pairingText(want) + "\n")
-	if err != nil || got != want {
-		t.Fatalf("got %+v, %v", got, err)
-	}
-	plain := want
-	plain.URL = "http://kb.example:8080"
-	for _, bad := range []string{"", "mcm-pair-v2.e30", "mcm-pair-v1.", "mcm-pair-v1.!!!", "mcm-pair-v1.e30", pairingText(plain)} {
-		if _, err := parsePairing(bad); err == nil {
-			t.Fatalf("%q was read as a pairing string", bad)
-		}
-	}
 }
 
 // A server holding another key gets a handshake and not one byte after it.

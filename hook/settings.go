@@ -25,3 +25,14 @@ func debugSwitches([]byte) int {
 	os.Stdout.Write(embeddedSwitches)
 	return 0
 }
+
+// settingSources is each environment name that carries a value for the setting, with that value.
+func settingSources(name string) [][2]string {
+	var out [][2]string
+	for _, full := range []string{"MCM_" + name, "CLAUDE_PLUGIN_OPTION_" + name} {
+		if v, ok := os.LookupEnv(full); ok && v != "" {
+			out = append(out, [2]string{full, v})
+		}
+	}
+	return out
+}

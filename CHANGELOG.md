@@ -7,6 +7,25 @@ versioning.
 ## [Unreleased]
 
 ### Added
+- **`mcm-hook pair`: a machine pairs once and every part of the hook uses it**
+  (#445, step 5b of #422; covers #441). `mcm-hook pair` reads the line
+  `mcm-engine pair` printed, from a prompt or a pipe and never from an argument,
+  checks the server's key against the pin before it sends anything, makes a
+  P-256 key of its own, enrolls it, proves the new link with one call and only
+  then switches to it with one rename of `server.json`. The key and certificate
+  live under `mcm-hook/clients/` in the user's configuration directory, open to
+  that user alone (mode bits on Linux and macOS, the access list on Windows).
+  `mcm-hook status` says where the server is, whether its key matches and
+  whether this client is accepted, and exits 0 only then; `mcm-hook unpair`
+  removes the local files. `mcm-hook mcp` presents the client's certificate, so
+  a paired machine needs no address and no token in an agent's config.
+  `mcm-engine hook-bench --link` times an event over both links. Once a user is
+  paired, that pairing is the only source of the server and its credentials:
+  `MCM_SERVER_URL`, `MCM_SERVER_PIN`, `MCM_SERVER_FILE`, `MCM_MCP_URL`, the
+  plugin option forms, `.mcp.json` and `MCM_MCP_TOKEN` are not used and are
+  named when set; when it cannot be told whether the user is paired, no server
+  is called. `pair`, `status` and `unpair` take `--file PATH`.
+
 - **Clients pair once and are known by their own key** (#438, step 4 of #422).
   `mcm-engine pair [--name] [--ttl] [--url]` prints one line, `mcm-pair-v1.` and
   the server's address, key pin and a token that works once, for ten minutes
@@ -87,6 +106,18 @@ versioning.
   `/mcp` tests in CI. The bench's server now takes no signal handler
   (`transport.quiet_server`), and the test suite fails the test that leaves
   the flag set. A deployed server sets the flag only while it is stopping.
+- **Requiring bearer tokens on a SQLite store no longer answers 500** (#429).
+  With `MCM_AUTH_REQUIRED` set, any bearer token sent to a SQLite server got a
+  500: the check reached for a Postgres connection pool that store does not
+  have. Only the postgres store keeps bearer tokens, and a store now says so
+  (`Capability.BEARER_TOKENS`, `token_principal`). On a store that keeps none
+  every bearer token is a `401` whose JSON `error` gives the reason; paired
+  clients on the encrypted port are served as before; and `serve --tls-port 0`
+  refuses to start there and names the three ways out. On postgres a good
+  token is served and a bad one is `401`, as before; a token store that cannot
+  be read is now `503`, not 500. A bearer token never stands in for a client
+  certificate on the encrypted port, and a client's certificate is all that
+  port asks for.
 - **`mcm-engine serve` stops when told to, whatever its clients are doing**
   (#446). Nothing bounded the stop: a reply still streaming held it for good,
   and an encrypted connection whose client did not answer the close held it
@@ -119,6 +150,12 @@ versioning.
   cap is now passed to the search as an argument.
 
 ### Changed
+- **The hook's own calls go to the server's API when the machine has server
+  settings** (#441): `MCM_SERVER_URL`, or a settings file that exists, a pairing
+  included. `MCM_MCP_URL` and the `url` in `.mcp.json` are used only when there
+  are none, and are never a fallback for settings that fail. One request an
+  event in place of four.
+
 - **The encrypted port serves paired clients only** (#438). Every request on
   the TLS listener except `POST /api/v1/enroll` needs a certificate whose key
   is an active client in the registry, `/healthz` and `/readyz` included; the

@@ -419,7 +419,7 @@ def test_what_the_mcp_endpoint_refuses_for_auth_the_api_refuses(tmp_path, monkey
     with _client(_app(server)) as client:
         for headers in ({}, {"authorization": "Basic abc"}, {"authorization": f"Bearer {PLANTED}"}):
             mcp = _mcp_post(client, headers)
-            assert mcp.status_code in (401, 500)
+            assert mcp.status_code == 401
             for r in (client.get("/api/v1/capabilities", headers=headers),
                       client.post("/api/v1/call/search", json={"query": "port"}, headers=headers),
                       client.get("/api", headers=headers)):

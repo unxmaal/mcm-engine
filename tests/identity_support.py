@@ -222,3 +222,10 @@ class Client:
         from mcm_engine import identity
 
         return pinned(self.up.tls_port, identity.pin(self.up.identity), cert=(self.cert, self.key))
+
+
+def identity_others(path) -> list[str]:
+    """Who besides this user may open a file, as the server itself reads it on this system."""
+    from mcm_engine import identity
+
+    return identity.others_can_read(Path(path))
