@@ -98,6 +98,16 @@ versioning.
   dead weight that a real session opened, from a `click-labels` file.
 
 ### Fixed
+- **A write to a SQLite store is one unit, whatever another thread does**
+  (#434). A write method ran its statements and its commit as separate holds
+  of the connection lock. Between two of them another thread's refused write
+  rolled the shared connection back, so the first thread's insert was thrown
+  away and its id returned as if stored; an update of one statement was lost
+  the same way. Reproduced with two threads on one store. Eighteen functions
+  in the adapter wrote this way, five of them with two or more statements;
+  each now runs inside a transaction (`db.atomic`), and a scan of the adapter
+  holds the count at zero. `POST /v1/claims`, which writes beside a running
+  tool call, was the path that could reach it.
 - **Requiring bearer tokens on a SQLite store no longer answers 500** (#429).
   With `MCM_AUTH_REQUIRED` set, any bearer token sent to a SQLite server got a
   500: the check reached for a Postgres connection pool that store does not
