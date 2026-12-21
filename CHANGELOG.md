@@ -34,6 +34,14 @@ versioning.
   dead weight that a real session opened, from a `click-labels` file.
 
 ### Fixed
+- **Searches at the same moment on one SQLite store** (#427). The store's lock
+  covered running a statement but not reading its rows, so a second thread could
+  step the first one's statement: a search raised, or took rows from another
+  query. Every row is now read before the lock is let go. Three places on the
+  search path also showed a failed read as no hits: an index error that was not
+  about the query's wording fell back to plain matching, a failing plugin scope
+  was left out, and links that could not be read were skipped. The first now
+  raises; the other two add a line to the result saying what failed.
 - **`promote_to_rule` works on a running server** (#425). It called
   `add_rule` by name and got back a coroutine, because the tool decorator
   handed back its async wrapper; no rule was written. The decorator now
