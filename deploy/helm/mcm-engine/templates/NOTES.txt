@@ -1,8 +1,37 @@
 mcm-engine is deployed as release {{ .Release.Name }} in namespace {{ .Release.Namespace }}.
 
-Endpoint: the streamable-http MCP endpoint is served at /mcp on port {{ .Values.service.port }}.
+{{- $exec := printf "kubectl -n %s exec deploy/%s --" .Release.Namespace (include "mcm-engine.fullname" .) }}
+{{- if .Values.mcm.tlsPort }}
+Clients connect on the encrypted port, {{ .Values.service.tlsPort }}, after being paired once. Where things stand, and the
+next step, at any time:
 
-{{- if .Values.ingress.enabled }}
+  {{ $exec }} mcm-engine status
+
+To pair a client: run the first line, then `mcm-hook pair` on the client and paste what it printed.
+
+  {{ $exec }} mcm-engine pair --name laptop
+
+{{- if not .Values.mcm.publicUrl }}
+
+mcm.publicUrl is not set. Set it to the address clients use for port {{ .Values.service.tlsPort }}, as
+https://HOST:{{ .Values.service.tlsPort }}; it goes into every pairing string. Until then give it per pairing:
+`mcm-engine pair --url https://HOST:{{ .Values.service.tlsPort }}`.
+{{- end }}
+{{- if not .Values.identity.persistence.enabled }}
+
+WARNING: identity.persistence.enabled is false. The server's key is lost whenever the pod is
+replaced, and you would have to pair every client again each time.
+{{- end }}
+{{- end }}
+
+{{- if .Values.service.port }}
+
+The old address, plain HTTP, is still published on port {{ .Values.service.port }} so that clients not yet paired
+keep working: the streamable-http MCP endpoint is at /mcp. From 6.0.0 plain HTTP is not served
+beyond the pod; `service.port=0` does that now.
+{{- end }}
+
+{{- if and .Values.service.port .Values.ingress.enabled }}
 
 Reachable via Ingress at:
 {{- range .Values.ingress.hosts }}
@@ -10,7 +39,7 @@ Reachable via Ingress at:
 {{- end }}
 Ensure each Ingress host is in mcm.allowedHosts (the chart adds them automatically)
 or the DNS-rebinding guard will reject requests with 421.
-{{- else }}
+{{- else if .Values.service.port }}
 
 No Ingress is enabled. Reach the service in-cluster, or port-forward:
 
