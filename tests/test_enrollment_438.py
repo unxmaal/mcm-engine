@@ -50,7 +50,7 @@ def pair(ctx, *, name="laptop", now=T0, **more) -> str:
 def join(ctx, text: str, *, key="client", now=T0, name="", csr=None, token=None):
     clients, _ = _mods()
     made = new_key(ctx.tmp, key)[1] if csr is None else csr
-    return clients.enroll(ctx.storage, ctx.home, token=token or clients.parse_pairing(text).token, csr=made,
+    return clients.enroll(ctx.storage, ctx.home, token=clients.parse_pairing(text).token if token is None else token, csr=made,
                           name=name, now=now)
 
 

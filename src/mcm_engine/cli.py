@@ -217,16 +217,14 @@ def cmd_clients(args):
             if not rows:
                 print("No clients yet. `mcm-engine pair` prints a pairing string for one.", file=sys.stderr)
             return
-        row = clients.find(storage, args.client)
+        row = clients.find(storage, args.client, by_id=args.by_id)
         if args.clients_command == "revoke":
             if not storage.revoke_client(row.id, int(time.time())):
                 print(f"mcm-engine clients: client {row.id} ({row.name}) was already revoked", file=sys.stderr)
                 sys.exit(1)
             print(f"Revoked client {row.id} ({row.name}). Its next request is refused; no restart is needed.")
             return
-        name = args.name.strip()
-        if not name:
-            raise clients.ClientError("a client's name cannot be empty")
+        name = clients.checked_name(args.name)
         storage.rename_client(row.id, name)
         print(f"Client {row.id} is now named {name}.")
     except clients.ClientError as e:
@@ -2136,6 +2134,7 @@ def main():
     rename_parser = clients_sub.add_parser("rename", help="change what a client is called")
     for sub in (revoke_parser, rename_parser):
         sub.add_argument("client", help="its id or its name")
+        sub.add_argument("--id", dest="by_id", action="store_true", help="CLIENT is an id, never a name")
     rename_parser.add_argument("name", help="the new name")
     clients_parser.set_defaults(func=cmd_clients)
     for sub in (pair_parser, list_parser, revoke_parser, rename_parser):

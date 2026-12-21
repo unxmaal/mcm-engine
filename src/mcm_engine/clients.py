@@ -28,6 +28,7 @@ MAX_TTL_MINUTES = 24 * 60
 MAX_BODY = 65536
 SEEN_EVERY = 60
 _PIN = re.compile(r"sha256:[0-9a-f]{64}")
+_TOKEN = re.compile(r"[0-9a-f]{16}\.[A-Za-z0-9_-]{22,128}")
 _NO_TOKEN = hashlib.sha256(b"no such pairing token").hexdigest()
 _log = logging.getLogger("mcm_engine.clients")
 
@@ -103,26 +104,29 @@ def new_pairing(storage: Any, home: Path, *, url: str, name: str = "", ttl: int 
     pin = identity.pin(home)
     tid, secret = secrets.token_hex(8), secrets.token_urlsafe(32)
     at = _seconds(now)
-    storage.add_pairing(tid, _digest(secret), name.strip(), at, at + ttl * 60)
+    storage.add_pairing(tid, _digest(secret), checked_name(name) if name.strip() else "", at, at + ttl * 60)
     return pairing_string(Pairing(url.rstrip("/"), pin, f"{tid}.{secret}", at + ttl * 60))
 
 
 def enroll(storage: Any, home: Path, *, token: str, csr: str, name: str = "",
            now: Optional[datetime] = None) -> dict:
-    """Use the token up and register the key that signed the request; reply with its certificate."""
+    """Use the token up and register the key that signed the request; reply with its certificate.
+    The token is looked at first: without a live one nothing about a key is read, signed or answered."""
+    no, at = Refused("pairing_refused", 403), _seconds(now)
+    if not isinstance(token, str) or not _TOKEN.fullmatch(token):
+        raise no
+    tid, _, secret = token.partition(".")
+    stored, digest = storage.get_pairing(tid), _digest(secret)
+    if not hmac.compare_digest(stored.secret_hash if stored else _NO_TOKEN, digest) or stored is None:
+        raise no
+    if stored.used_at is not None or stored.expires_at <= at:
+        raise no
     try:
         certificate, pin = identity.sign_client(home, csr, now=now)
     except identity.BadRequest:
         raise Refused("bad_csr", 400) from None
-    if storage.get_client(pin) is not None:
-        raise Refused("key_known", 409)
-    tid, _, secret = token.partition(".")
-    stored = storage.get_pairing(tid) if tid and secret and len(token) <= 256 else None
-    digest = _digest(secret)
-    if not hmac.compare_digest(stored.secret_hash if stored else _NO_TOKEN, digest) or stored is None:
-        raise Refused("pairing_refused", 403)
     try:
-        at = _seconds(now)
+        # The store decides: its first statement uses the token up only if it is still unused and live.
         row = storage.enroll_client(tid, digest, at, name.strip(), pin)
     except ClientKeyKnown:
         raise Refused("key_known", 409) from None
@@ -160,15 +164,32 @@ def check(storage: Any, der: Optional[bytes], *, now: Optional[datetime] = None,
     return row
 
 
-def find(storage: Any, text: str) -> ClientRow:
-    """One client by its id or its name; a name two clients share is not guessed at."""
+def checked_name(name: str) -> str:
+    """A client's name: not empty, and not all digits, which would read as another client's id."""
+    name = (name or "").strip()
+    if not name:
+        raise ClientError("a client's name cannot be empty")
+    if name.isdigit():
+        raise ClientError(f"a client's name cannot be all digits ({name!r} would read as an id); add a letter")
+    return name
+
+
+def find(storage: Any, text: str, *, by_id: bool = False) -> ClientRow:
+    """One client by its id or its name. A target that could mean two clients is refused, never guessed."""
     rows = storage.list_clients()
-    hits = [c for c in rows if text.isdigit() and c.id == int(text)] or [c for c in rows if c.name == text]
-    if not hits:
+    numbered = [c for c in rows if text.isdigit() and c.id == int(text)]
+    named = [] if by_id else [c for c in rows if c.name == text]
+    if by_id and not numbered:
+        raise ClientError(f"no client with the id {text!r}; `mcm-engine clients list` shows them")
+    if len(named) > 1:
+        raise ClientError(f"{len(named)} clients are named {text!r}; name one by its id, with --id")
+    if numbered and named and numbered[0].id != named[0].id:
+        raise ClientError(
+            f"{text!r} is both the id of client {numbered[0].id} ({numbered[0].name}) and the name of client "
+            f"{named[0].id}; nothing was changed. Say --id {text} for the first, or --id {named[0].id} for the second")
+    if not numbered and not named:
         raise ClientError(f"no client with the id or name {text!r}; `mcm-engine clients list` shows them")
-    if len(hits) > 1:
-        raise ClientError(f"{len(hits)} clients are named {text!r}; name one by its id")
-    return hits[0]
+    return (numbered or named)[0]
 
 
 async def _reply(send: Any, status: int, body: dict) -> None:
@@ -232,7 +253,6 @@ class Gate:
             said = json.loads(raw)
         except ValueError:
             raise Refused("bad_json", 400) from None
-        if not (isinstance(said, dict) and set(said) == {"token", "csr"}
-                and all(isinstance(v, str) for v in said.values())):
+        if not (isinstance(said, dict) and set(said) == {"token", "csr"} and isinstance(said["csr"], str)):
             raise Refused("bad_request", 400)
         return await asyncio.to_thread(enroll, self.storage, self.home, token=said["token"], csr=said["csr"])

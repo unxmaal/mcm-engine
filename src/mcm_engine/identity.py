@@ -347,14 +347,10 @@ def ensure_signer(home: Path, *, now: Optional[datetime] = None) -> Signer:
     return Signer(home, key_path, cert_path, made_key, made_cert)
 
 
-def sign_client(home: Path, csr_pem: str, *, now: Optional[datetime] = None) -> tuple[str, str]:
-    """A client certificate for the key that signed the request, and that key's pin. The registry, not this
-    certificate, says who is served."""
+def read_request(csr_pem: str):
+    """The public key of a certificate request that is signed by that key and is P-256."""
     from cryptography import x509
-    from cryptography.hazmat.primitives import hashes, serialization
-    from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
-    now = now or datetime.now(timezone.utc)
     try:
         request = x509.load_pem_x509_csr(csr_pem.encode("ascii"))
         signed = request.is_signature_valid
@@ -365,9 +361,23 @@ def sign_client(home: Path, csr_pem: str, *, now: Optional[datetime] = None) -> 
         raise BadRequest("the certificate request is not signed by its own key")
     if not _p256(public):
         raise BadRequest("the certificate request is not for a P-256 key")
-    signer = ensure_signer(home, now=now)
-    key = _load(signer.key, _signer_unusable)
-    issuer = x509.load_pem_x509_certificate(signer.cert.read_bytes())
+    return public
+
+
+def sign_client(home: Path, csr_pem: str, *, now: Optional[datetime] = None) -> tuple[str, str]:
+    """A client certificate for the key that signed the request, and that key's pin. The registry, not this
+    certificate, says who is served. Who may read the signing key is checked by ensure_signer at start, not here."""
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+
+    home, now = Path(home), now or datetime.now(timezone.utc)
+    public = read_request(csr_pem)
+    key_path, cert_path = home / SIGNER_KEY, home / SIGNER_CERT
+    if not key_path.exists() or not cert_path.exists():
+        ensure_signer(home, now=now)
+    key = _load(key_path, _signer_unusable)
+    issuer = x509.load_pem_x509_certificate(cert_path.read_bytes())
     client_pin = pin_of(public)
     subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "mcm-client-" + client_pin[7:23])])
     cert = (x509.CertificateBuilder().subject_name(subject).issuer_name(issuer.subject).public_key(public)

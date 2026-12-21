@@ -304,6 +304,9 @@ That is all. Some things worth knowing afterwards:
 - Each client has its own identity. `mcm-engine clients revoke NAME` turns one away from
   its next request on, with no restart, and leaves the others alone. `clients rename OLD
   NEW` changes what one is called. To let a revoked machine back in, pair it again.
+  Both take a client's name or its id. A name cannot be all digits, so the two never
+  collide; `--id` says the word is an id and nothing else, and a word that could mean two
+  clients changes nothing and says so.
 - A client that moves to another network or address is still the same client. A server
   that restarts, or remakes its certificate, keeps every client.
 - What the client writes is recorded under its name (`client:3:laptop`).
@@ -314,7 +317,9 @@ What happens underneath, for those who want it: the line holds the server's addr
 key pin, a random token and the token's end time. The client checks the server's key
 against the pin before it sends anything, makes its own key, and sends the token with a
 request signed by that key to `POST /api/v1/enroll`. The server stores only a hash of the
-token and uses it up in one statement, so two tries with one token give one client. It
+token and uses it up in one statement, so two tries with one token give one client. The
+token is looked at before anything else: without a live one the answer is `403
+pairing_refused` whatever else was sent, and no key is read or used. It
 signs a certificate for the client's key with a signing key of its own (`clients.key` in
 the identity directory, separate from the server's key) and records the client's key pin.
 From then on every request must come with that certificate, and the server looks the key
@@ -522,7 +527,7 @@ find_duplicate_rules / find_conflicting_rules   →   review   →   supersede_r
 | `mcm-engine ingest SOURCE` | Import from an external corpus (e.g. a Markdown vault). |
 | `mcm-engine ingest SOURCE --remote` | Sift a **local** codebase against a **remote** KB over MCP — spans (not files) go to `sift_candidates`; no direct DB access. Add `--remote-loose` to also surface descriptive facts (architecture, "X does Y") that carry no normative marker. |
 | `mcm-engine pair [--name NAME] [--ttl MINUTES] [--url URL]` | Print a single-use pairing string for one new client of the encrypted port (#438). It is a password until used; only its hash is stored |
-| `mcm-engine clients list [--json]` / `clients revoke CLIENT` / `clients rename CLIENT NAME` | The paired clients by id, name, state, last seen and key pin; refuse one from its next request on; change what one is called (#438) |
+| `mcm-engine clients list [--json]` / `clients revoke [--id] CLIENT` / `clients rename [--id] CLIENT NAME` | The paired clients by id, name, state, last seen and key pin; refuse one from its next request on; change what one is called (#438) |
 | `mcm-engine identity pin [--dir DIR]` / `identity replace --yes [--dir DIR]` | Print the pin of the server's key, which a client trusts the server by (#433); or put a new key in place, after which every client must be given the new pin. `pin` never makes a key: with none there it exits 1. |
 | `mcm-engine consolidate --from DSN [--max-age-days N]` | Print the KB-hygiene report (cron-friendly). |
 | `mcm-engine mint-token --principal NAME` | Mint a bearer token (Postgres storage; HTTP auth). |
