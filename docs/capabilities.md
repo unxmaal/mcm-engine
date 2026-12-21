@@ -140,6 +140,34 @@ A `StorageBackend` keeps what a judge answered for a pair of entries (#404).
 - **Honest fallback:** the caller keeps no verdicts and asks the judge again
   about every pair on every run.
 
+### `Capability.CLIENT_REGISTRY`
+
+A `StorageBackend` keeps the clients paired with the server and the single-use
+tokens that pair them (#438).
+
+- **Implies:** a `clients` row is one client: `id`, `name`, `spki` (the pin of
+  its public key, unique), `enrolled_at`, `last_seen_at`, `revoked_at`. A
+  `pairing_tokens` row is one token: its public id `tid` (unique), the SHA-256
+  of its secret (`secret_hash`; the secret is never stored), a `name` for the
+  client, `created_at`, `expires_at`, `used_at`, `client_id`. Every time is
+  whole seconds since 1970 and is given by the caller. `add_pairing` stores a
+  token and drops tokens a day past their end. `enroll_client(tid,
+  secret_hash, now, name, spki)` uses the token up and adds the client in one
+  transaction: its first statement is `UPDATE pairing_tokens SET used_at = now
+  WHERE tid = .. AND secret_hash = .. AND used_at IS NULL AND expires_at >
+  now`, and a caller for whom that changes no row gets `None`, so of two
+  callers racing on one token exactly one enrolls. A `spki` already in
+  `clients` raises `ClientKeyKnown` and leaves the token unused.
+  `get_client(spki)`, `list_clients()` (by id, revoked ones included),
+  `revoke_client(id, now)` (True only for the call that revoked it),
+  `rename_client`, `touch_client` and `copy_client` (a row as it is, for a
+  copy between stores) are each committed before they return, so another
+  process on the same store sees them at once.
+- **Declared by:** `SqliteStorage`, `PostgresStorage`.
+- **Honest fallback:** `serve` cannot tell one client from another, so it does
+  not open the encrypted port and says so at start; `mcm-engine pair` and
+  `clients` say the store keeps no registry and exit 1.
+
 ## Why an enum and not a method on the Protocol
 
 Two alternatives we rejected:

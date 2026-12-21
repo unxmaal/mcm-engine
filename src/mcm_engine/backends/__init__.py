@@ -18,7 +18,7 @@ Contract versioning lives in docs/contract-versioning.md.
 from __future__ import annotations
 
 from contextlib import AbstractContextManager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from datetime import datetime
 from enum import StrEnum
 from typing import Any, Iterator, Literal, Optional, Protocol, Sequence, get_args, runtime_checkable
@@ -119,6 +119,9 @@ class Capability(StrEnum):
 
     #: Storage adapter keeps what a judge answered for a pair of entries, one row per pair and judge (#404).
     RUMINATE_VERDICTS = "ruminate_verdicts"
+
+    #: Storage adapter keeps enrolled clients by key pin and single-use pairing tokens (#438).
+    CLIENT_REGISTRY = "client_registry"
 
 
 # ---------------------------------------------------------------------------
@@ -401,6 +404,40 @@ class VerdictRow:
     run_id: Optional[str] = None
     id: int = 0
     created_at: Optional[datetime] = None
+
+
+@dataclass
+class ClientRow:
+    """An enrolled client (#438). ``spki`` is the pin of its public key; times are seconds since 1970."""
+    id: int
+    name: str
+    spki: str
+    enrolled_at: int
+    last_seen_at: Optional[int] = None
+    revoked_at: Optional[int] = None
+
+    @classmethod
+    def of(cls, row: Any) -> "ClientRow":
+        return cls(**{f.name: row[f.name] for f in fields(cls)})
+
+
+@dataclass
+class PairingRow:
+    """A pairing token as stored (#438): its public id and the hash of its secret, never the secret."""
+    tid: str
+    secret_hash: str
+    name: str
+    expires_at: int
+    used_at: Optional[int] = None
+    client_id: Optional[int] = None
+
+    @classmethod
+    def of(cls, row: Any) -> "PairingRow":
+        return cls(**{f.name: row[f.name] for f in fields(cls)})
+
+
+class ClientKeyKnown(Exception):
+    """The key asking to enroll is already in the registry; no token was used."""
 
 
 @dataclass
@@ -726,6 +763,34 @@ class StorageBackend(Protocol):
 
     def list_verdicts(self, *, judge: Optional[str] = None) -> list[VerdictRow]:
         """Capability RUMINATE_VERDICTS: ordered by id; includes rows whose entry is gone."""
+        ...
+
+    # ---- Clients + pairing tokens (capability CLIENT_REGISTRY, #438) ----
+    def add_pairing(self, tid: str, secret_hash: str, name: str, now: int, expires_at: int) -> None:
+        """Store a token by its id and the hash of its secret; tokens a day past their end are dropped."""
+        ...
+
+    def get_pairing(self, tid: str) -> Optional[PairingRow]: ...
+
+    def enroll_client(self, tid: str, secret_hash: str, now: int, name: str, spki: str) -> Optional[ClientRow]:
+        """Use the token up and add the client, both or neither. None when no unused,
+        unexpired token has this id and hash: of two callers, one statement lets
+        one through. ``ClientKeyKnown`` when ``spki`` is already a client; the
+        token is then left unused. An empty ``name`` takes the token's."""
+        ...
+
+    def get_client(self, spki: str) -> Optional[ClientRow]: ...
+    def list_clients(self) -> list[ClientRow]: ...
+
+    def revoke_client(self, client_id: int, now: int) -> bool:
+        """True when this call revoked it; False when it is unknown or already revoked."""
+        ...
+
+    def rename_client(self, client_id: int, name: str) -> bool: ...
+    def touch_client(self, client_id: int, now: int) -> None: ...
+
+    def copy_client(self, row: ClientRow) -> None:
+        """Store a client as it is, id and revocation included (a copy between stores)."""
         ...
 
     # ---- Sessions + snapshots ----

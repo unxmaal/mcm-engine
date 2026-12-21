@@ -29,8 +29,10 @@ from starlette.responses import JSONResponse
 from starlette.routing import Mount, Route
 
 from . import api as _api
+from . import clients as _clients
 from . import identity as _identity
 from . import tokens as _tokens
+from .backends import Capability as _Capability
 from .principal import reset_principal as _reset_principal
 from .principal import set_principal as _set_principal
 
@@ -113,6 +115,8 @@ class BearerTokenMiddleware(BaseHTTPMiddleware):
             return await call_next(request)
         if request.url.path in _UNAUTHENTICATED_PATHS:
             return await call_next(request)
+        if (request.scope.get("state") or {}).get(_clients.CLIENT) is not None:
+            return await call_next(request)  # the TLS listener's gate already knows this client (#438)
 
         header = request.headers.get("authorization", "")
         if not header.lower().startswith("bearer "):
@@ -399,14 +403,40 @@ def plain_warning(host: str) -> str:
             "plain HTTP is served on loopback only. Clients should move to the TLS port.")
 
 
-def tls_config(app: Any, *, host: str, port: int, ident: Any) -> Any:
-    """The TLS listener's settings: the server's own key and certificate, TLS 1.3 only (#433)."""
+_PEER_PROTOCOL: Any = None
+
+
+def peer_protocol() -> Any:
+    """uvicorn's HTTP/1.1 protocol, plus one step: the certificate the client presented goes into the
+    connection's app_state, which uvicorn copies into every request's scope["state"] (#438)."""
+    global _PEER_PROTOCOL
+    if _PEER_PROTOCOL is None:
+        from uvicorn.protocols.http.h11_impl import H11Protocol
+
+        class PeerProtocol(H11Protocol):
+            def connection_made(self, transport: Any) -> None:
+                super().connection_made(transport)
+                tls = transport.get_extra_info("ssl_object")
+                der = tls.getpeercert(binary_form=True) if tls is not None else None
+                self.app_state = {**self.app_state, _clients.PEER: der}
+
+        _PEER_PROTOCOL = PeerProtocol
+    return _PEER_PROTOCOL
+
+
+def tls_config(app: Any, *, host: str, port: int, ident: Any, signer: Any = None) -> Any:
+    """The TLS listener's settings: the server's own key and certificate, TLS 1.3 only (#433). With a signer,
+    a client may present a certificate that signer issued; who it is is the gate's question (#438)."""
     import ssl
 
     import uvicorn
 
+    mutual: dict = {}
+    if signer is not None:
+        mutual = dict(ssl_ca_certs=str(signer.cert), ssl_cert_reqs=ssl.CERT_OPTIONAL, http=peer_protocol(),
+                      proxy_headers=False, ws="none")
     config = uvicorn.Config(app, host=host, port=port, log_level="info", lifespan="off",
-                            ssl_keyfile=str(ident.key), ssl_certfile=str(ident.cert))
+                            ssl_keyfile=str(ident.key), ssl_certfile=str(ident.cert), **mutual)
     config.load()
     config.ssl.minimum_version = ssl.TLSVersion.TLSv1_3
     return config
@@ -479,6 +509,9 @@ def serve(
     warning = plain_warning(host)
     if warning:
         log.warning(warning)
+    if tls_port and _Capability.CLIENT_REGISTRY not in getattr(server.ctx.storage, "capabilities", ()):
+        log.error("this store keeps no client registry, so no client could be paired: the encrypted port is not opened")
+        tls_port = 0
     if not tls_port:
         uvicorn.Server(plain_config).run()
         return
@@ -495,7 +528,9 @@ def serve(
         def capture_signals(self):
             yield
 
-    plain, tls = Quiet(plain_config), Quiet(tls_config(app, host=host, port=tls_port, ident=ident))
+    signer = _identity.ensure_signer(home)
+    gated = _clients.Gate(app, server.ctx.storage, home)
+    plain, tls = Quiet(plain_config), Quiet(tls_config(gated, host=host, port=tls_port, ident=ident, signer=signer))
 
     def stop(sig: int, frame: Any) -> None:
         if tls.should_exit and sig == signal.SIGINT:

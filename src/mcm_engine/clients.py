@@ -1,0 +1,238 @@
+"""Enrolled clients (#438): the pairing string, single-use enrollment, and the gate on the TLS listener."""
+from __future__ import annotations
+
+import asyncio
+import base64
+import binascii
+import hashlib
+import hmac
+import json
+import logging
+import re
+import secrets
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Optional
+
+from . import identity
+from .backends import ClientKeyKnown, ClientRow
+from .principal import reset_principal, set_principal
+
+PREFIX = "mcm-pair-v1."
+ENROLL_PATH = "/api/v1/enroll"
+PEER = "mcm_peer_certificate"
+CLIENT = "mcm_client"
+TTL_MINUTES = 10
+MAX_TTL_MINUTES = 24 * 60
+MAX_BODY = 65536
+SEEN_EVERY = 60
+_PIN = re.compile(r"sha256:[0-9a-f]{64}")
+_NO_TOKEN = hashlib.sha256(b"no such pairing token").hexdigest()
+_log = logging.getLogger("mcm_engine.clients")
+
+
+class ClientError(Exception):
+    """Something about a client or a pairing string is wrong; the message never repeats a secret."""
+
+
+class Refused(ClientError):
+    """A request the TLS listener turns away, as the status and the one-word code it answers with."""
+
+    def __init__(self, code: str, status: int):
+        super().__init__(code)
+        self.code, self.status = code, status
+
+    def body(self) -> dict:
+        return {"error": self.code}
+
+
+@dataclass(frozen=True)
+class Pairing:
+    """What a client needs to enroll: where the server is, the pin of its key, a token, and when the token ends."""
+    url: str
+    pin: str
+    token: str
+    expires: int
+
+
+def pairing_string(pairing: Pairing) -> str:
+    """The one encoding: the prefix, then unpadded base64url of a JSON object with keys expires, pin, token, url."""
+    raw = json.dumps({"expires": pairing.expires, "pin": pairing.pin, "token": pairing.token, "url": pairing.url},
+                     sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return PREFIX + base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+
+def parse_pairing(text: str) -> Pairing:
+    """Read a pairing string back; anything else is refused without being repeated."""
+    bad = ClientError("that is not a pairing string from `mcm-engine pair` (it starts with mcm-pair-v1.)")
+    text = (text or "").strip()
+    if not text.startswith(PREFIX):
+        raise bad
+    packed = text[len(PREFIX):].rstrip("=")
+    try:
+        said = json.loads(base64.b64decode(packed + "=" * (-len(packed) % 4), altchars=b"-_", validate=True))
+    except (ValueError, binascii.Error):
+        raise bad from None
+    if not isinstance(said, dict):
+        raise bad
+    url, pin, token, expires = (said.get(k) for k in ("url", "pin", "token", "expires"))
+    if not (isinstance(url, str) and url.startswith("https://") and len(url) > len("https://")
+            and isinstance(pin, str) and _PIN.fullmatch(pin)
+            and isinstance(token, str) and "." in token
+            and isinstance(expires, int) and not isinstance(expires, bool) and expires > 0):
+        raise bad
+    return Pairing(url.rstrip("/"), pin, token, expires)
+
+
+def _seconds(now: Optional[datetime]) -> int:
+    return int((now or datetime.now(timezone.utc)).timestamp())
+
+
+def _digest(secret: str) -> str:
+    return hashlib.sha256(secret.encode("utf-8")).hexdigest()
+
+
+def new_pairing(storage: Any, home: Path, *, url: str, name: str = "", ttl: int = TTL_MINUTES,
+                now: Optional[datetime] = None) -> str:
+    """A token good once and for ttl minutes, stored as a hash, packed with the server's address and pin."""
+    if not url.startswith("https://"):
+        raise ClientError("a client pairs over https only: give the server's address as https://host:port")
+    if not 1 <= ttl <= MAX_TTL_MINUTES:
+        raise ClientError(f"a pairing token lasts between 1 and {MAX_TTL_MINUTES} minutes")
+    pin = identity.pin(home)
+    tid, secret = secrets.token_hex(8), secrets.token_urlsafe(32)
+    at = _seconds(now)
+    storage.add_pairing(tid, _digest(secret), name.strip(), at, at + ttl * 60)
+    return pairing_string(Pairing(url.rstrip("/"), pin, f"{tid}.{secret}", at + ttl * 60))
+
+
+def enroll(storage: Any, home: Path, *, token: str, csr: str, name: str = "",
+           now: Optional[datetime] = None) -> dict:
+    """Use the token up and register the key that signed the request; reply with its certificate."""
+    try:
+        certificate, pin = identity.sign_client(home, csr, now=now)
+    except identity.BadRequest:
+        raise Refused("bad_csr", 400) from None
+    if storage.get_client(pin) is not None:
+        raise Refused("key_known", 409)
+    tid, _, secret = token.partition(".")
+    stored = storage.get_pairing(tid) if tid and secret and len(token) <= 256 else None
+    digest = _digest(secret)
+    if not hmac.compare_digest(stored.secret_hash if stored else _NO_TOKEN, digest) or stored is None:
+        raise Refused("pairing_refused", 403)
+    try:
+        at = _seconds(now)
+        row = storage.enroll_client(tid, digest, at, name.strip(), pin)
+    except ClientKeyKnown:
+        raise Refused("key_known", 409) from None
+    if row is None:
+        raise Refused("pairing_refused", 403)
+    return {"client": {"id": row.id, "name": row.name, "pin": row.spki}, "certificate": certificate,
+            "not_after": at + identity.CLIENT_CERT_DAYS * 86400}
+
+
+def check(storage: Any, der: Optional[bytes], *, now: Optional[datetime] = None,
+          seen: Optional[dict] = None) -> ClientRow:
+    """Who presented this certificate, by the pin of its key in the registry, asked on every request."""
+    if not der:
+        raise Refused("client_certificate_required", 401)
+    try:
+        pin = identity.pin_of_der(der)
+    except Exception:
+        raise Refused("client_certificate_required", 401) from None
+    try:
+        row = storage.get_client(pin)
+    except Exception as e:
+        _log.error("the client registry could not be read: %s", type(e).__name__)
+        raise Refused("registry_unavailable", 503) from None
+    if row is None:
+        raise Refused("unknown_client", 403)
+    if row.revoked_at is not None:
+        raise Refused("revoked", 403)
+    at = _seconds(now)
+    if seen is not None and at - seen.get(row.id, 0) >= SEEN_EVERY:
+        seen[row.id] = at
+        try:
+            storage.touch_client(row.id, at)
+        except Exception as e:
+            _log.warning("last seen was not recorded for client %s: %s", row.id, type(e).__name__)
+    return row
+
+
+def find(storage: Any, text: str) -> ClientRow:
+    """One client by its id or its name; a name two clients share is not guessed at."""
+    rows = storage.list_clients()
+    hits = [c for c in rows if text.isdigit() and c.id == int(text)] or [c for c in rows if c.name == text]
+    if not hits:
+        raise ClientError(f"no client with the id or name {text!r}; `mcm-engine clients list` shows them")
+    if len(hits) > 1:
+        raise ClientError(f"{len(hits)} clients are named {text!r}; name one by its id")
+    return hits[0]
+
+
+async def _reply(send: Any, status: int, body: dict) -> None:
+    raw = json.dumps(body).encode("utf-8")
+    await send({"type": "http.response.start", "status": status, "headers": [
+        (b"content-type", b"application/json"), (b"content-length", str(len(raw)).encode("ascii")),
+        (b"cache-control", b"no-store")]})
+    await send({"type": "http.response.body", "body": raw})
+
+
+class Gate:
+    """Around the TLS listener's app only: enrollment, or a certificate whose key the registry knows."""
+
+    def __init__(self, app: Any, storage: Any, home: Path):
+        self.app, self.storage, self.home, self._seen = app, storage, Path(home), {}
+
+    async def __call__(self, scope: dict, receive: Any, send: Any) -> None:
+        if scope["type"] == "websocket":
+            await send({"type": "websocket.close", "code": 1008})
+            return
+        if scope["type"] != "http":
+            return
+        try:
+            if scope.get("path") == ENROLL_PATH:
+                await _reply(send, 200, await self._enroll(scope, receive))
+                return
+            der = (scope.get("state") or {}).get(PEER)
+            row = await asyncio.to_thread(check, self.storage, der, seen=self._seen)
+        except Refused as no:
+            await _reply(send, no.status, no.body())
+            return
+        except Exception as e:
+            _log.error("a request on the TLS listener was not answered: %s", type(e).__name__)
+            await _reply(send, 500, {"error": "server_error"})
+            return
+        scope = {**scope, "state": {**scope["state"], CLIENT: row.id}}
+        bound = set_principal(f"client:{row.id}:{row.name}")
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            reset_principal(bound)
+
+    async def _enroll(self, scope: dict, receive: Any) -> dict:
+        """The one call that needs no certificate, and takes no notice of one."""
+        if scope.get("method") != "POST":
+            raise Refused("method_not_allowed", 405)
+        headers = {k.lower(): v for k, v in scope.get("headers") or []}
+        if headers.get(b"content-type", b"").split(b";")[0].strip().lower() != b"application/json":
+            raise Refused("bad_content_type", 415)
+        raw = b""
+        while True:
+            message = await receive()
+            if message["type"] != "http.request":
+                raise Refused("bad_request", 400)
+            raw += message.get("body", b"")
+            if len(raw) > MAX_BODY:
+                raise Refused("too_large", 413)
+            if not message.get("more_body"):
+                break
+        try:
+            said = json.loads(raw)
+        except ValueError:
+            raise Refused("bad_json", 400) from None
+        if not (isinstance(said, dict) and set(said) == {"token", "csr"}
+                and all(isinstance(v, str) for v in said.values())):
+            raise Refused("bad_request", 400)
+        return await asyncio.to_thread(enroll, self.storage, self.home, token=said["token"], csr=said["csr"])

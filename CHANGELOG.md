@@ -7,6 +7,21 @@ versioning.
 ## [Unreleased]
 
 ### Added
+- **Clients pair once and are known by their own key** (#438, step 4 of #422).
+  `mcm-engine pair [--name] [--ttl] [--url]` prints one line, `mcm-pair-v1.` and
+  the server's address, key pin and a token that works once, for ten minutes
+  by default; only the token's hash is stored. A client checks the pin, makes
+  its own key and sends the token with a signed request to
+  `POST /api/v1/enroll`; the server uses the token up in one statement, signs a
+  certificate for the client's key with a signing key of its own
+  (`clients.key`, beside the server's key and never used for the listener) and
+  records the key's pin. `mcm-engine clients list|revoke|rename` manage the
+  registry; a revocation holds from the client's next request, on an open
+  connection too, with no restart. What a client writes is recorded as
+  `client:ID:NAME`. Schema 29 adds `clients` and `pairing_tokens` on both
+  adapters; `mcm-engine migrate` carries the clients and not the tokens.
+  `MCM_PUBLIC_URL`, `MCM_CLIENT_CERT_DAYS`.
+
 - **The server has its own key and an encrypted port** (#433, step 3 of #422).
   `serve` listens with TLS 1.3 on port 8443 (`--tls-port`, `MCM_TLS_PORT`, `0` =
   off) beside plain HTTP, serving the same `/api` and `/mcp`. On first start it
@@ -72,6 +87,13 @@ versioning.
   cap is now passed to the search as an argument.
 
 ### Changed
+- **The encrypted port serves paired clients only** (#438). Every request on
+  the TLS listener except `POST /api/v1/enroll` needs a certificate whose key
+  is an active client in the registry, `/healthz` and `/readyz` included; the
+  refusals are JSON (`401 client_certificate_required`, `403 unknown_client`,
+  `403 revoked`). Plain HTTP is unchanged,
+  and health checks stay on it. With `MCM_AUTH_REQUIRED`, a paired client on
+  the encrypted port needs no bearer token.
 - **A pair the model gave no yes or no on is left alone** (#419). An unclear
   answer or a judge failure used to fall through to the shared-marks rule, which
   could write a `related` link and so keep the pair from being asked again. Now

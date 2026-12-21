@@ -301,6 +301,9 @@ jobs:
           MCM_TEST_OPENSEARCH_URL: http://127.0.0.1:59200
         run: uv run python -m pytest -v
 
+      - name: The last release's image still serves a store this checkout migrated
+        run: bash .github/scripts/older_image_smoke.sh ghcr.io/unxmaal/mcm-engine:5.4.0
+
   tofu-test:
     name: OpenTofu unit tests (terraform/aws/)
     runs-on: ubuntu-latest

@@ -234,7 +234,7 @@ def test_a_schema_27_store_migrates_and_keeps_relations_and_origins(backend, tmp
     assert "ruminate_verdicts" not in _tables(store)
 
     s = open_context(store).storage
-    assert _raw(store, VERSION_SQL, fetch=True)[0][0] == CORE_VERSION == 28
+    assert _raw(store, VERSION_SQL, fetch=True)[0][0] == CORE_VERSION
     assert "ruminate_verdicts" in _tables(store)
     assert _raw(store, RELATIONS_SQL, fetch=True) == relations
     assert _raw(store, ORIGINS_SQL, fetch=True) == origins
@@ -244,7 +244,7 @@ def test_a_schema_27_store_migrates_and_keeps_relations_and_origins(backend, tmp
     assert len(s.list_verdicts()) == 1
     # a second start changes nothing
     s = open_context(store).storage
-    assert _raw(store, VERSION_SQL, fetch=True)[0][0] == 28
+    assert _raw(store, VERSION_SQL, fetch=True)[0][0] == CORE_VERSION
     assert len(s.list_verdicts()) == 1 and _raw(store, RELATIONS_SQL, fetch=True) == relations
 
 
@@ -262,7 +262,7 @@ def test_a_build_of_schema_27_still_starts_on_the_migrated_store(backend, tmp_pa
         from mcm_engine.adapters.postgres import storage as pg
         monkeypatch.setattr(pg, "CORE_VERSION", 27)
     old = open_context(store).storage
-    assert _raw(store, VERSION_SQL, fetch=True)[0][0] == 28
+    assert _raw(store, VERSION_SQL, fetch=True)[0][0] == CORE_VERSION
     assert old.insert_relation(RelationRow(id=0, source_type=K, source_id=a, target_type=K,
                                            target_id=b, relation="related"))
     assert len(old.list_outgoing_relations(K, a)) == 1

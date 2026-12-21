@@ -23,6 +23,7 @@ T0 = datetime(2027, 1, 1, tzinfo=timezone.utc)
 URL = "https://kb.example:8443"
 VERSION_SQL = "SELECT version FROM _mcm_versions WHERE component = 'core'"
 TOKENS_SQL = "SELECT tid, secret_hash, name, expires_at, used_at, client_id FROM pairing_tokens ORDER BY id"
+KEPT_SQL = "SELECT count(*) FROM entries WHERE title = 'kept'"
 CLIENTS_SQL = "SELECT id, name, spki, revoked_at FROM clients ORDER BY id"
 
 
@@ -194,14 +195,35 @@ def test_a_key_the_registry_already_holds_cannot_enroll_again_and_the_token_is_k
     assert [c.revoked_at is None for c in ctx.storage.list_clients()] == [False, True]
 
 
+def test_the_store_itself_keeps_the_token_when_the_key_turns_out_to_be_known(ctx):
+    """Two requests with one key and two tokens can both pass the first look; the store has the last word."""
+    import hashlib
+
+    clients, _ = _mods()
+    first = join(ctx, pair(ctx), key="a")
+    tid, secret = clients.parse_pairing(pair(ctx)).token.split(".")
+    digest, at = hashlib.sha256(secret.encode()).hexdigest(), int(T0.timestamp())
+    with pytest.raises(backends.ClientKeyKnown):
+        ctx.storage.enroll_client(tid, digest, at, "again", first["client"]["pin"])
+    assert ctx.storage.get_pairing(tid).used_at is None and len(ctx.storage.list_clients()) == 1
+    assert ctx.storage.enroll_client(tid, "0" * 64, at, "x", "sha256:" + "1" * 64) is None, "wrong hash"
+    made = ctx.storage.enroll_client(tid, digest, at, "", "sha256:" + "1" * 64)
+    assert made.name == "laptop"
+    assert ctx.storage.get_pairing(tid).used_at == at and ctx.storage.get_pairing(tid).client_id == made.id
+    assert ctx.storage.enroll_client(tid, digest, at, "", "sha256:" + "2" * 64) is None, "used"
+
+
 def test_a_request_not_signed_by_its_own_key_or_of_another_kind_is_refused_and_keeps_the_token(ctx):
     text = pair(ctx)
     _, good = new_key(ctx.tmp, "good")
     _, rsa = new_key(ctx.tmp, "rsa", kind="rsa")
     lines = good.strip().splitlines()
     raw = bytearray(base64.b64decode("".join(lines[1:-1])))
-    raw[40] ^= 0x01
+    raw[-1] ^= 0x01  # inside the signature, so it still reads as a request
     forged = "\n".join([lines[0], base64.b64encode(bytes(raw)).decode(), lines[-1]]) + "\n"
+    from cryptography import x509
+
+    assert x509.load_pem_x509_csr(forged.encode()).is_signature_valid is False, "it parses; only the signature is off"
     for bad in (forged, rsa, "not a request", ""):
         code, status = refused(lambda bad=bad: join(ctx, text, csr=bad))
         assert (code, status) == ("bad_csr", 400)
@@ -245,6 +267,24 @@ def test_revoking_one_client_refuses_it_and_leaves_the_others(ctx):
     assert clients.check(ctx.storage, der_of(b["certificate"]), now=T0).name == "b"
     assert ctx.storage.revoke_client(a["client"]["id"], int(T0.timestamp())) is False, "already revoked"
     assert ctx.storage.revoke_client(999, int(T0.timestamp())) is False
+
+
+def test_every_registry_write_is_seen_at_once_by_another_connection(ctx):
+    """The server and the `clients` command are two processes on one store."""
+    def other():
+        return open_context(ctx.store).storage
+
+    text = pair(ctx, name="first")
+    assert other().get_pairing(_mods()[0].parse_pairing(text).token.split(".")[0]) is not None
+    got = join(ctx, text)
+    spki, at = got["client"]["pin"], int(T0.timestamp())
+    assert other().get_client(spki).name == "first"
+    ctx.storage.touch_client(got["client"]["id"], at)
+    assert other().get_client(spki).last_seen_at == at
+    ctx.storage.rename_client(got["client"]["id"], "second")
+    assert other().get_client(spki).name == "second"
+    assert other().revoke_client(got["client"]["id"], at) is True, "and it can write straight after"
+    assert ctx.storage.get_client(spki).revoked_at == at
 
 
 def test_a_registry_that_cannot_be_read_is_not_an_unknown_client(ctx):
@@ -426,7 +466,10 @@ def test_enrollment_through_the_gate_needs_no_certificate_and_ignores_one(ctx):
     assert _ask(gate, "/api", peer=der_of(old["certificate"]))[0] == 403, "the revoked key stays revoked"
     assert _ask(gate, "/api", peer=der_of(said["certificate"]))[0] == 200
     again = _ask(gate, "/api/v1/enroll", method="POST", body=body, headers=json_type)
-    assert (again[0], json.loads(again[1])) == (403, {"error": "pairing_refused"})
+    assert (again[0], json.loads(again[1])) == (409, {"error": "key_known"}), "the same request again"
+    body = json.dumps({"token": token, "csr": new_key(ctx.tmp, "thief")[1]}).encode()
+    again = _ask(gate, "/api/v1/enroll", method="POST", body=body, headers=json_type)
+    assert (again[0], json.loads(again[1])) == (403, {"error": "pairing_refused"}), "the token again, another key"
 
 
 @pytest.mark.parametrize("method,headers,body,want", [
@@ -436,7 +479,7 @@ def test_enrollment_through_the_gate_needs_no_certificate_and_ignores_one(ctx):
     ("POST", (("content-type", "application/json"),), b"[]", (400, "bad_request")),
     ("POST", (("content-type", "application/json"),), b'{"token": 5, "csr": "x"}', (400, "bad_request")),
     ("POST", (("content-type", "application/json"),), b'{"token": "a.b"}', (400, "bad_request")),
-    ("POST", (("content-type", "application/json"),), b'{"token": "a.b", "csr": "x", "extra": 1}', (400, "bad_request")),
+    ("POST", (("content-type", "application/json"),), b'{"token": "a.b", "csr": "x", "name": "mine"}', (400, "bad_request")),
     ("POST", (("content-type", "application/json"),), b'{"token":"a.b","csr":"' + b"x" * 70000 + b'"}', (413, "too_large")),
 ])
 def test_a_malformed_enrollment_is_refused_in_json_and_says_why(ctx, method, headers, body, want):
@@ -498,7 +541,7 @@ def test_a_store_of_schema_28_gains_the_registry_and_loses_nothing(backend, tmp_
     s = open_context(store).storage
     assert _raw(store, VERSION_SQL, fetch=True)[0][0] == CORE_VERSION == 29
     assert {"clients", "pairing_tokens"} <= _tables(store)
-    assert s.get_knowledge(kept).topic == "kept" and s.list_clients() == []
+    assert kept and _raw(store, KEPT_SQL, fetch=True)[0][0] == 1 and s.list_clients() == []
     s = open_context(store).storage
     assert _raw(store, VERSION_SQL, fetch=True)[0][0] == 29, "a second start changes nothing"
 
@@ -521,7 +564,7 @@ def test_a_build_of_schema_28_still_starts_and_serves_on_the_new_store(backend, 
     old = open_context(store).storage
     assert _raw(store, VERSION_SQL, fetch=True)[0][0] == 29
     new = old.insert_knowledge(KnowledgeRow(id=0, topic="later", summary="written by 28"))
-    assert old.get_knowledge(new).topic == "later"
+    assert new and _raw(store, KEPT_SQL.replace("kept", "later"), fetch=True)[0][0] == 1
     assert len(_raw(store, CLIENTS_SQL, fetch=True)) == 1, "the registry is still there for the newer build"
 
 
@@ -542,6 +585,38 @@ def test_a_copied_store_keeps_its_clients_and_their_revocations(ctx, tmp_path):
     assert got == want and got["a"][1] == 77 and got["b"][1] is None
     assert _raw(str(tmp_path / "copy.sqlite"), "SELECT count(*) FROM pairing_tokens", fetch=True)[0][0] == 0, \
         "tokens are not carried: an unused one would be a live credential in the copy"
+
+
+def test_a_store_with_no_registry_gets_no_encrypted_port_and_is_told(tmp_path, monkeypatch, capfd):
+    import types
+
+    import uvicorn
+
+    from mcm_engine import transport
+
+    ran = []
+    monkeypatch.setattr(transport, "_configure_transport_security", lambda *a, **k: None)
+    monkeypatch.setattr(transport, "build_asgi_app", lambda *a, **k: object())
+    monkeypatch.setattr(uvicorn.Server, "run", lambda self, *a, **k: ran.append(self.config.port))
+
+    async def opened(*a, **k):
+        raise AssertionError("the encrypted port was opened")
+
+    monkeypatch.setattr(transport, "_serve_both", opened)
+    server = types.SimpleNamespace(ctx=types.SimpleNamespace(storage=types.SimpleNamespace(capabilities=frozenset())))
+    transport.serve(server, port=18080, tls_port=18443, identity_dir=tmp_path / "id")
+    said = capfd.readouterr().err
+    assert ran == [18080] and not (tmp_path / "id").exists(), "plain only, and no key was made"
+    assert "no client registry" in said and "encrypted port is not opened" in said
+
+
+def test_ci_runs_the_last_release_on_a_store_this_checkout_migrated():
+    from .identity_support import REPO
+
+    ci = (REPO / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    script = (REPO / ".github" / "scripts" / "older_image_smoke.sh").read_text(encoding="utf-8")
+    assert "older_image_smoke.sh ghcr.io/unxmaal/mcm-engine:" in ci
+    assert "SELECT count(*) FROM clients" in script and "add_knowledge" in script and "/readyz" in script
 
 
 # ---- what the listener leans on in uvicorn ----

@@ -40,6 +40,9 @@ from ...backends import (
     SnapshotRow,
     StorageIdentity,
     VerdictRow,
+    ClientKeyKnown,
+    ClientRow,
+    PairingRow,
 )
 from ...db import KnowledgeDB, log
 from ...schema import INTEGRITY_TRIGGERS, VERSION_SQL, migrate_core
@@ -236,7 +239,7 @@ class SqliteStorage(TypedEntries):
     CONTRACT_VERSION: int = CONTRACT_VERSION
     capabilities: set[Capability] = {
         Capability.SESSION_HISTORY, Capability.RELATION_LIMIT, Capability.RELATION_ORIGIN,
-        Capability.RUMINATE_VERDICTS}
+        Capability.RUMINATE_VERDICTS, Capability.CLIENT_REGISTRY}
 
     def __init__(self, db_path: str | Any = ":memory:", db: Optional[KnowledgeDB] = None):
         # Either share a KnowledgeDB instance with sibling adapters, or
@@ -805,6 +808,65 @@ class SqliteStorage(TypedEntries):
             target_type=r["target_type"], target_id=r["target_id"], judge=r["judge"],
             verdict=r["verdict"], source_rev=r["source_rev"], target_rev=r["target_rev"],
             run_id=r["run_id"], created_at=_parse_dt(r["created_at"])) for r in rows]
+
+    # ---- Clients + pairing tokens (#438) ----
+
+    def add_pairing(self, tid: str, secret_hash: str, name: str, now: int, expires_at: int) -> None:
+        with self.transaction():
+            self._db.execute_write("DELETE FROM pairing_tokens WHERE expires_at < ?", (now - 86400,))
+            self._db.execute_write(
+                "INSERT INTO pairing_tokens (tid, secret_hash, name, created_at, expires_at) VALUES (?, ?, ?, ?, ?)",
+                (tid, secret_hash, name, now, expires_at))
+
+    def get_pairing(self, tid: str) -> Optional[PairingRow]:
+        r = self._db.execute("SELECT * FROM pairing_tokens WHERE tid = ?", (tid,)).fetchone()
+        return PairingRow.of(r) if r else None
+
+    def enroll_client(self, tid: str, secret_hash: str, now: int, name: str, spki: str) -> Optional[ClientRow]:
+        with self.transaction():
+            # The one statement a second caller loses on: it finds used_at already set.
+            took = self._db.execute_write(
+                "UPDATE pairing_tokens SET used_at = ? WHERE tid = ? AND secret_hash = ? "
+                "AND used_at IS NULL AND expires_at > ?", (now, tid, secret_hash, now)).rowcount
+            if took != 1:
+                return None
+            added = self._db.execute_write(
+                "INSERT INTO clients (name, spki, enrolled_at) "
+                "SELECT COALESCE(NULLIF(?, ''), NULLIF(name, ''), 'client'), ?, ? FROM pairing_tokens WHERE tid = ? "
+                "ON CONFLICT (spki) DO NOTHING", (name, spki, now, tid)).rowcount
+            if added != 1:
+                raise ClientKeyKnown(spki)  # leaves the block, so the token is unused again
+            self._db.execute_write(
+                "UPDATE pairing_tokens SET client_id = (SELECT id FROM clients WHERE spki = ?) WHERE tid = ?",
+                (spki, tid))
+            return self.get_client(spki)
+
+    def get_client(self, spki: str) -> Optional[ClientRow]:
+        r = self._db.execute("SELECT * FROM clients WHERE spki = ?", (spki,)).fetchone()
+        return ClientRow.of(r) if r else None
+
+    def list_clients(self) -> list[ClientRow]:
+        rows = self._db.execute("SELECT * FROM clients ORDER BY id").fetchall()
+        return [ClientRow.of(r) for r in rows]
+
+    def _client_write(self, sql: str, params: tuple) -> int:
+        with self.transaction():  # the block's end is the commit; a bare execute_write leaves the store locked
+            return self._db.execute_write(sql, params).rowcount
+
+    def revoke_client(self, client_id: int, now: int) -> bool:
+        return self._client_write(
+            "UPDATE clients SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL", (now, client_id)) == 1
+
+    def rename_client(self, client_id: int, name: str) -> bool:
+        return self._client_write("UPDATE clients SET name = ? WHERE id = ?", (name, client_id)) == 1
+
+    def touch_client(self, client_id: int, now: int) -> None:
+        self._client_write("UPDATE clients SET last_seen_at = ? WHERE id = ?", (now, client_id))
+
+    def copy_client(self, row: ClientRow) -> None:
+        self._client_write(
+            "INSERT INTO clients (id, name, spki, enrolled_at, last_seen_at, revoked_at) VALUES (?, ?, ?, ?, ?, ?)",
+            (row.id, row.name, row.spki, row.enrolled_at, row.last_seen_at, row.revoked_at))
 
     # ---- Sessions + snapshots ----
 

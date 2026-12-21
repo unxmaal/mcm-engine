@@ -16,6 +16,10 @@ from typing import Iterable, Mapping, Optional
 from .tunables import env_int
 
 KEY, CERT = "server.key", "server.crt"
+SIGNER_KEY, SIGNER_CERT = "clients.key", "clients.crt"
+SIGNER_DAYS = 7300
+SIGNER_RENEW_DAYS = 365
+CLIENT_CERT_DAYS = env_int("MCM_CLIENT_CERT_DAYS", 3650)
 CERT_DAYS = env_int("MCM_TLS_CERT_DAYS", 90)
 RENEW_DAYS = env_int("MCM_TLS_RENEW_DAYS", 30)
 RENEW_CHECK = env_int("MCM_TLS_RENEW_CHECK", 3600)
@@ -27,6 +31,19 @@ _CONTAINER_MARKS = ("/.dockerenv", "/run/.containerenv")
 
 class IdentityError(Exception):
     """The server's key cannot be used; the message names the file and never its content."""
+
+
+class BadRequest(IdentityError):
+    """A certificate request that is not one, is not signed by its own key, or is for another kind of key."""
+
+
+@dataclass(frozen=True)
+class Signer:
+    home: Path
+    key: Path
+    cert: Path
+    made_key: bool
+    made_cert: bool
 
 
 @dataclass(frozen=True)
@@ -127,20 +144,32 @@ def _unusable(path: Path, why: str) -> IdentityError:
         "`mcm-engine identity replace --yes`, after which every client must re-trust the server.")
 
 
-def _load(path: Path):
-    from cryptography.hazmat.primitives import serialization
+def _signer_unusable(path: Path, why: str) -> IdentityError:
+    return IdentityError(
+        f"the key that signs client certificates, {path}, {why}. It was left as it is and no new key was made. "
+        "Restore the file; or move it away, after which the next start makes a new one and every client must "
+        "pair again.")
+
+
+def _p256(key) -> bool:
     from cryptography.hazmat.primitives.asymmetric import ec
+
+    return isinstance(key, (ec.EllipticCurvePrivateKey, ec.EllipticCurvePublicKey)) and isinstance(key.curve, ec.SECP256R1)
+
+
+def _load(path: Path, unusable=_unusable):
+    from cryptography.hazmat.primitives import serialization
 
     try:
         raw = path.read_bytes()
     except OSError as e:
-        raise _unusable(path, f"cannot be read ({e.strerror or type(e).__name__})") from None
+        raise unusable(path, f"cannot be read ({e.strerror or type(e).__name__})") from None
     try:
         key = serialization.load_pem_private_key(raw, None)
     except Exception:
-        raise _unusable(path, "is not a readable private key") from None
-    if not isinstance(key, ec.EllipticCurvePrivateKey) or not isinstance(key.curve, ec.SECP256R1):
-        raise _unusable(path, "is not a P-256 key, the only kind this server makes")
+        raise unusable(path, "is not a readable private key") from None
+    if not _p256(key):
+        raise unusable(path, "is not a P-256 key, the only kind this server makes")
     return key
 
 
@@ -150,7 +179,7 @@ def _make_key(home: Path, path: Path) -> bool:
 
     pem = ec.generate_private_key(ec.SECP256R1()).private_bytes(
         serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
-    temp = home / f".{KEY}.{secrets.token_hex(8)}"
+    temp = home / f".{path.name}.{secrets.token_hex(8)}"
     fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:
         with os.fdopen(fd, "wb") as out:
@@ -242,8 +271,12 @@ def _make_cert(path: Path, key, names: tuple, now: datetime) -> None:
                            critical=False)
             .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
             .sign(key, hashes.SHA256()))
-    temp = path.with_name(f".{CERT}.{secrets.token_hex(8)}")
-    temp.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    _put(path, cert.public_bytes(serialization.Encoding.PEM))
+
+
+def _put(path: Path, pem: bytes) -> None:
+    temp = path.with_name(f".{path.name}.{secrets.token_hex(8)}")
+    temp.write_bytes(pem)
     os.replace(temp, path)
 
 
@@ -262,6 +295,89 @@ def ensure(home: Path, *, names: Iterable[str] = (), now: Optional[datetime] = N
     if made_cert:
         _make_cert(cert_path, key, wanted, now)
     return Identity(home, key_path, cert_path, pin_of(key.public_key()), made_key, made_cert, wanted)
+
+
+_SIGNER_NAME = "mcm-engine client signer"
+
+
+def _signer_current(path: Path, key, now: datetime) -> bool:
+    from cryptography import x509
+
+    try:
+        cert = x509.load_pem_x509_certificate(path.read_bytes())
+    except (OSError, ValueError):
+        return False
+    return (pin_of(cert.public_key()) == pin_of(key.public_key())
+            and cert.not_valid_after_utc - now > timedelta(days=SIGNER_RENEW_DAYS))
+
+
+def _make_signer_cert(path: Path, key, now: datetime) -> None:
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.x509.oid import NameOID
+
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, _SIGNER_NAME)])
+    cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+            .serial_number(x509.random_serial_number()).not_valid_before(now - _SKEW)
+            .not_valid_after(now + timedelta(days=SIGNER_DAYS))
+            .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
+            .add_extension(x509.KeyUsage(
+                digital_signature=False, content_commitment=False, key_encipherment=False, data_encipherment=False,
+                key_agreement=False, key_cert_sign=True, crl_sign=False, encipher_only=False, decipher_only=False),
+                critical=True)
+            .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False)
+            .sign(key, hashes.SHA256()))
+    _put(path, cert.public_bytes(serialization.Encoding.PEM))
+
+
+def ensure_signer(home: Path, *, now: Optional[datetime] = None) -> Signer:
+    """The key that signs client certificates (#438): its own key, beside the server's, never the listener's."""
+    home, now = Path(home), now or datetime.now(timezone.utc)
+    made_home = not home.exists()
+    home.mkdir(parents=True, exist_ok=True)
+    if made_home:
+        private(home)
+    key_path, cert_path = home / SIGNER_KEY, home / SIGNER_CERT
+    made_key = not key_path.exists() and _make_key(home, key_path)
+    _kept_private(key_path)
+    key = _load(key_path, _signer_unusable)
+    made_cert = not _signer_current(cert_path, key, now)
+    if made_cert:
+        _make_signer_cert(cert_path, key, now)
+    return Signer(home, key_path, cert_path, made_key, made_cert)
+
+
+def sign_client(home: Path, csr_pem: str, *, now: Optional[datetime] = None) -> tuple[str, str]:
+    """A client certificate for the key that signed the request, and that key's pin. The registry, not this
+    certificate, says who is served."""
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+
+    now = now or datetime.now(timezone.utc)
+    try:
+        request = x509.load_pem_x509_csr(csr_pem.encode("ascii"))
+        signed = request.is_signature_valid
+        public = request.public_key()
+    except Exception:
+        raise BadRequest("that is not a certificate request") from None
+    if not signed:
+        raise BadRequest("the certificate request is not signed by its own key")
+    if not _p256(public):
+        raise BadRequest("the certificate request is not for a P-256 key")
+    signer = ensure_signer(home, now=now)
+    key = _load(signer.key, _signer_unusable)
+    issuer = x509.load_pem_x509_certificate(signer.cert.read_bytes())
+    client_pin = pin_of(public)
+    subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "mcm-client-" + client_pin[7:23])])
+    cert = (x509.CertificateBuilder().subject_name(subject).issuer_name(issuer.subject).public_key(public)
+            .serial_number(x509.random_serial_number()).not_valid_before(now - _SKEW)
+            .not_valid_after(now + timedelta(days=CLIENT_CERT_DAYS))
+            .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+            .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.CLIENT_AUTH]), critical=False)
+            .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(key.public_key()), critical=False)
+            .sign(key, hashes.SHA256()))
+    return cert.public_bytes(serialization.Encoding.PEM).decode("ascii"), client_pin
 
 
 def pin(home: Path) -> str:

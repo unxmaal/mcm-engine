@@ -244,7 +244,7 @@ def test_no_token_key_or_pairing_string_reaches_a_log_a_reply_or_an_error(tmp_pa
                    *secrets_of(up.identity / identity.KEY), *secrets_of(up.identity / identity.SIGNER_KEY),
                    *secrets_of(me.key)]
         logged = up.stop()
-    stored = (tmp_path / "t.db").read_bytes().decode("latin-1")
+    stored = "".join(f.read_bytes().decode("latin-1") for f in sorted(tmp_path.glob("t.db*")))
     assert leaks("\n".join(said) + logged + stored, secrets) == []
     assert leaks("x " + secret + " y", secrets) == [secret], "the scan sees a planted token"
     assert tid in stored, "control: the scan reads the store, where the token's public half is"
@@ -259,6 +259,7 @@ def test_no_command_takes_a_token_or_a_pairing_string_as_an_argument(tmp_path):
         assert ran.returncode == 2 and "usage" in ran.stderr.lower(), args
 
 
+@pytest.mark.gauntlet("each-half-verified-against-its-own-spec-the-seam-against-nothing", site="env:MCM_PUBLIC_URL")
 def test_pair_prints_only_the_string_on_stdout_and_says_how_long_it_lasts(tmp_path):
     from mcm_engine import clients, identity
 
@@ -290,3 +291,13 @@ def test_clients_can_be_renamed_and_listed_as_json(tmp_path):
         assert rows[0]["spki"].startswith("sha256:") and rows[0]["last_seen_at"] is None
         assert send(me.open(), "GET", "/api")[0] == 200
         assert json.loads(cli(tmp_path, "clients", "list", "--json").stdout)[0]["last_seen_at"] is not None
+
+
+def test_with_bearer_tokens_required_a_verified_client_needs_none_and_the_plain_side_still_does(tmp_path):
+    with Served(tmp_path, env={"MCM_AUTH_REQUIRED": "true"}) as up:
+        me = Client(up, "laptop")
+        assert send(me.open(), "GET", "/api")[0] == 200
+        assert send(pinned(up.tls_port, _pin(up)), "GET", "/api") == (401, {"error": "client_certificate_required"})
+        plain = http.client.HTTPConnection("127.0.0.1", up.port, timeout=20)
+        assert send(plain, "GET", "/api") == (401, {"error": "bearer token required"})
+        assert send(plain, "GET", "/healthz")[0] == 200

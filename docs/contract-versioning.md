@@ -114,7 +114,10 @@ changes that truly affect the always-required surface.
 `list_sessions` and the `limit=` of the relation reads (#330) were added this way, behind
 `session_history` and `relation_limit`; the version stayed 2. The relation
 origin methods (#404) are behind `relation_origin` in the same way, and
-`record_verdicts` and `list_verdicts` (#404) behind `ruminate_verdicts`.
+`record_verdicts` and `list_verdicts` (#404) behind `ruminate_verdicts`. The
+client registry's methods (#438: `add_pairing`, `get_pairing`,
+`enroll_client`, `get_client`, `list_clients`, `revoke_client`,
+`rename_client`, `touch_client`, `copy_client`) are behind `client_registry`.
 
 ## How adapters declare compatibility
 

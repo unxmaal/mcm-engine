@@ -107,7 +107,8 @@ func TestPinnedClientTalksToTheRealServer(t *testing.T) {
 	}
 	defer reply.Body.Close()
 	body, _ := io.ReadAll(reply.Body)
-	if reply.StatusCode != 200 || !strings.Contains(string(body), `"capabilities"`) {
+	// #438: the pin gets a client as far as the server; past that it must be paired.
+	if reply.StatusCode != 401 || !strings.Contains(string(body), `"client_certificate_required"`) {
 		t.Fatalf("status %d, body %.80s", reply.StatusCode, body)
 	}
 	if reply.TLS == nil || reply.TLS.Version != tls.VersionTLS13 {

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from .db import KnowledgeDB, log
 
-CORE_VERSION = 28
+CORE_VERSION = 29
 
 # Unified entries (issue #179, 4.0 program #176): additive expand-step tables
 # beside the four legacy tables. One row per (kind, id); facets_json carries
@@ -575,6 +575,28 @@ CREATE TABLE IF NOT EXISTS ruminate_verdicts (
     UNIQUE(source_type, source_id, target_type, target_id, judge)
 );
 
+-- v29 (#438): enrolled clients by the pin of their key, and single-use pairing
+-- tokens kept as a hash. Times are whole seconds since 1970, given by the caller.
+CREATE TABLE IF NOT EXISTS clients (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    spki TEXT NOT NULL UNIQUE,
+    enrolled_at INTEGER NOT NULL,
+    last_seen_at INTEGER,
+    revoked_at INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS pairing_tokens (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    tid TEXT NOT NULL UNIQUE,
+    secret_hash TEXT NOT NULL,
+    name TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    used_at INTEGER,
+    client_id INTEGER
+);
+
 -- Numbered mid-session checkpoints
 CREATE TABLE IF NOT EXISTS snapshots (
     id INTEGER PRIMARY KEY,
@@ -1108,6 +1130,11 @@ def _migrate_v27_to_v28(db: KnowledgeDB) -> None:
     log("Migration v27->v28: ruminate_verdicts table (applied via CORE_SCHEMA)")
 
 
+def _migrate_v28_to_v29(db: KnowledgeDB) -> None:
+    """v28 -> v29: the clients and pairing_tokens tables (issue #438), applied via CORE_SCHEMA."""
+    log("Migration v28->v29: clients and pairing_tokens tables (applied via CORE_SCHEMA)")
+
+
 def _migrate_v24_to_v25(db: KnowledgeDB) -> None:
     """v24 -> v25: the quarantine table (issue #275), applied via CORE_SCHEMA. The
     storage adapter moves any recalled rule into it and renews the triggers."""
@@ -1149,6 +1176,7 @@ _MIGRATIONS = [
     (25, 26, _migrate_v25_to_v26),
     (26, 27, _migrate_v26_to_v27),
     (27, 28, _migrate_v27_to_v28),
+    (28, 29, _migrate_v28_to_v29),
 ]
 
 

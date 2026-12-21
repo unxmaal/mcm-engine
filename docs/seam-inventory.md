@@ -463,6 +463,11 @@ method shapes (preliminary — Phase 0 will refine):
 - `copy_relation_origin(RelationOriginRow) -> None`
 - `record_verdicts(Sequence[VerdictRow]) -> int`  (capability `ruminate_verdicts`, #404)
 - `list_verdicts(judge=None) -> list[VerdictRow]`
+- `add_pairing(tid, secret_hash, name, now, expires_at)`  (capability `client_registry`, #438)
+- `get_pairing(tid) -> Optional[PairingRow]`
+- `enroll_client(tid, secret_hash, now, name, spki) -> Optional[ClientRow]`
+- `get_client(spki) -> Optional[ClientRow]`, `list_clients() -> list[ClientRow]`
+- `revoke_client(id, now) -> bool`, `rename_client(id, name) -> bool`, `touch_client(id, now)`, `copy_client(ClientRow)`
 
 **Sessions + snapshots:**
 - `insert_session(SessionRow) -> int`
@@ -1026,3 +1031,16 @@ reads `entries` and consults it for visibility, rank terms and the hit text.
 - `schema.py`: 80, unchanged in count. Schema 28 adds the `ruminate_verdicts`
   table to the `CORE_SCHEMA` text, so the v27→v28 migration has no statement
   of its own.
+
+## Addendum: the client registry (issue #438)
+
+- `adapters/sqlite/storage.py`: 66 → 75 and `adapters/postgres/storage.py`:
+  67 → 76. `add_pairing` is a DELETE of long-expired tokens and an INSERT;
+  `get_pairing`, `get_client` and `list_clients` one SELECT each;
+  `enroll_client` three statements in one transaction (the UPDATE that uses
+  the token up, the INSERT of the client, the UPDATE that links them);
+  `revoke_client`, `rename_client`, `touch_client` and `copy_client` share one
+  helper that runs a statement and commits it.
+- `schema.py`: unchanged in count. Schema 29 adds the `clients` and
+  `pairing_tokens` tables to the `CORE_SCHEMA` text, so the v28→v29 migration
+  has no statement of its own.
