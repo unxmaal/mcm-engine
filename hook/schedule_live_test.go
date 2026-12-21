@@ -180,7 +180,10 @@ func TestOnACIRunnerTheSchedulerFiresARunAndRemoveLeavesNothing(t *testing.T) {
 	if code, _, errOut := rum(context.Background(), "schedule", "--install", "--every", "1h", "--questions", "5", "--max-minutes", "1"); code != rumDone {
 		t.Fatalf("install: exit %d: %s", code, errOut)
 	}
-	how, fired := "its own timer, "+strconv.Itoa(schedHour)+" s after `"+plan.on+"`", true
+	how, fired := "its own timer after `"+plan.on+"`", true
+	if runtime.GOOS == "darwin" {
+		how = "StartInterval " + strconv.Itoa(schedHour) + " s after `" + plan.on + "`"
+	}
 	if runtime.GOOS == "linux" {
 		var out string
 		for end := time.Now().Add(30 * time.Second); ; time.Sleep(time.Second) {
