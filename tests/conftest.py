@@ -16,6 +16,51 @@ from mcm_engine.tracker import SessionTracker
 # A hook started by a test must not find the project of the session running the tests (#349).
 os.environ.pop("CLAUDE_PROJECT_DIR", None)
 
+GIVEN_POSTGRES_DSN = os.environ.get("MCM_TEST_POSTGRES_DSN", "")
+_RUN_DATABASE = ""
+
+
+def _own_database() -> None:
+    """This run's own database on the server it was given: two runs at once never share a schema (#465)."""
+    global _RUN_DATABASE
+    if not GIVEN_POSTGRES_DSN or _RUN_DATABASE:
+        return
+    import atexit
+    import uuid
+    from urllib.parse import urlsplit, urlunsplit
+
+    import psycopg
+    from psycopg.conninfo import make_conninfo
+
+    name = f"mcm_run_{os.getpid()}_{uuid.uuid4().hex[:8]}"
+    with psycopg.connect(GIVEN_POSTGRES_DSN, autocommit=True) as c:
+        c.execute(f'CREATE DATABASE "{name}"')
+    _RUN_DATABASE = name
+    # A URL stays a URL: code and tests tell Postgres from SQLite by how the text begins.
+    url = urlsplit(GIVEN_POSTGRES_DSN)
+    os.environ["MCM_TEST_POSTGRES_DSN"] = (urlunsplit(url._replace(path="/" + name)) if url.scheme
+                                           else make_conninfo(GIVEN_POSTGRES_DSN, dbname=name))
+    atexit.register(_drop_own_database)
+
+
+def _drop_own_database() -> None:
+    global _RUN_DATABASE
+    if not _RUN_DATABASE:
+        return
+    import psycopg
+
+    name, _RUN_DATABASE = _RUN_DATABASE, ""
+    os.environ["MCM_TEST_POSTGRES_DSN"] = GIVEN_POSTGRES_DSN
+    with psycopg.connect(GIVEN_POSTGRES_DSN, autocommit=True) as c:
+        c.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
+
+
+_own_database()
+
+
+def pytest_unconfigure(config):
+    _drop_own_database()
+
 
 @pytest.fixture(autouse=True)
 def _scratch_identity(tmp_path_factory, monkeypatch):
