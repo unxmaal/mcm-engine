@@ -1,0 +1,444 @@
+{
+ "hosts": [
+  {
+   "host": "localhost",
+   "declared": [],
+   "local": true
+  },
+  {
+   "host": "LOCALHOST",
+   "declared": [],
+   "local": true
+  },
+  {
+   "host": "127.0.0.1",
+   "declared": [],
+   "local": true
+  },
+  {
+   "host": "127.8.9.1",
+   "declared": [],
+   "local": true
+  },
+  {
+   "host": "::1",
+   "declared": [],
+   "local": true
+  },
+  {
+   "host": "10.1.2.3",
+   "declared": [],
+   "local": true
+  },
+  {
+   "host": "172.16.0.1",
+   "declared": [],
+   "local": true
+  },
+  {
+   "host": "172.31.255.254",
+   "declared": [],
+   "local": true
+  },
+  {
+   "host": "172.32.0.1",
+   "declared": [],
+   "local": false
+  },
+  {
+   "host": "192.168.1.5",
+   "declared": [],
+   "local": true
+  },
+  {
+   "host": "169.254.1.1",
+   "declared": [],
+   "local": true
+  },
+  {
+   "host": "fe80::1",
+   "declared": [],
+   "local": true
+  },
+  {
+   "host": "fe80::1%en0",
+   "declared": [],
+   "local": true
+  },
+  {
+   "host": "fd00::1",
+   "declared": [],
+   "local": true
+  },
+  {
+   "host": "fc00::1",
+   "declared": [],
+   "local": true
+  },
+  {
+   "host": "::ffff:10.0.0.1",
+   "declared": [],
+   "local": true
+  },
+  {
+   "host": "::ffff:8.8.8.8",
+   "declared": [],
+   "local": false
+  },
+  {
+   "host": "8.8.8.8",
+   "declared": [],
+   "local": false
+  },
+  {
+   "host": "2001:4860:4860::8888",
+   "declared": [],
+   "local": false
+  },
+  {
+   "host": "100.64.0.1",
+   "declared": [],
+   "local": false
+  },
+  {
+   "host": "198.18.0.1",
+   "declared": [],
+   "local": false
+  },
+  {
+   "host": "192.0.2.1",
+   "declared": [],
+   "local": false
+  },
+  {
+   "host": "0.0.0.0",
+   "declared": [],
+   "local": false
+  },
+  {
+   "host": "::",
+   "declared": [],
+   "local": false
+  },
+  {
+   "host": "240.0.0.1",
+   "declared": [],
+   "local": false
+  },
+  {
+   "host": "studio",
+   "declared": [],
+   "local": true
+  },
+  {
+   "host": "local",
+   "declared": [],
+   "local": true
+  },
+  {
+   "host": "cafe",
+   "declared": [],
+   "local": true
+  },
+  {
+   "host": "studio.local",
+   "declared": [],
+   "local": true
+  },
+  {
+   "host": "box.lan",
+   "declared": [],
+   "local": true
+  },
+  {
+   "host": "x.internal",
+   "declared": [],
+   "local": true
+  },
+  {
+   "host": "x.home.arpa",
+   "declared": [],
+   "local": true
+  },
+  {
+   "host": "example.com",
+   "declared": [],
+   "local": false
+  },
+  {
+   "host": "evil.local.example.com",
+   "declared": [],
+   "local": false
+  },
+  {
+   "host": "134744072",
+   "declared": [],
+   "local": false
+  },
+  {
+   "host": "0x08080808",
+   "declared": [],
+   "local": false
+  },
+  {
+   "host": "0X7F000001",
+   "declared": [],
+   "local": false
+  },
+  {
+   "host": "0",
+   "declared": [],
+   "local": false
+  },
+  {
+   "host": "12345",
+   "declared": [],
+   "local": false
+  },
+  {
+   "host": "010.1.1.1",
+   "declared": [],
+   "local": false
+  },
+  {
+   "host": "0177.0.0.1",
+   "declared": [],
+   "local": false
+  },
+  {
+   "host": "1.2.3",
+   "declared": [],
+   "local": false
+  },
+  {
+   "host": "127.1",
+   "declared": [],
+   "local": false
+  },
+  {
+   "host": "",
+   "declared": [],
+   "local": false
+  },
+  {
+   "host": "gpu.example.com",
+   "declared": [
+    "gpu.example.com"
+   ],
+   "local": true
+  },
+  {
+   "host": "GPU.Example.com",
+   "declared": [
+    "gpu.example.com"
+   ],
+   "local": true
+  },
+  {
+   "host": "gpu.example.com",
+   "declared": [
+    "other.example.com"
+   ],
+   "local": false
+  },
+  {
+   "host": "8.8.8.8",
+   "declared": [
+    "8.8.8.8"
+   ],
+   "local": true
+  }
+ ],
+ "replies": [
+  {
+   "reply": "YES",
+   "verdict": "yes"
+  },
+  {
+   "reply": "yes.",
+   "verdict": "yes"
+  },
+  {
+   "reply": " No\n",
+   "verdict": "no"
+  },
+  {
+   "reply": "Yes, because it names the file",
+   "verdict": "yes"
+  },
+  {
+   "reply": "<think>hmm no</think> YES",
+   "verdict": "yes"
+  },
+  {
+   "reply": "<think>a\nb</think>\nno",
+   "verdict": "no"
+  },
+  {
+   "reply": "<think>unclosed YES",
+   "verdict": "unclear"
+  },
+  {
+   "reply": "",
+   "verdict": "unclear"
+  },
+  {
+   "reply": "maybe",
+   "verdict": "unclear"
+  },
+  {
+   "reply": "Y",
+   "verdict": "unclear"
+  },
+  {
+   "reply": "yes!!",
+   "verdict": "yes"
+  },
+  {
+   "reply": "**Yes**",
+   "verdict": "yes"
+  },
+  {
+   "reply": "YE\u017f",
+   "verdict": "unclear"
+  },
+  {
+   "reply": "no\u001cyes",
+   "verdict": "no"
+  },
+  {
+   "reply": "y e s",
+   "verdict": "unclear"
+  },
+  {
+   "reply": "NO.",
+   "verdict": "no"
+  },
+  {
+   "reply": "Yes/No",
+   "verdict": "unclear"
+  },
+  {
+   "reply": "<THINK>x</THINK> yes",
+   "verdict": "unclear"
+  },
+  {
+   "reply": "\uff59\uff45\uff53",
+   "verdict": "unclear"
+  },
+  {
+   "reply": "\u00a0yes",
+   "verdict": "yes"
+  },
+  {
+   "reply": "yes\u200b",
+   "verdict": "yes"
+  },
+  {
+   "reply": "\u212a",
+   "verdict": "unclear"
+  },
+  {
+   "reply": "no\u3000yes",
+   "verdict": "no"
+  },
+  {
+   "reply": "1. yes",
+   "verdict": "unclear"
+  },
+  {
+   "reply": "\"no\"",
+   "verdict": "no"
+  }
+ ],
+ "bodies": [
+  {
+   "body": "{\"choices\": [{\"message\": {\"content\": \"YES\"}}]}",
+   "verdict": "yes"
+  },
+  {
+   "body": "{\"choices\": [{\"message\": {\"content\": \"no\"}}]}",
+   "verdict": "no"
+  },
+  {
+   "body": "{\"choices\": [{\"message\": {\"content\": \"\"}}]}",
+   "verdict": "unclear"
+  },
+  {
+   "body": "{\"choices\": [{\"message\": {\"content\": null}}]}",
+   "verdict": "unclear"
+  },
+  {
+   "body": "{\"choices\": [{\"message\": {\"content\": \"perhaps\"}}]}",
+   "verdict": "unclear"
+  },
+  {
+   "body": "{\"choices\": [{\"message\": {\"content\": [\"yes\"]}}]}",
+   "verdict": "failed"
+  },
+  {
+   "body": "{\"choices\": [{\"message\": {\"content\": 1}}]}",
+   "verdict": "failed"
+  },
+  {
+   "body": "{\"choices\": [{\"message\": {\"content\": false}}]}",
+   "verdict": "failed"
+  },
+  {
+   "body": "{\"choices\": [{\"message\": {\"content\": {\"text\": \"yes\"}}}]}",
+   "verdict": "failed"
+  },
+  {
+   "body": "{\"choices\":[]}",
+   "verdict": "failed"
+  },
+  {
+   "body": "{}",
+   "verdict": "failed"
+  },
+  {
+   "body": "not json",
+   "verdict": "failed"
+  },
+  {
+   "body": "[]",
+   "verdict": "failed"
+  },
+  {
+   "body": "null",
+   "verdict": "failed"
+  },
+  {
+   "body": "{\"choices\":[{\"message\":{}}]}",
+   "verdict": "failed"
+  },
+  {
+   "body": "{\"choices\":{\"0\":1}}",
+   "verdict": "failed"
+  },
+  {
+   "body": "{\"choices\":[null]}",
+   "verdict": "failed"
+  },
+  {
+   "body": "{\"choices\":[{\"message\":null}]}",
+   "verdict": "failed"
+  },
+  {
+   "body": "{\"choices\":[{\"message\":{\"content\":\"yes\"}}]} x",
+   "verdict": "failed"
+  },
+  {
+   "body": "{\"choices\":[{\"message\":{\"content\":\"yes\"}}],\"x\":NaN}",
+   "verdict": "failed"
+  },
+  {
+   "body": "{\"choices\":[{\"message\":{\"content\":\"no\",\"role\":\"assistant\"},\"finish_reason\":\"stop\"},{\"message\":{\"content\":\"yes\"}}],\"usage\":{\"total_tokens\":9}}",
+   "verdict": "no"
+  },
+  {
+   "body": "",
+   "verdict": "failed"
+  }
+ ]
+}
