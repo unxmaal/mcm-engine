@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import select
 import socket
 import time
+from urllib.parse import quote
 
 import pytest
 
@@ -141,7 +143,7 @@ BAD_NUMBERS = [("limit", "\u00b2"), ("limit", "9" * 4400), ("limit", "-1"), ("li
 
 @pytest.mark.parametrize("name,value", BAD_NUMBERS)
 def test_a_bad_number_in_the_query_is_a_400_naming_it_on_the_stdlib_admin(direct, name, value):
-    status, said = direct.ask("GET", f"/api/rules?{name}={value}")
+    status, said = direct.ask("GET", f"/api/rules?{name}={quote(value)}")
     assert status == 400 and name in said["error"], (status, said)
 
 
@@ -151,7 +153,7 @@ def test_a_bad_number_in_the_query_is_a_400_naming_it_on_the_paired_pages(tmp_pa
     from mcm_engine.replay_queries import open_context
 
     pages = Pages(open_context(str(tmp_path / "q.sqlite")).storage)
-    status, said = _drive(pages, "GET", "/api/rules", f"{name}={value}")
+    status, said = _drive(pages, "GET", "/api/rules", f"{name}={quote(value)}")
     assert status == 400 and name in said["error"], (status, said)
 
 
@@ -162,7 +164,7 @@ def test_a_good_number_is_served_and_a_huge_one_is_clamped(direct):
 
 def test_a_digit_like_rule_id_in_the_path_is_not_a_rule(direct):
     for rule in ("\u0663", "\u00b2", "9" * 4400):
-        assert direct.ask("POST", f"/api/rules/{rule}/metadata", {"importance": 2}, WRITE)[0] == 404, rule
+        assert direct.ask("POST", f"/api/rules/{quote(rule)}/metadata", {"importance": 2}, WRITE)[0] == 404, rule
 
 
 # --- the Host header
@@ -245,20 +247,23 @@ def test_a_missing_bad_or_oversize_length_is_refused_before_any_body_is_read(qui
 
 def test_a_body_that_never_comes_ends_within_the_bound(quick):
     got, took = _raw(quick.port, _post(quick.port, b"50"))
-    assert got in (408, None) and took < 3.0, (got, took)
+    assert got == 408 and took < 3.0, (got, took)
 
 
 def test_a_body_dripped_slowly_ends_within_the_bound(quick):
     def drip(s):
         for _ in range(40):
-            time.sleep(0.2)
-            try:
-                s.sendall(b" ")
-            except OSError:
+            if select.select([s], [], [], 0.2)[0]:
                 return
+            s.sendall(b" ")
 
     got, took = _raw(quick.port, _post(quick.port, b"50"), drip, wait=10.0)
-    assert got in (408, None) and took < 4.0, (got, took)
+    assert got == 408 and took < 3.0, (got, took)
+
+
+def test_headers_that_never_finish_end_within_the_bound(quick):
+    got, took = _raw(quick.port, b"POST /api/rules/1/metadata HTTP/1.1\r\nHost: 127.0.0.1", wait=5.0)
+    assert got is None and took < 3.0, (got, took)
 
 
 def test_the_two_front_ends_share_one_body_limit():

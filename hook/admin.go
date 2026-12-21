@@ -8,6 +8,7 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"regexp"
@@ -150,7 +151,7 @@ func (p *adminProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	resp, err := p.up.client.Do(req)
 	if err != nil {
-		p.refuse(w, http.StatusBadGateway, withoutName(p.up.why(err)))
+		p.refuse(w, http.StatusBadGateway, p.unnamed(p.up.why(err)))
 		return
 	}
 	defer resp.Body.Close()
@@ -191,7 +192,22 @@ func (p *adminProxy) said(resp *http.Response) string {
 	case resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusUnauthorized:
 		return "the server does not know this client. Pair again: `mcm-hook pair --replace`"
 	}
-	return fmt.Sprintf("the server at %s answered %d with something that is not an admin page; it may be older than this client", p.up.base, resp.StatusCode)
+	return fmt.Sprintf("the server answered %d with something that is not an admin page; it may be older than this client", resp.StatusCode)
+}
+
+// unnamed is a message with the server's address, host and port taken out: a page says "the server" and nothing more.
+func (p *adminProxy) unnamed(text string) string {
+	text = withoutName(text)
+	text = strings.ReplaceAll(text, "the server at "+p.up.base, "the server")
+	text = strings.ReplaceAll(text, "at "+p.up.base, "")
+	text = strings.ReplaceAll(text, p.up.base, "the server")
+	if u, err := url.Parse(p.up.base); err == nil && u.Host != "" {
+		text = strings.ReplaceAll(text, u.Host, "the server")
+		if port := u.Port(); port != "" {
+			text = strings.ReplaceAll(text, ":"+port, "")
+		}
+	}
+	return text
 }
 
 // serveAdmin answers on ln until ctx ends, then stops within adminStopWait and leaves nothing listening.
@@ -290,7 +306,7 @@ func (p *adminProxy) ready(ctx context.Context) string {
 	req.Header.Set("User-Agent", "mcm-hook/"+version)
 	resp, err := p.up.client.Do(req)
 	if err != nil {
-		return withoutName(p.up.why(err))
+		return p.unnamed(p.up.why(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusOK {

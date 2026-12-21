@@ -84,16 +84,9 @@ def cmd_serve(args):
     # Env fallbacks for container deploys, where the reachable host (a docker
     # -p published address) is not visible from inside the container and can't
     # be auto-detected. MCM_ALLOWED_HOSTS is comma/space separated.
-    allowed_hosts = list(args.allowed_host)
-    env_hosts = os.environ.get("MCM_ALLOWED_HOSTS", "")
-    allowed_hosts.extend(h for h in env_hosts.replace(",", " ").split() if h)
+    from .identity import configured_hosts
 
-    # The address clients are given is one they may connect by (#455).
-    from urllib.parse import urlsplit
-
-    named = urlsplit(os.environ.get("MCM_PUBLIC_URL", "").strip()).hostname
-    if named:
-        allowed_hosts.append(named)
+    allowed_hosts = configured_hosts(args.allowed_host)
 
     protection = not args.no_dns_rebinding_protection
     if os.environ.get("MCM_DNS_REBINDING_PROTECTION", "").strip().lower() in (

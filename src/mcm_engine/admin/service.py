@@ -6,8 +6,10 @@ over these.
 """
 from __future__ import annotations
 
+import ipaddress
+import re
 from datetime import datetime
-from typing import Any, Optional
+from typing import Any, Iterable, Optional
 
 from .. import hierarchy
 from ..backends import EntityType, RuleRow
@@ -16,6 +18,10 @@ from ..identity import LOCAL_NAMES
 
 #: The header a write must carry. A page on another site cannot add it without a preflight, which is never answered.
 MARK = "x-mcm-admin"
+MAX_BODY = 65536
+READ_TIMEOUT = 10.0
+_HOST_NAME = re.compile(r"([a-z0-9](?:[a-z0-9._-]*[a-z0-9])?)(?::([0-9]{1,5}))?", re.I)
+_HOST_V6 = re.compile(r"\[([0-9a-f:]+)\](?::([0-9]{1,5}))?", re.I)
 PAGE_HEADERS = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY",
                 "Content-Security-Policy": "frame-ancestors 'none'", "Referrer-Policy": "no-referrer"}
 
@@ -27,27 +33,55 @@ def truthy(v: str) -> bool:
 def importance_of(body: dict) -> Any:
     """A numeric string from a form field becomes a number; anything else is left for the storage layer to refuse."""
     importance = body.get("importance")
-    if isinstance(importance, str) and importance.strip():
+    if isinstance(importance, str):
         try:
-            return int(importance)
-        except ValueError:
+            return parse_number("importance", importance.strip(), default=importance)
+        except BadParam:
             pass
     return importance
 
 
-def host_name(host: str) -> str:
-    """The name in a Host header, without its port and without the brackets of an IPv6 address."""
-    host = (host or "").strip().lower()
-    if host.startswith("["):
-        return host[1:].split("]", 1)[0]
-    return host.rsplit(":", 1)[0] if host.count(":") == 1 else host
+def parse_host(value: str) -> Optional[tuple]:
+    """(name, port or None) from exactly `host`, `host:port`, `[v6]` or `[v6]:port`; None for anything else."""
+    value = value or ""
+    if not value.isascii() or not value.isprintable() or " " in value:
+        return None
+    m = _HOST_V6.fullmatch(value) or _HOST_NAME.fullmatch(value)
+    if not m:
+        return None
+    name, port = m.group(1).lower(), m.group(2)
+    if port is not None and not 0 < int(port) < 65536:
+        return None
+    if value.startswith("["):
+        try:
+            name = str(ipaddress.IPv6Address(name))
+        except ValueError:
+            return None
+    return name, (int(port) if port is not None else None)
 
 
-def host_refusal(headers: Any) -> str:
-    """Why a request to an admin UI on this machine is refused: its Host is not a name of this machine (DNS rebinding)."""
-    if host_name(headers.get("host", "")) in LOCAL_NAMES:
+def allowed_names(hosts: Iterable[str]) -> frozenset:
+    """The names an operator listed, as parse_host reads a Host header."""
+    out = set()
+    for h in hosts:
+        text = (h or "").strip().lower()
+        try:
+            out.add(str(ipaddress.ip_address(text)))
+            continue
+        except ValueError:
+            pass
+        got = parse_host(text)
+        if got:
+            out.add(got[0])
+    return frozenset(out)
+
+
+def host_refusal(headers: Any, allowed: Iterable[str] = LOCAL_NAMES, port: Optional[int] = None) -> str:
+    """Why a request is refused for its Host (DNS rebinding): not exactly a name in ``allowed``, or not on ``port`` when one is given."""
+    got = parse_host(headers.get("host", ""))
+    if got and got[0] in allowed_names(allowed) and (port is None or got[1] in (None, port)):
         return ""
-    return "this admin UI is served on this machine only; open it as http://127.0.0.1:PORT/"
+    return "this admin UI is served for the names its operator gave it only; open it by one of them"
 
 
 def write_refusal(headers: Any) -> str:
@@ -60,6 +94,22 @@ def write_refusal(headers: Any) -> str:
     if origin is not None and (not host or origin.lower() not in (f"http://{host.lower()}", f"https://{host.lower()}")):
         return "a change comes from the admin page itself, not from another site"
     return ""
+
+
+class BadParam(ValueError):
+    """A request number that is not one; the message names it."""
+
+
+NUMBER_DIGITS = 9
+
+
+def parse_number(name: str, raw: Optional[str], *, low: int = 0, high: int = 10**9, default: Any = None) -> Any:
+    """A number from a request: ASCII digits only, at most NUMBER_DIGITS of them, clamped to low..high; empty is ``default``."""
+    if raw is None or raw == "":
+        return default
+    if not (raw.isascii() and raw.isdigit()) or len(raw) > NUMBER_DIGITS:
+        raise BadParam(f"{name} is a whole number of at most {NUMBER_DIGITS} digits")
+    return max(low, min(high, int(raw)))
 
 
 def _vocab() -> dict:

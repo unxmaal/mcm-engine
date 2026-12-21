@@ -7,6 +7,13 @@ versioning.
 ## [Unreleased]
 
 ### Security
+- **The stdlib admin UI beyond loopback, its actor, its numbers and its body** (#475, review
+  of #484). Beyond loopback it needs `MCM_ALLOWED_HOSTS` or `MCM_PUBLIC_URL`, refuses any
+  other `Host` with 421 and a write from any other `Origin`, and does not start with none. The
+  `Host` header is parsed strictly. The audit actor is decided by the server, never read from
+  the body. A bad number in a query is a 400 naming it; a body needs a sane `Content-Length`
+  of at most 64 KiB and arrives within a bound. The forwarder's error pages no longer name
+  the server's address.
 - **The admin UI refuses a write another web page could send** (#482). `POST
   /api/rules/<id>/metadata` took any body from any page open in the operator's browser. A
   change now needs `Content-Type: application/json`, the page's own `X-Mcm-Admin` header and,

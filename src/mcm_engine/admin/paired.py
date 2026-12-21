@@ -12,9 +12,9 @@ from . import service
 
 PREFIX = "/admin"
 NOT_ALLOWED = "admin_not_allowed"
-MAX_BODY = 65536
+MAX_BODY = service.MAX_BODY
 _STATIC = Path(__file__).parent / "static"
-_METADATA = re.compile(r"/api/rules/(\d{1,18})/metadata")
+_METADATA = re.compile(r"/api/rules/([0-9]{1,18})/metadata")
 
 
 def covers(path: str) -> bool:
@@ -71,10 +71,14 @@ class Pages:
             elif path == "/api/graph":
                 await self._read(send, service.graph_payload, include_archived=archived)
             else:
-                smallest, most = query.get("min_importance", ["0"])[0], query.get("limit", [""])[0]
+                try:
+                    smallest = service.parse_number("min_importance", query.get("min_importance", [""])[0], default=0)
+                    most = service.parse_number("limit", query.get("limit", [""])[0])
+                except service.BadParam as e:
+                    await _json(send, 400, {"error": str(e)})
+                    return
                 await self._read(send, service.rules_payload, include_archived=archived,
-                                 min_importance=int(smallest) if smallest.isdigit() else 0,
-                                 limit=int(most) if most.isdigit() else None)
+                                 min_importance=smallest, limit=most)
         elif written:
             await self._write(scope, receive, send, int(written.group(1)), actor)
         else:

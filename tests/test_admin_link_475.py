@@ -308,9 +308,9 @@ def test_a_write_another_page_could_send_is_refused_and_changes_nothing(direct, 
 def test_on_this_machine_a_request_named_for_another_host_is_refused(direct, host):
     for path in ("/api/rules", "/", "/api/graph"):
         status, said = direct.ask("GET", path, headers={"host": host})
-        assert status == 403 and "numbat" not in json.dumps(said), (path, status)
+        assert status == 421 and "numbat" not in json.dumps(said), (path, status)
     status, said = direct.ask("POST", f"/api/rules/{direct.rule}/metadata", {"importance": 2}, {**WRITE, "host": host})
-    assert status == 403 and direct.importance() != 2
+    assert status == 421 and direct.importance() != 2
 
 
 @pytest.mark.parametrize("host", ["127.0.0.1:18090", "localhost:9", "[::1]:8090", "127.0.0.1"])
@@ -319,11 +319,13 @@ def test_on_this_machine_any_port_of_a_local_name_is_served(direct, host):
     assert direct.ask("GET", "/healthz", headers={"host": "anything.example"})[0] == 200, "a probe is not a page"
 
 
-def test_beyond_this_machine_the_host_is_not_checked_and_a_write_still_needs_the_header(tmp_path):
+def test_beyond_this_machine_a_write_still_needs_the_header(tmp_path, monkeypatch):
+    monkeypatch.setenv("MCM_ALLOWED_HOSTS", "kb.elsewhere.example")
     d = Direct(tmp_path, local=False)
     try:
-        assert d.ask("GET", "/api/rules", headers={"host": "kb.elsewhere.example:8090"})[0] == 200
-        assert d.ask("POST", f"/api/rules/{d.rule}/metadata", {"importance": 2}, {"host": "kb.elsewhere.example:8090"})[0] == 403
+        here = f"kb.elsewhere.example:{d.port}"
+        assert d.ask("GET", "/api/rules", headers={"host": here})[0] == 200
+        assert d.ask("POST", f"/api/rules/{d.rule}/metadata", {"importance": 2}, {"host": here})[0] == 403
     finally:
         d.close()
 

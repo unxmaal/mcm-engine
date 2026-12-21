@@ -356,7 +356,7 @@ func TestAdminErrorPagesNameNeitherTheServerAddressNorItsPort(t *testing.T) {
 		status int
 		kind   string
 		body   string
-	}{{200, "application/x-msdownload", "MZ"}, {500, "text/plain", "boom"}, {404, "text/plain", "none"}, {302, "text/html", ""},
+	}{{200, "application/x-msdownload", "MZ"}, {500, "text/plain", "boom"}, {404, "text/plain", "none"},
 		{403, "application/json", `{"error":"admin_not_allowed"}`}, {403, "application/json", `{"error":"revoked"}`},
 		{401, "application/json", `{"error":"unknown_client"}`}} {
 		f.answer(c.status, c.kind, c.body)

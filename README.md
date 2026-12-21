@@ -654,7 +654,13 @@ The admin UI is published on the server's own loopback only (`http://127.0.0.1:8
 has no login. `mcm-engine admin --host` beyond loopback prints a warning in this release and
 is refused with `MCM_PAIRED_ONLY=1`, as it will be in 6.0.0; on a machine of its own, start
 it on 127.0.0.1 and reach it with `ssh -L 8090:127.0.0.1:8090 SERVER`. `mcm-engine status`
-names an admin UI, or plain HTTP, that is open beyond the machine.
+names an admin UI, or plain HTTP, that is open beyond the machine. Beyond loopback the admin
+UI also needs the names people open it by, from `MCM_ALLOWED_HOSTS` and the host of
+`MCM_PUBLIC_URL` (the same two settings as the server): a request whose `Host` is not one of
+them, or is not on the port it listens on, is answered 421, and without any it does not start.
+A write is attributed to `MCM_ACTOR` (default `admin-ui`), never to a name in the request.
+It does not defend against another program on the machine that runs the browser: that program
+can open the same address.
 
 ### On Kubernetes (Helm)
 

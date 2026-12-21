@@ -25,6 +25,18 @@ RENEW_DAYS = env_int("MCM_TLS_RENEW_DAYS", 30)
 RENEW_CHECK = env_int("MCM_TLS_RENEW_CHECK", 3600)
 PLAIN_OFF_RELEASE = "6.0.0"
 LOCAL_NAMES = ("localhost", "127.0.0.1", "::1")
+
+
+def configured_hosts(extra: Iterable[str] = ()) -> list:
+    """The names the operator gave this server: MCM_ALLOWED_HOSTS and the host of MCM_PUBLIC_URL, after any in ``extra``."""
+    from urllib.parse import urlsplit
+
+    names = list(extra)
+    names.extend(h for h in os.environ.get("MCM_ALLOWED_HOSTS", "").replace(",", " ").split() if h)
+    named = urlsplit(os.environ.get("MCM_PUBLIC_URL", "").strip()).hostname
+    if named:
+        names.append(named)
+    return names
 _SKEW = timedelta(days=1)
 _CONTAINER_MARKS = ("/.dockerenv", "/run/.containerenv")
 
