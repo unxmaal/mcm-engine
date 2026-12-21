@@ -4,10 +4,13 @@ from __future__ import annotations
 import copy
 import json
 import re
+from pathlib import Path
 
 import pytest
 
 from .identity_support import Client, Served, cli, free_port
+
+REPO = Path(__file__).resolve().parent.parent
 
 NAMES = re.compile(r"MCM_[A-Z_]+|--[a-z][a-z-]+")
 JARGON = re.compile(r"\b(TLS|mTLS|SSL|SPKI|X\.?509|certificates?|CA|CSR|handshake|cipher|PKI)\b", re.I)
@@ -64,6 +67,24 @@ def test_the_next_step_is_the_first_thing_still_to_do(changes, wants):
     assert not step.done
     for want in wants:
         assert want in step.text, step.text
+
+
+def test_an_old_address_seen_idle_for_less_than_a_day_is_not_yet_called_unused():
+    """No request in ten minutes is not evidence that every client has moved."""
+    status = _status()
+    young = _with(listeners__plain__beyond_this_machine=True, paths__plain_remote__since=READY["now"] - 600)
+    step = status.next_step(young)
+    assert not step.done and "10 minutes" in step.text and "a day" in step.text and "MCM_PLAIN_HOST" in step.text
+    assert "Close it" not in step.text
+    old = _with(listeners__plain__beyond_this_machine=True, paths__plain_remote__since=READY["now"] - status.WATCH_S)
+    assert "Close it" in status.next_step(old).text
+    never = _with(listeners__plain__beyond_this_machine=True, paths__plain_remote__since=None)
+    assert "Close it" not in status.next_step(never).text
+
+
+def test_a_server_that_does_not_answer_is_reported_with_the_ports_that_were_tried():
+    step = _status().next_step(_with(listeners__plain__up=False, listeners__encrypted__up=False))
+    assert "8080" in step.text and "8443" in step.text and "--port" in step.text and "--tls-port" in step.text
 
 
 def test_the_steps_come_in_the_order_they_have_to_be_done():
@@ -130,12 +151,41 @@ def test_status_of_a_running_server_and_of_one_that_is_stopped(tmp_path):
     assert "not running" in said["next"]
 
 
+@pytest.mark.gauntlet("nothing-and-failed-return-the-same-value", site="src/mcm_engine/status.py:_key_at:except")
 def test_a_port_another_program_holds_is_not_taken_for_the_server(tmp_path):
+    """No key shown has three causes, and the report tells them apart: another server, a program that is not
+    one, and nothing there."""
+    import socket
+
     (tmp_path / "other").mkdir()
+    deaf = socket.socket()
+    deaf.bind(("127.0.0.1", 0))
+    deaf.listen(1)
+    closed = free_port()
     with Served(tmp_path) as up, Served(tmp_path / "other") as other:
-        said = json.loads(cli(tmp_path, "status", "--json", "--port", str(up.port), "--tls-port",
-                              str(other.tls_port)).stdout)
-    assert said["listeners"]["encrypted"] == {"port": other.tls_port, "up": True, "holds_key": False}
+        def look(tls_port):
+            return json.loads(cli(tmp_path, "status", "--json", "--port", str(up.port), "--tls-port", str(tls_port)).stdout)
+
+        said = look(other.tls_port)
+        assert said["listeners"]["encrypted"] == {"port": other.tls_port, "up": True, "holds_key": False}
+        assert "another program" in said["next"]
+        said = look(deaf.getsockname()[1])
+        assert said["listeners"]["encrypted"]["up"] is True and "another program" in said["next"]
+        said = look(closed)
+        assert said["listeners"]["encrypted"]["up"] is False
+        assert "another program" not in said["next"] and "encrypted port is off" in said["next"]
+    deaf.close()
+
+
+@pytest.mark.gauntlet("each-half-verified-against-its-own-spec-the-seam-against-nothing", site="env:MCM_PORT")
+def test_status_looks_at_the_port_the_image_and_the_examples_set(tmp_path):
+    """MCM_PORT is set by the image, the Compose example and the chart; status run there reads the same name."""
+    with Served(tmp_path) as up:
+        said = json.loads(cli(tmp_path, "status", "--json", "--tls-port", str(up.tls_port),
+                              env={"MCM_PORT": str(up.port)}).stdout)
+        assert said["listeners"]["plain"] == {"port": up.port, "up": True, "beyond_this_machine": False}
+    for rel in ("Dockerfile", "examples/docker-compose.yml", "deploy/helm/mcm-engine/templates/configmap.yaml"):
+        assert "MCM_PORT" in (REPO / rel).read_text(encoding="utf-8"), rel
 
 
 def test_status_before_the_first_start_says_to_start_the_server(tmp_path):

@@ -87,17 +87,26 @@ def test_the_command_form_in_the_readme_is_the_one_install_hook_prints():
     assert said == hookbin.mcp_snippet("mcm-hook")
 
 
+def test_the_download_lines_name_the_files_a_release_has():
+    lines = readme_steps.steps("quickstart-client-install")
+    assert hookbin.RELEASE_URL.removesuffix("/download") + "/latest/download" in lines
+    assert f'"$base/{hookbin.SUMS}"' in lines and '"$base/mcm-hook-$os-$arch"' in lines
+    unix = [(o, a) for o, a in hookbin.TARGETS if o != "windows"]
+    assert unix and all(hookbin.asset_name(o, a) == f"mcm-hook-{o}-{a}" for o, a in unix)
+    assert {o for o, _ in unix} == {"linux", "darwin"} and {a for _, a in unix} == {"amd64", "arm64"}
+
+
 def test_the_examples_keep_the_key_on_a_volume_and_publish_only_the_encrypted_port():
     import yaml
 
     doc = yaml.safe_load((REPO / "examples" / "docker-compose.yml").read_text(encoding="utf-8"))
     engine = doc["services"]["mcm-engine"]
     assert engine["volumes"] == ["identity:/home/mcm/identity"] and "identity" in doc["volumes"]
-    assert engine["ports"] == ["${MCM_TLS_PUBLISH:-8443}:8443"]
+    assert engine["ports"] == ["${PUBLISH_ENCRYPTED:-8443}:8443"]
     assert "MCM_PUBLIC_URL" in engine["environment"] and "127.0.0.1" in engine["environment"]["MCM_PLAIN_HOST"]
-    assert doc["services"]["mcm-admin"]["ports"] == ["${MCM_ADMIN_PUBLISH:-127.0.0.1:8090}:8090"]
+    assert doc["services"]["mcm-admin"]["ports"] == ["${PUBLISH_ADMIN:-127.0.0.1:8090}:8090"]
     old = yaml.safe_load((REPO / "examples" / "docker-compose.old-address.yml").read_text(encoding="utf-8"))
-    assert old["services"]["mcm-engine"]["ports"] == ["${MCM_PLAIN_PUBLISH:-8080}:8080"]
+    assert old["services"]["mcm-engine"]["ports"] == ["${PUBLISH_PLAIN:-8080}:8080"]
     assert old["services"]["mcm-engine"]["environment"]["MCM_PLAIN_HOST"] == "0.0.0.0"
     example = (REPO / "examples" / ".env.example").read_text(encoding="utf-8")
     assert "MCM_PUBLIC_URL=https://localhost:8443" in example
@@ -137,10 +146,10 @@ class Stack:
         self.env = {
             "PATH": f"{self.home / '.local' / 'bin'}{os.pathsep}{os.environ['PATH']}", "HOME": str(self.home),
             "XDG_CONFIG_HOME": str(self.home / ".config"), "DOCKER_CONFIG": docker_config,
-            "COMPOSE_PROJECT_NAME": self.project, "MCM_IMAGE": IMAGE, "MCM_OLD_IMAGE": OLD_IMAGE,
-            "MCM_TLS_PUBLISH": f"127.0.0.1:{self.tls}", "MCM_PLAIN_PUBLISH": f"127.0.0.1:{self.plain}",
-            "MCM_ADMIN_PUBLISH": f"127.0.0.1:{self.admin}", "MCM_PUBLIC_URL": f"https://127.0.0.1:{self.tls}",
-            "POSTGRES_PASSWORD": "scratch", "ALLOWED_HOSTS": "127.0.0.1", "MCM_HOOK_RELEASE": dist.as_uri(),
+            "COMPOSE_PROJECT_NAME": self.project, "ENGINE_IMAGE": IMAGE, "OLD_ENGINE_IMAGE": OLD_IMAGE,
+            "PUBLISH_ENCRYPTED": f"127.0.0.1:{self.tls}", "PUBLISH_PLAIN": f"127.0.0.1:{self.plain}",
+            "PUBLISH_ADMIN": f"127.0.0.1:{self.admin}", "MCM_PUBLIC_URL": f"https://127.0.0.1:{self.tls}",
+            "POSTGRES_PASSWORD": "scratch", "ALLOWED_HOSTS": "127.0.0.1", "HOOK_RELEASE": dist.as_uri(),
             **{k: os.environ[k] for k in ("DOCKER_HOST", "TMPDIR") if k in os.environ},
         }
 

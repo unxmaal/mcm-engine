@@ -30,7 +30,7 @@ services:
   mcm-engine:
     # :main tracks the latest build. Pin to a released tag (e.g. :3.5.0) for a
     # reproducible deployment.
-    image: ${MCM_OLD_IMAGE:-ghcr.io/unxmaal/mcm-engine:5.4.0}
+    image: ${OLD_ENGINE_IMAGE:-ghcr.io/unxmaal/mcm-engine:5.4.0}
     restart: unless-stopped
     depends_on:
       postgres:
@@ -49,7 +49,7 @@ services:
       MCM_POSTGRES_DSN: postgresql://mcm:${POSTGRES_PASSWORD}@postgres:5432/mcm
       # MCM_AUTH_REQUIRED unset = auth off. Suitable for a trusted LAN only.
     ports:
-      - "${MCM_PLAIN_PUBLISH:-8080}:8080"
+      - "${PUBLISH_PLAIN:-8080}:8080"
 
   # KB admin tuning UI (issue #64). Same image + same Postgres, different
   # command: an editable rules grid at http://<host>:8090 for tuning the
@@ -58,7 +58,7 @@ services:
   # writes go through the audited set_rule_metadata path. Trusted-LAN only:
   # there is no auth in front of it, so do NOT publish 8090 to the internet.
   mcm-admin:
-    image: ${MCM_OLD_IMAGE:-ghcr.io/unxmaal/mcm-engine:5.4.0}
+    image: ${OLD_ENGINE_IMAGE:-ghcr.io/unxmaal/mcm-engine:5.4.0}
     restart: unless-stopped
     depends_on:
       postgres:
@@ -79,7 +79,7 @@ services:
       start_period: 15s
       retries: 3
     ports:
-      - "${MCM_ADMIN_PUBLISH:-8090}:8090"
+      - "${PUBLISH_ADMIN:-8090}:8090"
 
 volumes:
   pgdata:

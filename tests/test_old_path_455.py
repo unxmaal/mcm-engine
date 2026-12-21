@@ -82,6 +82,16 @@ def test_the_counter_holds_a_path_a_number_and_two_times_and_nothing_about_who_a
     assert [tuple(r) for r in rows] == [("plain_remote", 1, 1000, 1000)], "a path, a number and two times"
 
 
+def test_counting_begins_once_and_a_later_start_does_not_move_it(store):
+    s = store.storage
+    s.begin_link_use(1000)
+    assert {p: (r.requests, r.last_seen_at, r.since) for p, r in _rows(s).items()} == {
+        "plain_remote": (0, None, 1000), "paired": (0, None, 1000), "plain_local": (0, None, 1000)}
+    s.add_link_use({"paired": 2}, 1500)
+    s.begin_link_use(2000)
+    assert (_rows(s)["paired"].requests, _rows(s)["paired"].since, _rows(s)["plain_remote"].since) == (2, 1000, 1000)
+
+
 def test_a_path_the_server_does_not_know_is_not_stored(store):
     with pytest.raises(ValueError):
         store.storage.add_link_use({"192.0.2.10": 1}, 1000)
@@ -198,6 +208,37 @@ def test_a_running_server_counts_each_path_in_its_store_and_a_health_check_on_ne
         assert said["paths"]["paired"]["last_seen_at"] >= said["paths"]["paired"]["since"] > 0
 
 
+def test_counting_begins_when_the_server_starts_so_nothing_seen_has_a_date(tmp_path):
+    before = int(time.time())
+    with Served(tmp_path):
+        said = _counts(tmp_path)
+    assert all(v["requests"] == 0 and v["since"] >= before for v in said["paths"].values()), said["paths"]
+
+
+def test_a_request_made_just_before_the_server_stops_is_still_counted(tmp_path):
+    import http.client
+
+    with Served(tmp_path) as up:
+        plain = http.client.HTTPConnection("127.0.0.1", up.port, timeout=30)
+        plain.request("GET", "/api/v1/capabilities")
+        plain.getresponse().read()
+        plain.close()
+    assert _counts(tmp_path)["paths"]["plain_local"]["requests"] == 1, "the last counts are written at the stop"
+
+
+def test_what_a_proxy_on_this_machine_passes_on_counts_as_this_machine(tmp_path):
+    """6.0.0 keeps serving loopback, so a request whose connection comes from this machine is not on the old path,
+    whatever address a forwarding header names."""
+    import http.client
+
+    with Served(tmp_path) as up:
+        plain = http.client.HTTPConnection("127.0.0.1", up.port, timeout=30)
+        plain.request("GET", "/api/v1/capabilities", headers={"X-Forwarded-For": "192.0.2.9"})
+        assert plain.getresponse().status == 200
+        plain.close()
+        _settled(tmp_path, {"plain_local": 1, "plain_remote": 0})
+
+
 def test_a_refused_client_is_not_counted_as_paired(tmp_path):
     from .identity_support import pinned
     from mcm_engine import identity
@@ -299,6 +340,7 @@ def test_in_both_positions_this_machine_is_served_over_plain_http_and_a_paired_c
         assert _counts(tmp_path, {"MCM_PAIRED_ONLY": on})["paired_only"] is (on == "1")
 
 
+@pytest.mark.gauntlet("each-half-verified-against-its-own-spec-the-seam-against-nothing", site="env:MCM_PLAIN_HOST")
 def test_the_plain_port_can_stay_on_this_machine_while_the_encrypted_port_is_bound_elsewhere(tmp_path):
     """--plain-host is the fix the refusal names: it must exist and move only the plain listener."""
     import http.client

@@ -124,3 +124,11 @@ def test_install_hook_still_installs_when_the_binary_cannot_say_whether_it_is_pa
     assert hookbin.link_state(tmp_path / "mcm-hook") == {"path": "unknown"}
     said = hookbin.link_guidance(tmp_path / "mcm-hook", {"path": "unknown"})
     assert "status" in said and "mcpServers" not in said
+
+
+def test_the_command_form_the_hook_prints_is_the_one_install_hook_prints():
+    import re
+
+    source = (REPO / "hook" / "oldpath.go").read_text(encoding="utf-8")
+    form = re.search(r"const commandForm = `([^`]+)`", source).group(1)
+    assert json.loads(form) == hookbin.mcp_snippet("mcm-hook")
