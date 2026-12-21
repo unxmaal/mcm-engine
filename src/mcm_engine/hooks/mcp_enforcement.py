@@ -970,12 +970,12 @@ def _parse_top_rule(text: str):
 def _local_recall(query: str, cwd: Path):
     """Ambient recall against a local embedded store (stdio / no-server case).
     Reads the AUTHORITATIVE local KB directly — legitimate on the machine that
-    owns it. Guarded by stray-db (authoritative_store) via build_verified_context."""
+    owns it. Guarded by stray-db (authoritative_store) via open_store."""
     from ..config import load_config
-    from ..wiring import build_verified_context
+    from ..wiring import open_store
 
-    config = load_config(project_root=_find_project_root(cwd))
-    ctx = build_verified_context(config)
+    root = _find_project_root(cwd)
+    ctx = open_store(load_config(project_root=root), root, must_exist=True)
     hits = ctx.search.search_entries(query, kinds={"rule"}, limit=1)
     if not hits:
         return None

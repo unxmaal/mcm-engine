@@ -298,7 +298,7 @@ def cmd_admin(args):
 
     config = load_config(config_path=config_path, project_root=project_root)
     try:
-        admin_serve(config, host=args.host, port=args.port)
+        admin_serve(config, host=args.host, port=args.port, project_root=project_root)
     except (oldpath.Refused, ValueError) as e:
         print(f"mcm-engine admin: {e}", file=sys.stderr)
         sys.exit(2)
@@ -541,18 +541,17 @@ def cmd_cognition_scan(args):
         storage, project = open_context(args.store, ensure=False).storage, args.project
     else:
         from .config import load_config
-        from .wiring import build_verified_context
+        from .authority import WrongStoreError
+        from .wiring import open_store
         config_path = Path(args.config) if args.config else None
         project_root = Path(args.project_root) if args.project_root else Path.cwd()
         config = load_config(config_path=config_path, project_root=project_root)
-        if config.backends.storage == "embedded":
-            db_path = Path(config.backends.storage_options.get("db_path")
-                           or config.resolve_db_path(project_root))
-            if not db_path.is_file():
-                print(f"cognition scan: no store at {db_path}", file=sys.stderr)
-                sys.exit(2)
-            config.backends.storage_options["db_path"] = str(db_path)
-        storage, project = build_verified_context(config).storage, args.project or config.project_name
+        try:
+            storage = open_store(config, project_root, must_exist=True).storage
+        except WrongStoreError as e:
+            print(f"cognition scan: {e}", file=sys.stderr)
+            sys.exit(2)
+        project = args.project or config.project_name
 
     def split(value: str) -> list[str]:
         return [v.strip() for v in value.split(",") if v.strip()]
@@ -1748,7 +1747,7 @@ def cmd_ingest(args):
         find_all as find_ingesters,
         registered as list_registered,
     )
-    from .wiring import build_verified_context
+    from .wiring import wire_db_paths
 
     if args.list_types:
         names = [cls.name for cls in list_registered()]
@@ -1766,7 +1765,7 @@ def cmd_ingest(args):
     config_path = Path(args.config) if args.config else None
     config = load_config(config_path=config_path, project_root=project_root)
 
-    resolved_db = _wire_embedded_db_paths(config, project_root)
+    resolved_db = wire_db_paths(config, project_root)
 
     try:
         ingesters = find_ingesters(args.source, explicit_name=args.type)
@@ -1840,7 +1839,7 @@ def cmd_ingest(args):
     # --remote (#72): the KB is a remote MCP server and the code is local. Walk +
     # extract + gate here; ship only the rule-like spans to the sift_candidates
     # tool, which bands them against the live corpus. No local DB is touched — the
-    # branch returns before build_verified_context.
+    # branch returns before open_store.
     if getattr(args, "remote", False):
         _ingest_remote(
             groups, project_root, raw_total, source_key=str(args.source),
@@ -1854,10 +1853,10 @@ def cmd_ingest(args):
     ctx = None
     if args.rules or args.auto:
         from .ingest import rulesift
-        from .wiring import build_verified_context
+        from .wiring import open_store
 
         _ensure_embedded_schema(config)
-        ctx = build_verified_context(config)
+        ctx = open_store(config, project_root)
         existing = rulesift.load_existing_rules(ctx.storage)
         existing_by_id = dict(existing)
         # Each ingester carries its own extraction mode: text-dir yields whole
@@ -1912,7 +1911,7 @@ def cmd_ingest(args):
     elif args.rules:
         _ingest_emit_rules(window, start_index=start, total=total)
     elif args.bulk:
-        _ingest_bulk(window, config, dry_run=args.dry_run, total=total)
+        _ingest_bulk(window, config, project_root, dry_run=args.dry_run, total=total)
     else:
         _ingest_emit(window, start_index=start, total=total)
 
@@ -1966,22 +1965,6 @@ def _ingest_emit_rules(window, *, start_index: int, total: int) -> None:
         print()
 
 
-def _wire_embedded_db_paths(config, project_root: Path) -> Path:
-    """Resolve db_path against project_root and pre-populate the embedded
-    adapters' storage_options.db_path so build_context sees an absolute path —
-    the same wiring fix MCMServer does in server.py. Returns the resolved path."""
-    resolved_db = config.resolve_db_path(project_root)
-    backends = config.backends
-    for axis_name, axis_opts in (
-        ("storage", backends.storage_options),
-        ("counters", backends.counters_options),
-        ("search", backends.search_options),
-    ):
-        if getattr(backends, axis_name) == "embedded" and "db_path" not in axis_opts:
-            axis_opts["db_path"] = str(resolved_db)
-    return resolved_db
-
-
 def cmd_apply_rules(args):
     """Apply adjudication verdicts (JSON from `ingest --rules --adjudicate`) to
     the KB. Backend-agnostic: writes through the configured storage, whatever it
@@ -1989,14 +1972,13 @@ def cmd_apply_rules(args):
     loop and the same path a standalone (Slice 3) adjudicator will feed."""
     from .config import load_config
     from .ingest import adjudicate
-    from .wiring import build_verified_context
+    from .wiring import open_store
 
     project_root = Path(args.project_root) if args.project_root else Path.cwd()
     config = load_config(
         config_path=Path(args.config) if args.config else None,
         project_root=project_root,
     )
-    _wire_embedded_db_paths(config, project_root)
 
     if args.file == "-":
         text = sys.stdin.read()
@@ -2009,8 +1991,10 @@ def cmd_apply_rules(args):
         print(f"apply-rules: {e}", file=sys.stderr)
         sys.exit(2)
 
+    from .wiring import wire_db_paths
+    wire_db_paths(config, project_root)
     _ensure_embedded_schema(config)
-    ctx = build_verified_context(config)
+    ctx = open_store(config, project_root)
     print(f"# store: {ctx.storage.identity}", file=sys.stderr)
     report = adjudicate.commit_verdicts(
         ctx.storage, ctx.counters, verdicts,
@@ -2079,16 +2063,16 @@ def _ensure_embedded_schema(config) -> None:
             migrate_core(KnowledgeDB(db_path))
 
 
-def _ingest_bulk(window, config, *, dry_run: bool, total: int) -> None:
+def _ingest_bulk(window, config, project_root, *, dry_run: bool, total: int) -> None:
     """--bulk mode: write every candidate. Same path the v1 ingest used.
     For declared-authoritative corpora only."""
     from dataclasses import replace
     from .backends import EntityType
     from .entries import same_text
-    from .wiring import build_verified_context
+    from .wiring import open_store
 
     _ensure_embedded_schema(config)
-    ctx = build_verified_context(config)
+    ctx = open_store(config, project_root)
     print(f"# store: {ctx.storage.identity}", file=sys.stderr)
     inserted = updated = errors = 0
     for i, row in enumerate(window, 1):

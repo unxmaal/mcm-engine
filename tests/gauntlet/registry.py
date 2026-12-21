@@ -164,8 +164,8 @@ _ONE_WRITER = "one writer per adapter (sqlite, postgres) plus recall_entry; each
 _ALL_ROWS = "migrate/export iterator: reads every session on purpose, no caller-facing scope"
 
 _ONE_CHOOSER = ("calls the one chooser with the caller's own config or a DSN the user typed: "
-                "wiring.build_verified_context carries the authoritative-store guard, migrate.open_storage "
-                "takes an explicit DSN; no copy of the choosing logic (#226)")
+                "wiring.open_store wires the configured path and carries the store guards, migrate.open_storage "
+                "takes an explicit DSN; no copy of the choosing logic (#226, #474)")
 
 _TORN_DOWN = ("conformance stack torn down with `tofu destroy` after each run (terraform/aws/README.md); "
               "rds_protect=true turns on deletion protection and the final snapshot, and "
@@ -208,10 +208,6 @@ WAIVERS = {
         'src/mcm_engine/cli.py:cmd_consolidate:chooser': _ONE_CHOOSER,
         'src/mcm_engine/cli.py:cmd_ingest:chooser': _ONE_CHOOSER,
         'src/mcm_engine/cli.py:cmd_migrate:chooser': _ONE_CHOOSER,
-        'src/mcm_engine/hooks/mcp_enforcement.py:_local_recall:chooser': _ONE_CHOOSER,
-        'src/mcm_engine/hooks/pre_compact.py:_write_local:chooser': _ONE_CHOOSER,
-        'src/mcm_engine/hooks/session_end.py:_write_local:chooser': _ONE_CHOOSER,
-        'src/mcm_engine/server.py:MCMServer.__init__:chooser': _ONE_CHOOSER,
         'src/mcm_engine/adapters/postgres/storage.py:PostgresStorage.insert_relation:except': "None is the documented 'link already exists' answer on UniqueViolation",
         'src/mcm_engine/hooks/deny_table.py:_dirty_files:except': _FAIL_OPEN,
         'src/mcm_engine/hooks/mcp_enforcement.py:_read_state:except': _FAIL_OPEN,
@@ -241,7 +237,7 @@ WAIVED = "not yet registered: gauntlet init found it"
 
 DETECTOR_CONFIG = {
     "effect_reachable": {"effects": ("mcp_http_call_tool", "git_commit_tree", "_http_chat")},
-    "empty_on_failure": {"choosers": ("build_verified_context", "open_storage")},
+    "empty_on_failure": {"choosers": ("open_store", "open_storage")},
     "one_sided_schema_check": {"versions": ("CORE_VERSION", "CONTRACT_VERSION")},
     "prose_match": {"fields": ("summary", "detail"), "migrations": ("src/mcm_engine/sanitize.py",)},
     "unscoped_query": {"columns": ("principal", "workspace")},
