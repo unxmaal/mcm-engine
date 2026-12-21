@@ -28,6 +28,7 @@ var sessionPaths = map[string]func(cwd string) string{
 // TestMain drops the project of the session running the tests, so no test writes there (#349).
 func TestMain(m *testing.M) {
 	os.Unsetenv("CLAUDE_PROJECT_DIR")
+	os.Setenv("MCM_SERVER_FILE", filepath.Join(os.TempDir(), "mcm-hook-no-such-dir", "server.json"))
 	os.Exit(m.Run())
 }
 
@@ -87,6 +88,7 @@ func TestWithoutAUsableProjectDirTheFilesFollowTheEventAsBefore(t *testing.T) {
 		}
 	}
 	os.Unsetenv("CLAUDE_PROJECT_DIR")
+	os.Setenv("MCM_SERVER_FILE", filepath.Join(os.TempDir(), "mcm-hook-no-such-dir", "server.json"))
 	if got, want := statePath(visited), filepath.Join(visited, ".claude", "mcp-enforcement-state.json"); got != want {
 		t.Errorf("unset: state at %s, want %s", got, want)
 	}
