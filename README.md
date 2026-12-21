@@ -147,6 +147,81 @@ weighted knowledge encodes what the team has verified works.
 
 ---
 
+## Quick start
+
+A server in Docker and one paired client, in about five minutes. You need Docker on the
+server, `curl` on the client, and a clone of this repository on the server. Nothing else:
+no certificate to make, no address to register, no account anywhere.
+
+**On the server**, from the clone:
+
+<!-- steps: quickstart-server -->
+```sh
+cd examples
+cp .env.example .env
+docker compose up -d --wait
+docker compose exec mcm-engine mcm-engine status
+```
+
+Before `up`, open `.env` and set `POSTGRES_PASSWORD`, and set `MCM_PUBLIC_URL` to the
+address clients will use for this machine, as `https://HOST:8443`. As copied it says
+`https://localhost:8443`, which is right for trying a client on the same machine.
+`status` says what is running and ends with the next step; here that is pairing a client.
+
+**On the client**, get `mcm-hook`, one small program with no dependencies:
+
+<!-- steps: quickstart-client-install -->
+```sh
+os=$(uname -s | tr '[:upper:]' '[:lower:]')
+arch=$(uname -m | sed -e 's/x86_64/amd64/' -e 's/aarch64/arm64/')
+base=${HOOK_RELEASE:-https://github.com/unxmaal/mcm-engine/releases/latest/download}
+curl -fsSL -o mcm-hook "$base/mcm-hook-$os-$arch"
+curl -fsSL "$base/SHA256SUMS" | grep " mcm-hook-$os-$arch\$" | sed "s/mcm-hook-$os-$arch\$/mcm-hook/" | shasum -a 256 -c -
+chmod +x mcm-hook
+mkdir -p "$HOME/.local/bin"
+mv mcm-hook "$HOME/.local/bin/mcm-hook"
+```
+
+That is Linux and macOS, with `~/.local/bin` on your `PATH`. On Windows, download
+`mcm-hook-windows-amd64.exe` from the release page and put it on your `PATH` as
+`mcm-hook.exe`. Where Python and this package are installed, `mcm-engine install-hook`
+does the same and also prints the hook settings.
+
+**Pair the two.** The server prints one line and the client reads it:
+
+<!-- steps: quickstart-pair -->
+```sh
+docker compose exec -T mcm-engine mcm-engine pair --name laptop | mcm-hook pair
+mcm-hook status
+```
+
+When the client is another machine, run the part before the bar on the server, run
+`mcm-hook pair` on the client, and paste the line when it asks. The line works once, for
+ten minutes. `mcm-hook status` says where the server is and that this machine is accepted.
+
+**Give the agent the server.** In the project's `.mcp.json`; there is no address and no
+password in it, because the pairing holds both:
+
+<!-- steps: quickstart-mcp-json -->
+```json
+{"mcpServers": {"mcm-engine": {"command": "mcm-hook", "args": ["mcp"]}}}
+```
+
+**Check that it lasts.** Replace the container and ask again; the client still knows the
+server, because the server's key is on a volume:
+
+<!-- steps: quickstart-restart -->
+```sh
+docker compose down
+docker compose up -d --wait
+mcm-hook status
+```
+
+More clients: one `mcm-engine pair --name NAME` each. `docker compose exec mcm-engine
+mcm-engine clients list` shows them and `clients revoke NAME` turns one away. To wire the
+hooks that make an agent consult the knowledge base, see [Making agents use
+it](#making-agents-use-it). On Kubernetes, see [the chart](#on-kubernetes-helm).
+
 ## Install
 
 Requires Python **≥ 3.11**. Not yet on PyPI; install from a clone.
@@ -271,7 +346,12 @@ certificate to buy, make or renew:
 
 Plain HTTP on `--port` stays. On `127.0.0.1` it is for local use and the container's own
 health check. Bound beyond this machine it still serves in this release, with a warning
-at start: from 6.0.0 plain HTTP is served on loopback only.
+at start: from 6.0.0 plain HTTP is served on loopback only. `--plain-host 127.0.0.1` (or
+`MCM_PLAIN_HOST`) binds plain HTTP there now while the encrypted port stays on `--host`.
+`MCM_PAIRED_ONLY=1` is 6.0.0's behaviour today: `serve` then refuses to start with plain
+HTTP bound beyond loopback and names that fix. The server counts the requests that reach
+it each way, and `mcm-engine status` reports them (see [From 5.4.0 to the paired
+link](#from-540-to-the-paired-link)).
 
 ```bash
 mcm-engine identity pin        # sha256:9f2c...
@@ -415,8 +495,13 @@ ends when the host closes its input or stops it. In `.mcp.json`:
   line at start naming the server, and the reason when it cannot be used. It never writes
   what an agent sent.
 
-The URL form (`"type": "http", "url": "http://host:8080/mcp"`) still works in this release
-and may stay in `.mcp.json` beside or in place of the command form.
+The URL form (`"type": "http", "url": "http://host:8080/mcp"`) still works in this release.
+From 6.0.0 it works only for a server on the same machine: move to the command form above
+after pairing. `mcm-hook status` says which of the two a machine is on and what to do next
+(`--json` for a program), and `mcm-engine install-hook` prints the command form when the
+machine is paired and how to pair it when it is not; it changes no file but the binary.
+The Claude Code plugin declares the same command itself: on a machine that is not paired
+its server starts, offers no tools, and tells the agent how to pair.
 
 **The hook's own calls** (made when a session starts, a tool fails or a prompt arrives) go
 to one place, chosen in this order and never mixed:
@@ -456,24 +541,31 @@ The server's key lives in `/home/mcm/identity` (`MCM_IDENTITY_DIR`). Mount a vol
 as above, and the server keeps its key pin when the container is replaced. With no volume
 the server still starts and serves, and says at start that its key will not survive; each
 replacement then gives it a new pin. `docker exec CONTAINER mcm-engine identity pin` prints
-the pin. The image's health check and the Helm chart's probes use plain HTTP on port 8080,
-as before; the chart does not yet publish the encrypted port or keep the key on a volume.
+the pin. The image's health check uses plain HTTP on port 8080 inside the container. With
+`-e MCM_PLAIN_HOST=127.0.0.1` and no `-p 8080:8080`, plain HTTP stays inside the container,
+which is what 6.0.0 requires. Set `MCM_PUBLIC_URL` to the address clients use for port
+8443: it goes into pairing strings, and its host is let past the `Host` check.
 
 ### With Docker Compose
 
 [`examples/docker-compose.yml`](examples/docker-compose.yml) brings up Postgres and the
-daemon in the database-authoritative posture. Copy `examples/.env.example` to
-`examples/.env`, set `POSTGRES_PASSWORD` and `ALLOWED_HOSTS`, then:
-
-```bash
-docker compose -f examples/docker-compose.yml --env-file examples/.env up -d
-```
+server: the server's key on a volume, the encrypted port published, plain HTTP kept inside
+the container. [Quick start](#quick-start) uses it as it is.
+[`examples/docker-compose.old-address.yml`](examples/docker-compose.old-address.yml), added
+with a second `-f`, also publishes plain HTTP on 8080 for clients that are not paired yet.
+The admin UI is published on the server's own loopback only (`http://127.0.0.1:8090`): it
+has no login.
 
 ### On Kubernetes (Helm)
 
 [`deploy/helm/mcm-engine/`](deploy/helm/mcm-engine/) deploys the daemon with a bundled
 Postgres (a first-party StatefulSet plus a PVC), or an external database via
-`postgresql.enabled=false`. The service is `ClusterIP` with an optional Ingress.
+`postgresql.enabled=false`. The service is `ClusterIP` with an optional Ingress. The Service
+publishes the encrypted port (8443) beside plain HTTP, and the server's key is on a
+PersistentVolumeClaim, so a replaced pod is the same server to its clients. More than one
+replica needs a volume every pod can mount (`ReadWriteMany`); without one the chart refuses
+to render and says why, because each replica would make a key of its own. Probes run inside
+the pod. Set `mcm.publicUrl` to the address clients use; `helm install` prints how to pair.
 
 ```bash
 helm install mcm deploy/helm/mcm-engine \
@@ -580,6 +672,7 @@ find_duplicate_rules / find_conflicting_rules   →   review   →   supersede_r
 | `mcm-engine ingest SOURCE --remote` | Sift a **local** codebase against a **remote** KB over MCP — spans (not files) go to `sift_candidates`; no direct DB access. Add `--remote-loose` to also surface descriptive facts (architecture, "X does Y") that carry no normative marker. |
 | `mcm-engine pair [--name NAME] [--ttl MINUTES] [--url URL]` | Print a single-use pairing string for one new client of the encrypted port (#438). It is a password until used; only its hash is stored |
 | `mcm-engine clients list [--json]` / `clients revoke [--id] CLIENT` / `clients rename [--id] CLIENT NAME` | The paired clients by id, name, state, last seen and key pin; refuse one from its next request on; change what one is called (#438) |
+| `mcm-engine status [--json] [--reset-counts]` | Where this installation stands, in plain words: which ports are up, whether the server's key survives a restart, how many clients are paired, how many requests came over the paired link and how many over plain HTTP from another machine (the old address), and the next step (#455). `--json` gives the same as fields, with `ready` and `next`. `--reset-counts` starts the counts again from now. Run it beside the server: `docker exec CONTAINER mcm-engine status` |
 | `mcm-engine identity pin [--dir DIR]` / `identity replace --yes [--dir DIR]` | Print the pin of the server's key, which a client trusts the server by (#433); or put a new key in place, after which every client must be given the new pin. `pin` never makes a key: with none there it exits 1. |
 | `mcm-engine consolidate --from DSN [--max-age-days N]` | Print the KB-hygiene report (cron-friendly). |
 | `mcm-engine mint-token --principal NAME` | Mint a bearer token (Postgres storage; HTTP auth). |
@@ -964,6 +1057,113 @@ own tables. Third-party adapters subclass `StorageConformance` / `CounterConform
 ---
 
 ## Upgrade
+
+### From 5.4.0 to the paired link
+
+5.4.0 served clients over plain HTTP at `http://HOST:8080/mcp`. This release adds an
+encrypted port that clients are paired with once, and the old address keeps working beside
+it until you have moved every client. 6.0.0 stops serving plain HTTP to other machines.
+Do the steps in order; after each one a status command says whether it took and what
+comes next. Nothing here needs a certificate, a domain name or another service.
+
+These are the commands for the Compose example, run from `examples/` in your clone. With
+another setup the same three things are needed on the server: a volume at
+`/home/mcm/identity`, port 8443 published, and `MCM_PUBLIC_URL` set to the address clients
+use. The Helm chart does all three (`mcm.publicUrl` for the last).
+
+**1. Back up the database.**
+
+<!-- steps: upgrade-backup -->
+```sh
+docker compose exec -T postgres pg_dump -U mcm -d mcm -Fc > before-paired-link.dump
+```
+
+**2. Update the server and keep the old address open.** Update the clone (`git pull`), add
+`MCM_PUBLIC_URL=https://HOST:8443` to `.env` with the name or address clients reach this
+machine by, then:
+
+<!-- steps: upgrade-server -->
+```sh
+docker compose -f docker-compose.yml -f docker-compose.old-address.yml up -d --wait
+docker compose exec mcm-engine mcm-engine status
+```
+
+The store is brought to the new schema at start. Every client keeps working at the old
+address. `status` shows both ports up, the key on a volume, no paired clients yet, and
+counts each request that arrives at the old address.
+
+**3. Move each client.** On each client machine, install the new `mcm-hook`
+(the `curl` lines under [Quick start](#quick-start), or `mcm-engine install-hook`, or
+update the plugin), then pair it:
+
+<!-- steps: upgrade-pair -->
+```sh
+docker compose exec -T mcm-engine mcm-engine pair --name laptop | mcm-hook pair
+mcm-hook status
+```
+
+As in the quick start, on another machine run the part before the bar on the server and
+paste the line into `mcm-hook pair` on the client. From this moment the hook's own calls
+use the pairing. Then change the agent's `.mcp.json`: take out the entry with the `url`
+and put in `{"mcpServers": {"mcm-engine": {"command": "mcm-hook", "args": ["mcp"]}}}`.
+`mcm-hook status` tells you when a `url` entry is still there, and ends with `Next step:
+nothing` when the machine is done. Start a new agent session.
+
+**4. See that nothing uses the old address.** Start the count again, use the clients for
+a day, and look:
+
+<!-- steps: upgrade-count -->
+```sh
+docker compose exec mcm-engine mcm-engine status --reset-counts
+docker compose exec mcm-engine mcm-engine status
+```
+
+`Old address ...: not used since ...` means every client has moved. A number there means
+one has not: pair it (step 3) and count again. Until a day has passed since the
+count began, `status` says to wait: a client that was switched off has not been seen.
+
+**5. Close the old address.** Start without the second file:
+
+<!-- steps: upgrade-close -->
+```sh
+docker compose up -d --wait
+docker compose exec mcm-engine mcm-engine status
+```
+
+Plain HTTP now stays inside the container, for its health check. `status` ends with
+`Next step: nothing. ... ready for 6.0.0.`
+
+**6. Optional: run as 6.0.0 will.** `MCM_PAIRED_ONLY=1` makes the server refuse to start
+with plain HTTP open beyond the container, and makes `mcm-hook` refuse an `http://` address
+on another machine:
+
+<!-- steps: upgrade-try-6 -->
+```sh
+MCM_PAIRED_ONLY=1 docker compose up -d --wait
+docker compose exec mcm-engine mcm-engine status
+```
+
+**The way back.** Each step undoes on its own. A client: `mcm-hook unpair`, and put the
+`url` entry back in `.mcp.json`. The old address: start with both files again, as in
+step 2. The release itself: 5.4.0 runs on the store this release migrated, so name its
+image and start with both files; the paired clients are kept in the store for when you
+come forward again, and the backup from step 1 is there if you want the store as it was.
+
+<!-- steps: back-client -->
+```sh
+mcm-hook unpair
+```
+
+<!-- steps: back-server -->
+```sh
+ENGINE_IMAGE=ghcr.io/unxmaal/mcm-engine:5.4.0 docker compose -f docker-compose.yml -f docker-compose.old-address.yml up -d --wait
+```
+
+What the server counts: one number for each of three paths (the paired link, plain HTTP
+from another machine, plain HTTP from the server's own machine), the time of the last
+request on each, and when counting began. Health checks are left out. It is kept in the
+store, table `link_use`, so several replicas add to one count. No address, no client name
+and nothing a client sent is recorded. `mcm-engine status --reset-counts` sets it to zero.
 
 ### The local tool and hook
 
