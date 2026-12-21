@@ -59,9 +59,14 @@ def pin_of_der(cert_der: bytes) -> str:
     return pin_of(x509.load_der_x509_certificate(cert_der).public_key())
 
 
+def _without_ps_modules() -> dict:
+    """PowerShell 7's module path, inherited, stops Windows PowerShell loading its own modules."""
+    return {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"}
+
+
 def _powershell(script: str, path: Path, what: str) -> list[str]:
     ran = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True,
-                         text=True, timeout=60, env={**os.environ, "IDENTITY_ACL_PATH": str(path)})
+                         text=True, timeout=60, env={**_without_ps_modules(), "IDENTITY_ACL_PATH": str(path)})
     lines = [ln.strip() for ln in ran.stdout.splitlines() if ln.strip()]
     if ran.returncode != 0 or not lines:
         said = " ".join(ran.stderr.split())[:300]
@@ -72,11 +77,12 @@ def _powershell(script: str, path: Path, what: str) -> list[str]:
 def _windows_sids(path: Path) -> tuple[str, list[str]]:
     """This user's SID, then the SID of every allow entry on the path, read as SIDs with no name lookup."""
     lines = _powershell(
-        "$ErrorActionPreference='Stop';"
+        "$ErrorActionPreference='Stop'; $p = $env:IDENTITY_ACL_PATH;"
         "[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value;"
-        "$acl = Get-Acl -LiteralPath $env:IDENTITY_ACL_PATH;"
-        "$acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]) | ForEach-Object {"
-        "if ($_.AccessControlType -eq 'Allow') { $_.IdentityReference.Value } }", path, "who may read")
+        "if ([System.IO.Directory]::Exists($p)) { $acl = [System.IO.DirectoryInfo]::new($p).GetAccessControl() }"
+        " else { $acl = [System.IO.FileInfo]::new($p).GetAccessControl() };"
+        "foreach ($r in $acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])) {"
+        " if ($r.AccessControlType -eq 'Allow') { $r.IdentityReference.Value } }", path, "who may read")
     return lines[0], lines[1:]
 
 
