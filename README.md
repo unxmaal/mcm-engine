@@ -278,17 +278,8 @@ server: the server's key on a volume, the encrypted port published, plain HTTP k
 the container. [Quick start](#quick-start) uses it as it is.
 [`examples/docker-compose.old-address.yml`](examples/docker-compose.old-address.yml), added
 with a second `-f`, also publishes plain HTTP on 8080 for clients that are not paired yet.
-The admin UI is published on the server's own loopback only (`http://127.0.0.1:8090`): it
-has no login. `mcm-engine admin --host` beyond loopback prints a warning in this release and
-is refused with `MCM_PAIRED_ONLY=1`, as it will be in 6.0.0; on a machine of its own, start
-it on 127.0.0.1 and reach it with `ssh -L 8090:127.0.0.1:8090 SERVER`. `mcm-engine status`
-names an admin UI, or plain HTTP, that is open beyond the machine. Beyond loopback the admin
-UI also needs the names people open it by, from `MCM_ALLOWED_HOSTS` and the host of
-`MCM_PUBLIC_URL` (the same two settings as the server): a request whose `Host` is not one of
-them is answered 421, and without any it does not start. A name matches on any port (`-p 9000:8090` and a reverse proxy work); an entry that carries a port, such as `kb.example:9000`, matches that port only. A write's `Origin` must equal its `Host` exactly.
-A write is attributed to `MCM_ACTOR` (default `admin-ui`), never to a name in the request.
-It does not defend against another program on the machine that runs the browser: that program
-can open the same address.
+
+The admin UI is published on loopback only; see [The admin pages](#the-admin-pages).
 
 ### On Kubernetes (Helm)
 
@@ -366,7 +357,7 @@ certificate.
 
 That is all. The agent's `.mcp.json` then needs no address and no token, only the command
 (`"command": "mcm-hook", "args": ["mcp"]`), and the hook's own calls use the same pairing.
-Some things worth knowing afterwards:
+More about pairing:
 
 - **What is kept on the client.** Under `mcm-hook/` in the user's configuration directory
   (`~/.config` on Linux, `~/Library/Application Support` on macOS, `%AppData%` on Windows):
@@ -877,9 +868,20 @@ The admin pages are an editable rules grid, with importance, scope, kind and cat
 graph of the entries colored by importance and grouped by category. Reads go direct. A
 change goes through the audited `set_rule_metadata` path. They need no outside service.
 
-On the server's own machine, `mcm-engine admin` serves them on `127.0.0.1:8090`. The page
-has no login, so keep it on loopback and use `ssh -L` from elsewhere (see
-[With Docker Compose](#with-docker-compose)).
+On the server's own machine, `mcm-engine admin` serves them on `127.0.0.1:8090`.
+
+In the Compose example the admin UI is published on the server's own loopback only (`http://127.0.0.1:8090`): it
+has no login. `mcm-engine admin --host` beyond loopback prints a warning in this release and
+is refused with `MCM_PAIRED_ONLY=1`, as it will be in 6.0.0; on a machine of its own, start
+it on 127.0.0.1 and reach it with `ssh -L 8090:127.0.0.1:8090 SERVER`. `mcm-engine status`
+names an admin UI, or plain HTTP, that is open beyond the machine. Beyond loopback the admin
+UI also needs the names people open it by, from `MCM_ALLOWED_HOSTS` and the host of
+`MCM_PUBLIC_URL` (the same two settings as the server): a request whose `Host` is not one of
+them is answered 421, and without any it does not start. A name matches on any port (`-p 9000:8090` and a reverse proxy work); an entry that carries a port, such as `kb.example:9000`, matches that port only. A write's `Origin` must equal its `Host` exactly.
+A write is attributed to `MCM_ACTOR` (default `admin-ui`), never to a name in the request.
+It does not defend against another program on the machine that runs the browser: that program
+can open the same address.
+
 
 From a paired client, the server serves the pages on the encrypted port to a client it has
 marked for them. Pairing alone does not show them.
@@ -1183,7 +1185,7 @@ re-indexes on every query (O(N)), so it is not suitable for production query loa
 | `MCM_SEARCH_RANK_THRESHOLD` / `MCM_SEARCH_STALE_DAYS` / `MCM_SEARCH_EXPIRED_PENALTY` | search cut-off score (1.0), days until a hit is tagged stale (90), rank factor for expired entries (0.1) |
 | `MCM_SCORE_*` | ranking weights and saturations, unvalidated guesses kept sweepable: `W_RELEVANCE` 2.0, `W_HIT` 0.1, `W_REINFORCEMENT` 0.3, `W_CORRECTNESS` 0.5, `W_RECENCY` 0.3, `W_IMPORTANCE` 0.5, `W_SCOPE` 0.1, `PINNED_WEIGHT` 2.0, `HIT_SATURATION` 10, `REINFORCEMENT_SATURATION` 3, `CORRECTNESS_SCALE` 2, `RECENCY_WINDOW_DAYS` 30, `RECENCY_MAX_BONUS` 1 |
 | `MCM_RUMINATE_*` | the model-free shortlist of `ruminate` (#404): `PER_ANCHOR` 20 candidates kept per entry; a file name, identifier or issue number counts as rare in at most `RARE_STRONG` 12 entries or `RARE_STRONG_SHARE` 0.01 of the store, a plain word in at most `RARE_WORD` 3 or `RARE_WORD_SHARE` 0.005; `MIN_WORDS` 3 shared rare words tie two entries that share nothing stronger |
-| `MCM_RUMINATE_JUDGE_URL` / `MCM_RUMINATE_JUDGE_MODEL` / `MCM_RUMINATE_JUDGE_KEY` | the model `ruminate run` and `ruminate eval` ask under `--judge local` or `--judge hosted`: the base of an OpenAI-style chat endpoint, the model name, and an optional bearer key. `local` connects only to an address that is this machine, private or link-local, whatever the host is called, so entry text only leaves the network under `hosted`; `MCM_RUMINATE_JUDGE_LOCAL_HOSTS` is a comma list of hosts to use as local whatever their address. A key is sent over `http://` to this machine only, unless `MCM_RUMINATE_JUDGE_KEY_PLAIN_HTTP` is `1`. `MCM_RUMINATE_JUDGE_TIMEOUT` 120 seconds, `MCM_RUMINATE_JUDGE_MAX_TOKENS` 16 (the answer is one word) |
+| `MCM_RUMINATE_JUDGE_URL` / `MCM_RUMINATE_JUDGE_MODEL` / `MCM_RUMINATE_JUDGE_KEY` | the model `ruminate run` and `ruminate eval` ask under `--judge local` or `--judge hosted`: the base of an OpenAI-style chat endpoint, the model name, and an optional bearer key. `MCM_RUMINATE_JUDGE_LOCAL_HOSTS` is a comma list of hosts to use as local whatever their address. `MCM_RUMINATE_JUDGE_KEY_PLAIN_HTTP=1` allows a key over plain HTTP to another machine. `MCM_RUMINATE_JUDGE_TIMEOUT` 120 seconds, `MCM_RUMINATE_JUDGE_MAX_TOKENS` 16 (the answer is one word). What `local` means, and how the key is kept, is under [Rumination](#rumination) |
 | `MCM_RUMINATE_ANCHOR_CHARS` / `MCM_RUMINATE_CANDIDATE_CHARS` / `MCM_RUMINATE_PACKET_CANDIDATES` | what the judge is shown: 2000 characters of the problem and 800 of the note, each cut around what the two share, for at most 8 candidates per entry in one run; only a question to the model counts toward the 8: a pair the judge already said no to does not, so later runs reach the rest of the shortlist (#421), and the shared file name and identifier rule reads the whole shortlist (#426). A pair still waiting for the model is never linked by that rule |
 | `MCM_RUMINATE_MAX_FAILURES` / `MCM_RUMINATE_NONE_STRONG` / `MCM_RUMINATE_RELATED_MAX` | a run stops after 3 judge failures in a row; two shared file names or identifiers make a pair `related` under every judge; an entry gets at most 5 `related` links from shared marks, so reruns do not pile them up |
 | `MCM_RUMINATE_QUESTIONS_BATCH` / `MCM_RUMINATE_QUESTIONS_MAX` / `MCM_RUMINATE_QUESTIONS_BYTES` | server only, the `ruminate_questions` tool (#419): 20 questions a call when the client names no limit, never more than 50 (also the most answers `ruminate_answers` takes), and no more than 65536 bytes of question text a call, one question always allowed |
@@ -1552,7 +1554,7 @@ trigger on view`), and nothing is lost.
 [its README](https://github.com/unxmaal/mcm-engine/blob/v4.1.0/README.md#40-the-unified-entries-model-and-the-cutover-runbook).
 
 **Measure a change on your own history.** From the machine that holds your
-Claude Code transcripts, replay the searches you actually ran against a copy
+Claude Code transcripts, replay the searches you ran against a copy
 of the store before and after an upgrade, then compare the two reports:
 
 ```bash
@@ -1585,7 +1587,7 @@ destination unless `--force`.
 | [`CHANGELOG.md`](CHANGELOG.md) | Version history and changes |
 | [`examples/docker-compose.yml`](examples/docker-compose.yml) | Compose deployment example (Postgres + daemon) |
 | [`deploy/helm/mcm-engine/`](deploy/helm/mcm-engine/) | Helm chart for Kubernetes |
-| `docs/capabilities.md` | Adapter capability flags + honest degradation |
+| `docs/capabilities.md` | Adapter capability flags and how an adapter degrades |
 | `docs/contract-versioning.md` | When to bump `CONTRACT_VERSION` |
 | `docs/seam-inventory.md` | Every SQL site in the engine, by file |
 | `terraform/aws/README.md` | Reference AWS deployment |
