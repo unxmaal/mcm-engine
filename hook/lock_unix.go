@@ -34,6 +34,3 @@ func lockFile(path string) func() {
 	syscall.Flock(int(f.Fd()), syscall.LOCK_EX)
 	return func() { f.Close() }
 }
-
-// lockBeat is for the lock that ages (Windows); a flock is held for as long as the file is open.
-func lockBeat(string) func() { return func() {} }

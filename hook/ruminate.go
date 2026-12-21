@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -24,12 +25,14 @@ const (
 	rumJudgeFailed = 4
 	rumInterrupted = 5
 	rumBusy        = 6
+	rumNoLock      = 7
 )
 
 const (
 	rumAttempts     = 3
 	rumGrace        = 30 * time.Second
 	rumBackoffMax   = 30 * time.Second
+	rumFailuresMax  = 100
 	rumBatchDefault = 10
 	rumUsageText    = `usage: mcm-hook ruminate run [--judge local|hosted|none] [--limit N] [--project P] [--run ID] [--batch N] [--json]
        mcm-hook ruminate report [--judge none|local|hosted] [--limit N] [--project P] [--days N] [--as-of YYYY-MM-DD] [--json]
@@ -91,14 +94,37 @@ func rumCount(flags map[string]string, name string, max int) (int, bool) {
 	return n, err == nil && n >= 1 && n <= max
 }
 
-func rumLockPath() string {
-	dir, err := os.UserConfigDir()
+var errLockHeld = errors.New("another run holds the lock")
+
+// rumLockPath is the lock in this user's own config directory, the one a pairing lives in. There is no shared fallback.
+func rumLockPath() (string, error) {
+	file, err := defaultServerFile()
 	if err != nil {
-		dir = os.TempDir()
+		return "", errors.New("this user has no config directory (HOME is not set), and the lock is not kept anywhere shared")
 	}
-	dir = filepath.Join(dir, "mcm-hook")
-	os.MkdirAll(dir, 0o700)
-	return filepath.Join(dir, "ruminate.lock")
+	dir := filepath.Dir(file)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", fmt.Errorf("%s cannot be made", dir)
+	}
+	if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
+		return "", fmt.Errorf("%s is not a directory of this user's", dir)
+	}
+	if err := keptPrivate(dir, true); err != nil {
+		return "", fmt.Errorf("%s cannot be kept to this user", dir)
+	}
+	return filepath.Join(dir, "ruminate.lock"), nil
+}
+
+// rumWait is how long to wait after so many failures in a row: doubling, never past the cap, never zero or less.
+func rumWait(streak int) time.Duration {
+	wait := rumBackoffMax
+	if streak >= 1 && streak <= 20 {
+		wait = rumBackoff << (streak - 1)
+	}
+	if wait <= 0 || wait > rumBackoffMax {
+		wait = rumBackoffMax
+	}
+	return wait
 }
 
 type rumFault struct {
@@ -239,6 +265,9 @@ func newAsker(j *judge, e rumIO) *asker {
 	if max < 1 {
 		max = 3
 	}
+	if max > rumFailuresMax {
+		max = rumFailuresMax
+	}
 	return &asker{j: j, e: e, max: max}
 }
 
@@ -259,11 +288,7 @@ func (a *asker) ask(ctx context.Context, system, user string) string {
 		a.stopped = "judge_failed"
 		return "failed"
 	}
-	wait := rumBackoff * time.Duration(1<<(a.streak-1))
-	if wait > rumBackoffMax {
-		wait = rumBackoffMax
-	}
-	rumSleep(ctx, wait)
+	rumSleep(ctx, rumWait(a.streak))
 	if ctx.Err() != nil {
 		a.stopped = "interrupted"
 	}
@@ -302,6 +327,9 @@ func rumJudge(e rumIO, mode string) (*judge, string, bool) {
 		e.say("%s. Nothing was asked of the server", strings.TrimSuffix(err.Error(), "."))
 		return nil, "", false
 	}
+	if j.noted {
+		e.say("judge local: %s is taken as local because MCM_RUMINATE_JUDGE_LOCAL_HOSTS names it; its address was not checked", j.host)
+	}
 	return j, j.identity, true
 }
 
@@ -323,15 +351,21 @@ func rumRun(ctx context.Context, e rumIO, flags map[string]string) int {
 	if !ok {
 		return rumJudgeConf
 	}
-	lock := rumLockPath()
-	release, held := tryLock(lock, 0)
-	if !held {
+	lock, err := rumLockPath()
+	if err != nil {
+		e.say("the lock cannot be taken: %s. Nothing was asked of the server", err)
+		return rumNoLock
+	}
+	release, err := takeRunLock(lock)
+	if err == errLockHeld {
 		e.say("another run on this machine holds %s. Nothing was asked of the server", lock)
 		return rumBusy
 	}
+	if err != nil {
+		e.say("the lock %s cannot be taken (%s). No other run is known to hold it. Nothing was asked of the server", lock, err)
+		return rumNoLock
+	}
 	defer release()
-	stopBeat := lockBeat(lock)
-	defer stopBeat()
 	link, fault := rumLink(e)
 	if fault != nil {
 		return rumEnd(e, fault)

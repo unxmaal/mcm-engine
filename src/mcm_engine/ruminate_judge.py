@@ -32,6 +32,7 @@ RELATED_MAX = env_int("MCM_RUMINATE_RELATED_MAX", 5)
 MARKS = "marks"
 REPLY_MAX = 1 << 20
 REPLY_DEPTH = 64
+_HOST = re.compile(r"[a-z0-9._\-]+")
 _NUMERIC = re.compile(r"0[xX][0-9a-fA-F]*|[0-9]+")
 _URL = re.compile(r"[Hh][Tt][Tt][Pp][Ss]?://[A-Za-z0-9.\-_:\[\]]+(/[A-Za-z0-9.\-_~/]*)?")
 _NUMBER = re.compile(r"[0-9]+(\.[0-9]+)?")
@@ -232,7 +233,8 @@ def _address(url: str) -> tuple:
     if not host or (parsed.netloc.count(":") > 1 and not parsed.netloc.startswith("[")):
         raise JudgeError("MCM_RUMINATE_JUDGE_URL names no host")
     bracketed, labels = parsed.netloc.startswith("["), host.split(".")
-    if bracketed != (":" in host) or (bracketed and _ip(host) is None) or (not bracketed and "" in labels):
+    if (bracketed != (":" in host) or (bracketed and _ip(host) is None)
+            or (not bracketed and ("" in labels or not _HOST.fullmatch(host)))):
         raise JudgeError("MCM_RUMINATE_JUDGE_URL has a host that is not a name or an address")
     if not bracketed and all(_NUMERIC.fullmatch(label) for label in labels) and _ip(host) is None:
         # A number in another notation is one address to one resolver and a name to the next.

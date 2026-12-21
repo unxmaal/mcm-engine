@@ -33,6 +33,7 @@ var commands = map[string]func([]byte) int{
 	"x-weight":              debugWeight,
 	"x-switches":            debugSwitches,
 	"x-judge":               debugJudge,
+	"x-judge-table":         debugJudgeTable,
 }
 
 // preparedOnly are the commands the plain settings never wire; after the word "plugin" they run only in prepared mode.
