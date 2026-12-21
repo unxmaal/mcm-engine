@@ -38,6 +38,7 @@ from .principal import set_principal as _set_principal
 from .tunables import env_float as _env_float
 
 STOP_GRACE = 8.0
+CLOSE_WAIT = 0.5
 
 
 def stop_grace() -> float:
@@ -427,6 +428,21 @@ def peer_protocol() -> Any:
                 tls = transport.get_extra_info("ssl_object")
                 der = tls.getpeercert(binary_form=True) if tls is not None else None
                 self.app_state = {**self.app_state, _clients.PEER: der}
+
+            # At a stop, a closed TLS connection is dropped after CLOSE_WAIT if the client has not answered (#446).
+            def shutdown(self) -> None:
+                self._stopping = True
+                super().shutdown()
+                self._drop_if_closing()
+
+            def on_response_complete(self) -> None:
+                super().on_response_complete()
+                if getattr(self, "_stopping", False):
+                    self._drop_if_closing()
+
+            def _drop_if_closing(self) -> None:
+                if self.transport is not None and self.transport.is_closing():
+                    self.loop.call_later(CLOSE_WAIT, self.transport.abort)
 
         _PEER_PROTOCOL = PeerProtocol
     return _PEER_PROTOCOL
