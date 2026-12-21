@@ -8,12 +8,26 @@ import (
 //go:embed switches.json
 var embeddedSwitches []byte
 
+// An unattended run reads what its schedule kept for a setting the environment leaves empty, and does not read
+// a hidden setting at all.
+var (
+	settingKept   map[string]string
+	settingHidden map[string]bool
+)
+
 // setting is MCM_<name>, or the plugin option of that name when MCM_<name> is not set at all.
 func setting(name string) (string, bool) {
-	if v, ok := os.LookupEnv("MCM_" + name); ok {
-		return v, true
+	if settingHidden[name] {
+		return "", false
 	}
-	return os.LookupEnv("CLAUDE_PLUGIN_OPTION_" + name)
+	v, ok := os.LookupEnv("MCM_" + name)
+	if !ok {
+		v, ok = os.LookupEnv("CLAUDE_PLUGIN_OPTION_" + name)
+	}
+	if kept, has := settingKept[name]; has && v == "" {
+		return kept, true
+	}
+	return v, ok
 }
 
 func settingValue(name string) string {
