@@ -46,7 +46,7 @@ def test_the_signing_key_is_private_to_its_user_by_access_list(tmp_path):
 
 
 def _go(env: dict) -> subprocess.CompletedProcess:
-    return subprocess.run(["go", "test", "-count=1", "-v", "-run", "TestEnroll", "./..."], cwd=str(HOOK),
+    return subprocess.run(["go", "test", "-timeout", "240s", "-count=1", "-v", "-run", "TestEnroll", "./..."], cwd=str(HOOK),
                           env={**os.environ, **env}, capture_output=True, text=True, timeout=600)
 
 

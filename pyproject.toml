@@ -93,4 +93,5 @@ packages = ["src/mcm_engine"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"
+faulthandler_timeout = 300
 markers = ["gauntlet(class_id, site): binds a test to a gauntlet detector hit"]

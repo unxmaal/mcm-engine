@@ -421,7 +421,10 @@ type helper struct {
 
 func startHelper(t *testing.T, env ...string) *helper {
 	t.Helper()
-	cmd := exec.Command(os.Args[0], "-test.run=^TestHelperProcess$")
+	ctx, cancel := context.WithTimeout(context.Background(), hung)
+	t.Cleanup(cancel)
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestHelperProcess$")
+	cmd.WaitDelay = time.Second
 	cmd.Env = append(os.Environ(), env...)
 	in, err := cmd.StdinPipe()
 	if err != nil {
@@ -436,7 +439,7 @@ func startHelper(t *testing.T, env ...string) *helper {
 	}
 	h := &helper{cmd, bufio.NewReader(out), in}
 	t.Cleanup(func() {
-		cmd.Process.Kill()
+		cancel()
 		cmd.Wait()
 	})
 	return h
