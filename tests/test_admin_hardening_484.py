@@ -60,8 +60,35 @@ def test_beyond_loopback_the_origin_of_a_write_must_be_the_named_host(beyond):
     assert beyond.storage.find_rule_by_title("numbat rule").category != "rebound"
 
 
-def test_beyond_loopback_a_host_on_another_port_is_refused(beyond):
-    assert beyond.ask("GET", "/api/rules", headers={"host": f"kb.example:{beyond.port + 1}"})[0] == 421
+def test_beyond_loopback_a_named_host_on_a_published_port_is_served(beyond):
+    there = f"kb.example:{beyond.port + 1000}"
+    assert beyond.ask("GET", "/api/rules", headers={"host": there})[0] == 200
+    assert beyond.ask("GET", "/api/rules", headers={"host": "kb.example"})[0] == 200
+    assert _write(beyond, there, f"http://{there}")[0] == 200
+
+
+def test_beyond_loopback_a_rebound_name_on_any_port_is_refused(beyond):
+    for port in (beyond.port, beyond.port + 1000, 80):
+        assert beyond.ask("GET", "/api/rules", headers={"host": f"evil.example:{port}"})[0] == 421
+
+
+def test_beyond_loopback_a_write_from_the_right_name_on_another_port_is_refused(beyond):
+    here = f"kb.example:{beyond.port}"
+    assert _write(beyond, here, f"http://kb.example:{beyond.port + 1}")[0] == 403
+    assert _write(beyond, here, "http://kb.example")[0] == 403
+    assert beyond.storage.find_rule_by_title("numbat rule").category != "rebound"
+
+
+def test_beyond_loopback_an_entry_with_a_port_serves_that_port_only(tmp_path, monkeypatch):
+    monkeypatch.setenv("MCM_ALLOWED_HOSTS", "kb.example:9000")
+    monkeypatch.delenv("MCM_PUBLIC_URL", raising=False)
+    d = Direct(tmp_path, local=False)
+    try:
+        assert d.ask("GET", "/api/rules", headers={"host": "kb.example:9000"})[0] == 200
+        for other in ("kb.example:9001", "kb.example"):
+            assert d.ask("GET", "/api/rules", headers={"host": other})[0] == 421, other
+    finally:
+        d.close()
 
 
 def test_beyond_loopback_the_public_url_names_a_host_too(tmp_path, monkeypatch):
@@ -188,13 +215,13 @@ def test_the_host_header_is_read_strictly(host, ok):
     assert (service.host_refusal({"host": host}) == "") is ok, host
 
 
-@pytest.mark.parametrize("host,ok", [("KB.Example", True), ("kb.example:8090", True), ("kb.example:8091", False),
+@pytest.mark.parametrize("host,ok", [("KB.Example", True), ("kb.example:8090", True), ("kb.example:8091", True),
                                      ("kb.example.", False), ("kb.example:8090@evil.example", False),
                                      ("kb.example.evil.example", False), ("evil.example", False)])
-def test_a_named_host_is_matched_exactly_and_on_the_listening_port(host, ok):
+def test_a_named_host_is_matched_exactly_on_its_name(host, ok):
     from mcm_engine.admin import service
 
-    assert (service.host_refusal({"host": host}, allowed=("kb.example",), port=8090) == "") is ok, host
+    assert (service.host_refusal({"host": host}, allowed=("kb.example",)) == "") is ok, host
 
 
 # --- the request body
@@ -286,3 +313,11 @@ def test_a_body_at_the_limit_is_read(quick):
     pad = "x" * 60000
     status, said = quick.ask("POST", f"/api/rules/{quick.rule}/metadata", {"category": pad[:10], "pad": pad}, WRITE)
     assert status == 200, said
+
+
+@pytest.mark.parametrize("host,ok", [("kb.example:9000", True), ("kb.example:9001", False), ("kb.example", False),
+                                     ("KB.example:9000", True), ("other.example:9000", False)])
+def test_an_entry_that_names_a_port_matches_that_port_only(host, ok):
+    from mcm_engine.admin import service
+
+    assert (service.host_refusal({"host": host}, allowed=("kb.example:9000",)) == "") is ok, host

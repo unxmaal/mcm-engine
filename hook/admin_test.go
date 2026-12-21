@@ -32,6 +32,7 @@ type adminFake struct {
 	status int
 	kind   string
 	body   string
+	where  string
 	hold   chan struct{}
 }
 
@@ -64,6 +65,9 @@ func (f *adminFake) serve(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Set-Cookie", "session=upstream-secret")
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("X-Upstream", "upstream-secret")
+	if f.where != "" {
+		w.Header().Set("Location", f.where)
+	}
 	w.WriteHeader(status)
 	io.WriteString(w, body)
 }
@@ -378,6 +382,23 @@ func TestAdminErrorPagesNameNeitherTheServerAddressNorItsPort(t *testing.T) {
 		t.Fatalf("a server that is gone: %d %q", status, body)
 	}
 	absent(t, f, "a server that is gone", body, head)
+}
+
+func TestAdminAnswersARedirectFromTheServerWithAnErrorPageAndNoLocation(t *testing.T) {
+	f := newAdminFake(t)
+	host, _ := adminUnder(t, f, pinOf(f.mine.Leaf))
+	for _, status := range []int{301, 302, 303, 307, 308} {
+		for _, where := range []string{"", "https://elsewhere.example/x", "/admin/other"} {
+			f.mu.Lock()
+			f.where = where
+			f.mu.Unlock()
+			f.answer(status, "text/html; charset=utf-8", "<html>moved</html>")
+			got, head, body := browse(t, host, adminAsk{path: "/"})
+			if got != 502 || head.Get("Location") != "" || strings.Contains(body, "moved") || strings.Contains(body, "elsewhere") {
+				t.Fatalf("%d with Location %q: %d %v %q", status, where, got, head, body)
+			}
+		}
+	}
 }
 
 func TestAdminNamesTheFixWhenTheServerWillNotServeThisClient(t *testing.T) {
