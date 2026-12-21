@@ -304,7 +304,7 @@ def test_a_key_file_opened_to_others_is_closed_again_at_the_next_start(binary, t
     with _served(tmp_path) as up:
         assert _pair(binary, up, home).returncode == 0
         key = next(p for p in _settings_dir(home).rglob("client.key"))
-        for path in (key, key.parent):
+        for path in (key, key.parent, key.parent.parent, _settings_dir(home)):
             if os.name == "nt":
                 opened = subprocess.run(["icacls", str(path), "/grant", "*S-1-1-0:R"], capture_output=True, text=True)
                 assert opened.returncode == 0, opened.stderr
@@ -314,6 +314,54 @@ def test_a_key_file_opened_to_others_is_closed_again_at_the_next_start(binary, t
             status = _run(binary, home, "status")
             assert status.returncode == 0, _said(status)
             assert identity_support.identity_others(path) == [], f"{path.name} was used while others could read it"
+
+
+def test_once_paired_nothing_in_the_environment_or_the_project_moves_the_hook_to_another_server(binary, tmp_path):
+    other = Counting()
+    try:
+        home = tmp_path / "host"
+        elsewhere = tmp_path / "elsewhere.json"
+        elsewhere.write_text(json.dumps({"url": f"http://127.0.0.1:{other.port}"}), encoding="utf-8")
+        there = f"http://127.0.0.1:{other.port}"
+        env = {"MCM_SERVER_URL": there, "MCM_MCP_URL": there + "/mcp", "MCM_SERVER_FILE": str(elsewhere),
+               "CLAUDE_PLUGIN_OPTION_SERVER_URL": there, "MCM_MCP_TOKEN": "s3cret-bearer-value"}
+        with _served(tmp_path) as up:
+            assert _pair(binary, up, home).returncode == 0
+            (home / "work").mkdir(parents=True, exist_ok=True)
+            (home / "work" / ".mcp.json").write_text(json.dumps({"mcpServers": {"x": {"type": "http", "url": there + "/mcp"}}}))
+            failed = _event(binary, home, "post-tool-use-failure", FAILED, env=env)
+            assert failed.returncode == 0, _said(failed)
+            said = failed.stderr.decode("utf-8")
+            assert "not used" in said and "MCM_SERVER_URL" in said and "MCM_MCP_TOKEN" in said, said
+            status = _run(binary, home, "status", env=env)
+            assert status.returncode == 0 and f"https://127.0.0.1:{up.tls_port}" in _said(status), _said(status)
+            assert "not used" in _said(status) and "MCM_SERVER_FILE" in _said(status), _said(status)
+            adapter = Adapter(binary, home, env)
+            assert "result" in adapter.start(), adapter.stderr()
+            assert "not used" in adapter.stderr()
+            adapter.close()
+            assert "s3cret-bearer-value" not in said + _said(status) + adapter.stderr()
+            ran = _run(binary, home, "pair", "--replace", stdin=_string(up, "again"), env=env)
+            assert ran.returncode == 0 and len(_kept(home)) == 3, _said(ran)
+            log = up.stop()
+        assert other.conns == 0, "the server the environment named was reached"
+        assert "POST /api/v1/call/search" in log and "authorization" not in log.lower()
+    finally:
+        other.close()
+
+
+def test_a_pairing_can_be_kept_in_a_named_file_and_is_only_touched_through_that_name(binary, tmp_path):
+    home, file = tmp_path / "host", tmp_path / "kept" / "server.json"
+    with _served(tmp_path) as up:
+        ran = _run(binary, home, "pair", "--file", str(file), stdin=_string(up))
+        assert ran.returncode == 0 and file.exists() and len(list(file.parent.rglob("client.key"))) == 1, _said(ran)
+        assert not _settings_dir(home).exists() or _kept(home) == {}
+        assert _run(binary, home, "status").returncode == 1, "nothing names the file, so this user is not paired"
+        assert _run(binary, home, "status", "--file", str(file)).returncode == 0
+        assert _run(binary, home, "status", env={"MCM_SERVER_FILE": str(file)}).returncode == 0
+        assert _run(binary, home, "unpair").returncode == 1 and file.exists()
+        ran = _run(binary, home, "unpair", "--file", str(file))
+        assert ran.returncode == 0 and not file.exists() and not list(file.parent.rglob("client.*")), _said(ran)
 
 
 def test_two_pairings_started_together_leave_one_whole_pairing(binary, tmp_path):

@@ -41,6 +41,8 @@ type fakeServer struct {
 	refuse   int
 	redirect string
 	revoked  bool
+	pad      int
+	reply    func(w http.ResponseWriter, certPEM string)
 }
 
 func newFake(t *testing.T) *fakeServer {
@@ -118,8 +120,15 @@ func (f *fakeServer) serve(w http.ResponseWriter, r *http.Request) {
 		conn.Close()
 		return
 	}
-	f.say(w, 200, map[string]any{"client": map[string]any{"id": len(f.keys), "name": "laptop", "pin": "sha256:x"},
-		"certificate": string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})), "not_after": 1})
+	certPEM := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+	if f.reply != nil {
+		f.reply(w, certPEM)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Write([]byte(strings.Repeat(" ", f.pad)))
+	json.NewEncoder(w).Encode(map[string]any{"client": map[string]any{"id": len(f.keys), "name": "laptop", "pin": "sha256:x"},
+		"certificate": certPEM, "not_after": 1})
 }
 
 func (f *fakeServer) text(n int) string {
@@ -132,15 +141,27 @@ func (f *fakeServer) seen() (tokens, keys []string, calls int) {
 	return append([]string(nil), f.tokens...), append([]string(nil), f.keys...), f.calls
 }
 
-// scratchHome names a settings file in a directory of the test's own.
+var overrideNames = []string{"MCM_SERVER_FILE", "MCM_SERVER_URL", "MCM_SERVER_PIN", "MCM_MCP_TOKEN", "MCM_MCP_URL",
+	"CLAUDE_PLUGIN_OPTION_SERVER_FILE", "CLAUDE_PLUGIN_OPTION_SERVER_URL", "CLAUDE_PLUGIN_OPTION_SERVER_PIN",
+	"CLAUDE_PLUGIN_OPTION_MCP_TOKEN", "CLAUDE_PLUGIN_OPTION_MCP_URL"}
+
+// scratchHome gives the test a user of its own: the config directory, and so the pairing, is under the test's directory.
 func scratchHome(t *testing.T) string {
 	t.Helper()
-	home := filepath.Join(t.TempDir(), "mcm-hook")
-	t.Setenv("MCM_SERVER_FILE", filepath.Join(home, "server.json"))
-	t.Setenv("MCM_SERVER_URL", "")
-	t.Setenv("MCM_SERVER_PIN", "")
-	t.Setenv("MCM_MCP_TOKEN", "")
-	return home
+	root := t.TempDir()
+	t.Setenv("HOME", root)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(root, ".config"))
+	t.Setenv("APPDATA", filepath.Join(root, "AppData"))
+	for _, name := range overrideNames {
+		t.Setenv(name, "")
+	}
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	forgetNative()
+	t.Cleanup(forgetNative)
+	return filepath.Join(dir, "mcm-hook")
 }
 
 func always() pairOpts { return pairOpts{replace: true} }
