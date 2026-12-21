@@ -93,6 +93,13 @@ versioning.
   dead weight that a real session opened, from a `click-labels` file.
 
 ### Fixed
+- **`mcm-engine serve` stops when told to, whatever its clients are doing**
+  (#446). Nothing bounded the stop: a reply still streaming held it for good,
+  and an encrypted connection whose client did not answer the close held it
+  for 30 seconds, so a container was killed instead of stopping. A stop now
+  takes at most `MCM_STOP_GRACE` seconds (8, inside `docker stop`'s 10): a
+  request already being handled is answered, and what is still open at the
+  end is cut and counted in the log.
 - **Searches at the same moment on one SQLite store** (#427). The store's lock
   covered running a statement but not reading its rows, so a second thread could
   step the first one's statement: a search raised, or took rows from another
