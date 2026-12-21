@@ -332,7 +332,7 @@ def _tools() -> set:
     from mcm_engine.server import MCMServer
     import tempfile
 
-    with tempfile.TemporaryDirectory(dir=REPO / "tmp" if (REPO / "tmp").is_dir() else None) as d:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         root = Path(d)
         server = MCMServer(MCMConfig(project_name="readme", db_path=str(root / "kb.db")), project_root=root)
         return {t.name for t in asyncio.run(server.mcp.list_tools())}
