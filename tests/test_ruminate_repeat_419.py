@@ -179,3 +179,22 @@ def test_a_report_writes_nothing(ctx, tools):
     before = (held(ctx.storage), [(e.kind, e.id, e.hit_count) for e in ruminate.corpus(ruminate.reads_of(ctx.storage))])
     report_loop(tools)
     assert (held(ctx.storage), [(e.kind, e.id, e.hit_count) for e in ruminate.corpus(ruminate.reads_of(ctx.storage))]) == before
+
+
+def test_a_second_report_call_does_not_work_out_the_same_signatures_again(ctx, tools, monkeypatch):
+    from mcm_engine import dedup
+    dupes(ctx.storage)
+    made, real = [], dedup.minhash_signature
+    monkeypatch.setattr(dedup, "minhash_signature", lambda text, *a, **k: made.append(text) or real(text, *a, **k))
+    monkeypatch.setattr(steps, "_SIGS", {})
+    first = call(tools, "ruminate_report", judge=ME, as_of=AS_OF)
+    assert len(made) >= 4
+    count = len(made)
+    again = call(tools, "ruminate_report", judge=ME, as_of=AS_OF)
+    assert len(made) == count and again == first
+    rule(ctx.storage, "relay flush again", "The snark_buffer flush in frob_relay.py is tried a fourth time", days=41)
+    call(tools, "ruminate_report", judge=ME, as_of=AS_OF)
+    assert len(made) == count + 1, "only the new entry's text was worked out"
+    monkeypatch.setattr(steps, "SIGNATURES_MAX", 2)
+    call(tools, "ruminate_report", judge=ME, as_of=AS_OF)
+    assert len(steps._SIGS) <= 2
