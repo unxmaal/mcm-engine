@@ -72,7 +72,7 @@ def dupes(s) -> None:
 
 
 def same(user: str) -> str:
-    return "YES" if "conftest_pool" in json.loads(user)["A"] else "NO"
+    return "YES" if "frob_relay" in json.loads(user)["A"] else "NO"
 
 
 def report_loop(tools, *, limit=0, answer=same, batch=0, **kw) -> tuple:
@@ -147,7 +147,7 @@ def test_a_report_answer_for_a_changed_entry_or_a_pair_never_asked_is_not_used(c
     first = call(tools, "ruminate_report", judge=ME, as_of=AS_OF)
     stale = [{"a": q["a"], "b": q["b"], "a_rev": "0" * len(q["a_rev"]), "b_rev": q["b_rev"], "verdict": "yes"}
              for q in first["questions"]]
-    stray = [{"a": "rule#1", "b": "rule#2", "a_rev": "x", "b_rev": "y", "verdict": "yes"}, {"a": 7}, "no"]
+    stray = [{"a": "rule#998", "b": "rule#999", "a_rev": "x", "b_rev": "y", "verdict": "yes"}, {"a": 7}, "no"]
     got = call(tools, "ruminate_report", judge=ME, as_of=AS_OF, answers=stale + stray,
                question_rev=first["question_rev"], final=True)
     assert got["duplicates"]["pairs"] == [] and got["duplicates"]["asked"] == 0
