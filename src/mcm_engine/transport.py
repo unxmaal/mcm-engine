@@ -19,6 +19,7 @@ Token-auth additive surface:
 from __future__ import annotations
 
 import json
+import time
 from typing import Any
 
 from starlette.applications import Starlette
@@ -31,6 +32,7 @@ from starlette.routing import Mount, Route
 from . import api as _api
 from . import clients as _clients
 from . import identity as _identity
+from . import oldpath as _oldpath
 from . import tokens as _tokens
 from .backends import Capability as _Capability
 from .principal import reset_principal as _reset_principal
@@ -104,7 +106,7 @@ def _make_readyz(server: Any):
 # Paths the middleware lets through without auth. Health probes must
 # stay reachable to Kubernetes liveness/readiness checks regardless
 # of token configuration.
-_UNAUTHENTICATED_PATHS: frozenset[str] = frozenset({"/healthz", "/readyz"})
+_UNAUTHENTICATED_PATHS: frozenset[str] = frozenset(_oldpath.QUIET)
 
 
 NO_TOKENS = "this store keeps no bearer tokens: pair a client and use the encrypted port"
@@ -418,7 +420,8 @@ def plain_warning(host: str) -> str:
         return ""
     return (f"plain HTTP is listening on {host}, beyond this machine: what clients send there is not encrypted. "
             f"It stays for now so that existing clients keep working, and from {_identity.PLAIN_OFF_RELEASE} "
-            "plain HTTP is served on loopback only. Clients should move to the TLS port.")
+            "plain HTTP is served on loopback only. `mcm-engine status` says which clients still use it "
+            "and what to do next.")
 
 
 _PEER_PROTOCOL: Any = None
@@ -490,6 +493,20 @@ async def _renewing(ident: Any, context: Any, log: Any) -> None:
             log.error("the TLS certificate could not be renewed: %s", e)
 
 
+def quiet_server(config: Any) -> Any:
+    """A uvicorn server that takes no signal handler: for a second listener, or a server inside a longer process."""
+    import contextlib
+
+    import uvicorn
+
+    class Quiet(uvicorn.Server):
+        @contextlib.contextmanager
+        def capture_signals(self):
+            yield
+
+    return Quiet(config)
+
+
 async def _serve_both(plain: Any, tls: Any, ident: Any, log: Any) -> None:
     """Plain HTTP owns the app's lifespan; the TLS listener starts after it and stops before it."""
     import asyncio
@@ -524,15 +541,20 @@ def serve(
     dns_rebinding_protection: bool = True,
     tls_port: int = 0,
     identity_dir: Any = None,
+    plain_host: str = "",
 ) -> None:
-    """Run the engine over HTTP, and over TLS on tls_port when one is given. Blocks until told to stop."""
+    """Run the engine over HTTP, and over TLS on tls_port when one is given. Blocks until told to stop.
+    plain_host is where plain HTTP binds when that is not host (#455)."""
     import asyncio
-    import contextlib
     import logging
     import signal
 
     import uvicorn
 
+    plain_host = plain_host or host
+    refusal = _oldpath.plain_refusal(plain_host)
+    if refusal:
+        raise _oldpath.Refused(refusal)
     _configure_transport_security(
         server,
         host=host,
@@ -541,8 +563,21 @@ def serve(
     )
     app = build_asgi_app(server, transport=transport)
     log = logging.getLogger("uvicorn.error")
-    plain_config = uvicorn.Config(app, host=host, port=port, log_level="info")
-    warning = plain_warning(host)
+    storage = getattr(getattr(server, "ctx", None), "storage", None)
+    counts = _Capability.LINK_USE in getattr(storage, "capabilities", ())
+    tally = _oldpath.Tally(storage) if counts else None
+    plain_app = app
+    if counts:
+        from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
+
+        try:
+            storage.begin_link_use(int(time.time()))
+        except Exception as e:
+            log.warning("could not note when counting of requests per path began: %s", type(e).__name__)
+        # Counted sees the connection's own address; the app still sees what a local proxy forwards, as before.
+        plain_app = _oldpath.Counted(ProxyHeadersMiddleware(app, trusted_hosts="127.0.0.1"), tally)
+    plain_config = uvicorn.Config(plain_app, host=plain_host, port=port, log_level="info", proxy_headers=not counts)
+    warning = plain_warning(plain_host)
     if warning:
         log.warning(warning)
     if tls_port and _Capability.CLIENT_REGISTRY not in getattr(server.ctx.storage, "capabilities", ()):
@@ -555,7 +590,11 @@ def serve(
             "(mcm-engine mint-token), or unset MCM_AUTH_REQUIRED.")
     if not tls_port:
         plain_config.timeout_graceful_shutdown = stop_grace()
-        uvicorn.Server(plain_config).run()
+        try:
+            uvicorn.Server(plain_config).run()
+        finally:
+            if tally:
+                tally.flush()
         return
     plain_config.timeout_graceful_shutdown = stop_grace() / 2
 
@@ -566,14 +605,10 @@ def serve(
     if lost:
         log.warning(lost)
 
-    class Quiet(uvicorn.Server):
-        @contextlib.contextmanager
-        def capture_signals(self):
-            yield
-
     signer = _identity.ensure_signer(home)
-    gated = _clients.Gate(app, server.ctx.storage, home)
-    plain, tls = Quiet(plain_config), Quiet(tls_config(gated, host=host, port=tls_port, ident=ident, signer=signer))
+    paired_app = _oldpath.Counted(app, tally, _oldpath.PAIRED) if counts else app
+    gated = _clients.Gate(paired_app, server.ctx.storage, home)
+    plain, tls = quiet_server(plain_config), quiet_server(tls_config(gated, host=host, port=tls_port, ident=ident, signer=signer))
 
     def stop(sig: int, frame: Any) -> None:
         if tls.should_exit and sig == signal.SIGINT:
@@ -584,4 +619,8 @@ def serve(
         if sig is not None:
             signal.signal(sig, stop)
     log.info("TLS on https://%s:%s, key pin %s", host, tls_port, ident.pin)
-    asyncio.run(_serve_both(plain, tls, ident, log))
+    try:
+        asyncio.run(_serve_both(plain, tls, ident, log))
+    finally:
+        if tally:
+            tally.flush()

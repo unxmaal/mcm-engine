@@ -4,12 +4,17 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"log"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 // sessionPaths are the files one session owns, by name (#349).
@@ -25,8 +30,35 @@ var sessionPaths = map[string]func(cwd string) string{
 	"kb rules mark": triggerTriedPath,
 }
 
+// panicLog keeps a test server's handler panic: net/http recovers it, so by itself it fails no test (#432).
+type panicLog struct {
+	mu   sync.Mutex
+	seen []string
+}
+
+func (p *panicLog) Write(b []byte) (int, error) {
+	if text := string(b); strings.Contains(text, "http: panic serving") {
+		p.mu.Lock()
+		p.seen = append(p.seen, text)
+		p.mu.Unlock()
+	}
+	return os.Stderr.Write(b)
+}
+
+func (p *panicLog) all() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]string{}, p.seen...)
+}
+
+var handlerPanics = &panicLog{}
+
+// hung is not a speed claim (hook-bench has those): only a call that hangs reaches it, on any runner (#432).
+const hung = 2 * time.Minute
+
 // TestMain drops the project of the session running the tests, so no test writes there (#349).
 func TestMain(m *testing.M) {
+	log.SetOutput(handlerPanics)
 	os.Unsetenv("CLAUDE_PROJECT_DIR")
 	root, err := os.MkdirTemp("", "mcm-hook-test-user")
 	if err == nil {
@@ -35,6 +67,10 @@ func TestMain(m *testing.M) {
 		os.Setenv("APPDATA", filepath.Join(root, "AppData"))
 	}
 	code := m.Run()
+	if seen := handlerPanics.all(); len(seen) > 0 && code == 0 {
+		os.Stderr.WriteString("FAIL: " + strconv.Itoa(len(seen)) + " test server handler(s) panicked; the first:\n" + seen[0])
+		code = 1
+	}
 	os.RemoveAll(root)
 	os.Exit(code)
 }
@@ -274,5 +310,35 @@ func TestOnlyNamedPlacesFindAProjectRootOrNameTheHookDirectory(t *testing.T) {
 	wantDirs := "rules_tools.go ruleDocs, state.go homeFile, state.go package level"
 	if got := placesOf(dirs); got != wantDirs {
 		t.Errorf("\".claude\" is named in:\n  %s\nwant:\n  %s", got, wantDirs)
+	}
+}
+
+func TestAHandlerThatPanicsIsKeptForTheEndOfTheRun(t *testing.T) {
+	kept := &panicLog{}
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/bad" {
+			var absent map[string]any
+			_ = absent["query"].(string)
+		}
+	}))
+	srv.Config.ErrorLog = log.New(kept, "", 0)
+	srv.Start()
+	defer srv.Close()
+	if resp, err := http.Get(srv.URL + "/good"); err == nil {
+		resp.Body.Close()
+	}
+	if seen := kept.all(); len(seen) != 0 {
+		t.Fatalf("a handler that answered was kept as a panic: %v", seen)
+	}
+	if resp, err := http.Get(srv.URL + "/bad"); err == nil {
+		resp.Body.Close()
+	}
+	// The client may send a GET again on a fresh connection, so one request can be two panics.
+	seen := kept.all()
+	if len(seen) == 0 || !strings.Contains(seen[0], "interface conversion") {
+		t.Fatalf("kept %v", seen)
+	}
+	if len(handlerPanics.all()) != 0 {
+		t.Error("this test's own panic reached the run's log")
 	}
 }

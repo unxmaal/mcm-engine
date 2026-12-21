@@ -42,9 +42,12 @@ from ...backends import (
     VerdictRow,
     ClientKeyKnown,
     ClientRow,
+    LINK_PATHS,
+    LinkUseRow,
+    checked_link_counts,
     PairingRow,
 )
-from ...db import KnowledgeDB, log
+from ...db import KnowledgeDB, atomic as _atomic, log
 from ...schema import INTEGRITY_TRIGGERS, VERSION_SQL, migrate_core
 
 
@@ -239,7 +242,7 @@ class SqliteStorage(TypedEntries):
     CONTRACT_VERSION: int = CONTRACT_VERSION
     capabilities: set[Capability] = {
         Capability.SESSION_HISTORY, Capability.RELATION_LIMIT, Capability.RELATION_ORIGIN,
-        Capability.RUMINATE_VERDICTS, Capability.CLIENT_REGISTRY}
+        Capability.RUMINATE_VERDICTS, Capability.CLIENT_REGISTRY, Capability.LINK_USE}
 
     def __init__(self, db_path: str | Any = ":memory:", db: Optional[KnowledgeDB] = None):
         # Either share a KnowledgeDB instance with sibling adapters, or
@@ -282,9 +285,11 @@ class SqliteStorage(TypedEntries):
     def _select(self, sql: str, params: tuple = ()) -> list[dict]:
         return [dict(r) for r in self._db.execute(sql, params).fetchall()]
 
+    @_atomic
     def _delete_relation_id(self, relation_id: int) -> None:
         self._db.execute_write("DELETE FROM relations WHERE id = ?", (relation_id,))
 
+    @_atomic
     def _exec(self, sql: str, params: tuple = ()) -> None:
         self._db.execute_write(
             sql, tuple(_iso(v) if isinstance(v, datetime) else v for v in params))
@@ -310,12 +315,14 @@ class SqliteStorage(TypedEntries):
     def _now(self) -> datetime:
         return datetime.now(_timezone.utc).replace(microsecond=0, tzinfo=None)
 
+    @_atomic
     def _insert_outcome(self, kind: str, entry_id: int, actor: str, passed: bool) -> None:
         self._db.execute_write(
             "INSERT INTO rule_outcomes (kind, rule_id, actor, passed) VALUES (?, ?, ?, ?)",
             (kind, entry_id, actor, 1 if passed else 0))
         self._db.commit()
 
+    @_atomic
     def _one_timestamp_shape(self) -> None:
         # Entries copied before #240 hold 'T'-separated timestamps.
         for col in ("valid_until", "last_hit_at", "created_at", "updated_at"):
@@ -324,6 +331,7 @@ class SqliteStorage(TypedEntries):
                 f"WHERE {col} LIKE '____-__-__T%'")
         self._db.commit()
 
+    @_atomic
     def _backfill_facets_text(self) -> None:
         # facets_text is derived: re-derive any row that no longer matches, so a
         # change to the derivation reaches rows already stored (#181, #239). The
@@ -421,6 +429,7 @@ class SqliteStorage(TypedEntries):
 
     # ---- Unified entries (issue #179) ----
 
+    @_atomic
     def insert_entry(
         self, entry: Entry, *, if_absent: bool = False, keep_id: bool = False,
     ) -> Optional[int]:
@@ -453,6 +462,7 @@ class SqliteStorage(TypedEntries):
         self._db.commit()
         return None if (if_absent and cur.rowcount == 0) else eid
 
+    @_atomic
     def update_entry(self, kind: str, entry_id: int, *, touch: bool = True, **fields: Any) -> None:
         if not fields:
             return
@@ -487,6 +497,7 @@ class SqliteStorage(TypedEntries):
         ).fetchone()
         return _entry_from_row(r) if r else None
 
+    @_atomic
     def delete_entry(self, kind: str, entry_id: int) -> None:
         self._db.execute_write(
             "DELETE FROM entries WHERE kind = ? AND id = ?", (kind, entry_id)
@@ -538,6 +549,7 @@ class SqliteStorage(TypedEntries):
             )
         return nid
 
+    @_atomic
     def seed_entry_ids(self, kind: str) -> None:
         r = self._db.execute(
             "SELECT MAX(COALESCE(MAX(id), 0), 0) AS m FROM entries WHERE kind = ?", (kind,)).fetchone()
@@ -614,6 +626,7 @@ class SqliteStorage(TypedEntries):
         ).fetchall()
         return [(r["actor"], bool(r["passed"])) for r in rows]
 
+    @_atomic
     def insert_rule_event(
         self,
         rule_id: int,
@@ -654,6 +667,7 @@ class SqliteStorage(TypedEntries):
 
     # ---- Relations ----
 
+    @_atomic
     def insert_relation(self, row: RelationRow) -> Optional[int]:
         try:
             if row.id:
@@ -772,6 +786,7 @@ class SqliteStorage(TypedEntries):
             self._db.execute_write("DELETE FROM relation_origins WHERE run_id = ?", (run_id,))
         return n
 
+    @_atomic
     def copy_relation_origin(self, row: RelationOriginRow) -> None:
         self._db.execute_write(
             "INSERT INTO relation_origins (id, source_type, source_id, target_type, target_id, relation, origin, run_id, source_rev, target_rev, "
@@ -868,8 +883,39 @@ class SqliteStorage(TypedEntries):
             "INSERT INTO clients (id, name, spki, enrolled_at, last_seen_at, revoked_at) VALUES (?, ?, ?, ?, ?, ?)",
             (row.id, row.name, row.spki, row.enrolled_at, row.last_seen_at, row.revoked_at))
 
+    # ---- Requests per path (#455) ----
+
+    def add_link_use(self, counts: dict[str, int], now: int) -> None:
+        counts = checked_link_counts(counts)
+        with self.transaction():
+            for path, n in counts.items():
+                self._db.execute_write(
+                    "INSERT INTO link_use (path, requests, last_seen_at, since) VALUES (?, ?, ?, ?) "
+                    "ON CONFLICT(path) DO UPDATE SET requests = requests + excluded.requests, "
+                    "last_seen_at = MAX(COALESCE(last_seen_at, 0), excluded.last_seen_at)", (path, n, now, now))
+
+    def list_link_use(self) -> list[LinkUseRow]:
+        rows = self._db.execute("SELECT path, requests, last_seen_at, since FROM link_use ORDER BY path").fetchall()
+        return [LinkUseRow.of(r) for r in rows]
+
+    def begin_link_use(self, now: int) -> None:
+        with self.transaction():
+            for path in LINK_PATHS:
+                self._db.execute_write(
+                    "INSERT INTO link_use (path, requests, last_seen_at, since) VALUES (?, 0, NULL, ?) "
+                    "ON CONFLICT(path) DO NOTHING", (path, now))
+
+    def reset_link_use(self, now: int) -> None:
+        with self.transaction():
+            for path in LINK_PATHS:
+                self._db.execute_write(
+                    "INSERT INTO link_use (path, requests, last_seen_at, since) VALUES (?, 0, NULL, ?) "
+                    "ON CONFLICT(path) DO UPDATE SET requests = 0, last_seen_at = NULL, since = excluded.since",
+                    (path, now))
+
     # ---- Sessions + snapshots ----
 
+    @_atomic
     def insert_session(self, row: SessionRow) -> int:
         if row.id:
             cur = self._db.execute_write(
@@ -956,6 +1002,7 @@ class SqliteStorage(TypedEntries):
             ).fetchone()
         return r["next_seq"]
 
+    @_atomic
     def insert_snapshot(self, row: SnapshotRow) -> int:
         if row.id:
             cur = self._db.execute_write(
@@ -1006,6 +1053,7 @@ class SqliteStorage(TypedEntries):
 
     # ---- Session metrics (v15) ----
 
+    @_atomic
     def upsert_session_metrics(self, row: SessionMetricsRow) -> None:
         self._db.execute_write(
             "INSERT INTO session_metrics "

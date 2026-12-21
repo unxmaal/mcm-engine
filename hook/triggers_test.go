@@ -533,8 +533,9 @@ func TestSessionStartDoesNotWaitLongForAStoreThatNeverAnswers(t *testing.T) {
 		runSessionStart(event(map[string]any{"session_id": "s1", "cwd": root, "source": "startup"}))
 	})
 	took := time.Since(t0)
-	if took > 1500*time.Millisecond || took < 500*time.Millisecond {
-		t.Errorf("session-start took %v with a silent store", took)
+	// It came back while the store was still silent, so it gave up by itself, after triggerStart.
+	if took > hung || took < 500*time.Millisecond || triggerStart > time.Second {
+		t.Errorf("session-start took %v with a silent store and a budget of %v", took, triggerStart)
 	}
 	if !strings.Contains(out, "SessionStart") {
 		t.Errorf("output %q", out)

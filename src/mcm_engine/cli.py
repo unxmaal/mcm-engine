@@ -88,12 +88,20 @@ def cmd_serve(args):
     env_hosts = os.environ.get("MCM_ALLOWED_HOSTS", "")
     allowed_hosts.extend(h for h in env_hosts.replace(",", " ").split() if h)
 
+    # The address clients are given is one they may connect by (#455).
+    from urllib.parse import urlsplit
+
+    named = urlsplit(os.environ.get("MCM_PUBLIC_URL", "").strip()).hostname
+    if named:
+        allowed_hosts.append(named)
+
     protection = not args.no_dns_rebinding_protection
     if os.environ.get("MCM_DNS_REBINDING_PROTECTION", "").strip().lower() in (
         "0", "false", "no", "off",
     ):
         protection = False
 
+    from . import oldpath
     from .identity import IdentityError
     from .transport import StartRefused
 
@@ -107,10 +115,14 @@ def cmd_serve(args):
             dns_rebinding_protection=protection,
             tls_port=args.tls_port,
             identity_dir=Path(args.identity_dir) if args.identity_dir else None,
+            plain_host=args.plain_host,
         )
     except (IdentityError, StartRefused) as e:
         print(f"mcm-engine serve: {e}", file=sys.stderr)
         sys.exit(1)
+    except (oldpath.Refused, ValueError) as e:
+        print(f"mcm-engine serve: {e}", file=sys.stderr)
+        sys.exit(2)
 
 
 def cmd_identity(args):
@@ -188,6 +200,36 @@ def cmd_pair(args):
         said += (" That address is a guess from this machine's network; if clients reach the server another way, "
                  "run pair again with --url https://host:port, or set MCM_PUBLIC_URL.")
     print(said, file=sys.stderr)
+
+
+def cmd_status(args):
+    """Where this installation stands on the move to the paired link, and the next step (#455)."""
+    import json
+    import time
+
+    from . import identity, status
+    from .backends import Capability
+    from .config import load_config
+    from .server import MCMServer
+
+    project_root = Path(args.project_root) if args.project_root else None
+    config = load_config(config_path=Path(args.config) if args.config else None, project_root=project_root)
+    storage = MCMServer(config, project_root=project_root or Path.cwd()).ctx.storage
+    home = Path(args.dir) if args.dir else identity.directory()
+    if args.reset_counts:
+        if Capability.LINK_USE not in getattr(storage, "capabilities", ()):
+            print("mcm-engine status: this store keeps no count of requests", file=sys.stderr)
+            sys.exit(1)
+        storage.reset_link_use(int(time.time()))
+        print("The counts start again from now. Run `mcm-engine status` after the clients have been used for a "
+              "while: an old address that still shows requests has a client left on it.")
+        return
+    try:
+        said = status.gather(storage, home, port=args.port, tls_port=args.tls_port, version=_package_version())
+    except ValueError as e:
+        print(f"mcm-engine status: {e}", file=sys.stderr)
+        sys.exit(2)
+    print(json.dumps(said, indent=2) if args.json else status.render(said))
 
 
 def _when(seconds) -> str:
@@ -1254,6 +1296,7 @@ def cmd_install_hook(args):
         sys.exit(1)
     print(f"installed {path}\nhooks block for settings.json:")
     print(json.dumps(hookbin.settings_snippet(path, prepared=not args.plain, wake=args.wake), indent=2))
+    print("\n" + hookbin.link_guidance(path, hookbin.link_state(path)), file=sys.stderr)
 
 
 def cmd_paired_eval(args):
@@ -2110,7 +2153,26 @@ def main():
         "--identity-dir", default="",
         help="where the server's key lives (default: env MCM_IDENTITY_DIR, else ~/.mcm-engine/identity)",
     )
+    serve_parser.add_argument(
+        "--plain-host", default=os.environ.get("MCM_PLAIN_HOST", ""),
+        help="where plain HTTP binds when that is not --host (env MCM_PLAIN_HOST); 127.0.0.1 keeps it on this "
+             "machine while the encrypted port listens on --host",
+    )
     serve_parser.set_defaults(func=cmd_serve)
+
+    status_parser = subparsers.add_parser(
+        "status", help="where this installation stands: ports, the server's key, paired clients, whether any "
+                       "client still uses plain HTTP from another machine, and the next step",
+    )
+    status_parser.add_argument("--json", action="store_true", help="as JSON")
+    status_parser.add_argument("--reset-counts", action="store_true",
+                               help="start the per-path request counts again from now, and print nothing else")
+    status_parser.add_argument("--port", type=int, default=int(os.environ.get("MCM_PORT", "8080")),
+                               help="the plain port to look at (default: env MCM_PORT, else 8080)")
+    status_parser.add_argument("--tls-port", type=int, default=int(os.environ.get("MCM_TLS_PORT", "8443")),
+                               help="the encrypted port to look at (default: env MCM_TLS_PORT, else 8443)")
+    status_parser.add_argument("--dir", default="", help="the identity directory (default: as serve)")
+    status_parser.set_defaults(func=cmd_status)
 
     identity_parser = subparsers.add_parser(
         "identity", help="the server's own key: show its pin, or replace it",
@@ -2143,7 +2205,7 @@ def main():
         sub.add_argument("--id", dest="by_id", action="store_true", help="CLIENT is an id, never a name")
     rename_parser.add_argument("name", help="the new name")
     clients_parser.set_defaults(func=cmd_clients)
-    for sub in (pair_parser, list_parser, revoke_parser, rename_parser):
+    for sub in (pair_parser, list_parser, revoke_parser, rename_parser, status_parser):
         sub.add_argument("--config", help="Path to mcm-engine.yaml (default: as serve)")
         sub.add_argument("--project-root", help="Project root directory (default: as serve)")
 

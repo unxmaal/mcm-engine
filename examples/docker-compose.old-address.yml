@@ -1,0 +1,13 @@
+# Added to docker-compose.yml while clients are still being moved to the paired
+# link: it keeps publishing plain HTTP on 8080, the old address.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.old-address.yml up -d --wait
+#
+# `mcm-engine status` counts the requests that still arrive this way. When it
+# shows none, start without this file. 6.0.0 does not start with it.
+services:
+  mcm-engine:
+    environment:
+      MCM_PLAIN_HOST: 0.0.0.0
+    ports:
+      - "${PUBLISH_PLAIN:-8080}:8080"

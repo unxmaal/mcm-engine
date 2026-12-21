@@ -18,6 +18,36 @@ versioning.
   whole server, not one a stream or a chunk, and none when no reply is open. A
   registry that cannot be read ends the open replies too.
 
+- **The move to the paired link: one status command, safe defaults, and the
+  switch for 6.0.0** (#455, step 6 of #422; takes in #435). `mcm-engine status`
+  says in plain words which ports are up, whether the server's key survives a
+  restart, how many clients are paired, how many requests came over the paired
+  link and how many over plain HTTP from another machine, and ends with the next
+  step; `--json` gives the same as fields. The server counts requests per path
+  in the store (schema 30, table `link_use`: a path, a number, the last time,
+  when counting began; health checks left out; no address, no client, no text),
+  so replicas add to one count; `status --reset-counts` starts it again.
+  `mcm-hook status` now names the path a machine is on (paired, other server
+  settings, the old address, none), ends with its next step and takes `--json`.
+  `MCM_PAIRED_ONLY`, read by both programs, is the 6.0.0 behaviour behind one
+  setting, off in 5.x: on, `serve` does not start with plain HTTP bound beyond
+  loopback and names the fix, `--plain-host 127.0.0.1` (new, `MCM_PLAIN_HOST`),
+  and the hook does not call an `http://` address on another machine. Two tests
+  hold the default to the version: one fails if it is on before 6.x, one if it
+  is off in 6.x. The Compose example keeps the key on a volume, publishes the
+  encrypted port, keeps plain HTTP inside the container and publishes the admin
+  UI on loopback only; `docker-compose.old-address.yml` publishes plain HTTP
+  while clients are moved. The host of `MCM_PUBLIC_URL` is let past the `Host`
+  check. The Helm chart publishes 8443, keeps the key on a claim that outlives
+  the release, runs its probes inside the pod, waits for bundled Postgres
+  before the server starts, and refuses more than one replica without a volume
+  every pod can mount, saying why. The plugin declares `mcm-hook mcp` as a
+  command (no tools and a how-to-pair note until the machine is paired), and
+  `install-hook` prints the command form when paired and how to pair when not,
+  changing no file. The README has a quick start and upgrade notes from 5.4.0
+  with the way back; `scripts/readme_steps.py` prints their commands, and CI
+  runs them as written against the built image, from the real 5.4.0 image.
+
 - **`mcm-hook pair`: a machine pairs once and every part of the hook uses it**
   (#445, step 5b of #422; covers #441). `mcm-hook pair` reads the line
   `mcm-engine pair` printed, from a prompt or a pipe and never from an argument,
@@ -109,6 +139,24 @@ versioning.
   dead weight that a real session opened, from a `click-labels` file.
 
 ### Fixed
+- **`search-bench` no longer breaks every later streamed reply in its process**
+  (#437). It ran its HTTP server as the process's signal handler; the SSE
+  library reads a stopping server from that handler and sets a process-wide
+  flag it never clears, after which each streamed MCP reply ended unsent as a
+  500 `No response returned`. That was the flaky failure of the in-process
+  `/mcp` tests in CI. The bench's server now takes no signal handler
+  (`transport.quiet_server`), and the test suite fails the test that leaves
+  the flag set. A deployed server sets the flag only while it is stopping.
+- **A write to a SQLite store is one unit, whatever another thread does**
+  (#434). A write method ran its statements and its commit as separate holds
+  of the connection lock. Between two of them another thread's refused write
+  rolled the shared connection back, so the first thread's insert was thrown
+  away and its id returned as if stored; an update of one statement was lost
+  the same way. Reproduced with two threads on one store. Eighteen functions
+  in the adapter wrote this way, five of them with two or more statements;
+  each now runs inside a transaction (`db.atomic`), and a scan of the adapter
+  holds the count at zero. `POST /v1/claims`, which writes beside a running
+  tool call, was the path that could reach it.
 - **Requiring bearer tokens on a SQLite store no longer answers 500** (#429).
   With `MCM_AUTH_REQUIRED` set, any bearer token sent to a SQLite server got a
   500: the check reached for a Postgres connection pool that store does not

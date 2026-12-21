@@ -542,7 +542,7 @@ func TestAClockThatWentBackIsSilentAndThenCarriesOn(t *testing.T) {
 	}
 }
 
-func TestAHeldLockIsSilentAndQuick(t *testing.T) {
+func TestAHeldLockIsSilentAndNotWaitedOut(t *testing.T) {
 	root, _ := cogHook(t)
 	seedScan(t, root, basisCand(fpA))
 	unlock, ok := cogLock(root, time.Second)
@@ -552,9 +552,10 @@ func TestAHeldLockIsSilentAndQuick(t *testing.T) {
 	t0 := time.Now()
 	got := say(t, root)
 	took := time.Since(t0)
+	// say came back while the lock was still held: it gave up by itself, after cogLockWait.
 	unlock()
-	if took > 500*time.Millisecond {
-		t.Fatalf("waited %v", took)
+	if took > hung || cogLockWait > 200*time.Millisecond {
+		t.Fatalf("waited %v, and is set to wait %v", took, cogLockWait)
 	}
 	wantSilent(t, root, got, "locked")
 	if say(t, root) == "" {

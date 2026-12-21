@@ -24,6 +24,12 @@ mcm:
   projectName: mcm
   transport: streamable-http     # clients hit /mcp (image default is sse)
   port: 8080
+  # The encrypted port, for paired clients. 0 turns it off; the server then makes no key.
+  tlsPort: 8443
+  # The address clients use for the encrypted port, as https://HOST:PORT. It goes
+  # into every pairing string (`mcm-engine pair`); from inside a pod the server
+  # cannot work it out, so set it once the Service has an address.
+  publicUrl: ""
   # Host values clients reach the daemon by. REQUIRED past the DNS-rebinding
   # guard unless dnsRebindingProtection is false. When ingress.enabled is true,
   # the ingress hosts are added automatically. Loopback is always allowed.
@@ -79,9 +85,32 @@ externalDatabase:
   dsn: ""
   existingSecret: ""
 
+# The server's own key, which paired clients know it by. It is on a volume so that
+# a replaced pod is still the same server; without one, every client must be
+# paired again after each replacement.
+identity:
+  # The volume is mounted here; the server keeps its key in a directory of its own inside.
+  mountPath: /var/lib/mcm-engine
+  persistence:
+    enabled: true
+    size: 64Mi
+    storageClass: ""
+    # More than one replica needs ReadWriteMany: every pod must hold the same key.
+    accessModes:
+      - ReadWriteOnce
+    # Use a claim made elsewhere. Say existingClaimShared: true when every replica can mount it.
+    existingClaim: ""
+    existingClaimShared: false
+
 service:
   type: ClusterIP
+  # Plain HTTP, the old address. Still published in this release so that clients
+  # not yet paired keep working. 0 stops publishing it and keeps plain HTTP inside
+  # the pod (health checks only), which is what 6.0.0 requires.
   port: 8080
+  # The encrypted port. An Ingress cannot carry it: give the Service an address
+  # clients can reach (LoadBalancer or NodePort) and name it in mcm.publicUrl.
+  tlsPort: 8443
 
 ingress:
   enabled: false
@@ -98,8 +127,14 @@ resources: {}
 
 # Pod-level security context. The image runs as a non-root venv; adjust to your
 # cluster policy.
-podSecurityContext: {}
+# fsGroup lets the image's user (uid 1000) write the key to the identity volume.
+podSecurityContext:
+  fsGroup: 1000
 securityContext: {}
+
+# Left empty, the Deployment is recreated (not rolled) when its key is on a volume
+# only one pod can mount, since the new pod could not mount it beside the old one.
+deploymentStrategy: {}
 
 serviceAccount:
   create: true
