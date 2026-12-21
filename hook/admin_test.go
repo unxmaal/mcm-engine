@@ -339,6 +339,47 @@ func TestAdminGivesAPageNothingButThePage(t *testing.T) {
 	}
 }
 
+func TestAdminErrorPagesNameNeitherTheServerAddressNorItsPort(t *testing.T) {
+	absent := func(t *testing.T, f *adminFake, why, body string, head http.Header) {
+		t.Helper()
+		all := body + fmt.Sprint(head)
+		for _, secret := range []string{f.srv.URL, strings.TrimPrefix(f.srv.URL, "https://"), f.srv.Listener.Addr().String(),
+			"127.0.0.1:" + f.srv.URL[strings.LastIndex(f.srv.URL, ":")+1:], f.srv.URL[strings.LastIndex(f.srv.URL, ":")+1:]} {
+			if strings.Contains(all, secret) {
+				t.Fatalf("%s: the page carries %q: %q", why, secret, body)
+			}
+		}
+	}
+	f := newAdminFake(t)
+	host, _ := adminUnder(t, f, pinOf(f.mine.Leaf))
+	for _, c := range []struct {
+		status int
+		kind   string
+		body   string
+	}{{200, "application/x-msdownload", "MZ"}, {500, "text/plain", "boom"}, {404, "text/plain", "none"}, {302, "text/html", ""},
+		{403, "application/json", `{"error":"admin_not_allowed"}`}, {403, "application/json", `{"error":"revoked"}`},
+		{401, "application/json", `{"error":"unknown_client"}`}} {
+		f.answer(c.status, c.kind, c.body)
+		status, head, body := browse(t, host, adminAsk{path: "/"})
+		if status < 400 {
+			t.Fatalf("%d from the server was served as %d", c.status, status)
+		}
+		absent(t, f, fmt.Sprint("upstream ", c.status), body, head)
+	}
+	wrong, _ := adminUnder(t, f, pinOf(selfSigned(t).Leaf))
+	status, head, body := browse(t, wrong, adminAsk{path: "/"})
+	if status != 502 || !strings.Contains(body, errPin.Error()) {
+		t.Fatalf("a wrong pin: %d %q", status, body)
+	}
+	absent(t, f, "a wrong pin", body, head)
+	f.srv.Close()
+	status, head, body = browse(t, host, adminAsk{path: "/"})
+	if status != 502 {
+		t.Fatalf("a server that is gone: %d %q", status, body)
+	}
+	absent(t, f, "a server that is gone", body, head)
+}
+
 func TestAdminNamesTheFixWhenTheServerWillNotServeThisClient(t *testing.T) {
 	f := newAdminFake(t)
 	host, _ := adminUnder(t, f, pinOf(f.mine.Leaf))
