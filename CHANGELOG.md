@@ -200,6 +200,10 @@ versioning.
   dead weight that a real session opened, from a `click-labels` file.
 
 ### Fixed
+- **The hook timing gate is a command's median, not its p95** (#485).
+  On a shared runner two stalled runs out of 40 failed CI with a median of 5.9 ms.
+  `hook-bench --budget-ms` now fails when a command's p50 is over the budget; the
+  table still reports p95 and max.
 - **`mcm-engine admin` on SQLite reads the store, not an empty database** (#474). It built
   its storage without the configured path, so the embedded adapter fell back to
   `:memory:` and the UI showed nothing over a real store. The hooks' local paths
