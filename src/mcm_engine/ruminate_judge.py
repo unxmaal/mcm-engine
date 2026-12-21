@@ -32,6 +32,7 @@ RELATED_MAX = env_int("MCM_RUMINATE_RELATED_MAX", 5)
 MARKS = "marks"
 REPLY_MAX = 1 << 20
 REPLY_DEPTH = 64
+_FOLD = {c: c + 32 for c in range(65, 91)}
 _HOST = re.compile(r"[a-z0-9._\-]+")
 _NUMERIC = re.compile(r"0[xX][0-9a-fA-F]*|[0-9]+")
 _URL = re.compile(r"[Hh][Tt][Tt][Pp][Ss]?://[A-Za-z0-9.\-_:\[\]]+(/[A-Za-z0-9.\-_~/]*)?")
@@ -318,7 +319,8 @@ def plan(mode: str, env: Mapping[str, str]) -> dict:
     if not model:
         raise JudgeError(f"judge {mode} needs MCM_RUMINATE_JUDGE_MODEL")
     endpoint, host = _address(url)
-    declared = {h.strip().lower() for h in env.get("MCM_RUMINATE_JUDGE_LOCAL_HOSTS", "").split(",") if h.strip()}
+    # A host is ASCII, and Go and Python fold other letters differently, so only A to Z is folded.
+    declared = {h.strip().translate(_FOLD) for h in env.get("MCM_RUMINATE_JUDGE_LOCAL_HOSTS", "").split(",") if h.strip()}
     key = env.get("MCM_RUMINATE_JUDGE_KEY", "")
     key_plain = bool(key) and url[:5].lower() == "http:" and env.get("MCM_RUMINATE_JUDGE_KEY_PLAIN_HTTP", "").strip() != "1"
 

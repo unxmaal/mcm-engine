@@ -70,6 +70,16 @@ func judgeIP(text string) (netip.Addr, bool) {
 	return addr.Unmap(), true
 }
 
+// lowerASCII folds A to Z only: a host is ASCII, and Go and Python fold other letters differently.
+func lowerASCII(text string) string {
+	return strings.Map(func(r rune) rune {
+		if r >= 'A' && r <= 'Z' {
+			return r + 'a' - 'A'
+		}
+		return r
+	}, text)
+}
+
 func within(addr netip.Addr, nets []netip.Prefix) bool {
 	for _, n := range nets {
 		if n.Contains(addr) {
@@ -367,7 +377,7 @@ func makeJudge(mode string) (*judge, error) {
 	}
 	declared := false
 	for _, h := range strings.Split(settingValue("RUMINATE_JUDGE_LOCAL_HOSTS"), ",") {
-		declared = declared || strings.ToLower(pyStrip(h)) == host
+		declared = declared || lowerASCII(pyStrip(h)) == host
 	}
 	key, err := judgeKey()
 	if err != nil {

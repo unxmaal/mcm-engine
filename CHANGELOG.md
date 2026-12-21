@@ -14,6 +14,18 @@ versioning.
   plain `http(s)://host[:port]/path`. The Go judge and the Python judge are held to one
   table of hosts, addresses, numbers and replies (`hook/testdata/judge.json`).
 
+- **`--judge local` is a rule about the address connected to, and a key stays off plain
+  http** (#463, from a review of #419). A host name is no longer evidence: the judge is
+  dialled only at an address that is this machine, private or link-local, checked before
+  anything is fetched and again at each connection, in `mcm-hook ruminate` and in
+  `mcm-engine ruminate`. A key goes over `http://` to this machine only, unless
+  `MCM_RUMINATE_JUDGE_KEY_PLAIN_HTTP=1`. The key file must be a regular file only its
+  owner can read. The run lock is an operating-system lock in the user's config
+  directory, never a shared one, with exit 7 when it cannot be taken. A reply with
+  anything after its closing bracket, nested past 64 levels, or not HTTP at all is a
+  failed answer in both judges, which a differential test of 3,000 hostile inputs holds
+  together.
+
 ### Added
 - **`mcm-hook ruminate`: rumination from a client, through the server** (#419, the
   client half; part of #404). `run` fetches questions from the server, asks a model one

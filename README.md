@@ -451,13 +451,29 @@ settings as `mcm-hook mcp` (the pairing first) and never opens the database.
 | `mcm-hook ruminate survey`, `links [--settle]`, `recall [--pairs N]`, `undo --run ID` | Print what the server wrote for `ruminate_survey`, `ruminate_links`, `ruminate_recall` and `ruminate_undo`. `--json` on any command prints the server's object. |
 
 - **The judge** is named by `MCM_RUMINATE_JUDGE_URL` and `MCM_RUMINATE_JUDGE_MODEL`, read
-  the way `mcm-engine ruminate run` reads them. Under `local` the address is checked
-  before the server is asked for anything, so no entry text is fetched for a judge that
-  is not on this machine or network. The request goes to that address only: a redirect
-  is a failure, and a local judge is never reached through a proxy.
+  the way `mcm-engine ruminate run` reads them. The request goes to that address only: a
+  redirect is a failure, and a local judge is never reached through a proxy.
+- **`local` is a rule about the address connected to, not the name.** The connection is
+  made only to an address that is this machine (127.0.0.0/8, ::1), private (10/8,
+  172.16/12, 192.168/16, fc00::/7) or link-local (169.254/16, fe80::/10). A name is looked
+  up and each address it has is checked; one that is none of those is never dialled, and a
+  name with no such address is refused. A name ending `.local` or `.lan` proves nothing.
+  The check is made once before the server is asked for anything, so no entry text is
+  fetched for a judge that is refused, and again each time a connection is made, to the
+  address that was checked. `MCM_RUMINATE_JUDGE_LOCAL_HOSTS` is the one exception: a host
+  named there is used as local whatever its address, and the run says so in one line. A
+  host written as a number in another notation (`2130706433`, `0x7f000001`, `127.1`) is
+  refused under every judge, since resolvers read those differently.
 - **The key** comes from `MCM_RUMINATE_JUDGE_KEY`, or from the first line of the file
   `MCM_RUMINATE_JUDGE_KEY_FILE` names. It is never an argument (an argument the command
-  does not take is refused without being printed), and it is sent to the judge only.
+  does not take is refused without being printed), and it is sent to the judge only. The
+  file must be a regular file of yours that nobody else can read (`chmod 600`; on Windows
+  an access list with only you on it), no larger than 4 KB; anything else stops the run.
+- **A key does not cross the network in clear.** Over `http://` the key is sent to this
+  machine only. For any other address, a LAN gateway included, the run stops before any
+  request and names the three ways on: use `https://`, unset the key, or set
+  `MCM_RUMINATE_JUDGE_KEY_PLAIN_HTTP=1` to send it anyway. `mcm-engine ruminate run` keeps
+  the same rule.
 - **Stopping and starting again.** A run can be stopped at any point and run again. The
   server keeps each answer as it is posted, so the next run is sent only what is left;
   answers the model gave that were not yet posted are asked again. Posting the same
@@ -468,9 +484,13 @@ settings as `mcm-hook mcp` (the pairing first) and never opens the database.
 - **Every wait has an end.** A call to the server waits `MCM_SERVER_TIMEOUT_S` (300); a
   question waits `MCM_RUMINATE_JUDGE_TIMEOUT` (120). A question the model fails is posted
   as failed and not asked twice in one run; after `MCM_RUMINATE_MAX_FAILURES` (3) in a row
-  the run stops. An answer that is not yes or no is posted as unclear. An answer the server
+  the run stops (the setting is held to 100 at most; the wait after a failure doubles from 1 s to 30 s and no further). An answer that is not yes or no is posted as unclear. An answer the server
   refuses, because an entry changed, is counted and not sent again.
-- **One run a machine.** A second `run` while one is going ends at once.
+- **One run a user.** The lock is a file in your own config directory, beside the pairing,
+  held with an operating-system lock for as long as the run lives: a run that is killed
+  frees it at once, and a live one never loses it. A second `run` ends at once with 6.
+  With no config directory (no `HOME`) the run stops with 7; the lock is never kept in a
+  shared directory and never opened through a link.
 
 | Exit | Meaning |
 |---|---|
@@ -480,7 +500,8 @@ settings as `mcm-hook mcp` (the pairing first) and never opens the database.
 | 3 | the judge settings: no address or model, an address `local` refuses, a key file that cannot be read |
 | 4 | the judge failed too many times in a row; what it answered is stored |
 | 5 | stopped by a signal; what it answered is stored |
-| 6 | another run on this machine |
+| 6 | another run of yours holds the lock |
+| 7 | the lock could not be taken: no config directory, or its file could not be opened |
 
 ### As a container
 
@@ -983,7 +1004,7 @@ re-indexes on every query (O(N)), so it is not suitable for production query loa
 | `MCM_SEARCH_RANK_THRESHOLD` / `MCM_SEARCH_STALE_DAYS` / `MCM_SEARCH_EXPIRED_PENALTY` | search cut-off score (1.0), days until a hit is tagged stale (90), rank factor for expired entries (0.1) |
 | `MCM_SCORE_*` | ranking weights and saturations, unvalidated guesses kept sweepable: `W_RELEVANCE` 2.0, `W_HIT` 0.1, `W_REINFORCEMENT` 0.3, `W_CORRECTNESS` 0.5, `W_RECENCY` 0.3, `W_IMPORTANCE` 0.5, `W_SCOPE` 0.1, `PINNED_WEIGHT` 2.0, `HIT_SATURATION` 10, `REINFORCEMENT_SATURATION` 3, `CORRECTNESS_SCALE` 2, `RECENCY_WINDOW_DAYS` 30, `RECENCY_MAX_BONUS` 1 |
 | `MCM_RUMINATE_*` | the model-free shortlist of `ruminate` (#404): `PER_ANCHOR` 20 candidates kept per entry; a file name, identifier or issue number counts as rare in at most `RARE_STRONG` 12 entries or `RARE_STRONG_SHARE` 0.01 of the store, a plain word in at most `RARE_WORD` 3 or `RARE_WORD_SHARE` 0.005; `MIN_WORDS` 3 shared rare words tie two entries that share nothing stronger |
-| `MCM_RUMINATE_JUDGE_URL` / `MCM_RUMINATE_JUDGE_MODEL` / `MCM_RUMINATE_JUDGE_KEY` | the model `ruminate run` and `ruminate eval` ask under `--judge local` or `--judge hosted`: the base of an OpenAI-style chat endpoint, the model name, and an optional bearer key. `local` refuses an address that is not on this machine or network, so entry text only leaves it under `hosted`; `MCM_RUMINATE_JUDGE_LOCAL_HOSTS` is a comma list of further host names to count as local. `MCM_RUMINATE_JUDGE_TIMEOUT` 120 seconds, `MCM_RUMINATE_JUDGE_MAX_TOKENS` 16 (the answer is one word) |
+| `MCM_RUMINATE_JUDGE_URL` / `MCM_RUMINATE_JUDGE_MODEL` / `MCM_RUMINATE_JUDGE_KEY` | the model `ruminate run` and `ruminate eval` ask under `--judge local` or `--judge hosted`: the base of an OpenAI-style chat endpoint, the model name, and an optional bearer key. `local` connects only to an address that is this machine, private or link-local, whatever the host is called, so entry text only leaves the network under `hosted`; `MCM_RUMINATE_JUDGE_LOCAL_HOSTS` is a comma list of hosts to use as local whatever their address. A key is sent over `http://` to this machine only, unless `MCM_RUMINATE_JUDGE_KEY_PLAIN_HTTP` is `1`. `MCM_RUMINATE_JUDGE_TIMEOUT` 120 seconds, `MCM_RUMINATE_JUDGE_MAX_TOKENS` 16 (the answer is one word) |
 | `MCM_RUMINATE_ANCHOR_CHARS` / `MCM_RUMINATE_CANDIDATE_CHARS` / `MCM_RUMINATE_PACKET_CANDIDATES` | what the judge is shown: 2000 characters of the problem and 800 of the note, each cut around what the two share, for at most 8 candidates per entry in one run; only a question to the model counts toward the 8: a pair the judge already said no to does not, so later runs reach the rest of the shortlist (#421), and the shared file name and identifier rule reads the whole shortlist (#426). A pair still waiting for the model is never linked by that rule |
 | `MCM_RUMINATE_MAX_FAILURES` / `MCM_RUMINATE_NONE_STRONG` / `MCM_RUMINATE_RELATED_MAX` | a run stops after 3 judge failures in a row; two shared file names or identifiers make a pair `related` under every judge; an entry gets at most 5 `related` links from shared marks, so reruns do not pile them up |
 | `MCM_RUMINATE_QUESTIONS_BATCH` / `MCM_RUMINATE_QUESTIONS_MAX` / `MCM_RUMINATE_QUESTIONS_BYTES` | server only, the `ruminate_questions` tool (#419): 20 questions a call when the client names no limit, never more than 50 (also the most answers `ruminate_answers` takes), and no more than 65536 bytes of question text a call, one question always allowed |
