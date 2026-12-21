@@ -97,9 +97,10 @@ def _ms(seconds: list) -> dict:
     return {"p50": round(statistics.median(seconds) * 1000, 1), "max": round(max(seconds) * 1000, 1)}
 
 
-def _first(url: str, name: str, query: str, timeout: float) -> dict:
-    """The first call a server gets, when nothing is built yet, with one agent searching back to back beside it."""
-    stop, waits, faults, threads = _searchers(url, query, timeout, 1)
+def _first(url: str, name: str, query: str, timeout: float, alone: bool = False) -> dict:
+    """The first call a server gets, when nothing is built yet, with one agent searching back to back beside it.
+    Alone, nothing is beside it, and a piece's time is what it held the server."""
+    stop, waits, faults, threads = _searchers(url, query, timeout, 0 if alone else 1)
     time.sleep(LEAD_S)
     started = time.perf_counter()
     try:
@@ -113,7 +114,7 @@ def _first(url: str, name: str, query: str, timeout: float) -> dict:
     if faults:
         raise faults[0]
     return {"call": name, "pieces": len(pieces), "total_ms": round(total * 1000, 1), "held_ms": _ms(pieces),
-            "searches": len(waits), "search_ms": _ms(waits)}
+            "searches": len(waits), "search_ms": _ms(waits or [0.0])}
 
 
 def _spread(waits: list) -> dict:
@@ -162,11 +163,12 @@ def crowd(url: str, *, agents: int, seconds: float, think: float = 0.0, batch: i
 
 
 def measure(url: str, *, batches=(5, 10, 20), repeat: int = 3, query: str = "error", timeout: float = 300.0,
-            first: str = "ruminate_report", agents: int = 0, seconds: float = 10.0, think: float = 0.0) -> dict:
+            first: str = "ruminate_report", agents: int = 0, seconds: float = 10.0, think: float = 0.0,
+            alone: bool = False) -> dict:
     """Time the first call, then questions, answers and the no-model pass at each batch size, and the report, each
     with a search beside it; with agents, a crowd beside a run. The answers posted are all failed, which the
     server does not keep, and the pass is undone."""
-    cold = _first(url, first, query, timeout)
+    cold = _first(url, first, query, timeout, alone)
     whole(url, "ruminate_questions", {"judge": JUDGE, "limit": 1, "run_id": ""}, timeout)
     alone = [_search(url, query, timeout) for _ in range(max(repeat, 3))]
     rows, undone = [], 0
@@ -214,8 +216,9 @@ def format_report(doc: dict) -> str:
              "after it started",
              f"  search alone: p50 {doc['search_alone_ms']['p50']} ms, max {doc['search_alone_ms']['max']} ms",
              f"  first {cold['call']} (nothing built yet): {cold['total_ms']} ms in {cold['pieces']} pieces; a piece held "
-             f"p50 {cold['held_ms']['p50']} ms, max {cold['held_ms']['max']} ms; {cold['searches']} searches beside it "
-             f"waited p50 {cold['search_ms']['p50']} ms, max {cold['search_ms']['max']} ms",
+             f"p50 {cold['held_ms']['p50']} ms, max {cold['held_ms']['max']} ms; "
+             + (f"{cold['searches']} searches beside it waited p50 {cold['search_ms']['p50']} ms, "
+                f"max {cold['search_ms']['max']} ms" if cold["searches"] else "nothing beside it"),
              f"  {'call':<28}{'batch':>6}{'sent':>6}{'pieces':>8}{'held p50':>10}{'held max':>10}{'search p50':>12}"
              f"{'search max':>12}"]
     for r in doc["rows"]:

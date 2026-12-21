@@ -477,7 +477,7 @@ def cmd_ruminate_wait(args):
             raise ValueError("--agents and --think are 0 or more, --seconds more than 0")
         doc = ruminate_wait.measure(args.url, batches=batches, repeat=args.repeat, query=args.query,
                                     first=f"ruminate_{args.first}", agents=args.agents, seconds=args.seconds,
-                                    think=args.think / 1000)
+                                    think=args.think / 1000, alone=args.alone)
     except (ruminate_wait.WaitError, ValueError, KeyError) as e:
         print(f"ruminate wait: {e}", file=sys.stderr)
         sys.exit(2)
@@ -2748,6 +2748,8 @@ def main():
     ru_wait.add_argument("--query", default="error", help="the search sent beside each call")
     ru_wait.add_argument("--first", choices=("report", "questions"), default="report",
                          help="the first call, timed with an agent searching beside it; start the server fresh")
+    ru_wait.add_argument("--alone", action="store_true",
+                         help="send no search beside the first call, so a piece's time is what it held the server")
     ru_wait.add_argument("--agents", type=int, default=0,
                          help="also: this many agents searching back to back, alone and beside a run")
     ru_wait.add_argument("--seconds", type=float, default=10.0, help="how long the agents search each time")

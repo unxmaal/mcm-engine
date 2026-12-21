@@ -67,13 +67,14 @@ def test_the_first_call_can_be_the_questions_and_agents_can_search_beside_a_run(
     before = held(open_context(str(store), ensure=False).storage)
     with _plain(tmp_path / "srv") as up:
         doc = rw.measure(_url(up), batches=(2,), repeat=1, query="widget", first="ruminate_questions", agents=2,
-                         seconds=1.0, think=0.0)
+                         seconds=1.0, think=0.0, alone=True)
         ran = subprocess.run([sys.executable, "-m", "mcm_engine.cli", "ruminate", "wait", "--url", _url(up), "--batch", "2",
                               "--repeat", "1", "--first", "questions", "--agents", "2", "--seconds", "1", "--think", "50"],
                              capture_output=True, text=True, encoding="utf-8", cwd=REPO, timeout=120)
     assert ran.returncode == 0, ran.stderr
     assert "first ruminate_questions" in ran.stdout and "2 agents" in ran.stdout
-    assert doc["cold"]["call"] == "ruminate_questions"
+    assert doc["cold"]["call"] == "ruminate_questions" and doc["cold"]["searches"] == 0
+    assert "nothing beside it" in rw.format_report(doc)
     crowd = doc["crowd"]
     assert crowd["agents"] == 2 and crowd["alone"]["searches"] >= 2 and crowd["beside"]["searches"] >= 2
     assert crowd["beside"]["cycles"] >= 1
