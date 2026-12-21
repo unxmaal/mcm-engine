@@ -29,6 +29,21 @@ const (
 	schedWhyMax           = 300
 )
 
+// schedHour is the seconds in an hour. Only a test of a real firing shortens it.
+var schedHour = 3600
+
+// schedSelf is the path of this program, as an entry names it.
+var schedSelf = func() (string, error) {
+	bin, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	if real, lerr := filepath.EvalSymlinks(bin); lerr == nil {
+		bin = real
+	}
+	return bin, nil
+}
+
 // schedKept are the settings a schedule keeps for its runs. The judge key is not one: a run reads it from the file.
 var schedKept = []string{"RUMINATE_JUDGE_URL", "RUMINATE_JUDGE_MODEL", "RUMINATE_JUDGE_KEY_FILE", "RUMINATE_JUDGE_KEY_PLAIN_HTTP",
 	"RUMINATE_JUDGE_LOCAL_HOSTS", "RUMINATE_JUDGE_MAX_TOKENS", "RUMINATE_JUDGE_TIMEOUT", "RUMINATE_BATCH", "RUMINATE_MAX_FAILURES",
@@ -107,7 +122,7 @@ func schedulePlan(system, bin string, every int, dirs schedDirs) (schedPlan, err
 	if strings.ContainsAny(bin, "\"%\n\r") {
 		return schedPlan{}, errors.New("the path of this program has a quote, a percent sign or a line break in it, which a scheduler entry cannot carry safely; move the program")
 	}
-	seconds := every * 3600
+	seconds := every * schedHour
 	command := `"` + bin + `" ruminate run --unattended`
 	switch system {
 	case "darwin":
@@ -143,7 +158,7 @@ func schedulePlan(system, bin string, every int, dirs schedDirs) (schedPlan, err
 	case "linux":
 		dir := filepath.Join(dirs.config, "systemd", "user")
 		service := "[Unit]\nDescription=mcm-hook ruminate run --unattended\n\n[Service]\nType=oneshot\nExecStart=" + command + "\n"
-		timer := "[Unit]\nDescription=mcm-hook ruminate, every " + strconv.Itoa(every) + " hours\n\n[Timer]\nOnStartupSec=900\nOnUnitActiveSec=" +
+		timer := "[Unit]\nDescription=mcm-hook ruminate, every " + strconv.Itoa(every) + " hours\n\n[Timer]\nOnStartupSec=" + strconv.Itoa(schedHour/4) + "\nOnUnitActiveSec=" +
 			strconv.Itoa(seconds) + "\n\n[Install]\nWantedBy=timers.target\n"
 		return schedPlan{files: []schedFile{{filepath.Join(dir, schedUnit+".service"), service}, {filepath.Join(dir, schedUnit+".timer"), timer}},
 			on:   "systemctl --user daemon-reload && systemctl --user enable --now " + schedUnit + ".timer",
@@ -229,12 +244,7 @@ func rumScheduleCmd(e rumIO, flags map[string]string) int {
 		fmt.Fprintln(e.err, rumUsageText)
 		return rumUsage
 	}
-	bin, err := os.Executable()
-	if err == nil {
-		if real, lerr := filepath.EvalSymlinks(bin); lerr == nil {
-			bin = real
-		}
-	}
+	bin, err := schedSelf()
 	if err != nil {
 		e.say("the path of this program is not known, so no entry can name it")
 		return rumServer

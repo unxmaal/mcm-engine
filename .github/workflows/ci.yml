@@ -106,6 +106,20 @@ jobs:
           mkdir -p "$RUNNER_TEMP/ci-log"
           uv run python -m pytest tests/test_go_hook_294.py tests/test_hook_binary_294.py tests/test_identity_seam_433.py tests/test_enrollment_seam_438.py tests/test_mcp_adapter_439.py tests/test_client_pairing_445.py tests/test_client_wiring_455.py -v 2>&1 | tee "$RUNNER_TEMP/ci-log/pytest.log"
 
+      - name: This system's scheduler checks the entry and fires it
+        timeout-minutes: 8
+        shell: bash
+        env:
+          SCHEDULER_FIRES_HERE: "yes"
+        run: |
+          mkdir -p "$RUNNER_TEMP/ci-log"
+          if [ "$RUNNER_OS" = Linux ]; then
+            sudo loginctl enable-linger "$(id -un)"
+            export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          fi
+          (cd hook && go test -timeout 420s -count=1 -json -run '^TestOnACIRunner' . > "$RUNNER_TEMP/ci-log/scheduler.json") || echo "go test exit $?"
+          uv run python scripts/ci_ran.py "$RUNNER_TEMP/ci-log/scheduler.json" TestOnACIRunnerTheSystemsOwnCheckerTakesTheEntry TestOnACIRunnerTheSchedulerFiresARunAndRemoveLeavesNothing
+
       - name: Time the hook
         timeout-minutes: 4
         shell: bash
