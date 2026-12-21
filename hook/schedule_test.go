@@ -30,6 +30,11 @@ func schedKeyFile(t *testing.T) string {
 	return path
 }
 
+func schedDir() string {
+	file, _ := defaultServerFile()
+	return filepath.Dir(file)
+}
+
 func jsonOf(v any) string {
 	raw, _ := json.Marshal(v)
 	return string(raw)
@@ -154,8 +159,8 @@ func TestTheEntryForEachSystemParsesNamesThisBinaryAndCarriesNoSecret(t *testing
 }
 
 func TestPrintShowsTheEntryAndTheSettingsAndWritesNothing(t *testing.T) {
-	dir := scratchHome(t)
 	rumSetup(t, "http://127.0.0.1:9", "http://127.0.0.1:9")
+	dir := schedDir()
 	keyFile := schedKeyFile(t)
 	t.Setenv("MCM_RUMINATE_JUDGE_KEY", schedEnvKey)
 	root := filepath.Dir(filepath.Dir(dir))
@@ -177,8 +182,8 @@ func TestPrintShowsTheEntryAndTheSettingsAndWritesNothing(t *testing.T) {
 }
 
 func TestAKeyThatIsOnlyInTheEnvironmentIsRefusedForASchedule(t *testing.T) {
-	dir := scratchHome(t)
 	rumSetup(t, "http://127.0.0.1:9", "http://127.0.0.1:9")
+	dir := schedDir()
 	t.Setenv("MCM_RUMINATE_JUDGE_KEY", schedEnvKey)
 	for _, how := range []string{"--print", "--install"} {
 		code, out, errOut := rum(context.Background(), "schedule", how)
@@ -196,8 +201,8 @@ func TestAKeyThatIsOnlyInTheEnvironmentIsRefusedForASchedule(t *testing.T) {
 }
 
 func TestInstallWritesTheEntryAndTheSettingsOnlyAndRemoveTakesThemBack(t *testing.T) {
-	dir := scratchHome(t)
 	rumSetup(t, "http://127.0.0.1:9", "http://127.0.0.1:9")
+	dir := schedDir()
 	schedKeyFile(t)
 	root := filepath.Dir(filepath.Dir(dir))
 	if runtime.GOOS == "darwin" {
@@ -276,9 +281,11 @@ func TestTheScheduleCodeStartsNoProgram(t *testing.T) {
 
 func TestAnUnattendedRunSaysNothingKeepsAStateLineAndStatusReadsIt(t *testing.T) {
 	server := newRumFake(t, []rumQuestion{q(1, 1), q(2, 2)})
-	judge := newRumJudge(t, func(n int, _ string, _ http.ResponseWriter, _ *http.Request) string { return []string{"YES", "NO"}[n-1] })
+	judge := newRumJudge(t, func(n int, _ string, _ http.ResponseWriter, _ *http.Request) string {
+		return []string{"YES", "NO"}[n-1]
+	})
 	rumSetup(t, server.srv.URL, judge.srv.URL)
-	dir := filepath.Dir(func() string { f, _ := defaultServerFile(); return f }())
+	dir := schedDir()
 	schedKeyFile(t)
 	if code, _, errOut := rum(context.Background(), "schedule", "--install"); code != rumDone {
 		t.Fatal(errOut)
@@ -341,7 +348,7 @@ func TestAnUnattendedRunStopsAtItsQuestionsAndAtItsMinutes(t *testing.T) {
 			return "NO"
 		})
 		rumSetup(t, server.srv.URL, judge.srv.URL)
-		dir := filepath.Dir(func() string { f, _ := defaultServerFile(); return f }())
+		dir := schedDir()
 		code, out, errOut := rum(context.Background(), append([]string{"run", "--unattended"}, c.flags...)...)
 		s := schedState(t, dir)
 		if code != rumDone || out+errOut != "" || s.Asked != c.asked || s.Stopped != c.why || s.Outcome != "ran" {
@@ -357,7 +364,7 @@ func TestAProblemIsSaidOnceThenCountedAndClearedByAGoodRun(t *testing.T) {
 	server := newRumFake(t, []rumQuestion{q(1, 1)}, []rumQuestion{q(2, 2)}, []rumQuestion{q(3, 3)})
 	judge := newRumJudge(t, nil)
 	rumSetup(t, server.srv.URL, judge.srv.URL)
-	dir := filepath.Dir(func() string { f, _ := defaultServerFile(); return f }())
+	dir := schedDir()
 	at := schedClock(t, time.Date(2026, 12, 21, 5, 0, 0, 0, time.UTC))
 	t.Setenv("MCM_SERVER_URL", "")
 	code, out, errOut := rum(context.Background(), "run", "--unattended")
@@ -403,7 +410,7 @@ func TestAnotherRunHoldingTheLockIsNotAProblem(t *testing.T) {
 	server := newRumFake(t, []rumQuestion{q(1, 1)})
 	judge := newRumJudge(t, nil)
 	rumSetup(t, server.srv.URL, judge.srv.URL)
-	dir := filepath.Dir(func() string { f, _ := defaultServerFile(); return f }())
+	dir := schedDir()
 	lock, _ := rumLockPath()
 	release, err := takeRunLock(lock)
 	if err != nil {

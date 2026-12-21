@@ -50,6 +50,12 @@ versioning.
   from the server: with a model judge the reply carries the pairs to ask and the next
   call carries the answers. Each text's signature is kept between calls, which took a
   call on 2,188 entries from 5.7 s to 0.2 s after the first (#440).
+- **Rumination on a schedule** (#404). `mcm-hook ruminate run --unattended` is one firing:
+  silent when it ran, at most 50 questions and 10 minutes, a state line that
+  `mcm-hook status` shows, a problem said once and then only counted, the judge key from
+  its file only. `mcm-hook ruminate schedule --print` gives the launchd plist, systemd
+  user timer, crontab line or Task Scheduler XML for this machine; `--install` writes the
+  files and starts nothing; `--remove` deletes them.
 - **`mcm-engine ruminate wait`** times each rumination call through a running server and
   a search sent beside it (#440); `--first`, `--alone` and `--agents` time the first call
   after a start and a crowd of agents beside a run.
