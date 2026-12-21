@@ -28,6 +28,8 @@ RELATED_MAX = env_int("MCM_RUMINATE_RELATED_MAX", 5)
 LOCAL_SUFFIXES = (".local", ".lan", ".internal", ".home.arpa")
 MARKS = "marks"
 REPLY_MAX = 1 << 20
+_URL = re.compile(r"[Hh][Tt][Tt][Pp][Ss]?://[A-Za-z0-9.\-_:\[\]]+(/[A-Za-z0-9.\-_~/]*)?")
+_NUMBER = re.compile(r"[0-9]+(\.[0-9]+)?")
 LOCAL_NETS = tuple(ipaddress.ip_network(n) for n in (
     "127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "::1/128", "fc00::/7", "fe80::/10"))
 
@@ -118,9 +120,31 @@ def _strict(name: str):
     raise ValueError(name)
 
 
-def _model_judge(url: str, model: str, key: str, timeout: float, max_tokens: int,
+def _address(url: str) -> tuple:
+    """The endpoint and host of a judge address; one the Go judge would read otherwise is refused."""
+    if not _URL.fullmatch(url):
+        raise JudgeError("MCM_RUMINATE_JUDGE_URL must look like http://host:port/v1, with no user name, query or spaces")
+    try:
+        parsed = urlparse(url)
+        port, host = parsed.port, parsed.hostname or ""
+    except ValueError:
+        raise JudgeError("MCM_RUMINATE_JUDGE_URL has a host or port that is not one") from None
+    if not host or (parsed.netloc.count(":") > 1 and not parsed.netloc.startswith("[")):
+        raise JudgeError("MCM_RUMINATE_JUDGE_URL names no host")
+    return url.rstrip("/") + "/chat/completions", host
+
+
+def _amount(text: str, default: float) -> float:
+    """A setting that is a plain positive number; anything else is the default."""
+    text = (text or "").strip()
+    if not _NUMBER.fullmatch(text):
+        return default
+    value = float(text)
+    return value if 0 < value <= 1e9 else default
+
+
+def _model_judge(endpoint: str, model: str, key: str, timeout: float, max_tokens: int,
                  system: Optional[str] = None, proxied: bool = False) -> Callable[[dict], str]:
-    endpoint = url.rstrip("/") + "/chat/completions"
     # The request goes to the address given and nowhere else: no redirect, and no proxy for a local judge.
     opener = urllib.request.build_opener(_NoRedirect, *(() if proxied else (urllib.request.ProxyHandler({}),)))
 
@@ -157,21 +181,15 @@ def make_judge(mode: str, env: Mapping[str, str], system: Optional[str] = None) 
         raise JudgeError(f"judge {mode} needs MCM_RUMINATE_JUDGE_URL, the base of an OpenAI-style chat endpoint")
     if not model:
         raise JudgeError(f"judge {mode} needs MCM_RUMINATE_JUDGE_MODEL")
-    host = urlparse(url).hostname or ""
-    if not host:
-        raise JudgeError("MCM_RUMINATE_JUDGE_URL names no host")
+    endpoint, host = _address(url)
     declared = {h.strip().lower() for h in env.get("MCM_RUMINATE_JUDGE_LOCAL_HOSTS", "").split(",") if h.strip()}
     if mode == "local" and not _is_local(host, declared):
         raise JudgeError(f"{host} is not on this machine or network, so entries would leave it: use --judge hosted, "
                          "or name the host in MCM_RUMINATE_JUDGE_LOCAL_HOSTS")
-
-    def number(name: str, default: float) -> float:
-        try:
-            return float(env.get(name, "") or default)
-        except ValueError:
-            return default
-    ask = _model_judge(url, model, env.get("MCM_RUMINATE_JUDGE_KEY", ""), number("MCM_RUMINATE_JUDGE_TIMEOUT", 120.0),
-                       int(number("MCM_RUMINATE_JUDGE_MAX_TOKENS", 16)), system, proxied=mode == "hosted")
+    tokens = int(_amount(env.get("MCM_RUMINATE_JUDGE_MAX_TOKENS", ""), 16))
+    ask = _model_judge(endpoint, model, env.get("MCM_RUMINATE_JUDGE_KEY", ""),
+                       _amount(env.get("MCM_RUMINATE_JUDGE_TIMEOUT", ""), 120.0), tokens if tokens >= 1 else 16, system,
+                       proxied=mode == "hosted")
     return ask, f"local:{model}" if mode == "local" else f"hosted:{host}:{model}"
 
 

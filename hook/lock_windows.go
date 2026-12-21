@@ -45,3 +45,21 @@ func tryLock(path string, wait time.Duration) (func(), bool) {
 		time.Sleep(time.Millisecond)
 	}
 }
+
+// lockBeat keeps a lock from tryLock fresh for a holder that runs longer than the five seconds a dead one is given.
+func lockBeat(path string) func() {
+	done := make(chan struct{})
+	go func() {
+		t := time.NewTicker(time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case now := <-t.C:
+				os.Chtimes(path+".held", now, now)
+			}
+		}
+	}()
+	return func() { close(done) }
+}

@@ -135,29 +135,20 @@ def started():
 
 def store_at(path: Path, fill=fixture) -> str:
     path.parent.mkdir(parents=True, exist_ok=True)
-    c = open_context(str(path))
-    fill(c.storage)
-    c.storage.close()
+    fill(open_context(str(path)).storage)
     return str(path)
 
 
 def kept(path) -> dict:
-    c = open_context(str(path), ensure=False)
-    try:
-        return held(c.storage)
-    finally:
-        c.storage.close()
+    return held(open_context(str(path), ensure=False).storage)
 
 
 def runs_of(path) -> dict:
-    c = open_context(str(path), ensure=False)
-    try:
-        out: dict = {}
-        for o in c.storage.list_relation_origins():
+    out: dict = {}
+    for o in open_context(str(path), ensure=False).storage.list_relation_origins():
+        if not o.ended_reason:
             out[o.run_id] = out.get(o.run_id, 0) + 1
-        return out
-    finally:
-        c.storage.close()
+    return out
 
 
 def engine(*args, env=None) -> subprocess.CompletedProcess:
