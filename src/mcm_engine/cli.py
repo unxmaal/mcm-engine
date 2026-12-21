@@ -103,6 +103,7 @@ def cmd_serve(args):
 
     from . import oldpath
     from .identity import IdentityError
+    from .transport import StartRefused
 
     try:
         serve(
@@ -116,7 +117,7 @@ def cmd_serve(args):
             identity_dir=Path(args.identity_dir) if args.identity_dir else None,
             plain_host=args.plain_host,
         )
-    except IdentityError as e:
+    except (IdentityError, StartRefused) as e:
         print(f"mcm-engine serve: {e}", file=sys.stderr)
         sys.exit(1)
     except (oldpath.Refused, ValueError) as e:

@@ -50,7 +50,7 @@ def test_valid_until_round_trip(env):
     kid = _k(s, "expires", valid_until=FUTURE)
     row = s.find_by_id(EntityType.KNOWLEDGE, kid)
     assert row.valid_until is not None
-    assert row.valid_until.date() == (datetime.now() + timedelta(days=365)).date()
+    assert row.valid_until.date() == datetime.fromisoformat(FUTURE).date()
     # unset -> None (durable)
     kid2 = _k(s, "durable")
     assert s.find_by_id(EntityType.KNOWLEDGE, kid2).valid_until is None

@@ -128,6 +128,28 @@ versioning.
   dead weight that a real session opened, from a `click-labels` file.
 
 ### Fixed
+- **A write to a SQLite store is one unit, whatever another thread does**
+  (#434). A write method ran its statements and its commit as separate holds
+  of the connection lock. Between two of them another thread's refused write
+  rolled the shared connection back, so the first thread's insert was thrown
+  away and its id returned as if stored; an update of one statement was lost
+  the same way. Reproduced with two threads on one store. Eighteen functions
+  in the adapter wrote this way, five of them with two or more statements;
+  each now runs inside a transaction (`db.atomic`), and a scan of the adapter
+  holds the count at zero. `POST /v1/claims`, which writes beside a running
+  tool call, was the path that could reach it.
+- **Requiring bearer tokens on a SQLite store no longer answers 500** (#429).
+  With `MCM_AUTH_REQUIRED` set, any bearer token sent to a SQLite server got a
+  500: the check reached for a Postgres connection pool that store does not
+  have. Only the postgres store keeps bearer tokens, and a store now says so
+  (`Capability.BEARER_TOKENS`, `token_principal`). On a store that keeps none
+  every bearer token is a `401` whose JSON `error` gives the reason; paired
+  clients on the encrypted port are served as before; and `serve --tls-port 0`
+  refuses to start there and names the three ways out. On postgres a good
+  token is served and a bad one is `401`, as before; a token store that cannot
+  be read is now `503`, not 500. A bearer token never stands in for a client
+  certificate on the encrypted port, and a client's certificate is all that
+  port asks for.
 - **`mcm-engine serve` stops when told to, whatever its clients are doing**
   (#446). Nothing bounded the stop: a reply still streaming held it for good,
   and an encrypted connection whose client did not answer the close held it

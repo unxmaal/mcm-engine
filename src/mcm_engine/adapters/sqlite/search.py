@@ -21,7 +21,7 @@ from ...backends import (
     EntityType,
     SearchHit,
 )
-from ...db import KnowledgeDB, build_fts_queries, build_like_patterns, sanitize_fts
+from ...db import KnowledgeDB, atomic as _atomic, build_fts_queries, build_like_patterns, sanitize_fts
 from ...entries import KINDS
 from ...schema import entries_fts_table
 
@@ -115,6 +115,7 @@ class SqliteSearch:
             ))
         return hits
 
+    @_atomic
     def reindex(self, entity_type: Optional[EntityType] = None) -> None:
         """Rebuild the FTS5 indexes over ``entries``."""
         kinds = [entity_type.value] if entity_type else list(KINDS)

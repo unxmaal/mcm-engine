@@ -275,6 +275,11 @@ mcm-engine serve --project-root /path/to/project \
   `--no-dns-rebinding-protection`.
 - `GET /healthz` (liveness) and `GET /readyz` (per-adapter readiness) are always mounted.
 - Optional bearer-token auth: `MCM_AUTH_REQUIRED=true` (mint tokens with `mcm-engine mint-token`).
+  Only the postgres store keeps bearer tokens. A good token is served; a missing, unknown or
+  revoked one is `401` with a JSON `error`; a token store that cannot be read is `503`. On a
+  store that keeps none (SQLite) every bearer token is `401` with the reason, paired clients
+  on the encrypted port are served as usual, and with `--tls-port 0` `serve` refuses to
+  start, because no request could be allowed.
 - The native API is served beside the MCP endpoint, under `/api/v1/` (below).
 
 #### The native API (v1)

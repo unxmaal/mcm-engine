@@ -119,7 +119,7 @@ jobs:
 
       - name: Build every target
         run: |
-          VERSION=$(sed -nE 's/^version = "([^"]+)"/\1/p' pyproject.toml | head -1)
+          VERSION=$(awk -F'"' '/^version = "/ && !seen {print $2; seen=1}' pyproject.toml)
           if [ "$GITHUB_REF_TYPE" != "tag" ]; then VERSION="${VERSION}+${GITHUB_SHA::7}"; fi
           uv run mcm-engine hook-build --out dist --version "$VERSION"
           cat dist/SHA256SUMS
@@ -213,7 +213,7 @@ jobs:
           fi
           changed=$(git diff --name-only "$BASE_SHA" "$HEAD_SHA")
           echo "Changed files:"; echo "$changed"
-          if echo "$changed" | grep -qE '^(src/mcm_engine/adapters/|src/mcm_engine/schema\.py$|src/mcm_engine/backends/|src/mcm_engine/testing/conformance\.py$|\.github/workflows/ci\.yml$)'; then
+          if echo "$changed" | grep -cE '^(src/mcm_engine/adapters/|src/mcm_engine/schema\.py$|src/mcm_engine/backends/|src/mcm_engine/testing/conformance\.py$|\.github/workflows/ci\.yml$)' >/dev/null; then
             echo "cross=true" >> "$GITHUB_OUTPUT"
             echo "-> adapter/schema surface changed: running cross-adapter matrix"
           else
@@ -353,7 +353,7 @@ jobs:
         if: github.ref_type == 'tag'
         run: |
           TAG_VER="${GITHUB_REF_NAME#v}"
-          PY_VER=$(sed -nE 's/^version = "([^"]+)"/\1/p' pyproject.toml | head -1)
+          PY_VER=$(awk -F'"' '/^version = "/ && !seen {print $2; seen=1}' pyproject.toml)
           if [ "$TAG_VER" != "$PY_VER" ]; then
             echo "::error::release tag ${GITHUB_REF_NAME} (${TAG_VER}) != pyproject version ${PY_VER} — bump pyproject before tagging"
             exit 1
@@ -430,7 +430,7 @@ jobs:
         env:
           META_TAGS: ${{ steps.meta.outputs.tags }}
         run: |
-          IMAGE_REF=$(printf '%s\n' "$META_TAGS" | grep ':sha-' | head -1)
+          IMAGE_REF=$(printf '%s\n' "$META_TAGS" | awk '/:sha-/ && !seen {print; seen=1}')
           if [ -z "$IMAGE_REF" ]; then
             echo "::error::no sha- tag was produced"; exit 1
           fi
@@ -451,7 +451,7 @@ jobs:
         env:
           META_TAGS: ${{ steps.meta.outputs.tags }}
         run: |
-          IMAGE_REF=$(printf '%s\n' "$META_TAGS" | grep ':sha-' | head -1)
+          IMAGE_REF=$(printf '%s\n' "$META_TAGS" | awk '/:sha-/ && !seen {print; seen=1}')
           bash .github/scripts/identity_smoke.sh "$IMAGE_REF"
 
       - uses: actions/setup-go@v6

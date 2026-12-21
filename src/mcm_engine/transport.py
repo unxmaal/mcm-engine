@@ -109,6 +109,17 @@ def _make_readyz(server: Any):
 _UNAUTHENTICATED_PATHS: frozenset[str] = frozenset(_oldpath.QUIET)
 
 
+NO_TOKENS = "this store keeps no bearer tokens: pair a client and use the encrypted port"
+
+
+def keeps_tokens(storage: Any) -> bool:
+    return _Capability.BEARER_TOKENS in getattr(storage, "capabilities", ())
+
+
+class StartRefused(RuntimeError):
+    """serve() was asked for a set-up in which no request could ever be allowed."""
+
+
 class BearerTokenMiddleware(BaseHTTPMiddleware):
     """Validate Authorization: Bearer <token> against the tokens table.
 
@@ -135,17 +146,15 @@ class BearerTokenMiddleware(BaseHTTPMiddleware):
                 {"error": "bearer token required"}, status_code=401
             )
         plaintext = header.split(" ", 1)[1].strip()
+        storage = self._server.ctx.storage
+        if not keeps_tokens(storage):
+            return JSONResponse({"error": NO_TOKENS}, status_code=401)
         try:
-            # Borrow a connection from the storage pool for token validation, so
-            # this out-of-band SELECT/UPDATE/commit runs on its OWN connection and
-            # never lands inside a tool handler's transaction (issue #83 / H3).
-            storage = self._server.ctx.storage
-            with storage._pool.connection() as conn:
-                principal = _tokens.validate_token(conn, plaintext)
+            principal = storage.token_principal(plaintext)
         except Exception as e:
             return JSONResponse(
-                {"error": f"token validation error: {type(e).__name__}"},
-                status_code=500,
+                {"error": f"the token store could not be read: {type(e).__name__}"},
+                status_code=503,
             )
         if principal is None:
             return JSONResponse(
@@ -561,6 +570,11 @@ def serve(
     if tls_port and _Capability.CLIENT_REGISTRY not in getattr(server.ctx.storage, "capabilities", ()):
         log.error("this store keeps no client registry, so no client could be paired: the encrypted port is not opened")
         tls_port = 0
+    if _tokens.auth_required() and not tls_port and not keeps_tokens(server.ctx.storage):
+        raise StartRefused(
+            "MCM_AUTH_REQUIRED is set, but this store keeps no bearer tokens and no encrypted port is open, "
+            "so no request could be allowed. Give --tls-port and pair a client, use the postgres store "
+            "(mcm-engine mint-token), or unset MCM_AUTH_REQUIRED.")
     if not tls_port:
         plain_config.timeout_graceful_shutdown = stop_grace()
         try:
