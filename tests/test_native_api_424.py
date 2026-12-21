@@ -38,6 +38,10 @@ STEPS = [
     ("import_rules", {"rules": [{"title": "Log to a file", "keywords": "logs", "content": "Long output goes to a file."}]}),
     ("report_error", {"error_text": "w1_widget crashed on start", "context": "widget service"}),
     ("add_rule", {"title": "Warm the widget", "keywords": "w1", "content": "w1_widget needs a warm cache before start."}),
+    ("add_rule", {"title": "pool sockets", "keywords": "pool",
+                  "content": "Reuse sockets: conftest_pool.py opened one per worker until ports ran out"}),
+    ("add_rule", {"title": "ephemeral ports", "keywords": "pool",
+                  "content": "Workers must share the socket that conftest_pool.py hands out"}),
     ("search", {"query": "port", "limit": 5}),
     ("search", {"query": "port", "limit": 5, "detail": "full"}),
     ("ruminate_survey", {}),
@@ -52,6 +56,12 @@ STEPS = [
     ("ruminate_recall", {"pairs": 5}),
     ("ruminate_undo", lambda seen: {"run_id": seen["ruminate_answers"]["run_id"]}),
     ("ruminate_links", {"settle": True}),
+    ("ruminate_report", {"as_of": "2031-01-01", "days": 30}),
+    ("ruminate_report", {"judge": JUDGE, "as_of": "2031-01-01"}),
+    ("ruminate_report", lambda seen: {
+        "judge": JUDGE, "as_of": "2031-01-01", "final": True, "question_rev": seen["ruminate_report"]["question_rev"],
+        "answers": [{**{k: q[k] for k in ("a", "b", "a_rev", "b_rev")}, "verdict": "yes"}
+                    for q in seen["ruminate_report"]["questions"]]}),
     ("get_entry", {"entity_type": "knowledge", "entry_id": 1}),
     ("scroll_entries", {"entity_type": "knowledge", "limit": 5}),
     ("read_rule", {"file_path": "rules/none.md"}),
@@ -221,6 +231,8 @@ def test_a_call_through_the_api_matches_the_call_through_mcp_for_every_capabilit
     asked = json.loads(want[[n for n, _ in steps].index("ruminate_questions")][1])["questions"]
     wrote = json.loads(want[[n for n, _ in steps].index("ruminate_answers")][1])
     assert asked and wrote["written"] >= 1, "the rumination steps must ask a real question and write a real link"
+    reports = [json.loads(t) for (n, _), (_, t) in zip(steps, want) if n == "ruminate_report"]
+    assert reports[1]["questions"] and reports[2]["duplicates"]["pairs"], "the report steps must ask and propose"
     assert _dump(root_b / "kb.db", root_b) == _dump(root_a / "kb.db", root_a)
 
 

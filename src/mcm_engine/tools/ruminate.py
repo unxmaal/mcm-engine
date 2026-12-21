@@ -74,3 +74,10 @@ def register_ruminate_tools(mcp: FastMCP, ctx_or_db) -> None:
             out = links.recall(ctx, most=most)
             return {**out, "text": links.format_recall(out)}
         return _reply(doc)
+
+    @mcp.tool()
+    def ruminate_report(judge: str = "none", project: str = "", limit: int = 0, days: int = 0, as_of: str = "",
+                        answers: list[dict] = [], question_rev: str = "", final: bool = False) -> str:
+        """Entries that may say the same thing, and entries nothing uses, for someone to act on. Read-only and counter-neutral; nothing is kept between calls. judge none: only what dedup calls a near-duplicate. With local:MODEL or hosted:HOST:MODEL the reply carries "system" and "questions": [{"a", "b", "user", "a_rev", "b_rev"}]; ask the model each one and call again with every answer so far, {"a", "b", "a_rev", "b_rev", "verdict": yes|no|unclear|failed}, and the question_rev, until no question comes back. limit bounds the questions; final=True asks no more. JSON; "text" is the report for printing."""
+        return _reply(lambda: steps.report(storage, judge, project=project, limit=limit, days=days, as_of=as_of,
+                                           answers=answers, question_rev=question_rev, final=final))
