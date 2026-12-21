@@ -29,7 +29,7 @@ jobs:
   embedded:
     name: Embedded conformance (SQLite + InMemorySession)
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
 
@@ -154,7 +154,7 @@ jobs:
     # #214: gauntlet needs 3.12, so tests/test_gauntlet.py only runs here.
     name: Embedded conformance (Python 3.12, gauntlet ratchets)
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
       UV_PYTHON: "3.12"
     steps:
@@ -224,7 +224,8 @@ jobs:
   cross-adapter:
     name: Cross-adapter conformance (postgres + redis + opensearch)
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # The suite alone took 18:47 here on 2026-12-21 and a 20 minute limit cancelled a green run; twice that.
+    timeout-minutes: 40
     # Always on push to main + nightly + tags; on PRs only when the adapter /
     # schema / backend / conformance surface changed (issue #130). PRs that
     # don't touch it stay on the fast embedded suite above.

@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import http.client
+import weakref
 import json
 import os
 import socket
@@ -43,7 +44,19 @@ def pinned(port: int, pin: str, *, host: str = "127.0.0.1", maximum=None, cert=N
     if seen != pin:
         conn.close()
         raise RefusedPin(f"server key changed or unknown: {seen}")
+    _OPEN.append((port, weakref.ref(conn)))
     return conn
+
+
+_OPEN: list = []
+
+
+def close_all(port: int) -> None:
+    """Close what the tests left open to a port: a server told to stop waits on a TLS client that never hangs up."""
+    for entry in [e for e in _OPEN if e[0] == port or e[1]() is None]:
+        _OPEN.remove(entry)
+        if entry[0] == port and entry[1]() is not None:
+            entry[1]().close()
 
 
 def get(conn, path: str) -> tuple[int, bytes]:
@@ -94,6 +107,7 @@ class Served:
         return self.log.read_text(encoding="utf-8", errors="replace")
 
     def stop(self) -> str:
+        close_all(getattr(self, "tls_port", 0))
         if self.proc.poll() is None:
             self.proc.terminate()
             try:
