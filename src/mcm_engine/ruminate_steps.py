@@ -21,6 +21,8 @@ JUDGE = re.compile(r"none|local:\S+|hosted:[^\s:]+:\S+")
 RUN_ID = re.compile(r"rum-\d{8}T\d{6}Z-[0-9a-f]{8}")
 _NAME = re.compile(r"([a-z]+)#(\d+)")
 _KEPT: dict = {}
+_SIGS: dict = {}
+SIGNATURES_MAX = 20000
 
 
 class StepError(RuntimeError):
@@ -172,9 +174,12 @@ def report(storage, judge: str = "none", *, project: str = "", limit: int = 0, d
     asker = None
     if judge != "none":
         room = 0 if final else max(1, min(QUESTIONS_BATCH, QUESTIONS_MAX))
-        asker = rr.Posted(rows, limit if limit and limit > 0 else None, room, QUESTIONS_BYTES)
+        asker = rr.Posted(rows, limit if limit and limit > 0 else None, room, QUESTIONS_BYTES, _SIGS)
     doc = rr.report(ruminate.reads_of(storage), None, judge, project=project, days=days if days and days > 0 else None,
-                    now=now, asker=asker, shortlists=_lists)
+                    now=now, asker=asker, shortlists=_lists, sigs=_SIGS)
+    # Signatures are most of a report's time (#440); the oldest go when there are too many.
+    for key in list(_SIGS)[:max(0, len(_SIGS) - SIGNATURES_MAX)]:
+        del _SIGS[key]
     return {"version": VERSION, **doc, "question_rev": rr.question_rev(), "system": rr.SAME,
             "questions": asker.questions if asker else [], "more": bool(asker and asker.more),
             **({"refused": asker.refused()} if asker and asker.refused() else {}), "text": rr.format_report(doc)}
