@@ -53,7 +53,7 @@ def test_the_privacy_check_fails_closed_when_it_cannot_read_the_answer(tmp_path)
 
 
 def _go(*args: str, env: dict) -> subprocess.CompletedProcess:
-    return subprocess.run(["go", "test", "-count=1", "-v", "-run", "TestPinned", "./...", *args], cwd=str(HOOK),
+    return subprocess.run(["go", "test", "-timeout", "240s", "-count=1", "-v", "-run", "TestPinned", "./...", *args], cwd=str(HOOK),
                           env={**os.environ, **env}, capture_output=True, text=True, timeout=600)
 
 

@@ -1,11 +1,13 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func editedRules(t *testing.T, edit func(doc map[string]any, rows []any) []any) *ruleTable {
@@ -61,7 +63,10 @@ func dirtyRepo(t *testing.T) string {
 	t.Helper()
 	dir, _ := resolve(t.TempDir())
 	run := func(args ...string) {
-		cmd := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.invalid"}, args...)...)
+		ctx, cancel := context.WithTimeout(context.Background(), hung)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.invalid"}, args...)...)
+		cmd.WaitDelay = time.Second
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
 		}
