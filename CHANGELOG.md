@@ -180,6 +180,18 @@ versioning.
   dead weight that a real session opened, from a `click-labels` file.
 
 ### Fixed
+- **A server started before Postgres answers becomes ready by itself** (#459).
+  The store's start (its tables) was tried once: when no connection came within
+  the pool's 30 seconds the failure went to the log file and the server served
+  a database with no tables, so `/readyz` said 503 for good and nothing
+  restarted it. The start is now tried again every 2 seconds from a thread of
+  its own until the database answers; until then `/readyz` answers at once with
+  `waiting for the database at HOST/NAME`, and the server's log says so every
+  30 seconds and when it ends. The pool's `reconnect_timeout` is 10 seconds, not
+  psycopg's 300: at 300 a database that was back went unused for as long as two
+  minutes more (measured: 23 seconds after 100 seconds down). Ready within 20
+  seconds of the database answering. A database that goes away later is waited
+  for the same way, and `/readyz` no longer holds a probe for a minute.
 - **`search-bench` no longer breaks every later streamed reply in its process**
   (#437). It ran its HTTP server as the process's signal handler; the SSE
   library reads a stopping server from that handler and sets a process-wide

@@ -66,11 +66,15 @@ def make_pool(dsn: str, *, min_size: int = 1, max_size: int = 10):
     from psycopg.rows import dict_row
     from psycopg_pool import ConnectionPool
 
+    from ...dbwait import RECONNECT_S
+
     pool = ConnectionPool(
         dsn,
         min_size=min_size,
         max_size=max_size,
         open=True,
+        # The default of 300 s lets the wait between tries double until a database that is back goes unused for minutes (#459).
+        reconnect_timeout=RECONNECT_S,
         kwargs={"row_factory": dict_row},
     )
     atexit.register(_close_at_exit(pool))
