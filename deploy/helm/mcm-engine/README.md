@@ -18,12 +18,40 @@ helm install mcm deploy/helm/mcm-engine \
   --set mcm.allowedHosts={mcm-engine.example.com}
 ```
 
-Reach it in-cluster, or port-forward for a local client:
+Clients connect on the encrypted port, 8443, after being paired once. `helm install` prints
+the two commands; they are:
 
 ```bash
-kubectl port-forward svc/mcm 8080:8080
+kubectl exec deploy/mcm-mcm-engine -- mcm-engine status              # where things stand, and the next step
+kubectl exec deploy/mcm-mcm-engine -- mcm-engine pair --name laptop  # one line; paste it into `mcm-hook pair` on the client
+```
+
+Give the Service an address clients can reach (`service.type=LoadBalancer` or `NodePort`; an
+Ingress cannot carry this port) and set `mcm.publicUrl=https://HOST:8443` to it, so that
+pairing strings carry the right address.
+
+The old address, plain HTTP on 8080, is still published in this release. For a local client:
+
+```bash
+kubectl port-forward svc/mcm-mcm-engine 8080:8080
 # then point an MCP client at http://127.0.0.1:8080/mcp
 ```
+
+## The server's key
+
+The server makes a key on its first start and clients know it by that key. The chart keeps it
+on a PersistentVolumeClaim (`<release>-mcm-engine-identity`, 64Mi, kept when the release is
+uninstalled), mounted at `identity.mountPath`, so a replaced pod is the same server. Because
+that claim is `ReadWriteOnce` by default, the Deployment is recreated, not rolled, on an
+upgrade: the new pod could not mount the volume beside the old one.
+
+More than one replica needs every pod to hold the same key. Set
+`identity.persistence.accessModes={ReadWriteMany}` with a storage class that supports it, or
+name such a claim in `identity.persistence.existingClaim` with `existingClaimShared=true`.
+Without one of those `replicaCount` above 1 does not render, and the error says why: each
+replica would make its own key, and a paired client would meet a different server from one
+connection to the next. A Secret is not offered for the key: the server writes beside it
+(the certificate it remakes from the key, and the key it signs clients with).
 
 ## External database
 
@@ -48,12 +76,24 @@ Or reference an existing secret (key `dsn`) with `externalDatabase.existingSecre
 | `postgresql.enabled` | `true` | Bundle Postgres. False uses `externalDatabase`. |
 | `postgresql.auth.password` | `""` | Required when bundling Postgres. |
 | `postgresql.persistence.size` | `8Gi` | Bundled-Postgres PVC size. |
+| `mcm.tlsPort` | `8443` | The encrypted port, for paired clients. `0` turns it off; no key is made. |
+| `mcm.publicUrl` | `""` | The address clients use for the encrypted port, `https://HOST:PORT`. Goes into pairing strings; its host is let past the Host check. |
+| `identity.persistence.enabled` | `true` | Keep the server's key on a PersistentVolumeClaim. False loses it with the pod. |
+| `identity.persistence.accessModes` | `[ReadWriteOnce]` | `ReadWriteMany` is required for more than one replica. |
+| `identity.persistence.existingClaim` / `existingClaimShared` | `""` / `false` | Use a claim made elsewhere; say whether every replica can mount it. |
 | `service.type` | `ClusterIP` | Service type. |
+| `service.port` | `8080` | Plain HTTP, the old address. `0` stops publishing it and keeps plain HTTP inside the pod, which 6.0.0 requires. Not with `ingress.enabled`. |
+| `service.tlsPort` | `8443` | The Service port of the encrypted port. |
+| `podSecurityContext.fsGroup` | `1000` | Lets the image's user write the key to the volume. |
+| `deploymentStrategy` | `{}` | Left empty: `Recreate` when the key's volume is one a single pod can mount. |
 | `ingress.enabled` | `false` | Enable an Ingress (hosts add themselves to `allowedHosts`). |
 
 ## Probes
 
-Liveness hits `GET /healthz`, readiness hits `GET /readyz`, both always mounted by the daemon.
+Liveness asks `GET /healthz` and readiness `GET /readyz`, with `curl` run inside the pod over
+plain HTTP on loopback. They do not use the encrypted port, which serves paired clients only,
+and they keep working when plain HTTP is no longer served to other machines. With bundled
+Postgres the server waits for the database in an init container before it starts.
 
 ## Upgrades and schema
 

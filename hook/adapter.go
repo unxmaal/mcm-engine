@@ -64,6 +64,9 @@ func defaultServerFile() (string, error) {
 // overrideNames are the settings a pairing replaces, as their environment names without the prefix.
 var overrideNames = []string{"SERVER_URL", "SERVER_PIN", "SERVER_FILE", "MCP_URL", "MCP_TOKEN"}
 
+// errNoServer is the one failure that means nothing names a server, as against settings that cannot be used.
+var errNoServer = errors.New("no server is set")
+
 // serverSettings is this user's pairing when there is one, and then nothing else is read. With no pairing:
 // MCM_SERVER_URL and MCM_SERVER_PIN, else the file MCM_SERVER_FILE names, else this user's settings file.
 func serverSettings() (serverConf, error) {
@@ -98,7 +101,7 @@ func serverSettings() (serverConf, error) {
 		return readServerFile(named)
 	}
 	if missing != nil {
-		return serverConf{}, fmt.Errorf("no server is set: pair this machine with `mcm-hook pair`, or set MCM_SERVER_URL, or write the address as url in %s", def)
+		return serverConf{}, fmt.Errorf("%w: pair this machine with `mcm-hook pair`, or set MCM_SERVER_URL, or write the address as url in %s", errNoServer, def)
 	}
 	return readServerFile(def)
 }
@@ -403,6 +406,7 @@ func failed(text string) toolResult {
 type adapter struct {
 	up     *upstream
 	broken error
+	idle   string
 	out    io.Writer
 	log    io.Writer
 	wmu    sync.Mutex
@@ -445,6 +449,11 @@ func oneString(schema json.RawMessage) bool {
 }
 
 func (a *adapter) describe(ctx context.Context) (*described, error) {
+	if a.idle != "" {
+		d := &described{Instructions: a.idle, Capabilities: []capability{}}
+		d.Server.Name = "mcm-engine"
+		return d, nil
+	}
 	if a.broken != nil {
 		return nil, a.broken
 	}
@@ -552,6 +561,9 @@ func (u *upstream) call(ctx context.Context, name string, arguments json.RawMess
 }
 
 func (a *adapter) call(ctx context.Context, name string, arguments json.RawMessage) toolResult {
+	if a.idle != "" {
+		return failed(a.idle)
+	}
 	if a.broken != nil {
 		return failed("mcm-hook: " + a.broken.Error())
 	}
@@ -699,8 +711,12 @@ func (a *adapter) handle(ctx context.Context, line []byte, wg *sync.WaitGroup) {
 
 // serveMCP answers the host until its input ends or ctx is done; every message out is one line of JSON.
 func serveMCP(ctx context.Context, in io.Reader, out io.Writer, log io.Writer, up *upstream, broken error) {
+	serveWith(ctx, in, &adapter{up: up, broken: broken, out: out, log: log})
+}
+
+func serveWith(ctx context.Context, in io.Reader, a *adapter) {
 	ctx, cancel := context.WithCancel(ctx)
-	a := &adapter{up: up, broken: broken, out: out, log: log, calls: map[string]context.CancelFunc{}}
+	a.calls = map[string]context.CancelFunc{}
 	var wg sync.WaitGroup
 	rd := bufio.NewReaderSize(in, 64<<10)
 	for {
@@ -714,9 +730,17 @@ func serveMCP(ctx context.Context, in io.Reader, out io.Writer, log io.Writer, u
 	wg.Wait()
 }
 
-func runMCP() int {
-	var up *upstream
+// mcpSetup is the server to relay to, or why there is none. A plugin on a machine nothing names a server for
+// gets neither: it serves no tools and tells the agent how to pair (#455).
+func mcpSetup() (up *upstream, broken error, idle string) {
 	conf, broken := serverSettings()
+	if pluginMode && errors.Is(broken, errNoServer) {
+		self, err := os.Executable()
+		if err != nil || self == "" {
+			self = "mcm-hook"
+		}
+		return nil, nil, "mcm-engine: this machine is not paired with a knowledge-base server yet, so there are no knowledge-base tools in this session. To pair it, the user runs `mcm-engine pair --name NAME` on the server, which prints one line, then `" + self + " pair` on this machine and pastes that line, and starts a new session."
+	}
 	timeout, terr := callTimeout()
 	if broken == nil {
 		broken = terr
@@ -724,20 +748,30 @@ func runMCP() int {
 	if broken == nil {
 		up, broken = newUpstream(conf, timeout)
 	}
-	if broken != nil {
-		fmt.Fprintln(os.Stderr, "mcm-hook mcp:", broken)
-	} else {
+	if broken == nil {
 		fmt.Fprintf(os.Stderr, "mcm-hook mcp: relaying to %s (%s)\n", up.base, up.how)
 		if note := ignoredNote(conf); note != "" {
 			fmt.Fprintln(os.Stderr, "mcm-hook mcp: "+note)
 		}
+	}
+	return up, broken, ""
+}
+
+func runMCP() int {
+	up, broken, idle := mcpSetup()
+	switch {
+	case idle != "":
+		fmt.Fprintln(os.Stderr, "mcm-hook mcp:", idle)
+	case broken != nil:
+		fmt.Fprintln(os.Stderr, "mcm-hook mcp:", broken)
+	default:
 		defer up.client.CloseIdleConnections()
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	done := make(chan struct{})
 	go func() {
-		serveMCP(ctx, os.Stdin, os.Stdout, os.Stderr, up, broken)
+		serveWith(ctx, os.Stdin, &adapter{up: up, broken: broken, idle: idle, out: os.Stdout, log: os.Stderr})
 		close(done)
 	}()
 	select {

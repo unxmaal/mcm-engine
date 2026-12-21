@@ -1,14 +1,20 @@
-# Example deployment stack for mcm-engine: Postgres + the daemon.
+# Example deployment stack for mcm-engine: Postgres + the server.
 #
-# The DB holds every rule. All durable
-# state (rules, knowledge, errors, sessions, snapshots) lives in Postgres, so the
-# app container needs no volume of its own.
+# All durable state (rules, knowledge, errors, sessions, snapshots) lives in
+# Postgres. The server keeps one thing of its own: its key, on the `identity`
+# volume, so that a replaced container is still the same server to its clients.
 #
-# Usage:
-#   cp examples/.env.example examples/.env    # then edit the two required values
-#   docker compose -f examples/docker-compose.yml --env-file examples/.env up -d
+# Usage (README "Quick start"):
+#   cd examples
+#   cp .env.example .env          # set POSTGRES_PASSWORD and MCM_PUBLIC_URL
+#   docker compose up -d --wait
+#   docker compose exec mcm-engine mcm-engine status
 #
-# Clients then reach the streamable-http endpoint at http://<ALLOWED_HOSTS>:8080/mcp.
+# Clients connect on the encrypted port, 8443, after being paired once:
+#   docker compose exec -T mcm-engine mcm-engine pair --name laptop | mcm-hook pair
+#
+# Plain HTTP stays inside the container (health checks). To keep publishing it
+# for clients that are not paired yet, add docker-compose.old-address.yml.
 services:
   postgres:
     image: postgres:16-alpine
@@ -26,37 +32,44 @@ services:
       retries: 10
 
   mcm-engine:
-    # :main tracks the latest build. Pin to a released tag (e.g. :3.5.0) for a
-    # reproducible deployment.
-    image: ghcr.io/unxmaal/mcm-engine:main
+    # :main tracks the latest build. Set ENGINE_IMAGE to a released tag (e.g.
+    # ghcr.io/unxmaal/mcm-engine:5.4.0) for a reproducible deployment.
+    image: ${ENGINE_IMAGE:-ghcr.io/unxmaal/mcm-engine:main}
     restart: unless-stopped
     depends_on:
       postgres:
         condition: service_healthy
     environment:
       MCM_PROJECT_NAME: mcm
-      MCM_TRANSPORT: streamable-http          # clients hit /mcp (image default is sse)
-      MCM_ALLOWED_HOSTS: ${ALLOWED_HOSTS:?set ALLOWED_HOSTS in .env}
+      MCM_TRANSPORT: streamable-http
+      # The address clients use for the encrypted port. It goes into every pairing
+      # string, and its host is let past the Host check.
+      MCM_PUBLIC_URL: ${MCM_PUBLIC_URL:?set MCM_PUBLIC_URL in .env}
+      # Other Host values clients connect by, if any (comma or space separated).
+      MCM_ALLOWED_HOSTS: ${ALLOWED_HOSTS:-}
       MCM_HOST: 0.0.0.0
       MCM_PORT: 8080
+      # Plain HTTP on the container's loopback only: the health check uses it.
+      MCM_PLAIN_HOST: ${MCM_PLAIN_HOST:-127.0.0.1}
+      # 1 refuses plain HTTP beyond loopback, as 6.0.0 does by default.
+      MCM_PAIRED_ONLY: ${MCM_PAIRED_ONLY:-}
       MCM_BACKENDS_STORAGE: postgres
       MCM_BACKENDS_COUNTERS: postgres
       MCM_BACKENDS_SEARCH: postgres
       # The session axis is in-memory only (live nudge counters, reset on restart);
       # there is no postgres session adapter, so it is intentionally left unset.
       MCM_POSTGRES_DSN: postgresql://mcm:${POSTGRES_PASSWORD}@postgres:5432/mcm
-      # MCM_AUTH_REQUIRED unset = auth off. Suitable for a trusted LAN only.
+    volumes:
+      - identity:/home/mcm/identity
     ports:
-      - "8080:8080"
+      - "${PUBLISH_ENCRYPTED:-8443}:8443"
 
   # KB admin tuning UI (issue #64). Same image + same Postgres, different
-  # command: an editable rules grid at http://<host>:8090 for tuning the
-  # hierarchy axes (importance/scope/kind/category) with realtime colorize.
-  # It sits BESIDE the MCP on the shared storage library — reads go direct,
-  # writes go through the audited set_rule_metadata path. Trusted-LAN only:
-  # there is no auth in front of it, so do NOT publish 8090 to the internet.
+  # command: an editable rules grid for tuning the hierarchy axes
+  # (importance/scope/kind/category) with realtime colorize. There is no auth in
+  # front of it, so it is published on this machine only: http://127.0.0.1:8090.
   mcm-admin:
-    image: ghcr.io/unxmaal/mcm-engine:main
+    image: ${ENGINE_IMAGE:-ghcr.io/unxmaal/mcm-engine:main}
     restart: unless-stopped
     depends_on:
       postgres:
@@ -77,7 +90,8 @@ services:
       start_period: 15s
       retries: 3
     ports:
-      - "8090:8090"
+      - "${PUBLISH_ADMIN:-127.0.0.1:8090}:8090"
 
 volumes:
   pgdata:
+  identity:

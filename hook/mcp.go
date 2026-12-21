@@ -74,7 +74,18 @@ func mcpEndpoint(cwd string) (string, map[string]string) {
 	if serverNamed() {
 		return nativeURL, map[string]string{}
 	}
+	url, headers, _ := oldEndpoint(cwd)
+	if url != "" && pairedOnly() && beyondPlain(url) {
+		nativeSay("mcm-hook: " + shown(url) + " is plain HTTP to another machine, which is turned off (MCM_PAIRED_ONLY). Nothing was sent. Pair this machine: `mcm-engine pair` on the server, then `mcm-hook pair` here.")
+		return "", map[string]string{}
+	}
+	return url, headers
+}
+
+// oldEndpoint is the MCP address an unpaired machine's events use, and where it was found: MCM_MCP_URL or .mcp.json.
+func oldEndpoint(cwd string) (string, map[string]string, string) {
 	envURL := pyStrip(settingValue("MCP_URL"))
+	source := "MCM_MCP_URL"
 	url := envURL
 	headers := map[string]string{}
 	seen := map[string]bool{}
@@ -123,7 +134,7 @@ files:
 				continue
 			}
 			if url == "" {
-				url = entryURL
+				url, source = entryURL, ".mcp.json"
 			}
 			if _, isDict := entry["headers"].(map[string]any); isDict {
 				hs, _ := orderedObject(s.val)
@@ -150,9 +161,9 @@ files:
 		}
 	}
 	if url == "" {
-		return "", map[string]string{}
+		return "", map[string]string{}, ""
 	}
-	return url, headers
+	return url, headers, source
 }
 
 var httpClient = &http.Client{}

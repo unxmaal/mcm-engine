@@ -15,6 +15,16 @@ data:
   MCM_TRANSPORT: {{ .Values.mcm.transport | quote }}
   MCM_HOST: "0.0.0.0"
   MCM_PORT: {{ .Values.mcm.port | quote }}
+  MCM_TLS_PORT: {{ .Values.mcm.tlsPort | int | quote }}
+  {{- if .Values.mcm.tlsPort }}
+  MCM_IDENTITY_DIR: {{ include "mcm-engine.identity.dir" . | quote }}
+  {{- end }}
+  {{- if .Values.mcm.publicUrl }}
+  MCM_PUBLIC_URL: {{ .Values.mcm.publicUrl | quote }}
+  {{- end }}
+  {{- if not .Values.service.port }}
+  MCM_PLAIN_HOST: "127.0.0.1"
+  {{- end }}
   MCM_BACKENDS_STORAGE: "postgres"
   MCM_BACKENDS_COUNTERS: "postgres"
   MCM_BACKENDS_SEARCH: "postgres"

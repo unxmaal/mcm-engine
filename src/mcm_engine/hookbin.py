@@ -210,13 +210,54 @@ def format_switches(stages: Sequence[dict]) -> str:
     return "\n".join(lines)
 
 
+MCP_SERVER = "mcm-engine"
+
+
+def mcp_snippet(binary: str, *before: str) -> dict:
+    """The MCP server entry that starts the adapter as a command: no address and no token in it (#455)."""
+    return {"mcpServers": {MCP_SERVER: {"command": binary, "args": [*before, "mcp"]}}}
+
+
 def plugin_manifest(goos: str, goarch: str, version: str, options: Sequence[dict] = ()) -> dict:
     config = {o["name"].lower(): {"type": "string", "title": o["title"], "description": o["description"],
                                   **({"sensitive": True} if o.get("sensitive") else {})} for o in options}
     return {"name": plugin_name(goos, goarch), "version": version,
             "description": PLUGIN_SAYS.format(goos=goos, goarch=goarch),
             "author": {"name": OWNER}, "homepage": HOMEPAGE, "repository": HOMEPAGE, "license": "MIT",
+            **mcp_snippet(f"{PLUGIN_ROOT}/{PLUGIN_DIR}/{_plugin_binary(goos)}", "plugin"),
             **({"userConfig": config} if config else {})}
+
+
+def link_state(binary: Path, timeout: float = 30.0) -> dict:
+    """What the installed hook says of this machine's link (`status --json`); path unknown when it cannot say."""
+    try:
+        ran = subprocess.run([str(binary), "status", "--json"], capture_output=True, text=True, encoding="utf-8",
+                             errors="replace", timeout=timeout)
+        said = json.loads(ran.stdout)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return {"path": "unknown"}
+    return said if isinstance(said, dict) and isinstance(said.get("path"), str) else {"path": "unknown"}
+
+
+def link_guidance(binary: Path, state: dict) -> str:
+    """What to tell the person who just installed the hook about the agent's MCP server. Nothing is written."""
+    exe = Path(binary).as_posix()
+    if state.get("path") == "paired":
+        said = (f"This machine is paired with {state.get('server', 'the server')}. For the agent's own calls, put "
+                "this in the project's .mcp.json (or in the host's MCP settings); it needs no address and no token:\n"
+                + json.dumps(mcp_snippet(exe)))
+        if state.get("old_address_still_set"):
+            said += (f"\n{state['old_address_still_set']} here still has an entry with a \"url\": take that entry "
+                     "out when you add the one above, or the agent keeps using the old address.")
+        else:
+            said += "\nAn entry there with a \"url\" for this server is the old address: take it out when you add this one."
+        return said
+    if state.get("path") == "unknown":
+        return (f"Whether this machine is paired could not be told. `{exe} status` says, and names the next step.")
+    return ("This machine is not paired with a server yet, so nothing is given for .mcp.json. To pair it: on the "
+            f"server run `mcm-engine pair --name NAME`, which prints one line; here run `{exe} pair` and paste it. "
+            "Then run install-hook again for the lines to add. Until then an existing \"url\" entry keeps working "
+            "in this release.")
 
 
 def _json_bytes(doc: dict) -> bytes:

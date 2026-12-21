@@ -524,8 +524,9 @@ func TestAServerThatNeverAnswersCostsTheBudgetAndNoMore(t *testing.T) {
 	t.Setenv("MCM_MCP_URL", srv.URL)
 	t0 := time.Now()
 	cognitionPrepare(promptEvent(root, "tidy the changelog"), root)
-	if d := time.Since(t0); d > 5*time.Second || d < 600*time.Millisecond {
-		t.Fatalf("took %v", d)
+	// It came back while the server was still silent, so it gave up by itself; the event below says why.
+	if d := time.Since(t0); d > hung || d < 600*time.Millisecond || cogBudget > time.Second {
+		t.Fatalf("took %v with a budget of %v", d, cogBudget)
 	}
 	got := cogEvents(t, root, "cognition_scan")
 	if len(got) != 1 || got[0]["status"] != "timeout" {

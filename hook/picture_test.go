@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 )
 
 func jl(v any) string {
@@ -334,7 +333,7 @@ func TestABigBacklogIsSkippedToItsTail(t *testing.T) {
 	}
 }
 
-func TestAnUpdateIsFast(t *testing.T) {
+func TestAnUpdateReadsOnlyWhatIsNew(t *testing.T) {
 	dir := t.TempDir()
 	tr := filepath.Join(dir, "s.jsonl")
 	cache := filepath.Join(dir, "c.json")
@@ -345,25 +344,33 @@ func TestAnUpdateIsFast(t *testing.T) {
 		b.WriteString(bash(id, "uv run pytest tests/test_a.py -q") + tRes(id, strings.Repeat("line of output\n", 200), i%9 == 0))
 	}
 	writeFile(t, tr, b.String())
-	updatePicture(tr, cache)
-	f, _ := os.OpenFile(tr, os.O_APPEND|os.O_WRONLY, 0o644)
-	f.WriteString(bash("last", "uv run pytest -q") + tRes("last", strings.Repeat("ok\n", 20000), false))
-	f.Close()
-	best := time.Hour
-	for i := 0; i < 5; i++ {
-		raw, _ := os.ReadFile(cache)
-		start := time.Now()
-		p := updatePicture(tr, cache)
-		if d := time.Since(start); d < best {
-			best = d
-		}
-		if p.Phase != "verify" {
-			t.Fatalf("phase %s", p.Phase)
-		}
-		os.WriteFile(cache, raw, 0o644)
+	read := updatePicture(tr, cache).Offset
+	if read != int64(b.Len()) {
+		t.Fatalf("read %d of %d bytes", read, b.Len())
 	}
-	if best > 30*time.Millisecond {
-		t.Fatalf("an update of 60 KB took %s", best)
+	before, _ := os.ReadFile(cache)
+	tail := bash("last", "uv run pytest -q") + tRes("last", strings.Repeat("ok\n", 20000), false)
+	f, _ := os.OpenFile(tr, os.O_APPEND|os.O_WRONLY, 0o644)
+	f.WriteString(tail)
+	f.Close()
+	want := updatePicture(tr, cache)
+	if want.Phase != "verify" || want.Offset != read+int64(len(tail)) {
+		t.Fatalf("phase %s at %d", want.Phase, want.Offset)
+	}
+	// The same update with everything already read turned to noise: a picture built from the tail alone is unchanged.
+	writeFile(t, tr, strings.Repeat("#", int(read))+tail)
+	os.WriteFile(cache, before, 0o644)
+	got := updatePicture(tr, cache)
+	a, _ := json.Marshal(want)
+	z, _ := json.Marshal(got)
+	if string(a) != string(z) {
+		t.Fatalf("the update read what it had read before: %d bytes of picture against %d", len(z), len(a))
+	}
+	// Control: with no cache the whole file is read, and the noise shows.
+	os.Remove(cache)
+	whole, _ := json.Marshal(updatePicture(tr, cache))
+	if string(whole) == string(a) {
+		t.Fatal("control: a picture of the noise is the same as the real one, so the check above shows nothing")
 	}
 }
 

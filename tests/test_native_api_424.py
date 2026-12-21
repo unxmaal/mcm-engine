@@ -200,7 +200,7 @@ def _dump(path, root):
     con = sqlite3.connect(path)
     shadow = ("_data", "_idx", "_config", "_docsize", "_content")
     tables = [r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
-              if not r[0].endswith(shadow)]
+              if not r[0].endswith(shadow) and r[0] != "link_use"]  # how many requests came, not what they did (#455)
     return {t: sorted(_norm(list(row), root) for row in con.execute(f'SELECT * FROM "{t}"')) for t in tables}
 
 

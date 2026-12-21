@@ -147,8 +147,11 @@ func candPath(cwd, session string) string {
 	return homeFile(cwd, "mcm-picture", picSidRE.ReplaceAllString(session, "_")+".cand.json")
 }
 
+// candRead is how the candidates file is read; a test counts the reads (#432).
+var candRead = os.ReadFile
+
 func loadCandidates(path string) *candFile {
-	raw, err := os.ReadFile(path)
+	raw, err := candRead(path)
 	if err != nil {
 		return nil
 	}
