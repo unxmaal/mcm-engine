@@ -118,6 +118,8 @@ def test_with_no_judge_only_what_dedup_calls_a_near_duplicate_is_proposed(ctx):
     assert doc["duplicates"]["pairs"][0]["reason"].startswith("dedup") and doc["duplicates"]["asked"] == 0
 
 
+@pytest.mark.gauntlet("a-fact-about-the-harness-recorded-as-a-verdict-on-the-subject",
+                      site="src/mcm_engine/ruminate_report.py:_Same.said")
 def test_a_judge_that_cannot_be_reached_is_counted_as_failed_and_stops_the_run(ctx):
     s = ctx.storage
     filler(s)
