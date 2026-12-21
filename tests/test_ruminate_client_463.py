@@ -14,7 +14,6 @@ import pytest
 
 from mcm_engine import ruminate_judge as rj
 
-from .test_judge_table_458 import SAID
 from .test_mcp_adapter_439 import GO, _scratch_env, _url, binary  # noqa: F401
 from .test_ruminate_client_419 import (KEY, POSIX, Judge, Proxy, hook, hook_env, kept, runs_of, served, start_hook,  # noqa: F401
                                        started, want)
@@ -135,10 +134,17 @@ UP = ["http://", "https://", "HTTP://", "http:/", "[", "]", ":", ".", "localhost
 DP = ["evil.com", "EVIL.com", "ev\u0130l.com", "\u212a.com", ",", " ", "\x1f", "\u00a0", "localhost", "8.8.8.8", "x", "a", "\t", "[::1]", "::1",
       "65536", "\u2003", "\x85", "10.0.0.1", "LOCALHOST"]
 RP = ["yes", "no", "YES", "No", "<think>", "</think>", " ", "\n", "\x1f", "\x85", "\u00a0", "\u200b", "\u00e9", "\u20ac", "1", ".", "/", "-",
-      "\u017f", "\u212a", "\ufeff", "\x00", "\u2028", "\x1c", "y", "e", "s", "n", "o", "\t", "<THINK>", "\r", "\u3000", "\u180e", "\x0b", "\x0c"]
+      "\u017f", "\u212a", "\ufeff", "\x00", "\u2028", "\x1c", "y", "e", "s", "n", "o", "\t", "<THINK>", "\r", "\u3000", "\u180e", "\x0b", "\x0c",
+      '{"answer":', '{"verdict": ', '"answer"', '"verdict"', '"yes"', '"no"', '"maybe"', "true", "false", "null", "}", "{", '"', ":", ",",
+      '{"answer": "yes"}', '{"verdict": "NO"}', '{"answer": true}', '{"answer": "yes", "verdict": "no"}', "<think>x</think>", "NaN"]
 BP = ["{", "}", "[", "]", '"choices"', '"message"', '"content"', ":", ",", '"YES"', '"no"', "null", "1", "NaN", "Infinity", "-Infinity", "true",
       " ", "\ufeff", '"\\ud800"', "1e999", '{"choices":[{"message":{"content":"YES"}}]}', '{"choices":[{"message":{"content":', '"x"', "0", '"0"',
-      "\n", '"yes"', "}]}", "-", "01", '"\\u0000yes"', "'yes'", "/**/", '"content":"no"', "\xff", "\u00a0", "\t", "\r", "\x0c"]
+      "\n", '"yes"', "}]}", "-", "01", '"\\u0000yes"', "'yes'", "/**/", '"content":"no"', "\xff", "\u00a0", "\t", "\r", "\x0c",
+      '{"choices":[{"message":{"content":"{\\"answer\\": \\"yes\\"}"}}]}', '{"choices":[{"message":{"content":""}}]}',
+      '{"model":"m1","choices":[{"message":{"content":"NO"}}]}', '"model"', '{"model":', '{"model":"\\u00e9x\\u0001","choices":[{"message":{"content":"YES"}}]}']
+XP = ["{", "}", '"model"', '"messages"', '"stream"', '"Model"', '"a"', '"seed"', ":", ",", "1", "[", "]", "NaN", "null", "true", " ", '"x"',
+      '{"a":1}', '{"a": {', "-1", "1.5", "1e5", '"\\u00e9"', "\n", "\u00a0", '"\\ud800"', "Infinity", "'", '"max_tokens"', '"STREAM"']
+MP = ["m", "a", "\u00e9", "\x1f", " ", "/", "-", "x" * 70, "\u212a", "1", ":", "\x00", "\t", "q4_K_M"]
 IPS = ["127.0.0.1", "::1", "10.0.0.7", "192.168.1.9", "172.16.5.5", "169.254.9.9", "fe80::9", "fd00::9", "8.8.8.8", "203.0.113.9",
        "2001:db8::9", "::ffff:10.0.0.7", "::ffff:8.8.8.8", "fe80::1%en0", "0.0.0.0", "junk", "", "127.0.0.2", "100.64.0.1"]
 NP = ["0", "1", "9", ".", " ", "e", "-", "+", "\u0663", "_", "\t", "\x1f", "\u00a0", "1000000000", "00", "x", "\n"]
@@ -166,14 +172,16 @@ def corpus(seed: int, count: int) -> dict:
         settings.append({"url": url, "declared": declared, "model": rng.choice(["m", " m ", "m m", "\x1fm", "m\u00a0", "a:b"]),
                          "mode": rng.choice(["local", "local", "hosted"]), "key": rng.random() < .5, "plain": rng.random() < .2,
                          "resolves": names})
+    extras = [pick(XP, 0, 9) for _ in range(count)] + ['{"a":' * 200000, "[" * 200000, '{"a":"' + "x" * 5000 + '"}', '{"a":1}' + " " * 5000]
+    models = [{"body": pick(BP, 1, 10).encode("utf-8"), "values": [pick(MP, 0, 5) for _ in range(rng.randint(0, 2))]} for _ in range(count)]
     return {"settings": settings, "replies": [pick(RP, 0, 8) for _ in range(count)],
             "bodies": [pick(BP, 1, 10).encode("utf-8") for _ in range(count)] + [d.encode() for d in DEEP],
-            "numbers": [pick(NP, 0, 6) for _ in range(count // 3)]}
+            "numbers": [pick(NP, 0, 6) for _ in range(count // 3)], "extras": extras, "models": models}
 
 
 def python_reads(rows: dict, monkeypatch) -> dict:
-    out = {"settings": [], "replies": [SAID[rj.verdict(r)] for r in rows["replies"]], "bodies": [],
-           "numbers": [rj._amount(n, -1.0) for n in rows["numbers"]]}
+    out = {"settings": [], "replies": [rj.reading(r) for r in rows["replies"]], "bodies": [],
+           "numbers": [rj._amount(n, -1.0) for n in rows["numbers"]], "extras": [], "models": []}
     for row in rows["settings"]:
         names = row["resolves"]
 
@@ -196,15 +204,25 @@ def python_reads(rows: dict, monkeypatch) -> dict:
             out["settings"].append({**blank, "why": "settings"})
     for body in rows["bodies"]:
         try:
-            out["bodies"].append(SAID[rj.verdict(rj._content(body))])
+            out["bodies"].append(rj.reading(rj._content(body)))
         except (ValueError, KeyError, IndexError, TypeError, RecursionError):
             out["bodies"].append("failed")
+    for text in rows["extras"]:
+        fields, why = rj.parse_extra(text)
+        out["extras"].append({"why": why, "keys": sorted(fields)})
+    for row in rows["models"]:
+        try:
+            said = rj.answered_by(rj._parse(row["body"])[1], row["values"])
+        except (ValueError, KeyError, IndexError, TypeError, RecursionError):
+            said = ""
+        out["models"].append(said)
     return out
 
 
 def go_reads(binary, home: Path, rows: dict) -> dict:
     home.mkdir(parents=True, exist_ok=True)
-    sent = {**rows, "bodies": [base64.b64encode(b).decode() for b in rows["bodies"]]}
+    sent = {**rows, "bodies": [base64.b64encode(b).decode() for b in rows["bodies"]],
+            "models": [{"body": base64.b64encode(m["body"]).decode(), "values": m["values"]} for m in rows["models"]]}
     ran = subprocess.run([str(binary), "x-judge-table"], capture_output=True, text=True, encoding="utf-8", cwd=str(home),
                          input=json.dumps(sent), env=_scratch_env(home), timeout=300)
     assert ran.returncode == 0, ran.stderr[-2000:]
@@ -219,7 +237,7 @@ def test_the_go_judge_and_the_python_judge_read_three_thousand_hostile_inputs_al
     rows = corpus(463, 1500)
     python, go = python_reads(rows, monkeypatch), go_reads(binary, tmp_path / "home", rows)
     differ = []
-    for kind in ("settings", "replies", "bodies", "numbers"):
+    for kind in ("settings", "replies", "bodies", "numbers", "extras", "models"):
         assert len(python[kind]) == len(go[kind]) == len(rows[kind])
         for given, p, g in zip(rows[kind], python[kind], go[kind]):
             if p != g:
@@ -228,5 +246,8 @@ def test_the_go_judge_and_the_python_judge_read_three_thousand_hostile_inputs_al
     # The corpus has to reach every answer, or agreeing on it shows little.
     assert {r["why"] for r in python["settings"]} >= {"", "settings", "not_local", "unresolved", "key_plain"}
     assert sum(r["ok"] for r in python["settings"]) > 100 and sum(1 for r in python["settings"] if r["dial"]) > 30
-    assert set(python["replies"]) == {"yes", "no", "unclear"} and set(python["bodies"]) >= {"yes", "failed"}
+    assert set(python["replies"]) == {"yes", "no", "unclear", "failed"} and set(python["bodies"]) >= {"yes", "failed"}
+    assert {r["why"] for r in python["extras"]} == {"", "not_json", "not_object", "reserved", "too_big", "too_deep"}
+    assert sum(1 for r in python["extras"] if r["why"] == "" and r["keys"]) > 20 and sum(1 for m in python["models"] if m) > 20
+    assert sum(1 for m in rows["models"] if m["values"]) > 100
     assert python["bodies"][-len(DEEP):] == ["failed"] * len(DEEP)
