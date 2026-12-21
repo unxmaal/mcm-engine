@@ -106,7 +106,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p "$RUNNER_TEMP/ci-log"
-          uv run python -m pytest tests/test_go_hook_294.py tests/test_hook_binary_294.py tests/test_identity_seam_433.py tests/test_enrollment_seam_438.py tests/test_mcp_adapter_439.py tests/test_client_pairing_445.py tests/test_client_wiring_455.py -v 2>&1 | tee "$RUNNER_TEMP/ci-log/pytest.log"
+          uv run python -m pytest tests/test_go_hook_294.py tests/test_hook_binary_294.py tests/test_identity_seam_433.py tests/test_enrollment_seam_438.py tests/test_mcp_adapter_439.py tests/test_client_pairing_445.py tests/test_client_wiring_455.py tests/test_readme_matches_code_493.py -v 2>&1 | tee "$RUNNER_TEMP/ci-log/pytest.log"
 
       - name: This system's scheduler checks the entry and fires it
         timeout-minutes: 8

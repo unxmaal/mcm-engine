@@ -1,149 +1,106 @@
 # mcm-engine
 
-**Shared, correctness-weighted team knowledge for AI coding agents, served over MCP.**
+A shared knowledge base for AI coding agents. Agents store what they learn: rules,
+findings, errors with their fixes, and dead ends. The next agent finds it before it
+repeats the work. The knowledge outlives any one session, and a whole team can share it.
 
-Coding agents forget across a session's compaction, and native client auto-memory now
-covers the personal, per-user case. mcm-engine is the other half: a shared knowledge base
-for a team of agents and people, where what one agent confirms is retrievable by the next,
-weighted by whether acting on it actually worked, checked for contradictions, and
-reviewable in git. Findings, rules, errors, and decisions are captured when confirmed and
-retrieved before they are re-derived, so the knowledge outlives any one context window.
-
-mcm-engine speaks the Model Context Protocol, so any MCP client (opencode, Claude Code,
-and others) can use it over stdio or HTTP, driven by any model. It is model-agnostic by
-design and never branches on which LLM is connected. It runs on embedded SQLite with no
-external services, or scales to Postgres, Redis, or OpenSearch through configuration alone.
+It runs on SQLite with no other service, or on Postgres, Redis and OpenSearch. An agent
+connects with `mcm-hook mcp`, one small program, over a link the server and the client
+set up once by pairing. Any agent that speaks MCP can use it.
 
 > Changes and version history are in [`CHANGELOG.md`](CHANGELOG.md).
 
 ---
 
-## Why mcm-engine, and how it differs from a vector-DB memory server
-
-Most memory-for-agents MCP servers are a vector database plus an LLM extraction step.
-mcm-engine makes different design choices, tuned for coding agents.
-
-- **Deterministic, embedding-free retrieval.** Search is exact keyword and full-text
-  (SQLite FTS5, Postgres `tsvector`), not vector similarity. The same query returns the
-  same results every time. For identifier-heavy code queries (function names, error
-  strings, flags), BM25-style keyword search beats embeddings. Tradeoff: it will not
-  recall a paraphrase that shares no keywords. The mitigations are querying with real
-  identifiers and a spreading-activation pass over linked rules (see Features).
-- **It enforces use.** A memory that is never consulted has no effect. Most memory
-  servers do nothing to make the agent look. mcm-engine ships a PreToolUse hook and
-  in-process nudges that make "search before you act" a tracked, visible contract.
-- **Confidence from outcomes, not popularity.** Rules carry a correctness signal moved by
-  `report_outcome` (whether acting on the rule worked), separate from how often it is
-  read. An author≠judge guard stops a rule's own author from self-certifying it.
-- **Truth decays without destruction.** `supersede_rule` soft-expires a rule when a newer
-  one replaces it (`valid_until`, `superseded_by`, `status`). Nothing is hard-deleted, and
-  history stays inspectable.
-- **One store.** Every rule and finding lives in the database. `export_rules` pages
-  the active rules out for review; nothing is read from or written to rule files.
-- **Built for coding agents rather than chat.** Rules-as-instructions, error-to-fix
-  recall, session handoff across compaction, project-scoped knowledge.
-- **Multi-backend and pluggable.** Start on SQLite. Swap any of four axes to Postgres,
-  Redis, or OpenSearch with one config line. Extend with plugins that pass the same
-  conformance suite.
-
----
-
-## vs. native auto-memory
-
-Native auto-memory in opencode and Claude Code gives each user a private, per-machine
-memory. That is table stakes. mcm-engine is complementary: the same demand-paged retrieval
-economics, but a different eviction and trust policy. Where auto-memory is personal and
-unweighted, mcm-engine is **shared** across a team, **correctness-weighted** (rules move on
-`report_outcome`, not on how often they are read), **contradiction-detected**
-(`find_conflicting_rules`, `supersede_rule`), **provenance-tracked** (author/actor on every
-write and event), and **git-reviewable**. Personal memory remembers what you did; shared
-weighted knowledge encodes what the team has verified works.
-
----
-
 ## Features
 
-**Knowledge model**
-- **Rules, knowledge, errors, negatives.** Four first-class entry types. Rules are
-  persistent instructions; knowledge is findings and decisions; errors log failures and
-  auto-recall matching fixes; negatives record dead ends so they are not repeated.
-- **Typed relationships.** `link_knowledge` builds `fixes`, `causes`, `supersedes`,
-  `contradicts`, and `related` edges; `get_related` traverses them.
+**Stores and finds**
+- Four kinds of entry. Rules are instructions. Knowledge is findings and decisions.
+  Errors are a failure with its fix. Negatives are dead ends, so nobody repeats them.
+- One `search` over all four kinds. It is exact keyword search (SQLite FTS5, Postgres
+  `tsvector`), so the same query gives the same answer every time. It does not find a
+  paraphrase that shares no word with the entry, so search with real names: functions,
+  error text, flags.
+- Entries link to each other as `fixes`, `causes`, `supersedes`, `contradicts` and
+  `related`. A hit also brings the entries one link away.
+- Nothing is overwritten or hard-deleted. A newer entry supersedes the older one. The
+  old text stays and can be read for audit.
+- Each rule carries a record of whether acting on it worked (`report_outcome`). A rule
+  that failed ranks lower. A rule's own author cannot confirm it.
+- Rules have tiers (`importance`, `scope`, `kind`). The top tier is shown at every
+  `session_start`.
+- Duplicate and conflict reports (`find_duplicate_rules`, `find_conflicting_rules`,
+  `consolidation_report`) only report. A person or an agent decides.
+- Session notes survive a compaction: `session_start`, `session_handoff`,
+  `save_snapshot`, `get_resume_context`. A token ledger in `session_start` estimates the
+  tokens saved by recall against the tokens spent on stores.
+- The server nudges an agent that goes many turns without a store or a look (tunable in
+  `mcm-engine.yaml`).
+- Stored text is marked as data when it is read back, and `add_rule` flags text that
+  tries to give orders to the reader.
 
-**Retrieval**
-- **Deterministic FTS search.** One `search` tool across all scopes, ranked by a composite
-  of lexical relevance, hit frequency, reinforcement, correctness, recency, and rule
-  importance/scope. Relevance is batch-min-max normalized, so ranking behaves identically
-  on SQLite bm25 and Postgres `ts_rank_cd`, and is weighted above the other signals so a
-  strong match is never out-voted.
-- **Spreading activation.** A search hit also surfaces its one-hop linked neighbors
-  (`[related]`), so a rule connected to a match appears even when the query missed its
-  keywords. Value scales with how many links exist.
+**How agents connect**
+- `mcm-hook mcp` is an MCP server over stdio. The agent's host starts it like any other
+  command. It relays each call to the server over the paired link. The agent's config
+  holds no address and no password.
+- MCP over a URL (`http://HOST:8080/mcp`) is the older path. It works in this release.
+  From 6.0.0 it works only for a server on the same machine.
+- `mcm-engine run` serves MCP over stdio from a local database, with no daemon.
+- The native API under `/api/v1/` offers every tool as plain JSON over HTTP, for
+  programs that do not speak MCP.
 
-**Trust and truth maintenance**
-- **Correctness axis.** `report_outcome(rule_ids, passed)` records whether acting on a rule
-  worked. An author≠judge guard makes self-reports advisory-only. Correctness is folded
-  into ranking (demote, not ban).
-- **Graded trust.** An optional `actor→weight` map (`MCM_TRUST_WEIGHTS`,
-  `MCM_TRUST_DEFAULT`) weights outcomes by who reported them, applied at rank time
-  (late-binding, so retuning re-weights history).
-- **Supersession.** `supersede_rule(old, new)` soft-expires the old rule; superseded rules
-  drop out of default search but remain for audit.
+**Pairing and clients**
+- The server makes its own key on first start and listens on an encrypted port (8443).
+  There is nothing to buy, make or renew.
+- `mcm-engine pair` prints a line that works once. `mcm-hook pair` on the client reads
+  it. After that the client is a named client with a key of its own.
+- `mcm-engine clients list`, `revoke`, `rename` and `admin` manage the clients. A
+  revoked client is refused from its next request, with no restart.
+- `mcm-engine status` says in plain words what is running, which clients are paired,
+  whether any client still uses the old address, and what to do next. `mcm-hook status`
+  says the same for one client.
 
-**Rule hierarchy** (rules are not a flat pile)
-- **Three axes** on every rule: `importance` (ordinal 0–2: reference / default /
-  invariant), `scope` (`universal` vs `conditional`), and `kind` (`directive` vs `fact`) —
-  orthogonal to the correctness/lifecycle axis. Tune them with `set_rule_metadata` or the
-  admin UI; `list_rules` returns them all, importance-first.
-- **The hierarchy drives behavior.** The invariant tier is injected into every
-  `session_start` (in front of the agent, not waiting to be recalled); importance/scope
-  lift a rule in search ranking; and `find_conflicting_rules` uses importance as the
-  tiebreak — the higher tier is named the keeper, the lower yields.
+**The hook helps at the moment of the action**
+- Before an edit or a shell command it shows the stored lessons that match the action.
+  It denies a short list of known-bad commands and names the replacement. Before a
+  risky change on a topic nobody has looked up this session, it searches first.
+- When a tool fails it shows the stored fix for that error. When a prompt refers to
+  earlier work it searches and adds the result.
+- It saves a checkpoint before a compaction and restores it after. It briefs a
+  subagent with what the parent session learned. It notices a fix that was not stored
+  and offers a draft.
+- It runs as one Go program, `mcm-hook`, with no Python and no network call on the
+  blocking path in prepared mode. It also ships as a Claude Code plugin, and as a
+  plugin for opencode.
 
-**KB hygiene** (deterministic, read-only, surfacing-only; nothing auto-mutates)
-- **`find_duplicate_rules`.** MinHash/LSH near-duplicate detection.
-- **`find_conflicting_rules`.** Topic-similar but body-divergent pairs (same subject,
-  opposite story), labeled `contradictory`, `subsumes`, or `subsumed`, with the
-  higher-importance rule named as the keeper.
-- **`consolidation_report` and the `consolidate` CLI.** One report combining merge
-  candidates, conflict candidates, and stale rules. Suitable for a nightly job.
+**Rumination**
+- `mcm-hook ruminate run` finds entries that belong together. It asks a model one yes
+  or no question for each pair, such as "does this note fix this error", and stores the
+  answers as links marked as inferred. The model can run on your own machine.
+- `mcm-hook ruminate schedule --install` sets up a run every few hours with the
+  machine's own scheduler. `ruminate report` proposes duplicates and dead weight.
+  `ruminate undo` takes back one run.
 
-**Making agents use it**
-- **Fail-open PreToolUse hook.** Counts built-in tool calls, warns when the agent edits
-  without a look-first MCP read, and records a `consultation_gap` event at the threshold.
-  It never blocks (fail-open), so it cannot dead-lock the agent when the backend is
-  unreachable.
-- **In-process nudges.** The server nudges after N tool-turns without a store or a look;
-  tunable in `mcm-engine.yaml`.
-- **Opt-in ambient recall** (`MCM_AMBIENT_RECALL`). Best-effort: the hook surfaces a
-  relevant rule based on what is being edited. Never blocks, tight timeout, rate-limited.
-- **Lessons for the pending action** (#210, on by default with an HTTP server). On Bash, Edit
-  and Write the hook builds a query from the action itself (program, subcommand, flags, path
-  stems, module names), runs the server's OR-ranked natural search over rules and negatives,
-  re-scores the hits against the action's words, and injects the top 1-3 (title, one-line fix,
-  id) as `additionalContext`. Nothing below the threshold, no entry repeated within 50 calls,
-  abandoned at a 0.6 s budget, and every call is logged as a `lessons` event with the ids shown. `mcm-engine lessons-report --since 7` counts those events by outcome.
-  Needs the server's `MCM_SEARCH_QUERY_MODE=natural`; under `strict` most queries return nothing.
+**Admin pages**
+- A rules grid and a graph of the entries, to tune importance, scope and kind.
+  `mcm-engine admin` serves them. From a paired client, `mcm-hook admin` opens them
+  over the paired link.
 
-**Safety**
-- **Poisoning defense.** Stored rule content is delimited as untrusted data at read time,
-  not executed as instructions. `add_rule` flags injection markers ("ignore previous
-  instructions", and similar) without rejecting.
+**Running it**
+- As a local tool, as a daemon, in a container, with Docker Compose, or with the Helm
+  chart.
+- Four parts can each move to another backend with one line of config: storage,
+  counters, search and session. SQLite and Postgres are ready for production.
+  OpenSearch is a reference adapter only.
+- `import_rules`, `export_rules`, `mcm-engine ingest` and `mcm-engine migrate` move
+  entries in and out, between files, other corpora and other backends.
+- Plugins add tables and tools, and must pass the same conformance tests as the
+  built-in parts.
 
-**Operations**
-- **Admin tuning UI.** `mcm-engine admin` serves a small co-located web app: an editable
-  rules grid (tune importance/scope/kind/category, with realtime colorize as the KB
-  changes) plus a node-graph structure view (rules colored by importance, clustered by
-  category, edges from relations). Reads go direct; writes go through the audited
-  `set_rule_metadata` path. No external dependencies (stdlib server, self-contained page).
-- **Multi-backend.** Four independent axes (`storage`, `counters`, `search`, `session`)
-  over SQLite, Postgres, Redis, or OpenSearch.
-- **Bulk I/O.** `import_rules` (payload to DB), `export_rules` (active rules out, paged),
-  `ingest` (import from external corpora).
-- **Token ledger.** Estimates tokens saved by recall against tokens spent on stores; the
-  net is shown in `session_start`.
-- **Pluggable, with a conformance suite.** Third-party adapters and plugins that pass the
-  shared conformance tests are contract-correct.
+**Upgrade**
+- Moving from 5.4.0 is a short list of steps with a way back at each one. 6.0.0 serves
+  plain HTTP on the server's own machine only. `MCM_PAIRED_ONLY=1` lets you run that
+  way today.
 
 ---
 
@@ -224,7 +181,7 @@ it](#making-agents-use-it). On Kubernetes, see [the chart](#on-kubernetes-helm).
 
 ## Install
 
-Requires Python **≥ 3.11**. Not yet on PyPI; install from a clone.
+Requires Python 3.11 or newer. Not yet on PyPI: install from a clone.
 
 ### As a local tool (stdio, the Claude Code / opencode spawn flow)
 
@@ -245,7 +202,7 @@ This puts `mcm-engine` on your PATH (used both as the MCP server and the `hook` 
 ```json
 {
   "mcpServers": {
-    "knowledge": {
+    "mcm-engine": {
       "command": "mcm-engine",
       "args": ["run", "--project-root", "/path/to/your-project"]
     }
@@ -265,7 +222,7 @@ mcm-engine init --project myproject   # writes mcm-engine.yaml, .claude/knowledg
 ```bash
 mcm-engine serve --project-root /path/to/project \
   --host 0.0.0.0 --port 8080 --transport streamable-http \
-  --allowed-host 192.168.8.88          # allow the LAN address clients use
+  --allowed-host kb.example.org        # a name clients connect by
 ```
 
 - `--transport` is `sse` (endpoint `/sse`) or `streamable-http` (endpoint `/mcp`).
@@ -286,52 +243,68 @@ mcm-engine serve --project-root /path/to/project \
   start, because no request could be allowed.
 - The native API is served beside the MCP endpoint, under `/api/v1/` (below).
 
-#### The native API (v1)
+### As a container
 
-Every capability the MCP tools offer is also reachable as plain HTTP JSON, from the same
-registration: a tool added to the server appears in both with no second definition (#424).
-A program that is not an agent (a hook, a batch job, an admin script) can use it without
-speaking MCP.
-
-- `GET /api` lists the versions served. A path under a version the server does not serve
-  is a `404` whose body names the ones it does. A change that breaks a client gets a new
-  version; `v1` only gains capabilities and optional arguments.
-- `GET /api/v1/capabilities` is the schema: `{"api": "v1", "instructions", "server":
-  {"name"}, "capabilities": [{"name", "description", "arguments", "result"}]}`, where
-  `arguments` is the JSON Schema of that capability's arguments and `result` the one of its
-  result (`null` where it declares none), the same ones MCP clients are given, and
-  `instructions` is the text the server gives an MCP client when a session starts.
-- `POST /api/v1/call/NAME` with `Content-Type: application/json` and a JSON object of
-  arguments runs it. The reply is always a JSON object: where the capability returns a
-  JSON object, that object; otherwise `{"text": "..."}`, with a server nudge, when there is
-  one, apart in `"nudge"`. The `Mcm-Result` header of the reply says which: `object` or
-  `text`.
-- Errors are JSON, `{"error": CODE, ...}`: `404 unknown_capability`, `422 bad_arguments`
-  (`detail` lists each argument and what is wrong with it; an unknown argument is refused,
-  not ignored, and values are never echoed), `403 refused` (the server will not run it now,
-  for example a session blocked until it stores or searches), `500 failed` (the capability
-  raised; `detail` is its message), `500 internal`, and `400 bad_json`, `400 bad_session`,
-  `400 bad_request`, `405 method_not_allowed`, `413 too_large`, `415 bad_content_type`.
-- Sessions: send `Mcm-Session: ID` (1 to 128 of letters, digits, `.`, `_`, `:`, `-`) and
-  calls with the same id share the state one MCP session has: call counts, nudges, the
-  checkpoint reminder. An id belongs to the token that sent it. A call with no id is its own
-  session. The server keeps the newest `MCM_API_SESSIONS` ids and forgets the oldest.
-- Auth and the `Host` check are the MCP endpoint's: the same bearer token when
-  `MCM_AUTH_REQUIRED=true`, the same `421` for a host not allowed.
-
-```sh
-curl -s http://127.0.0.1:8080/api/v1/capabilities
-curl -s -H 'Content-Type: application/json' -H 'Mcm-Session: admin-1' \
-     -d '{"query": "port", "limit": 3}' http://127.0.0.1:8080/api/v1/call/search
+```bash
+docker build -t mcm-engine:latest .
+docker run -d -p 8080:8080 -p 8443:8443 \
+  -v mcm-identity:/home/mcm/identity \
+  -e MCM_PROJECT_NAME=myproject \
+  -e MCM_TRANSPORT=streamable-http \
+  -e MCM_ALLOWED_HOSTS=kb.example.org \
+  -e MCM_BACKENDS_STORAGE=postgres \
+  -e MCM_POSTGRES_DSN='postgresql://user:pass@host/db' \
+  mcm-engine:latest
 ```
 
-Point a client at it:
+The image bundles every adapter extra. `MCM_HOST` / `MCM_PORT` / `MCM_TRANSPORT` control
+the bind; `MCM_ALLOWED_HOSTS` is required for non-loopback access, because a container
+cannot auto-detect its published address. The reference `terraform/aws/` module provisions
+ECR, RDS, ElastiCache, OpenSearch, and App Runner.
 
-```json
-{ "mcpServers": { "knowledge": { "url": "http://192.168.8.88:8080/mcp" } } }
+The server's key lives in `/home/mcm/identity` (`MCM_IDENTITY_DIR`). Mount a volume there,
+as above, and the server keeps its key pin when the container is replaced. With no volume
+the server still starts and serves, and says at start that its key will not survive; each
+replacement then gives it a new pin. `docker exec CONTAINER mcm-engine identity pin` prints
+the pin. The image's health check uses plain HTTP on port 8080 inside the container. With
+`-e MCM_PLAIN_HOST=127.0.0.1` and no `-p 8080:8080`, plain HTTP stays inside the container,
+which is what 6.0.0 requires. Set `MCM_PUBLIC_URL` to the address clients use for port
+8443: it goes into pairing strings, and its host is let past the `Host` check.
+
+### With Docker Compose
+
+[`examples/docker-compose.yml`](examples/docker-compose.yml) brings up Postgres and the
+server: the server's key on a volume, the encrypted port published, plain HTTP kept inside
+the container. [Quick start](#quick-start) uses it as it is.
+[`examples/docker-compose.old-address.yml`](examples/docker-compose.old-address.yml), added
+with a second `-f`, also publishes plain HTTP on 8080 for clients that are not paired yet.
+
+The admin UI is published on loopback only; see [The admin pages](#the-admin-pages).
+
+### On Kubernetes (Helm)
+
+[`deploy/helm/mcm-engine/`](deploy/helm/mcm-engine/) deploys the daemon with a bundled
+Postgres (a first-party StatefulSet plus a PVC), or an external database via
+`postgresql.enabled=false`. The service is `ClusterIP` with an optional Ingress. The Service
+publishes the encrypted port (8443) beside plain HTTP, and the server's key is on a
+PersistentVolumeClaim, so a replaced pod is the same server to its clients. More than one
+replica needs a volume every pod can mount (`ReadWriteMany`); without one the chart refuses
+to render and says why, because each replica would make a key of its own. Probes run inside
+the pod. Set `mcm.publicUrl` to the address clients use; `helm install` prints how to pair.
+
+```bash
+helm install mcm deploy/helm/mcm-engine \
+  --set postgresql.auth.password=<pick-a-password> \
+  --set mcm.allowedHosts={mcm-engine.example.com}
 ```
 
-#### The encrypted port
+Values are documented in [`deploy/helm/mcm-engine/README.md`](deploy/helm/mcm-engine/README.md).
+
+---
+
+## Pair a client
+
+### The encrypted port
 
 `serve` also listens with encryption, on port 8443 unless `--tls-port` or `MCM_TLS_PORT`
 says otherwise (`0` turns it off). It serves the same `/api` and `/mcp`, to clients that
@@ -353,21 +326,20 @@ certificate to buy, make or renew:
   key may have been copied: every client must then be given the new pin, and a running
   server must be restarted.
 
-Plain HTTP on `--port` stays. On `127.0.0.1` it is for local use and the container's own
-health check. Bound beyond this machine it still serves in this release, with a warning
-at start: from 6.0.0 plain HTTP is served on loopback only. `--plain-host 127.0.0.1` (or
-`MCM_PLAIN_HOST`) binds plain HTTP there now while the encrypted port stays on `--host`.
-`MCM_PAIRED_ONLY=1` is 6.0.0's behaviour today: `serve` then refuses to start with plain
-HTTP bound beyond loopback and names that fix. The server counts the requests that reach
-it each way, and `mcm-engine status` reports them (see [From 5.4.0 to the paired
-link](#from-540-to-the-paired-link)).
+Plain HTTP on `--port` stays, for local use and the container's own health check. Bound
+beyond this machine it still serves in this release, with a warning at start. From 6.0.0
+it is served on loopback only. `--plain-host 127.0.0.1` (or `MCM_PLAIN_HOST`) does that
+now, while the encrypted port stays on `--host`. `MCM_PAIRED_ONLY=1` makes `serve` refuse
+to start with plain HTTP beyond loopback, as 6.0.0 will. The server counts the requests
+that reach it each way, and `mcm-engine status` reports them (see [From 5.4.0 to the
+paired link](#from-540-to-the-paired-link)).
 
 ```bash
 mcm-engine identity pin        # sha256:9f2c...
 curl -sk https://127.0.0.1:8443/healthz   # {"error": "client_certificate_required"}: it answers, and serves paired clients only
 ```
 
-#### Pairing a client
+### Pairing a client
 
 A client is let onto the encrypted port by pairing it once. You never handle a key or a
 certificate.
@@ -385,7 +357,7 @@ certificate.
 
 That is all. The agent's `.mcp.json` then needs no address and no token, only the command
 (`"command": "mcm-hook", "args": ["mcp"]`), and the hook's own calls use the same pairing.
-Some things worth knowing afterwards:
+More about pairing:
 
 - **What is kept on the client.** Under `mcm-hook/` in the user's configuration directory
   (`~/.config` on Linux, `~/Library/Application Support` on macOS, `%AppData%` on Windows):
@@ -445,7 +417,19 @@ certificate only has to outlive the machine. A reply that is already streaming w
 client is revoked is ended at the next look at the registry, within `MCM_REVOKE_CHECK`
 seconds.
 
-### Connecting an agent through `mcm-hook mcp`
+---
+
+## Connect an agent
+
+An agent reaches the server in one of three ways. Use the first when the server is on
+another machine, or when more than one person shares it.
+
+1. `mcm-hook mcp` over the paired link, below.
+2. MCP over a URL, the older path, described once after it.
+3. `mcm-engine run`, which needs no server and is described under
+   [As a local tool](#as-a-local-tool-stdio-the-claude-code--opencode-spawn-flow).
+
+### The paired way: `mcm-hook mcp`
 
 `mcm-hook mcp` is an MCP server over stdio that an MCP host starts as it starts any
 command. It lists the server's tools and relays every call to the server's API
@@ -506,9 +490,14 @@ ends when the host closes its input or stops it. In `.mcp.json`:
   line at start naming the server, and the reason when it cannot be used. It never writes
   what an agent sent.
 
-The URL form (`"type": "http", "url": "http://host:8080/mcp"`) still works in this release.
-From 6.0.0 it works only for a server on the same machine: move to the command form above
-after pairing. `mcm-hook status` says which of the two a machine is on and what to do next
+### The older path: MCP over a URL
+
+```json
+{"mcpServers": {"mcm-engine": {"type": "http", "url": "http://kb.example.org:8080/mcp"}}}
+```
+
+This form still works in this release. From 6.0.0 it works only for a server on the same
+machine. Move to the command form above after pairing. `mcm-hook status` says which of the two a machine is on and what to do next
 (`--json` for a program), and `mcm-engine install-hook` prints the command form when the
 machine is paired and how to pair it when it is not; it changes no file but the binary.
 The Claude Code plugin declares the same command itself: on a machine that is not paired
@@ -529,7 +518,282 @@ to stderr and the tool call goes ahead. Over the API an event is one request whe
 address took four; `mcm-engine hook-bench --link` starts a server, pairs with it and times
 both.
 
-### Rumination from a client: `mcm-hook ruminate`
+### Making agents use it
+
+Connecting the server is not enough on its own. A model will skip the memory and edit files
+directly unless something makes it look.
+
+Most people start with `mcm-engine install-hook`. It fetches `mcm-hook`, checks it, and
+prints the settings block to paste. The Claude Code plugin does the same without a paste.
+The blocks below name the Python commands, for a machine that has no `mcm-hook`. The Go
+program takes the same names: `mcm-hook hook`, `mcm-hook session-start` and so on.
+
+| Command | When the host runs it |
+|---|---|
+| `mcm-hook hook` | before a tool call: lessons, the deny table, the look-first gate |
+| `mcm-hook session-start` | at the start of a session, and again after a compaction |
+| `mcm-hook session-end` | at the end of a session: records its efficiency numbers |
+| `mcm-hook pre-compact` | before a compaction: saves a checkpoint |
+| `mcm-hook user-prompt-submit` | when a prompt arrives: searches if it refers to earlier work |
+| `mcm-hook post-tool-use-failure` | when a tool fails: shows the stored fix |
+| `mcm-hook picture` | reads the transcript and keeps what the session is doing |
+| `mcm-hook prepare` | in the background in prepared mode: fetches candidates ahead of time |
+| `mcm-hook stop` | at the end of a turn: offers a draft for a fix that was not stored |
+| `mcm-hook subagent-start` and `mcm-hook subagent-stop` | brief a subagent, and hold back an unstored fix |
+| `mcm-hook cognition-wake` | optional: wakes the model for a decision whose basis changed |
+| `mcm-hook version` | prints the version |
+
+Three layers make an agent look, weakest to strongest:
+
+1. **`CLAUDE.md` / `AGENTS.md` instructions** (soft): a project-root prompt (template below).
+2. **In-process nudges** (advisory): the server counts tool-turns and nudges; tune via
+   `nudges:` in `mcm-engine.yaml`.
+3. **PreToolUse hook** (recommended): sees the built-in `Edit`/`Write`/`Bash` calls the
+   in-process nudge cannot, and records a `consultation_gap` when the agent edits without
+   looking first.
+
+#### Wire the hook: Claude Code
+
+Add to `~/.claude/settings.json` or a project's `.claude/settings.local.json`:
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write|NotebookEdit|Bash|mcp__.+?__(search|report_error|sync_rules|session_start|get_resume_context|read_rule)",
+        "hooks": [{ "type": "command", "command": "mcm-engine hook", "timeout": 2 }]
+      }
+    ]
+  }
+}
+```
+
+**Behavior:**
+- Counts every `Edit` / `Write` / `NotebookEdit` / `Bash`.
+- The count nag is retired (#295): by default no number of calls brings a message.
+  `MCM_COUNT_NAG=1` restores it (a "STOP" after `WARN_THRESHOLD` built-in calls without a
+  look-first MCP read, then a reminder every `WARN_THRESHOLD` more).
+- At `BLOCK_THRESHOLD` file-mutating calls it records a `consultation_gap` event to
+  `<project>/.claude/mcp-enforcement-events.jsonl` and allows the edit (fail-open, exit 0).
+  This check never blocks, so it cannot dead-lock the agent when the KB backend is down.
+  The deny table below is the one thing that does block.
+- **Lessons for the pending action** (#210, on by default with an HTTP server). On Bash,
+  Edit and Write the hook builds a query from the action itself (program, subcommand,
+  flags, path stems, module names), runs the server's OR-ranked natural search over rules
+  and negatives, re-scores the hits against the action's words, and injects the top 1 to 3
+  (title, one-line fix, id) as `additionalContext`. Nothing below the threshold, no entry
+  repeated within 50 calls, abandoned at a 0.6 s budget, and every call is logged as a
+  `lessons` event. `mcm-engine lessons-report --since 7` counts those events by outcome.
+  It needs the server's `MCM_SEARCH_QUERY_MODE=natural`; under `strict` most queries
+  return nothing. `MCM_LESSONS=0` turns it off.
+- **Ambient recall** (`MCM_AMBIENT_RECALL`, off by default). The hook surfaces a relevant
+  rule based on what is being edited. Best effort, rate-limited, with a tight timeout.
+- A compliance read on any of these tool names (`search`, `report_error`, `sync_rules`,
+  `session_start`, `get_resume_context`, `read_rule`) resets the counter. Pure-write tools
+  such as `add_rule` do not.
+- State: `<project>/.claude/mcp-enforcement-state.json`, keyed by session UUID, pruned
+  after 30 days. Thresholds are constants in `src/mcm_engine/hooks/mcp_enforcement.py`.
+- Where `<project>` is: both hooks keep a session's files (state, events, picture,
+  caches, ledger) under the project the session started in, which Claude Code gives as
+  `CLAUDE_PROJECT_DIR`, so a `cd` into a worktree or another repository neither splits
+  them nor leaves files there (#349). Local rule rows (`.claude/mcm-rules.json`) and the
+  deny table's git checks still follow the directory of the call. Without that variable
+  files follow the event's `cwd`.
+- **Risk-based coverage gate** (the trigger): before a
+  *consequential* op (a file mutation, or a deploy or destructive shell command) whose topic
+  has no resident coverage this session, the hook searches on that topic and injects the
+  result as `additionalContext`, then allows. Routine bash and already-covered topics pass
+  silently; coverage is also established by the agent's own `search`/`report_error` calls and
+  reset at a compaction boundary. Deterministic classifier only (no LLM). Set
+  `MCM_COVERAGE_GATE=0` to disable. With `MCM_COUNT_NAG=1` the count nag records an
+  `interval_only_warn` event whenever it fires on a non-consequential op.
+- **Deny table** (#208), the one exception to never-block: a Bash command matching a pattern in
+  `src/mcm_engine/hooks/deny_table.py` (pgrep wait loops, `git add -A`, piped tests chained into
+  `git commit`, `-n auto`, `gh pr merge` without `--auto`, ...) gets `permissionDecision: "deny"`
+  with the reason and the replacement, and a `deny` event naming the pattern. There is no
+  override; edit the table. An error inside the check allows the call. In the Go hook the same
+  rows are data (#300): `hook/rules.json`, embedded in the binary and read by one condition
+  engine, so a new row needs no new code. A row that does not parse is skipped. Rows also serve
+  Write and Edit (conditions on the file path and on what is written), can `ask` or `inject` a
+  line instead of denying, and can `mark` a session flag that a later row reads, so "branch
+  without a fetch first" is two rows. Your own rows go in `<project>/.claude/mcm-rules.json` or
+  the file named by `MCM_RULES_FILE`: a row with a built-in id replaces it, `"off": true` removes
+  it. `examples/hook-rules/house-rules.json` holds one set: no working files in `/tmp`, nothing
+  under `rules/`, ask before a new `.md` file, ask before branching with no fetch, and a note on
+  the first code edit with no issue touched.
+
+  A stored rule can carry a row (#300), so a lesson stored today is enforced in the next session
+  with no release. Put a fenced block in the rule's `content`:
+
+  ````
+  ```mcm-trigger
+  {"tool": "Bash", "action": "deny", "reason": "...", "instead": "...",
+   "when": {"program": ["docker"], "sub": [["system"], ["prune"]]}}
+  ```
+  ````
+
+  `list_triggers` returns the rows of every live rule in one call. The Go hook fetches them in
+  the background (`prepare`, or `session-start` outside prepared mode), at most every ten
+  minutes, into `<project>/.claude/mcm-rules.cache.json`; the blocking path reads only that
+  file. Rows from the KB can only add: one that names a built-in row's id, or sets `off`, is
+  dropped. A cache older than seven days is ignored. Recall the rule and the row goes at the
+  next fetch. `MCM_KB_RULES=0` turns the fetch and the cache off.
+
+  **Unprompted observations** (#301) are off unless `MCM_COGNITION=live`, and need the prepared
+  mode. The background `prepare` asks the server for candidates at most every 15 minutes per
+  project, sending the watched entry ids, a cursor, a seed and the project name (the project folder's
+  name, or `MCM_COGNITION_PROJECT`; set it when entries are stored under another name), and nothing from
+  the prompt, the transcript, paths or commands. At a quiet prompt the hook may add one line:
+
+  ```
+  [MCM observation C2PZ] Decision knowledge#41 depended on rule#12. rule#12 was replaced by rule#31 on 12 December.
+  ```
+
+  Quiet means the main agent, not just after compaction, no open failure, no
+  fixation warning. At most one line per prompt, two per session, four per project per day, 30
+  minutes and three prompts apart, and never the same fact twice in 30 days. The line is at most
+  320 bytes, built from fixed templates and typed ids. It never goes into an ask or a deny. Every
+  opportunity, scan, candidate decision and notice is an event, with the reason for silence.
+  `install-hook --wake` adds a second hook that can wake the model, and only for a
+  decision whose basis was replaced or expired; it is not installed by default because it gives
+  the model a turn nobody asked for. `hook-bench --cognition` times the live path.
+
+#### Wire the compaction hooks (optional)
+
+Long sessions compact often, and each summary drops detail. Two hooks make the save
+and restore automatic instead of relying on the agent to call `session_handoff`:
+
+```json
+{
+  "hooks": {
+    "PreCompact": [
+      { "hooks": [{ "type": "command", "command": "mcm-engine pre-compact", "timeout": 5 }] }
+    ],
+    "SessionStart": [
+      { "hooks": [{ "type": "command", "command": "mcm-engine session-start", "timeout": 5 }] }
+    ]
+  }
+}
+```
+
+- **PreCompact** writes a boundary checkpoint via `save_snapshot` before the summary lands
+  (preserving any `/compact` instructions), to the configured server over HTTP or the local
+  store. It always exits 0, so a checkpoint never blocks a compaction.
+- **SessionStart** fires again with `source == "compact"` right after a compaction; the hook
+  then injects a recovery directive pointing the agent at `get_resume_context` and the
+  checkpoint, since PostCompact cannot inject context back to the model. (The same
+  `session-start` wiring covers normal startup/resume.)
+
+#### Wire task-aware retrieval (optional)
+
+When a new prompt references prior work, this hook searches the KB and injects the result
+before the model reasons, instead of waiting for the agent to look it up:
+
+```json
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      { "hooks": [{ "type": "command", "command": "mcm-engine user-prompt-submit", "timeout": 2 }] }
+    ]
+  }
+}
+```
+
+- A deterministic classifier (no LLM, so no gateway round-trip on the critical path) flags
+  prompts that reference prior decisions, prior failures, preferences, or ongoing work; a
+  non-historical prompt is a fast no-op.
+- On a match it searches the configured server over HTTP (bounded, fail-open) and injects the
+  result as `additionalContext`, and records the topic as covered in the shared hook state
+  (`covered_topics` in `mcp-enforcement-state.json`). Always exits 0.
+- The search term is one project word from the request: a file or module name, then an issue
+  number, then an identifier, then the longest plain word. Tool names, generated ids, paths,
+  URLs and markup are never the term, and a message the harness wrote (a task notification,
+  another session's hand-back) is not searched at all.
+
+#### Wire failure-triggered recall (optional)
+
+When a tool fails, this hook matches the error against known errors/fixes in the KB and
+injects the match, so a failure you have hit before surfaces its fix immediately:
+
+```json
+{
+  "hooks": {
+    "PostToolUseFailure": [
+      { "hooks": [{ "type": "command", "command": "mcm-engine post-tool-use-failure", "timeout": 2 }] }
+    ]
+  }
+}
+```
+
+- Builds a noise-normalized signature of the error (hex addresses, bare integers, absolute
+  paths stripped) and searches on the most distinctive token. Injects any match as
+  `additionalContext`.
+- A per-session dedup key suppresses re-lookup for the same failure, so a retry loop fires one
+  search, not one per attempt. User interrupts are skipped. Always exits 0 (fail-open).
+- The term comes from the error line, not from the command's output. Nothing is searched when
+  a failed command printed no error text, for an argument-validation error, for this server's
+  own gate messages, or for a refusal from the harness.
+- Both hooks log what they chose. `mcm-engine terms-report --since 7` counts the skips by
+  reason and lists the terms searched.
+
+#### Wire the hook: opencode
+
+opencode uses a JS plugin, not `settings.json`. Copy
+[`examples/opencode/mcp-enforcement.js`](examples/opencode/mcp-enforcement.js) to
+`.opencode/plugins/` (this project) or `~/.config/opencode/plugins/` (all projects). It
+runs the same `mcm-engine hook` before every tool call. The binary must be on `PATH`.
+
+- The file is an opencode 2.x plugin and also carries the 1.x form (1.18.29 and newer).
+  A 1.x-only plugin does not load on 2.x, and opencode only says so in its log.
+- A hook deny stops the tool; the model reads the reason.
+- A hook note (a lesson, the search-first nudge) becomes a session instruction entry
+  under the key `mcm-engine`. On 1.x it goes to the log only.
+- When the hook wants a human to decide, the plugin asks opencode's permission rules for
+  the action `mcm_consult`. With no rule for it opencode allows the call, so add
+  `"mcm_consult": "ask"` to your permission config to get a prompt.
+- The hook knows opencode's names: `shell` is treated as `bash`, `patch` as
+  `apply_patch`, and a file path is read from `path` or `filePath`. MCP tools arrive as
+  `<server>_<tool>`.
+
+#### Project-root instructions template
+
+Drop into `CLAUDE.md` / `AGENTS.md` (for opencode, swap `mcp__mcm-engine__` for `mcm-engine_`):
+
+```markdown
+## MCP-first protocol (non-negotiable)
+This project uses the `mcm-engine` MCP server. The knowledge base is authoritative for
+everything not in your pretrained weights: conventions, systems, decisions, incidents,
+people. Treat yourself as ignorant until you have searched.
+
+Before any Edit/Write, any non-trivial Bash, or any factual claim about this
+organization's systems, call `mcp__mcm-engine__search` first. If nothing matches, say so
+explicitly and work from inference. Immediately after a fix is confirmed, call `add_rule`.
+Call `session_start` at the top of a session and `session_handoff` before ending.
+```
+
+---
+
+## Rumination
+
+Rumination ties entries together. For each open problem (an error or a dead end) it
+looks for a note that fixes it, asks a model one yes or no question about the pair, and
+stores a yes as a `fixes` link marked as inferred. A pair that shares two file names or
+identifiers is linked as `related` with no model at all.
+
+To try it, name a model that answers an OpenAI-style chat endpoint, run once, and then
+put it on a schedule:
+
+```sh
+export MCM_RUMINATE_JUDGE_URL=http://127.0.0.1:8000/v1
+export MCM_RUMINATE_JUDGE_MODEL=MODEL
+mcm-hook ruminate run --judge local --limit 20
+mcm-hook ruminate schedule --install --every 6h
+```
+
+On the server machine, `mcm-engine ruminate` does the same work against a store you name
+with `--store`; it is listed in the [command table](#cli-subcommands). The rest of this
+section is about the client.
 
 The server holds the entries and every answer; the client is a loop that fetches
 questions, asks a model for one word each, and posts the answers. It uses the same server
@@ -619,10 +883,31 @@ settings as `mcm-hook mcp` (the pairing first) and never opens the database.
 | 6 | another run of yours holds the lock |
 | 7 | the lock could not be taken: no config directory, or its file could not be opened |
 
-### The admin pages from a client: `mcm-hook admin`
+---
 
-The admin pages (the rules grid and the graph) are served on the encrypted port to a paired
-client that the server has marked for them. Pairing alone does not show them.
+## The admin pages
+
+The admin pages are an editable rules grid, with importance, scope, kind and category, and a
+graph of the entries colored by importance and grouped by category. Reads go direct. A
+change goes through the audited `set_rule_metadata` path. They need no outside service.
+
+On the server's own machine, `mcm-engine admin` serves them on `127.0.0.1:8090`.
+
+In the Compose example the admin UI is published on the server's own loopback only (`http://127.0.0.1:8090`): it
+has no login. `mcm-engine admin --host` beyond loopback prints a warning in this release and
+is refused with `MCM_PAIRED_ONLY=1`, as it will be in 6.0.0; on a machine of its own, start
+it on 127.0.0.1 and reach it with `ssh -L 8090:127.0.0.1:8090 SERVER`. `mcm-engine status`
+names an admin UI, or plain HTTP, that is open beyond the machine. Beyond loopback the admin
+UI also needs the names people open it by, from `MCM_ALLOWED_HOSTS` and the host of
+`MCM_PUBLIC_URL` (the same two settings as the server): a request whose `Host` is not one of
+them is answered 421, and without any it does not start. A name matches on any port (`-p 9000:8090` and a reverse proxy work); an entry that carries a port, such as `kb.example:9000`, matches that port only. A write's `Origin` must equal its `Host` exactly.
+A write is attributed to `MCM_ACTOR` (default `admin-ui`), never to a name in the request.
+It does not defend against another program on the machine that runs the browser: that program
+can open the same address.
+
+
+From a paired client, the server serves the pages on the encrypted port to a client it has
+marked for them. Pairing alone does not show them.
 
 ```sh
 mcm-engine clients admin laptop        # on the server; --off takes it back, `clients list` shows it
@@ -638,91 +923,64 @@ client ends access at its next request; stopping the command closes the address.
 program of any user on the client machine can reach that address while the command runs,
 as with `ssh -L`. A change made this way is logged under the client's name.
 
-### As a container
-
-```bash
-docker build -t mcm-engine:latest .
-docker run -d -p 8080:8080 -p 8443:8443 \
-  -v mcm-identity:/home/mcm/identity \
-  -e MCM_PROJECT_NAME=myproject \
-  -e MCM_TRANSPORT=streamable-http \
-  -e MCM_ALLOWED_HOSTS=192.168.8.88 \
-  -e MCM_BACKENDS_STORAGE=postgres \
-  -e MCM_POSTGRES_DSN='postgresql://user:pass@host/db' \
-  mcm-engine:latest
-```
-
-The image bundles every adapter extra. `MCM_HOST` / `MCM_PORT` / `MCM_TRANSPORT` control
-the bind; `MCM_ALLOWED_HOSTS` is required for non-loopback access, because a container
-cannot auto-detect its published address. The reference `terraform/aws/` module provisions
-ECR, RDS, ElastiCache, OpenSearch, and App Runner.
-
-The server's key lives in `/home/mcm/identity` (`MCM_IDENTITY_DIR`). Mount a volume there,
-as above, and the server keeps its key pin when the container is replaced. With no volume
-the server still starts and serves, and says at start that its key will not survive; each
-replacement then gives it a new pin. `docker exec CONTAINER mcm-engine identity pin` prints
-the pin. The image's health check uses plain HTTP on port 8080 inside the container. With
-`-e MCM_PLAIN_HOST=127.0.0.1` and no `-p 8080:8080`, plain HTTP stays inside the container,
-which is what 6.0.0 requires. Set `MCM_PUBLIC_URL` to the address clients use for port
-8443: it goes into pairing strings, and its host is let past the `Host` check.
-
-### With Docker Compose
-
-[`examples/docker-compose.yml`](examples/docker-compose.yml) brings up Postgres and the
-server: the server's key on a volume, the encrypted port published, plain HTTP kept inside
-the container. [Quick start](#quick-start) uses it as it is.
-[`examples/docker-compose.old-address.yml`](examples/docker-compose.old-address.yml), added
-with a second `-f`, also publishes plain HTTP on 8080 for clients that are not paired yet.
-The admin UI is published on the server's own loopback only (`http://127.0.0.1:8090`): it
-has no login. `mcm-engine admin --host` beyond loopback prints a warning in this release and
-is refused with `MCM_PAIRED_ONLY=1`, as it will be in 6.0.0; on a machine of its own, start
-it on 127.0.0.1 and reach it with `ssh -L 8090:127.0.0.1:8090 SERVER`. `mcm-engine status`
-names an admin UI, or plain HTTP, that is open beyond the machine. Beyond loopback the admin
-UI also needs the names people open it by, from `MCM_ALLOWED_HOSTS` and the host of
-`MCM_PUBLIC_URL` (the same two settings as the server): a request whose `Host` is not one of
-them is answered 421, and without any it does not start. A name matches on any port (`-p 9000:8090` and a reverse proxy work); an entry that carries a port, such as `kb.example:9000`, matches that port only. A write's `Origin` must equal its `Host` exactly.
-A write is attributed to `MCM_ACTOR` (default `admin-ui`), never to a name in the request.
-It does not defend against another program on the machine that runs the browser: that program
-can open the same address.
-
-### On Kubernetes (Helm)
-
-[`deploy/helm/mcm-engine/`](deploy/helm/mcm-engine/) deploys the daemon with a bundled
-Postgres (a first-party StatefulSet plus a PVC), or an external database via
-`postgresql.enabled=false`. The service is `ClusterIP` with an optional Ingress. The Service
-publishes the encrypted port (8443) beside plain HTTP, and the server's key is on a
-PersistentVolumeClaim, so a replaced pod is the same server to its clients. More than one
-replica needs a volume every pod can mount (`ReadWriteMany`); without one the chart refuses
-to render and says why, because each replica would make a key of its own. Probes run inside
-the pod. Set `mcm.publicUrl` to the address clients use; `helm install` prints how to pair.
-
-```bash
-helm install mcm deploy/helm/mcm-engine \
-  --set postgresql.auth.password=<pick-a-password> \
-  --set mcm.allowedHosts={mcm-engine.example.com}
-```
-
-Values are documented in [`deploy/helm/mcm-engine/README.md`](deploy/helm/mcm-engine/README.md).
-
 ---
 
-## Usage
+## Reference
+
+### The native API (v1)
+
+Every capability the MCP tools offer is also reachable as plain HTTP JSON, from the same
+registration: a tool added to the server appears in both with no second definition (#424).
+A program that is not an agent (a hook, a batch job, an admin script) can use it without
+speaking MCP.
+
+- `GET /api` lists the versions served. A path under a version the server does not serve
+  is a `404` whose body names the ones it does. A change that breaks a client gets a new
+  version; `v1` only gains capabilities and optional arguments.
+- `GET /api/v1/capabilities` is the schema: `{"api": "v1", "instructions", "server":
+  {"name"}, "capabilities": [{"name", "description", "arguments", "result"}]}`, where
+  `arguments` is the JSON Schema of that capability's arguments and `result` the one of its
+  result (`null` where it declares none), the same ones MCP clients are given, and
+  `instructions` is the text the server gives an MCP client when a session starts.
+- `POST /api/v1/call/NAME` with `Content-Type: application/json` and a JSON object of
+  arguments runs it. The reply is always a JSON object: where the capability returns a
+  JSON object, that object; otherwise `{"text": "..."}`, with a server nudge, when there is
+  one, apart in `"nudge"`. The `Mcm-Result` header of the reply says which: `object` or
+  `text`.
+- Errors are JSON, `{"error": CODE, ...}`: `404 unknown_capability`, `422 bad_arguments`
+  (`detail` lists each argument and what is wrong with it; an unknown argument is refused,
+  not ignored, and values are never echoed), `403 refused` (the server will not run it now,
+  for example a session blocked until it stores or searches), `500 failed` (the capability
+  raised; `detail` is its message), `500 internal`, and `400 bad_json`, `400 bad_session`,
+  `400 bad_request`, `405 method_not_allowed`, `413 too_large`, `415 bad_content_type`.
+- Sessions: send `Mcm-Session: ID` (1 to 128 of letters, digits, `.`, `_`, `:`, `-`) and
+  calls with the same id share the state one MCP session has: call counts, nudges, the
+  checkpoint reminder. An id belongs to the token that sent it. A call with no id is its own
+  session. The server keeps the newest `MCM_API_SESSIONS` ids and forgets the oldest.
+- Auth and the `Host` check are the MCP endpoint's: the same bearer token when
+  `MCM_AUTH_REQUIRED=true`, the same `421` for a host not allowed.
+
+```sh
+curl -s http://127.0.0.1:8080/api/v1/capabilities
+curl -s -H 'Content-Type: application/json' -H 'Mcm-Session: admin-1' \
+     -d '{"query": "port", "limit": 3}' http://127.0.0.1:8080/api/v1/call/search
+```
 
 ### The MCP tool surface
 
-50 tools. Names and signatures are stable.
+61 tools. Names and signatures are stable.
 
 **Search.** `search(query, scope="all"|"knowledge"|"negative"|"errors"|"rules", limit, project, include_archived)`
 
 **Knowledge.** `add_knowledge` (findings/decisions; the same topic+kind again supersedes the earlier entry and records a `supersedes` relation to it) · `add_negative`
 (anti-patterns) · `report_error` (log + auto-recall matching fixes) · `reinforce_knowledge`
 (bump confidence) · `kb_recall` (recall a claim to quarantine) · `supersede_knowledge` (soft-expire
-old→new finding) · `unsupersede_knowledge` (revive it)
+old to new finding) · `unsupersede_knowledge` (revive it)
 
 **Rules.** `add_rule` (create a rule, optionally in a `project`; the same title again supersedes the earlier rule whatever its project; flags injection markers) · `read_rule` ·
-`reinforce_rule` · `promote_to_rule` (DB entry → persistent rule) · `import_rules`
+`reinforce_rule` · `promote_to_rule` (DB entry to persistent rule) · `import_rules`
 (bulk payload) · `sync_rules` (removed in #233; refuses and changes nothing) · `restore_rule` (un-archive) ·
-`report_outcome` (did it work; any kind of entry via `entity_type`; author≠judge) · `supersede_rule` (soft-expire old→new) ·
+`report_outcome` (did it work; any kind of entry via `entity_type`; a rule's author is not its judge) · `supersede_rule` (soft-expire old by new) ·
 `find_duplicate_rules` · `find_conflicting_rules`
 
 **Relationships.** `link_knowledge` (typed edges) · `unlink_knowledge` (retract one edge) ·
@@ -773,11 +1031,13 @@ An `unverified` claim may carry `due_at`, an ISO date or datetime: `{"claim": "t
 it has passed; a value that is not an ISO date or datetime is ignored and named in the reply.
 
 **Session efficiency (diagnostic, not a target).** `record_session_metrics` (written by the
-SessionEnd hook — real transcript token totals + hook-measured LOC/churn/comment-ratio/
+SessionEnd hook: real transcript token totals + hook-measured lines changed, churn, comment ratio and
 fixations, keyed on the Claude Code session id) · `session_metrics_report` (read-only retro:
 recent sessions with latest-vs-median context). These surface waste to reflect on; the engine
 never auto-optimizes against them (Goodhart). The per-turn **fixation breaker** rides the
 PreToolUse hook (advisory reframe after repeated same-file edits; `MCM_FIXATION_THRESHOLD`).
+
+**Hygiene and decisions.** `list_rules` (every rule with its tiers, importance first) · `set_rule_metadata` (tune importance, scope, kind, category) · `unsupersede_rule` (revive a superseded rule) · `record_decision` (a decision with its scenario, reasoning and the entries it rests on) · `trace_chain` (follow links several hops, as an indented tree) · `sanitize_corpus` and `sanitize_knowledge` (re-split entries whose headline holds a serialized entry; dry run by default).
 
 **Pinning.** `pin_item` / `unpin_item` (always loaded, never stale)
 
@@ -785,7 +1045,7 @@ PreToolUse hook (advisory reframe after repeated same-file edits; `MCM_FIXATION_
 auto-acts:
 
 ```
-find_duplicate_rules / find_conflicting_rules   →   review   →   supersede_rule(old, new)
+find_duplicate_rules / find_conflicting_rules   ->   review   ->   supersede_rule(old, new)
 ```
 
 ### CLI subcommands
@@ -794,7 +1054,7 @@ find_duplicate_rules / find_conflicting_rules   →   review   →   supersede_r
 |---------|--------------|
 | `mcm-engine run` | Run the MCP server over **stdio** (the spawn flow). |
 | `mcm-engine serve` | Run the **HTTP/SSE** daemon (`--host/--port/--transport/--allowed-host`). |
-| `mcm-engine admin` | Serve the **admin tuning UI** — editable rules grid + structure graph (`--host/--port`). |
+| `mcm-engine admin` | Serve the **admin tuning UI**: editable rules grid and structure graph (`--host/--port`). |
 | `mcm-engine clients admin NAME` | Let a paired client see the admin pages through `mcm-hook admin` (`--off` clears it). |
 | `mcm-engine init --project NAME` | Scaffold `mcm-engine.yaml` and `.claude/knowledge.db`. |
 | `mcm-engine hook` | The PreToolUse enforcement hook (reads one event on stdin). |
@@ -803,12 +1063,18 @@ find_duplicate_rules / find_conflicting_rules   →   review   →   supersede_r
 | `mcm-engine pre-compact` | The PreCompact hook (checkpoints session state via `save_snapshot` before a compaction; always exits 0). |
 | `mcm-engine migrate --from DSN --to DSN` | Copy every row between backends, IDs preserved. |
 | `mcm-engine ingest SOURCE` | Import from an external corpus (e.g. a Markdown vault). |
-| `mcm-engine ingest SOURCE --remote` | Sift a **local** codebase against a **remote** KB over MCP — spans (not files) go to `sift_candidates`; no direct DB access. Add `--remote-loose` to also surface descriptive facts (architecture, "X does Y") that carry no normative marker. |
+| `mcm-engine ingest SOURCE --remote` | Sift a **local** codebase against a **remote** KB over MCP. Spans (not files) go to `sift_candidates`; no direct DB access. Add `--remote-loose` to also surface descriptive facts (architecture, "X does Y") that carry no normative marker. |
 | `mcm-engine pair [--name NAME] [--ttl MINUTES] [--url URL]` | Print a single-use pairing string for one new client of the encrypted port (#438). It is a password until used; only its hash is stored |
 | `mcm-engine clients list [--json]` / `clients revoke [--id] CLIENT` / `clients rename [--id] CLIENT NAME` | The paired clients by id, name, state, last seen and key pin; refuse one from its next request on; change what one is called (#438) |
 | `mcm-engine status [--json] [--reset-counts]` | Where this installation stands, in plain words: which ports are up, whether the server's key survives a restart, how many clients are paired, how many requests came over the paired link and how many over plain HTTP from another machine (the old address), and the next step (#455). `--json` gives the same as fields, with `ready` and `next`. `--reset-counts` starts the counts again from now. Run it beside the server: `docker exec CONTAINER mcm-engine status` |
 | `mcm-engine identity pin [--dir DIR]` / `identity replace --yes [--dir DIR]` | Print the pin of the server's key, which a client trusts the server by (#433); or put a new key in place, after which every client must be given the new pin. `pin` never makes a key: with none there it exits 1. |
 | `mcm-engine consolidate --from DSN [--max-age-days N]` | Print the KB-hygiene report (cron-friendly). |
+| `mcm-engine apply-rules FILE` | Read a JSON array of rule verdicts (add, refine, reinforce, reject) and commit them to the configured store. `-` reads stdin. `--actor`, `--source-repo`, `--source-ref` and `--source-commit` record where they came from. |
+| `mcm-engine corpus-snapshot --out FILE` | Copy every entry of a running server into a local SQLite file, over MCP, with ids kept (`--page`, `--timeout`). For a rehearsal, with `corpus-census`. |
+| `mcm-engine corpus-census DB` | Null rates, length percentiles and pollution rate per table and column of a snapshot, as JSON. |
+| `mcm-engine corpus-verify-entries --store STORE` | The 4.0 cutover check: per-kind counts of the old tables and of `entries`, and every row that differs. Exit 1 on any difference. |
+| `mcm-engine corpus-preflight --store STORE` | Rehearse the 5.0 start on a store in a transaction that is rolled back; exit 1 if the start would fail (see Upgrade). |
+| `mcm-engine lessons-report [--events FILE] [--since DAYS] [--json]` | Count the hook's lesson events by outcome. |
 | `mcm-engine mint-token --principal NAME` | Mint a bearer token (Postgres storage; HTTP auth). |
 | `mcm-engine replay-eval TRANSCRIPT... [--kb]` | Replay transcripts through the retrieval-trigger policies and report weighted misses and false alarms. `--kb` labels each risky op by asking the configured store whether it held an entry for the op's topic before the op ran. Read-only. |
 | `mcm-engine click-labels --out FILE` | Mine relevance labels from Claude Code transcripts: a `search` followed by `get_entry` on a hit it listed. |
@@ -821,13 +1087,13 @@ find_duplicate_rules / find_conflicting_rules   →   review   →   supersede_r
 | `mcm-engine hook-prepared TRANSCRIPT... --hook-cmd BIN --kb-url URL` | Replays real transcripts against the Go hook's prepared candidates (#297): at each store search that found something, were the first `--top` entries that query finds already in the candidates prepared where the hook last ran. Prints the share, and the share with another point's candidates as the chance floor. `--sample N` takes at most N points per transcript; `--kb-dsn DSN --kb-template NAME` serves a scratch copy of a Postgres database instead of `--kb-url`; `--battery FILE` plants a paired-eval battery's seeds and counts the tasks whose prompt alone brings the seed in; with `--answers FILE` (`examples/paired-eval/traps/natural-answers.json`) it offers the hook a write of each task's answer and counts the seeds shown, the other entries shown, and what is shown with the seed held back (#298); `--rounds N` replays the last N hook firings before each point through the hook's own planner, each with its call, so the cap on queries per lookup is in force (`--ask-max N` overrides it, 0 lifts it; exit 2 without `--rounds`), and prints queries asked, waiting and round trips per lookup; `--min-recall X` exits 1 under X |
 | `mcm-engine hook-query-yield [EVENTS...] [--transcripts PATH...]` | Reads the Go hook's `prepare` rows in the events log (#353) and prints, per lookup query, per shape of query (number, path, identifier, word, phrase, other) and per source: lookups that listed it, lookups that sent it, entries it returned, and how many of those the hook then admitted in that session. With `--transcripts` also the entries shown, opened after being shown, and fetched by the agent. Prints time and query count per lookup. Rows logged before the row carried `fresh`, `counts` and `found` give the sent columns only. A lookup after a tool call asks at most four one-term queries (a prompt's lookup asks all); the `deferred` column counts the ones left for a later lookup, a dash on rows from before the cap. Words come from what a command runs (not here-document bodies, quoted arguments or `-c` scripts; a grep pattern counts), and never from files under `tmp`, `temp`, `scratch`, `scratchpad` or `tool-results` below the project, task output outside one, or files named by an id. `--top N`, `--json`. Exit 2 when a file cannot be read. |
 | `mcm-engine cognition scan [--all] [--store DSN] [--project P] [--json]` | A manual look at the unprompted candidates (#301): facts the store can show without any prompt, command or query. Four producers: a decision whose basis was replaced or expired, an open item that is still open in a later checkpoint or in the next handoff or is past its `due_at`, two live entries joined by a `contradicts` edge, and a rotating walk that needs a second concrete reason before it reports. Prints counts, reasons for silence and safe references; writes nothing and bumps no counter. `--all` follows the cursor through the whole store. The same scan is the read-only tool `cognition_candidates`, which takes no foreground text. The Go hook delivers them when `MCM_COGNITION=live` (see below). |
-| `mcm-engine cognition status \| report \| feedback \| clean` | Operator tools for unprompted observations (#301), all local. `status [--cwd DIR]` says whether the project is wired, the mode, the project name a scan sends, the KB host, the last scan and notice, the budget left and the latest reason for silence; it prints no secret and writes nothing. `report [--since 7d] [--producer P] [--json]` reads the hook's events: prompts seen, eligible and skipped by reason, scans by status, notices per 100 prompts and per session, scan time, bytes emitted, feedback; a rate over nothing prints "unavailable". `feedback NOTICE_ID helpful\|irrelevant\|disruptive\|wrong\|stale\|dismissed` records a label; `dismissed` also stops the hook repeating that fact. `clean [--yes]` previews, then removes the local cognition files and events. `hook-outcomes` labels each observation `opened`, `not_opened` or `unknown` by whether its entries were fetched in the next five calls. |
+| `mcm-engine cognition status`, `cognition report`, `cognition feedback`, `cognition clean` | Operator tools for unprompted observations (#301), all local. `status [--cwd DIR]` says whether the project is wired, the mode, the project name a scan sends, the KB host, the last scan and notice, the budget left and the latest reason for silence; it prints no secret and writes nothing. `report [--since 7d] [--producer P] [--json]` reads the hook's events: prompts seen, eligible and skipped by reason, scans by status, notices per 100 prompts and per session, scan time, bytes emitted, feedback; a rate over nothing prints "unavailable". `feedback NOTICE_ID helpful\|irrelevant\|disruptive\|wrong\|stale\|dismissed` records a label; `dismissed` also stops the hook repeating that fact. `clean [--yes]` previews, then removes the local cognition files and events. `hook-outcomes` labels each observation `opened`, `not_opened` or `unknown` by whether its entries were fetched in the next five calls. |
 | `mcm-engine hook-fixes TRANSCRIPT... --hook-cmd BIN` | Replays real transcripts through the Go hook and lists the fixes it sees (#299): a check that failed, a change, then the same check passing. Prints how many were stored within reach and how many had the error reported first. `--sample N --windows M --out FILE` writes detections and plain stretches of transcript for a reader to label; `--labels FILE` scores the hook against those labels, and `--min-recall` / `--max-false` exit 1 when it falls short. |
 | `mcm-engine hook-build [--out DIR] [--host-only]` | Cross-compile the Go hook in `hook/` to `mcm-hook-<os>-<arch>` for Linux, macOS and Windows on amd64 and arm64, and write `SHA256SUMS`. Needs Go. CI runs it on every push and attaches the files to the release on a `v*` tag. |
 | `mcm-engine hook-bench [--hook-cmd CMD \| --dist DIR]` | Time all six hook commands with no server, with a start-only line for comparison. `--link` instead starts a server, pairs the hook with it and times one event that asks the server, over the MCP address and over the pairing, a new process each run, with the requests each took (#445). `--budget-ms N` exits 1 when a command's p95 is over N. With neither option it times this install's Python hook. |
 | `mcm-engine ruminate survey --store STORE [--project P] [--json]` | Counts, and nothing from an entry's text (#404): live entries with no relation, and problems (errors, negatives) with no answer of their own and no `fixes` relation, and how many of those have a later entry on their shortlist. Reads only, and changes no hit counter |
 | `mcm-engine ruminate shortlist KIND#ID --store STORE [--json]` | The entries one entry may be tied to, strongest first, with the marks they share: file names, identifiers, issue numbers and rare words. No model. A mark found in too many entries ties nothing, and an issue number alone ties nothing |
-| `mcm-engine ruminate run --store STORE --judge none\|local\|hosted [--limit N] [--write] [--json]` | Reads each entry with its shortlist, open problems first, and prints the ties found, each with the judge's name and a digest of both entries' text. Writes no relation unless `--write` is given (#404). For an open problem and a note, the model is asked one question, as data and with no tools: does the note record the cause or the fix of this exact problem, YES or NO. A yes is a `fixes` finding; any other answer is counted as unclear and ties nothing. A pair the model gave no YES or NO on, or failed on, is left as it was and asked again by the next run; the shared-marks rule does not decide it (#419). An unclear answer is recorded as such. A pair that shares two file names or identifiers is `related`, with no model. `local` (the default) and `hosted` ask a model through `MCM_RUMINATE_JUDGE_*`; `none` asks nothing. Exit 1 when the judge kept failing, 2 on a setting it cannot use With `--write` each tie is stored as a relation with a record of who made it (`ruminator:marks` or `ruminator:local:MODEL`), a run id, and the digests; the run id is printed. A pair the ruminator linked before is not read again, so a link someone removed stays removed. Needs a store at schema 27. A writing run also records what the judge answered. A later run takes a no from that record and does not ask again, unless either entry's text, the judge or the wording of the question changed; a yes, an unclear answer and a failure are always asked afresh. `--limit` counts the entries that had something new to judge or find, so repeated limited runs move through the store |
+| `mcm-engine ruminate run --store STORE --judge none\|local\|hosted [--limit N] [--write] [--json]` | Reads each entry with its shortlist, open problems first, and prints the ties found, each with the judge's name and a digest of both entries' text. Writes no relation unless `--write` is given (#404). For an open problem and a note, the model is asked one question, as data and with no tools: does the note record the cause or the fix of this exact problem, YES or NO. A yes is a `fixes` finding; any other answer is counted as unclear and ties nothing. A pair the model gave no YES or NO on, or failed on, is left as it was and asked again by the next run; the shared-marks rule does not decide it (#419). An unclear answer is recorded as such. A pair that shares two file names or identifiers is `related`, with no model. `local` (the default) and `hosted` ask a model through `MCM_RUMINATE_JUDGE_*`; `none` asks nothing. Exit 1 when the judge kept failing, 2 on a setting it cannot use. With `--write` each tie is stored as a relation with a record of who made it (`ruminator:marks` or `ruminator:local:MODEL`), a run id, and the digests; the run id is printed. A pair the ruminator linked before is not read again, so a link someone removed stays removed. Needs a store at schema 27. A writing run also records what the judge answered. A later run takes a no from that record and does not ask again, unless either entry's text, the judge or the wording of the question changed; a yes, an unclear answer and a failure are always asked afresh. `--limit` counts the entries that had something new to judge or find, so repeated limited runs move through the store |
 | `mcm-engine ruminate sample --store STORE --n N --seed S --out FILE` | Writes pairs to label by hand, as JSON lines of `source`, `target`, `label`: for open problems in a seeded order, the first candidate and one other. Set each label to `fixes`, `related` or `none` |
 | `mcm-engine ruminate eval --store STORE --labels FILE --judge none\|local\|hosted [--json]` | Scores a judge on the labelled pairs: how many it tied, how many of those the label ties too, how many labelled ties it found, how often the relation agrees, and how often a `fixes` is labelled `fixes`. A judge failure is not scored as a no. Writes nothing |
 | `mcm-engine ruminate links --store STORE [--settle] [--json]` | Counts how the ruminator's links have fared, in all and by maker and run: standing, stale (an entry's text changed, or the entry was superseded or deleted), or removed by someone (the relation was unlinked; the removal is recorded when it happens). `--settle` ends the stale ones: the relation is deleted and its record says why, so the pair can be judged again |
@@ -842,226 +1108,6 @@ find_duplicate_rules / find_conflicting_rules   →   review   →   supersede_r
 
 ```bash
 mcm-engine consolidate    --from "$DSN"                 # merge/conflict/stale candidates
-```
-
-### Making agents use it
-
-Wiring the server is not enough on its own. A model will skip the memory and edit files
-directly unless something makes it look. Three layers, weakest to strongest:
-
-1. **`CLAUDE.md` / `AGENTS.md` instructions** (soft): a project-root prompt (template below).
-2. **In-process nudges** (advisory): the server counts tool-turns and nudges; tune via
-   `nudges:` in `mcm-engine.yaml`.
-3. **PreToolUse hook** (recommended): sees the built-in `Edit`/`Write`/`Bash` calls the
-   in-process nudge cannot, and records a `consultation_gap` when the agent edits without
-   looking first.
-
-#### Wire the hook: Claude Code
-
-Add to `~/.claude/settings.json` or a project's `.claude/settings.local.json`:
-
-```json
-{
-  "hooks": {
-    "PreToolUse": [
-      {
-        "matcher": "Edit|Write|NotebookEdit|Bash|mcp__.+?__(search|report_error|sync_rules|session_start|get_resume_context|read_rule)",
-        "hooks": [{ "type": "command", "command": "mcm-engine hook", "timeout": 2 }]
-      }
-    ]
-  }
-}
-```
-
-**Behavior:**
-- Counts every `Edit` / `Write` / `NotebookEdit` / `Bash`.
-- The count nag is retired (#295): by default no number of calls brings a message.
-  `MCM_COUNT_NAG=1` restores it (a "STOP" after `WARN_THRESHOLD` built-in calls without a
-  look-first MCP read, then a reminder every `WARN_THRESHOLD` more).
-- At `BLOCK_THRESHOLD` file-mutating calls it records a `consultation_gap` event to
-  `<project>/.claude/mcp-enforcement-events.jsonl` and always allows the edit (fail-open,
-  exit 0). It never blocks, so it cannot dead-lock the agent when the KB backend is down.
-- A compliance read on any of these tool names (`search`, `report_error`, `sync_rules`,
-  `session_start`, `get_resume_context`, `read_rule`) resets the counter. Pure-write tools
-  such as `add_rule` do not.
-- State: `<project>/.claude/mcp-enforcement-state.json`, keyed by session UUID, pruned
-  after 30 days. Thresholds are constants in `src/mcm_engine/hooks/mcp_enforcement.py`.
-- Where `<project>` is: both hooks keep a session's files (state, events, picture,
-  caches, ledger) under the project the session started in, which Claude Code gives as
-  `CLAUDE_PROJECT_DIR`, so a `cd` into a worktree or another repository neither splits
-  them nor leaves files there (#349). Local rule rows (`.claude/mcm-rules.json`) and the
-  deny table's git checks still follow the directory of the call. Without that variable
-  files follow the event's `cwd`.
-- **Risk-based coverage gate** (the trigger): before a
-  *consequential* op — a file mutation, or a deploy/destructive shell command — whose topic
-  has no resident coverage this session, the hook searches on that topic and injects the
-  result as `additionalContext`, then allows. Routine bash and already-covered topics pass
-  silently; coverage is also established by the agent's own `search`/`report_error` calls and
-  reset at a compaction boundary. Deterministic classifier only (no LLM). Set
-  `MCM_COVERAGE_GATE=0` to disable. With `MCM_COUNT_NAG=1` the count nag records an
-  `interval_only_warn` event whenever it fires on a non-consequential op.
-- **Deny table** (#208), the one exception to never-block: a Bash command matching a pattern in
-  `src/mcm_engine/hooks/deny_table.py` (pgrep wait loops, `git add -A`, piped tests chained into
-  `git commit`, `-n auto`, `gh pr merge` without `--auto`, ...) gets `permissionDecision: "deny"`
-  with the reason and the replacement, and a `deny` event naming the pattern. There is no
-  override; edit the table. An error inside the check allows the call. In the Go hook the same
-  rows are data (#300): `hook/rules.json`, embedded in the binary and read by one condition
-  engine, so a new row needs no new code. A row that does not parse is skipped. Rows also serve
-  Write and Edit (conditions on the file path and on what is written), can `ask` or `inject` a
-  line instead of denying, and can `mark` a session flag that a later row reads, so "branch
-  without a fetch first" is two rows. Your own rows go in `<project>/.claude/mcm-rules.json` or
-  the file named by `MCM_RULES_FILE`: a row with a built-in id replaces it, `"off": true` removes
-  it. `examples/hook-rules/house-rules.json` holds one set: no working files in `/tmp`, nothing
-  under `rules/`, ask before a new `.md` file, ask before branching with no fetch, and a note on
-  the first code edit with no issue touched.
-
-  A stored rule can carry a row (#300), so a lesson stored today is enforced in the next session
-  with no release. Put a fenced block in the rule's `content`:
-
-  ````
-  ```mcm-trigger
-  {"tool": "Bash", "action": "deny", "reason": "...", "instead": "...",
-   "when": {"program": ["docker"], "sub": [["system"], ["prune"]]}}
-  ```
-  ````
-
-  `list_triggers` returns the rows of every live rule in one call. The Go hook fetches them in
-  the background (`prepare`, or `session-start` outside prepared mode), at most every ten
-  minutes, into `<project>/.claude/mcm-rules.cache.json`; the blocking path reads only that
-  file. Rows from the KB can only add: one that names a built-in row's id, or sets `off`, is
-  dropped. A cache older than seven days is ignored. Recall the rule and the row goes at the
-  next fetch. `MCM_KB_RULES=0` turns the fetch and the cache off.
-
-  **Unprompted observations** (#301) are off unless `MCM_COGNITION=live`, and need the prepared
-  mode. The background `prepare` asks the server for candidates at most every 15 minutes per
-  project, sending the watched entry ids, a cursor, a seed and the project name (the project folder's
-  name, or `MCM_COGNITION_PROJECT`; set it when entries are stored under another name), and nothing from
-  the prompt, the transcript, paths or commands. At a quiet prompt the hook may add one line:
-
-  ```
-  [MCM observation C2PZ] Decision knowledge#41 depended on rule#12. rule#12 was replaced by rule#31 on 12 December.
-  ```
-
-  Quiet means the main agent, not just after compaction, no open failure, no
-  fixation warning. At most one line per prompt, two per session, four per project per day, 30
-  minutes and three prompts apart, and never the same fact twice in 30 days. The line is at most
-  320 bytes, built from fixed templates and typed ids. It never goes into an ask or a deny. Every
-  opportunity, scan, candidate decision and notice is an event, with the reason for silence.
-  `install-hook --wake` adds a second hook that can wake the model, and only for a
-  decision whose basis was replaced or expired; it is not installed by default because it gives
-  the model a turn nobody asked for. `hook-bench --cognition` times the live path.
-
-#### Wire the compaction hooks (optional)
-
-Long sessions compact often, and each summary drops detail. Two hooks make the save
-and restore automatic instead of relying on the agent to call `session_handoff`:
-
-```json
-{
-  "hooks": {
-    "PreCompact": [
-      { "hooks": [{ "type": "command", "command": "mcm-engine pre-compact", "timeout": 5 }] }
-    ],
-    "SessionStart": [
-      { "hooks": [{ "type": "command", "command": "mcm-engine session-start", "timeout": 5 }] }
-    ]
-  }
-}
-```
-
-- **PreCompact** writes a boundary checkpoint via `save_snapshot` before the summary lands
-  (preserving any `/compact` instructions), to the configured server over HTTP or the local
-  store. Always exits 0 — a checkpoint never blocks a compaction.
-- **SessionStart** fires again with `source == "compact"` right after a compaction; the hook
-  then injects a recovery directive pointing the agent at `get_resume_context` and the
-  checkpoint, since PostCompact cannot inject context back to the model. (The same
-  `session-start` wiring covers normal startup/resume.)
-
-#### Wire task-aware retrieval (optional)
-
-When a new prompt references prior work, this hook searches the KB and injects the result
-before the model reasons, instead of waiting for the agent to look it up:
-
-```json
-{
-  "hooks": {
-    "UserPromptSubmit": [
-      { "hooks": [{ "type": "command", "command": "mcm-engine user-prompt-submit", "timeout": 2 }] }
-    ]
-  }
-}
-```
-
-- A deterministic classifier (no LLM, so no gateway round-trip on the critical path) flags
-  prompts that reference prior decisions, prior failures, preferences, or ongoing work; a
-  non-historical prompt is a fast no-op.
-- On a match it searches the configured server over HTTP (bounded, fail-open) and injects the
-  result as `additionalContext`, and records the topic as covered in the shared hook state
-  (`covered_topics` in `mcp-enforcement-state.json`). Always exits 0.
-- The search term is one project word from the request: a file or module name, then an issue
-  number, then an identifier, then the longest plain word. Tool names, generated ids, paths,
-  URLs and markup are never the term, and a message the harness wrote (a task notification,
-  another session's hand-back) is not searched at all.
-
-#### Wire failure-triggered recall (optional)
-
-When a tool fails, this hook matches the error against known errors/fixes in the KB and
-injects the match, so a failure you have hit before surfaces its fix immediately:
-
-```json
-{
-  "hooks": {
-    "PostToolUseFailure": [
-      { "hooks": [{ "type": "command", "command": "mcm-engine post-tool-use-failure", "timeout": 2 }] }
-    ]
-  }
-}
-```
-
-- Builds a noise-normalized signature of the error (hex addresses, bare integers, absolute
-  paths stripped) and searches on the most distinctive token. Injects any match as
-  `additionalContext`.
-- A per-session dedup key suppresses re-lookup for the same failure, so a retry loop fires one
-  search, not one per attempt. User interrupts are skipped. Always exits 0 (fail-open).
-- The term comes from the error line, not from the command's output. Nothing is searched when
-  a failed command printed no error text, for an argument-validation error, for this server's
-  own gate messages, or for a refusal from the harness.
-- Both hooks log what they chose. `mcm-engine terms-report --since 7` counts the skips by
-  reason and lists the terms searched.
-
-#### Wire the hook: opencode
-
-opencode uses a JS plugin, not `settings.json`. Copy
-[`examples/opencode/mcp-enforcement.js`](examples/opencode/mcp-enforcement.js) to
-`.opencode/plugins/` (this project) or `~/.config/opencode/plugins/` (all projects). It
-runs the same `mcm-engine hook` before every tool call. The binary must be on `PATH`.
-
-- The file is an opencode 2.x plugin and also carries the 1.x form (1.18.29 and newer).
-  A 1.x-only plugin does not load on 2.x, and opencode only says so in its log.
-- A hook deny stops the tool; the model reads the reason.
-- A hook note (a lesson, the search-first nudge) becomes a session instruction entry
-  under the key `mcm-engine`. On 1.x it goes to the log only.
-- When the hook wants a human to decide, the plugin asks opencode's permission rules for
-  the action `mcm_consult`. With no rule for it opencode allows the call, so add
-  `"mcm_consult": "ask"` to your permission config to get a prompt.
-- The hook knows opencode's names: `shell` is treated as `bash`, `patch` as
-  `apply_patch`, and a file path is read from `path` or `filePath`. MCP tools arrive as
-  `<server>_<tool>`.
-
-#### Project-root instructions template
-
-Drop into `CLAUDE.md` / `AGENTS.md` (swap `mcp__mcm-engine__` → `mcm-engine_` for opencode):
-
-```markdown
-## MCP-first protocol (non-negotiable)
-This project uses the `mcm-engine` MCP server. The knowledge base is authoritative for
-everything not in your pretrained weights: conventions, systems, decisions, incidents,
-people. Treat yourself as ignorant until you have searched.
-
-Before any Edit/Write, any non-trivial Bash, or any factual claim about this
-organization's systems, call `mcp__mcm-engine__search` first. If nothing matches, say so
-explicitly and work from inference. Immediately after a fix is confirmed, call `add_rule`.
-Call `session_start` at the top of a session and `session_handoff` before ending.
 ```
 
 ### Configuration
@@ -1097,7 +1143,7 @@ natural-language, sentence-style queries: it tries the strict AND-match first
 and, only when that returns nothing, retries OR-ranked (best-matching rows
 first) so a phrase like "how does the token portal authenticate to entra"
 returns its best rows instead of nothing. `strict` (the default) keeps today's
-every-term-must-match behavior. Precise queries are never loosened — turning it
+every-term-must-match behavior. Precise queries are never loosened, so turning it
 on can only add results. Postgres-only; SQLite always uses strict FTS5.
 
 ```yaml
@@ -1122,8 +1168,8 @@ re-indexes on every query (O(N)), so it is not suitable for production query loa
 | `MCM_SEARCH_QUERY_MODE` | Postgres search: `strict` (default) or `natural` (forgiving phrase search) |
 | `MCM_ALLOWED_HOSTS` / `MCM_DNS_REBINDING_PROTECTION` | daemon host allow-list / guard toggle |
 | `MCM_AUTH_REQUIRED` | require a bearer token on the HTTP transport |
-| `MCM_ACTOR` | actor recorded on writes (provenance / author≠judge) |
-| `MCM_TRUST_WEIGHTS` / `MCM_TRUST_DEFAULT` | graded `actor→weight` map / default weight |
+| `MCM_ACTOR` | actor recorded on writes (provenance; an author is not its own judge) |
+| `MCM_TRUST_WEIGHTS` / `MCM_TRUST_DEFAULT` | graded actor-to-weight map / default weight |
 | `MCM_AMBIENT_RECALL` | enable opt-in ambient recall in the hook |
 | `MCM_LESSONS` / `MCM_LESSONS_BUDGET_S` | `0` turns off hook lesson injection / its retrieval budget (default 0.6 s) |
 | `MCM_SERVER_NAME` / `MCM_SERVER_INSTRUCTIONS` / `MCM_CONFIG` / `MCM_LOG_PATH` | server identity / config path / log |
@@ -1150,7 +1196,7 @@ re-indexes on every query (O(N)), so it is not suitable for production query loa
 | `MCM_INJECT_MAX_BYTES` | cap on what the prompt hook injects (default 2048, `0` = no cap) |
 | `MCM_SNIPPET_MAX` / `MCM_INLINE_FIELD_MAX` / `MCM_HEADLINE_MAX` | search output caps in characters: match snippet (160), inline Why/Fix field (320), summary headline (300); `0` = no cap |
 | `MCM_NEG_ERR_SUMMARY_CAP` | negative and error hits shown per all-scope summary search (default 3) |
-| `MCM_SEARCH_LINKED_CAP` | 3 | `search` and `report_error` follow relations one hop from each hit and append the linked entries, of any kind, after the hits. A link made by hand shows as `[answers ERROR #n]` or `[related]`; one the ruminator inferred shows as `[may answer ERROR #n]` or `[may be related]`. This is the most inferred links one kind's hits bring along, answers first; 0 shows none. Links made by hand are bounded by the search's own limit (#404) |
+| `MCM_SEARCH_LINKED_CAP` | `search` and `report_error` follow relations one hop from each hit and append the linked entries, of any kind, after the hits. A link made by hand shows as `[answers ERROR #n]` or `[related]`; one the ruminator inferred shows as `[may answer ERROR #n]` or `[may be related]`. The default is 3: the most inferred links one kind's hits bring along, answers first; 0 shows none. Links made by hand are bounded by the search's own limit (#404) |
 | `MCM_REPORT_ERROR_BUDGET` | byte budget for the matches `report_error` returns (default 3500, `0` = no budget) |
 | `MCM_TLS_PORT` / `MCM_IDENTITY_DIR` | the encrypted port `serve` listens on (8443; `0` = off) and the directory that holds the server's key (`~/.mcm-engine/identity`; `/home/mcm/identity` in the image) |
 | `MCM_PUBLIC_URL` / `MCM_CLIENT_CERT_DAYS` | the address `mcm-engine pair` puts in a pairing string when `--url` is not given (`https://host:port`; default a guess from this machine's network), and how long a paired client's certificate lasts (3650 days; the client registry, not the certificate, decides who is served) |
@@ -1162,7 +1208,7 @@ re-indexes on every query (O(N)), so it is not suitable for production query loa
 | `MCM_SEARCH_RANK_THRESHOLD` / `MCM_SEARCH_STALE_DAYS` / `MCM_SEARCH_EXPIRED_PENALTY` | search cut-off score (1.0), days until a hit is tagged stale (90), rank factor for expired entries (0.1) |
 | `MCM_SCORE_*` | ranking weights and saturations, unvalidated guesses kept sweepable: `W_RELEVANCE` 2.0, `W_HIT` 0.1, `W_REINFORCEMENT` 0.3, `W_CORRECTNESS` 0.5, `W_RECENCY` 0.3, `W_IMPORTANCE` 0.5, `W_SCOPE` 0.1, `PINNED_WEIGHT` 2.0, `HIT_SATURATION` 10, `REINFORCEMENT_SATURATION` 3, `CORRECTNESS_SCALE` 2, `RECENCY_WINDOW_DAYS` 30, `RECENCY_MAX_BONUS` 1 |
 | `MCM_RUMINATE_*` | the model-free shortlist of `ruminate` (#404): `PER_ANCHOR` 20 candidates kept per entry; a file name, identifier or issue number counts as rare in at most `RARE_STRONG` 12 entries or `RARE_STRONG_SHARE` 0.01 of the store, a plain word in at most `RARE_WORD` 3 or `RARE_WORD_SHARE` 0.005; `MIN_WORDS` 3 shared rare words tie two entries that share nothing stronger |
-| `MCM_RUMINATE_JUDGE_URL` / `MCM_RUMINATE_JUDGE_MODEL` / `MCM_RUMINATE_JUDGE_KEY` | the model `ruminate run` and `ruminate eval` ask under `--judge local` or `--judge hosted`: the base of an OpenAI-style chat endpoint, the model name, and an optional bearer key. `local` connects only to an address that is this machine, private or link-local, whatever the host is called, so entry text only leaves the network under `hosted`; `MCM_RUMINATE_JUDGE_LOCAL_HOSTS` is a comma list of hosts to use as local whatever their address. A key is sent over `http://` to this machine only, unless `MCM_RUMINATE_JUDGE_KEY_PLAIN_HTTP` is `1`. `MCM_RUMINATE_JUDGE_TIMEOUT` 120 seconds, `MCM_RUMINATE_JUDGE_MAX_TOKENS` 16 (the answer is one word) |
+| `MCM_RUMINATE_JUDGE_URL` / `MCM_RUMINATE_JUDGE_MODEL` / `MCM_RUMINATE_JUDGE_KEY` | the model `ruminate run` and `ruminate eval` ask under `--judge local` or `--judge hosted`: the base of an OpenAI-style chat endpoint, the model name, and an optional bearer key. `MCM_RUMINATE_JUDGE_LOCAL_HOSTS` is a comma list of hosts to use as local whatever their address. `MCM_RUMINATE_JUDGE_KEY_PLAIN_HTTP=1` allows a key over plain HTTP to another machine. `MCM_RUMINATE_JUDGE_TIMEOUT` 120 seconds, `MCM_RUMINATE_JUDGE_MAX_TOKENS` 16 (the answer is one word). What `local` means, and how the key is kept, is under [Rumination](#rumination) |
 | `MCM_RUMINATE_ANCHOR_CHARS` / `MCM_RUMINATE_CANDIDATE_CHARS` / `MCM_RUMINATE_PACKET_CANDIDATES` | what the judge is shown: 2000 characters of the problem and 800 of the note, each cut around what the two share, for at most 8 candidates per entry in one run; only a question to the model counts toward the 8: a pair the judge already said no to does not, so later runs reach the rest of the shortlist (#421), and the shared file name and identifier rule reads the whole shortlist (#426). A pair still waiting for the model is never linked by that rule |
 | `MCM_RUMINATE_MAX_FAILURES` / `MCM_RUMINATE_NONE_STRONG` / `MCM_RUMINATE_RELATED_MAX` | a run stops after 3 judge failures in a row; two shared file names or identifiers make a pair `related` under every judge; an entry gets at most 5 `related` links from shared marks, so reruns do not pile them up |
 | `MCM_RUMINATE_QUESTIONS_BATCH` / `MCM_RUMINATE_QUESTIONS_MAX` / `MCM_RUMINATE_QUESTIONS_BYTES` | server only, the `ruminate_questions` tool (#419): 20 questions a call when the client names no limit, never more than 50 (also the most answers `ruminate_answers` takes), and no more than 65536 bytes of question text a call, one question always allowed |
@@ -1277,7 +1323,7 @@ with plain HTTP open beyond the container, and makes `mcm-hook` refuse an `http:
 on another machine. It covers every listener: with it on, the admin UI's container does not
 start either, because inside a container it has to listen beyond loopback to be published at
 all, and it has no login. So this step leaves that container out; the admin pages are then
-reached from a paired client with [`mcm-hook admin`](#the-admin-pages-from-a-client-mcm-hook-admin):
+reached from a paired client with [`mcm-hook admin`](#the-admin-pages):
 
 <!-- steps: upgrade-try-6 -->
 ```sh
@@ -1307,7 +1353,7 @@ request on each, and when counting began. Health checks are left out. It is kept
 store, table `link_use`, so several replicas add to one count. No address, no client name
 and nothing a client sent is recorded. `mcm-engine status --reset-counts` sets it to zero.
 
-### The local tool and hook
+### The hook, its plugin and prepared mode
 
 ```bash
 uv tool install --reinstall --from /path/to/mcm-engine mcm-engine
@@ -1413,7 +1459,7 @@ before any schema change on live data:
 Verify after upgrading:
 
 - **SQLite** tracks the schema version: `SELECT version FROM _mcm_versions WHERE component='core';`
-  should equal the current `CORE_VERSION`.
+  should equal the current schema version. The current schema version is 32.
 - **Postgres** stamps the same row, last: after the schema statements ran and
   the `entries` copy passed its row-by-row check. So the same query tells you
   the startup migration finished. It does not compare contents; for that use
@@ -1532,7 +1578,7 @@ trigger on view`), and nothing is lost.
 [its README](https://github.com/unxmaal/mcm-engine/blob/v4.1.0/README.md#40-the-unified-entries-model-and-the-cutover-runbook).
 
 **Measure a change on your own history.** From the machine that holds your
-Claude Code transcripts, replay the searches you actually ran against a copy
+Claude Code transcripts, replay the searches you ran against a copy
 of the store before and after an upgrade, then compare the two reports:
 
 ```bash
@@ -1565,7 +1611,7 @@ destination unless `--force`.
 | [`CHANGELOG.md`](CHANGELOG.md) | Version history and changes |
 | [`examples/docker-compose.yml`](examples/docker-compose.yml) | Compose deployment example (Postgres + daemon) |
 | [`deploy/helm/mcm-engine/`](deploy/helm/mcm-engine/) | Helm chart for Kubernetes |
-| `docs/capabilities.md` | Adapter capability flags + honest degradation |
+| `docs/capabilities.md` | Adapter capability flags and how an adapter degrades |
 | `docs/contract-versioning.md` | When to bump `CONTRACT_VERSION` |
 | `docs/seam-inventory.md` | Every SQL site in the engine, by file |
 | `terraform/aws/README.md` | Reference AWS deployment |
