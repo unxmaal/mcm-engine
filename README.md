@@ -412,7 +412,8 @@ Some things worth knowing afterwards:
   the screen. In a container the guess is wrong: set `MCM_PUBLIC_URL`, and run it as
   `docker exec CONTAINER mcm-engine pair --name laptop`.
 - Each client has its own identity. `mcm-engine clients revoke NAME` turns one away from
-  its next request on, with no restart, and leaves the others alone. `clients rename OLD
+  its next request on, with no restart, and leaves the others alone. A reply it still has
+  open, such as an MCP event stream, is ended within `MCM_REVOKE_CHECK` seconds (5). `clients rename OLD
   NEW` changes what one is called. To let a revoked machine back in, pair it again.
   Both take a client's name or its id. A name cannot be all digits, so the two never
   collide; `--id` says the word is an id and nothing else, and a word that could mean two
@@ -436,8 +437,9 @@ From then on every request must come with that certificate, and the server looks
 up in its registry each time: unknown and revoked keys get a JSON refusal (`401
 client_certificate_required`, `403 unknown_client`, `403 revoked`). A client certificate
 lasts `MCM_CLIENT_CERT_DAYS` (3650); the registry decides who is served, so the
-certificate only has to outlive the machine. A revocation does not cut off a reply that
-is already streaming; it ends with that reply.
+certificate only has to outlive the machine. A reply that is already streaming when its
+client is revoked is ended at the next look at the registry, within `MCM_REVOKE_CHECK`
+seconds.
 
 ### Connecting an agent through `mcm-hook mcp`
 
@@ -1093,6 +1095,7 @@ re-indexes on every query (O(N)), so it is not suitable for production query loa
 | `MCM_TLS_PORT` / `MCM_IDENTITY_DIR` | the encrypted port `serve` listens on (8443; `0` = off) and the directory that holds the server's key (`~/.mcm-engine/identity`; `/home/mcm/identity` in the image) |
 | `MCM_PUBLIC_URL` / `MCM_CLIENT_CERT_DAYS` | the address `mcm-engine pair` puts in a pairing string when `--url` is not given (`https://host:port`; default a guess from this machine's network), and how long a paired client's certificate lasts (3650 days; the client registry, not the certificate, decides who is served) |
 | `MCM_STOP_GRACE` | seconds `mcm-engine serve` may take to stop after SIGTERM or Ctrl-C, in all (8, so it ends by itself inside the 10 seconds `docker stop` allows before it kills; Kubernetes allows 30). A request already being handled is answered first; an idle connection, a reply still streaming and a request that has not finished by then are cut, and the log says how many. With both listeners each gets half, the encrypted one first. Raise it together with the container's stop period, never past it |
+| `MCM_REVOKE_CHECK` | seconds between looks at the client registry while a paired client has a reply open (5, never under 0.2). A revoked client's open stream ends within this long. It costs one registry read a round for the whole server, however many streams are open, and none when no reply is open (#442) |
 | `MCM_TLS_CERT_DAYS` / `MCM_TLS_RENEW_DAYS` / `MCM_TLS_RENEW_CHECK` | how long a certificate the server makes for itself lasts (90 days), how long before its end it is remade (30 days), and how often a running server looks (3600 seconds) |
 | `MCM_API_SESSIONS` / `MCM_API_BODY_MAX` | the native API: how many named sessions the server remembers (1024), and the largest request body in bytes (8388608) |
 | `MCM_SIFT_MAX_SPANS` / `MCM_EXPORT_PAGE_MAX` / `MCM_SCROLL_PAGE_MAX` | per-call caps for `sift_candidates` (25), `export_rules` (200), `scroll_entries` (100) |

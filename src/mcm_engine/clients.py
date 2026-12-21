@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
+import collections
 import hashlib
 import hmac
 import json
@@ -18,6 +19,7 @@ from typing import Any, Optional
 from . import identity
 from .backends import ClientKeyKnown, ClientRow
 from .principal import reset_principal, set_principal
+from .tunables import env_float
 
 PREFIX = "mcm-pair-v1."
 ENROLL_PATH = "/api/v1/enroll"
@@ -27,10 +29,17 @@ TTL_MINUTES = 10
 MAX_TTL_MINUTES = 24 * 60
 MAX_BODY = 65536
 SEEN_EVERY = 60
+REVOKE_CHECK = 5.0
+CUT_WAIT = 2.0
 _PIN = re.compile(r"sha256:[0-9a-f]{64}")
 _TOKEN = re.compile(r"[0-9a-f]{16}\.[A-Za-z0-9_-]{22,128}")
 _NO_TOKEN = hashlib.sha256(b"no such pairing token").hexdigest()
 _log = logging.getLogger("mcm_engine.clients")
+
+
+def revoke_check() -> float:
+    """Seconds between looks at the registry while replies are open: how long a revoked client's stream lasts (#442)."""
+    return max(0.2, env_float("MCM_REVOKE_CHECK", REVOKE_CHECK))
 
 
 class ClientError(Exception):
@@ -200,11 +209,64 @@ async def _reply(send: Any, status: int, body: dict) -> None:
     await send({"type": "http.response.body", "body": raw})
 
 
+class _Open:
+    """A reply in progress: whose it is, the task carrying it, how far it got, and why it was cut if it was."""
+    __slots__ = ("client", "task", "begun", "ended", "cut")
+
+    def __init__(self, client: int, task: Any):
+        self.client, self.task, self.begun, self.ended, self.cut = client, task, False, False, None
+
+
 class Gate:
     """Around the TLS listener's app only: enrollment, or a certificate whose key the registry knows."""
 
     def __init__(self, app: Any, storage: Any, home: Path):
         self.app, self.storage, self.home, self._seen = app, storage, Path(home), {}
+        self._open: set = set()
+        self._watch: Any = None
+
+    def watching(self) -> bool:
+        return self._watch is not None and not self._watch.done()
+
+    async def _rounds(self) -> None:
+        """While a reply is open: one registry read a round, whatever the number of replies, and those of
+        clients no longer enrolled are ended (#442). Not knowing is treated as no."""
+        while self._open:
+            await asyncio.sleep(revoke_check())
+            if not self._open:
+                break
+            why, revoked = Refused("revoked", 403), set()
+            try:
+                rows = await asyncio.to_thread(self.storage.list_clients)
+                live = {r.id for r in rows if r.revoked_at is None}
+                revoked = {r.id for r in rows} - live
+            except Exception as e:
+                _log.error("the client registry could not be read, so the open replies are ended: %s", type(e).__name__)
+                live, why = set(), Refused("registry_unavailable", 503)
+            cut: collections.Counter = collections.Counter()
+            for reply in list(self._open):
+                if reply.client not in live and reply.cut is None:
+                    reply.cut = why
+                    reply.task.cancel()
+                    cut[reply.client] += 1
+            for client, n in sorted(cut.items()):
+                if why.code == "revoked":
+                    _log.warning("client %s is %s: %s open %s ended", client,
+                                 "revoked" if client in revoked else "not in the registry", n,
+                                 "reply" if n == 1 else "replies")
+
+    async def _finish(self, reply: _Open, send: Any) -> None:
+        """End a cut reply as a whole reply, so the connection can carry the refusal of the next request."""
+        if reply.ended:
+            return
+        try:
+            async with asyncio.timeout(CUT_WAIT):
+                if reply.begun:
+                    await send({"type": "http.response.body", "body": b"", "more_body": False})
+                else:
+                    await _reply(send, reply.cut.status, reply.cut.body())
+        except TimeoutError:
+            pass
 
     async def __call__(self, scope: dict, receive: Any, send: Any) -> None:
         if scope["type"] == "websocket":
@@ -227,10 +289,29 @@ class Gate:
             return
         scope = {**scope, "state": {**scope["state"], CLIENT: row.id}}
         bound = set_principal(f"client:{row.id}:{row.name}")
+        reply = _Open(row.id, asyncio.current_task())
+
+        async def tracked(message: dict) -> None:
+            if message["type"] == "http.response.start":
+                reply.begun = True
+            elif message["type"] == "http.response.body" and not message.get("more_body"):
+                reply.ended = True
+            await send(message)
+
+        self._open.add(reply)
+        if not self.watching():
+            self._watch = asyncio.get_running_loop().create_task(self._rounds())
         try:
-            await self.app(scope, receive, send)
+            await self.app(scope, receive, tracked)
+        except asyncio.CancelledError:
+            # Ours when the round cut it; a second cancel on top is the listener stopping, and is passed on.
+            if reply.cut is None or reply.task.uncancel() > 0:
+                raise
         finally:
+            self._open.discard(reply)
             reset_principal(bound)
+        if reply.cut is not None:
+            await self._finish(reply, send)
 
     async def _enroll(self, scope: dict, receive: Any) -> dict:
         """The one call that needs no certificate, and takes no notice of one."""
