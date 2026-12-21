@@ -207,6 +207,15 @@
   "test_shape": "fill the cache, then change the source while holding the key fixed, one input at a time (file bytes, mtime, a ceiling, the installed version), and read again: assert the cached value is refused or refreshed. Detector `uncached_key`: an `lru_cache` or `cache` over file reads or subprocesses with no mtime or version among its arguments; a JSON file read and written back with no lock; a process-lifetime cache whose value reaches a persistent write."
  },
  {
+  "id": "nothing-and-failed-return-the-same-value",
+  "heading": "Nothing and failed return the same value",
+  "source": "SKILL.md",
+  "tier": 1,
+  "bitten": 4,
+  "trigger": "does a read return [], {}, None or 0 both when there is nothing and when the read failed or hit the wrong store, and does the caller act on it or record it?",
+  "test_shape": "run the reader against an empty store, an unreadable store and the wrong store (a stale file beside the real one); only the first may report \"none\", and the others must say which store they read. Detector `empty_on_failure`: an except around a store or file read that returns an empty literal; a \"none found\" message shown for a value an except path leaves empty; a store chosen by the consumer's chooser call in more than one module."
+ },
+ {
   "id": "a-part-s-cost-reported-as-the-whole-s",
   "heading": "A part's cost reported as the whole's",
   "source": "SKILL.md",
@@ -313,15 +322,6 @@
   "bitten": 3,
   "trigger": "does code decide what to do by matching a prefix, substring, LIKE, GLOB or regex in a note, detail, reason or log field that code also writes as prose?",
   "test_shape": "reword the writer's sentence (or the constant it starts with) and assert the reader's decision does not change; red-proof by showing the reader flips today. Detector `prose_match`: SQL `LIKE`, `GLOB` or `instr()`, `startswith`/`endswith`, `\"x\" in` or a regex against a field the consumer names as stored prose. Blind to needles built from variables, `==` against formatted labels, JSON read with `.get`, and SQL written in lowercase."
- },
- {
-  "id": "nothing-and-failed-return-the-same-value",
-  "heading": "Nothing and failed return the same value",
-  "source": "SKILL.md",
-  "tier": 1,
-  "bitten": 3,
-  "trigger": "does a read return [], {}, None or 0 both when there is nothing and when the read failed or hit the wrong store, and does the caller act on it or record it?",
-  "test_shape": "run the reader against an empty store, an unreadable store and the wrong store (a stale file beside the real one); only the first may report \"none\", and the others must say which store they read. Detector `empty_on_failure`: an except around a store or file read that returns an empty literal; a \"none found\" message shown for a value an except path leaves empty; a store chosen by the consumer's chooser call in more than one module."
  },
  {
   "id": "a-check-whose-input-differs-between-the-desk-and-ci",
