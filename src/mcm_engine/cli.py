@@ -1288,6 +1288,7 @@ def cmd_install_hook(args):
         sys.exit(1)
     print(f"installed {path}\nhooks block for settings.json:")
     print(json.dumps(hookbin.settings_snippet(path, prepared=not args.plain, wake=args.wake), indent=2))
+    print("\n" + hookbin.link_guidance(path, hookbin.link_state(path)), file=sys.stderr)
 
 
 def cmd_paired_eval(args):
