@@ -245,6 +245,8 @@ def test_a_missing_bad_or_oversize_length_is_refused_before_any_body_is_read(qui
     assert got == status and took < 3.0, (got, took)
 
 
+@pytest.mark.gauntlet("nothing-and-failed-return-the-same-value",
+                      site="src/mcm_engine/admin/app.py:make_handler.Handler._body:except")
 def test_a_body_that_never_comes_ends_within_the_bound(quick):
     got, took = _raw(quick.port, _post(quick.port, b"50"))
     assert got == 408 and took < 3.0, (got, took)
@@ -264,6 +266,14 @@ def test_a_body_dripped_slowly_ends_within_the_bound(quick):
 def test_headers_that_never_finish_end_within_the_bound(quick):
     got, took = _raw(quick.port, b"POST /api/rules/1/metadata HTTP/1.1\r\nHost: 127.0.0.1", wait=5.0)
     assert got is None and took < 3.0, (got, took)
+
+
+@pytest.mark.gauntlet("one-default-tuned-for-one-member-applied-to-all", site="src/mcm_engine/admin/app.py:make_handler(read_timeout)")
+@pytest.mark.gauntlet("one-default-tuned-for-one-member-applied-to-all", site="src/mcm_engine/admin/app.py:make_server(read_timeout)")
+def test_without_a_stated_bound_the_one_in_service_is_used(direct):
+    from mcm_engine.admin import service
+
+    assert direct.httpd.RequestHandlerClass.timeout == service.READ_TIMEOUT == 10.0
 
 
 def test_the_two_front_ends_share_one_body_limit():
