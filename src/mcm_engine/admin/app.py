@@ -147,14 +147,11 @@ def make_server(storage, *, host: str = "127.0.0.1", port: int = 8090) -> Thread
     return ThreadingHTTPServer((host, port), make_handler(storage))
 
 
-def serve(config=None, *, host: str = "0.0.0.0", port: int = 8090) -> None:
-    """Build the verified storage context and serve the admin UI forever.
-
-    Uses ``build_verified_context`` so the admin plane honors the same
-    authoritative-store binding as the MCP server — it will refuse to run
-    against a store other than the pinned one."""
+def serve(config=None, *, host: str = "0.0.0.0", port: int = 8090, project_root=None) -> None:
+    """Serve the admin UI over the configured store, or refuse to start (``WrongStoreError``)."""
+    from ..authority import WrongStoreError
     from ..config import load_config
-    from ..wiring import build_verified_context
+    from ..wiring import open_store
 
     from .. import oldpath
 
@@ -162,8 +159,14 @@ def serve(config=None, *, host: str = "0.0.0.0", port: int = 8090) -> None:
     if refusal:
         raise oldpath.Refused(refusal)
     if config is None:
-        config = load_config()
-    ctx = build_verified_context(config)
+        config = load_config(project_root=project_root)
+    ctx = open_store(config, project_root, must_exist=True)
+    try:
+        ctx.storage.list_rules(limit=1)
+    except Exception as e:
+        raise WrongStoreError(
+            f"cannot read the store {getattr(ctx.storage, 'identity', '')} ({type(e).__name__}); "
+            f"`mcm-engine status` opens it and brings its tables up to date") from e
     httpd = make_server(ctx.storage, host=host, port=port)
     identity = getattr(ctx.storage, "identity", "")
     print(f"mcm-engine admin UI on http://{host}:{port}  (store: {identity})", flush=True)

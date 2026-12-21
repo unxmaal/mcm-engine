@@ -27,7 +27,7 @@ from .tools.relations import register_relations_tools
 from .tools.rules import register_rules_tools
 from .tools.search import register_search_tools
 from .tools.session import register_session_tools
-from .wiring import Context, build_verified_context
+from .wiring import Context, open_store
 
 
 def _load_plugin(spec: str) -> MCMPlugin:
@@ -90,28 +90,13 @@ class MCMServer:
         self.db = KnowledgeDB(db_path)
         migrate_core(self.db)
 
-        # Wire engine-managed adapters from config. This is the line
-        # that makes the YAML `backends:` block actually take effect at
-        # runtime — defect #5 from the cutover test.
-        #
-        # When backends.storage selects "embedded" + no explicit db_path
-        # option, point the embedded adapter at the same db file the
-        # plugin layer uses so we don't end up with two separate SQLite
-        # connections to different files.
-        backends = config.backends
-        if backends.storage == "embedded" and "db_path" not in backends.storage_options:
-            backends.storage_options["db_path"] = str(db_path)
-        if backends.counters == "embedded" and "db_path" not in backends.counters_options:
-            backends.counters_options["db_path"] = str(db_path)
-        if backends.search == "embedded" and "db_path" not in backends.search_options:
-            backends.search_options["db_path"] = str(db_path)
-
+        # open_store points the embedded adapters at this same file (#474).
         # Hand build_context the SAME connection so the embedded adapters share
         # it rather than each opening their own to the same file — separate
         # connections self-contend on the write lock and stall `search` for ~20s
         # on the post-search counter bumps (issue #79).
-        self.ctx: Context = build_verified_context(
-            config, registry=registry, shared_db=self.db)
+        self.ctx: Context = open_store(
+            config, project_root, registry=registry, shared_db=self.db)
 
         # Apply the storage adapter's DDL on first boot. SQLite's
         # legacy path runs migrate_core(self.db) above; non-embedded

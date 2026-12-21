@@ -188,6 +188,53 @@ def build_verified_context(
     return ctx
 
 
+def wire_db_paths(config: MCMConfig, project_root: Any) -> Any:
+    """Point each embedded axis with no path of its own at the configured file; returns that file."""
+    from pathlib import Path
+
+    resolved = config.resolve_db_path(Path(project_root))
+    backends = config.backends
+    for axis, options in (("storage", backends.storage_options), ("counters", backends.counters_options),
+                          ("search", backends.search_options)):
+        if getattr(backends, axis) == "embedded" and "db_path" not in options:
+            options["db_path"] = str(resolved)
+    return resolved
+
+
+def open_store(
+    config: MCMConfig,
+    project_root: Any = None,
+    *,
+    registry: Optional[AdapterRegistry] = None,
+    shared_db: Any = None,
+    must_exist: bool = False,
+) -> Context:
+    """The one way a command opens the configured store (#474).
+
+    Raises ``WrongStoreError`` when the store opened is not the configured one,
+    and with ``must_exist`` when an embedded store's file is absent."""
+    from pathlib import Path
+
+    from .authority import WrongStoreError
+
+    root = Path(project_root) if project_root else Path.cwd()
+    configured = wire_db_paths(config, root)
+    embedded = config.backends.storage == "embedded"
+    named = str(config.backends.storage_options.get("db_path") or "") if embedded else ""
+    if embedded and named == ":memory:" and str(config.db_path) != ":memory:":
+        raise WrongStoreError(
+            f"the configured store is {configured}, but backends.storage_options.db_path is :memory:, "
+            f"an empty database that is lost at exit")
+    if embedded and must_exist and named != ":memory:" and not Path(named).is_file():
+        raise WrongStoreError(f"no store at {named}")
+    ctx = build_verified_context(config, registry=registry, shared_db=shared_db)
+    if embedded and named != ":memory:":
+        opened = getattr(getattr(ctx.storage, "identity", None), "location", None)
+        if opened is not None and opened != str(Path(named).resolve()):
+            raise WrongStoreError(f"the configured store is {Path(named).resolve()}, but the one opened is {opened}")
+    return ctx
+
+
 def coerce_context(value: Any) -> Context:
     """Accept either a Context or a raw ``KnowledgeDB`` and return a
     Context. The db→Context path is a backward-compat shim for tests

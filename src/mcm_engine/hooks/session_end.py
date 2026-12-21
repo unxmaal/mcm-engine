@@ -104,10 +104,11 @@ def _has_signal(args: dict[str, Any]) -> bool:
 def _write_local(cwd: Path, args: dict[str, Any]) -> None:
     from ..backends import SessionMetricsRow
     from ..config import load_config
-    from ..wiring import build_verified_context
+    from ..wiring import open_store
 
-    config = load_config(project_root=_find_project_root(cwd))
-    ctx = build_verified_context(config)
+    root = _find_project_root(cwd)
+    config = load_config(project_root=root)
+    ctx = open_store(config, root, must_exist=True)
     row = SessionMetricsRow(
         id=0, project=getattr(config, "project_name", None), **args
     )

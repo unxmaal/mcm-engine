@@ -48,20 +48,20 @@ class _RecordingStorage(SqliteStorage):
 
 
 def test_mcmserver_uses_build_context_with_loaded_config(monkeypatch, tmp_path):
-    """MCMServer MUST build its context (via the verified wrapper) with the
+    """MCMServer MUST build its context (through the one store opener) with the
     loaded config."""
     from mcm_engine import server as server_mod
     from mcm_engine import wiring as wiring_mod
 
     called_with: dict[str, Any] = {}
-    real = wiring_mod.build_verified_context
+    real = wiring_mod.open_store
 
-    def spy(config, *, registry: Optional[AdapterRegistry] = None, shared_db=None):
+    def spy(config, project_root=None, *, registry: Optional[AdapterRegistry] = None, shared_db=None):
         called_with["config"] = config
         called_with["shared_db"] = shared_db
-        return real(config, registry=registry, shared_db=shared_db)
+        return real(config, project_root, registry=registry, shared_db=shared_db)
 
-    monkeypatch.setattr(server_mod, "build_verified_context", spy)
+    monkeypatch.setattr(server_mod, "open_store", spy)
 
     config = MCMConfig(
         project_name="t",

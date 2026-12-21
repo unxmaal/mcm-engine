@@ -65,6 +65,8 @@ def backend(request, tmp_path, monkeypatch):
     return request.param
 
 
+@pytest.mark.gauntlet("nothing-and-failed-return-the-same-value", site="src/mcm_engine/admin/app.py:serve:chooser")
+@pytest.mark.gauntlet("nothing-and-failed-return-the-same-value", site="src/mcm_engine/server.py:MCMServer.__init__:chooser")
 def test_admin_shows_a_rule_the_server_stored_and_the_server_reads_its_edit(backend, tmp_path):
     server = _server(tmp_path)
     rule = server.ctx.storage.insert_rule(RuleRow(id=0, title="numbat rule", keywords="k", content="body"))
@@ -151,6 +153,7 @@ def test_open_store_must_exist_makes_no_file(tmp_path):
     assert not (tmp_path / "t.db").exists()
 
 
+@pytest.mark.gauntlet("nothing-and-failed-return-the-same-value", site="src/mcm_engine/hooks/session_end.py:_write_local:chooser")
 def test_session_end_hook_writes_the_configured_store(tmp_path):
     from mcm_engine.hooks import session_end
 
@@ -160,6 +163,7 @@ def test_session_end_hook_writes_the_configured_store(tmp_path):
     assert [m.cc_session_id for m in server.ctx.storage.list_session_metrics()] == ["s-474"]
 
 
+@pytest.mark.gauntlet("nothing-and-failed-return-the-same-value", site="src/mcm_engine/hooks/pre_compact.py:_write_local:chooser")
 def test_pre_compact_hook_writes_the_configured_store(tmp_path):
     from mcm_engine.hooks import pre_compact
 
@@ -169,6 +173,7 @@ def test_pre_compact_hook_writes_the_configured_store(tmp_path):
     assert server.ctx.storage.get_last_snapshot().progress == "numbat progress"
 
 
+@pytest.mark.gauntlet("nothing-and-failed-return-the-same-value", site="src/mcm_engine/hooks/mcp_enforcement.py:_local_recall:chooser")
 def test_ambient_recall_reads_the_configured_store(tmp_path):
     from mcm_engine.hooks import mcp_enforcement
 
