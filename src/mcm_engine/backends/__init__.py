@@ -123,6 +123,9 @@ class Capability(StrEnum):
     #: Storage adapter keeps enrolled clients by key pin and single-use pairing tokens (#438).
     CLIENT_REGISTRY = "client_registry"
 
+    #: Storage adapter counts requests by the path they came in on (#455).
+    LINK_USE = "link_use"
+
 
 # ---------------------------------------------------------------------------
 # Row dataclasses — the boundary shape between engine and adapter.
@@ -418,6 +421,30 @@ class ClientRow:
 
     @classmethod
     def of(cls, row: Any) -> "ClientRow":
+        return cls(**{f.name: row[f.name] for f in fields(cls)})
+
+
+#: The paths a request is counted under (#455): the paired link, plain HTTP from another machine, plain HTTP from this one.
+LINK_PATHS = ("paired", "plain_remote", "plain_local")
+
+
+def checked_link_counts(counts: dict) -> dict:
+    unknown = [p for p in counts if p not in LINK_PATHS]
+    if unknown:
+        raise ValueError(f"not a path the server counts: {unknown[0]!r}")
+    return {p: int(n) for p, n in counts.items() if int(n) > 0}
+
+
+@dataclass
+class LinkUseRow:
+    """Requests counted on one path since ``since`` (#455); times are seconds since 1970."""
+    path: str
+    requests: int
+    last_seen_at: Optional[int]
+    since: int
+
+    @classmethod
+    def of(cls, row: Any) -> "LinkUseRow":
         return cls(**{f.name: row[f.name] for f in fields(cls)})
 
 
@@ -791,6 +818,17 @@ class StorageBackend(Protocol):
 
     def copy_client(self, row: ClientRow) -> None:
         """Store a client as it is, id and revocation included (a copy between stores)."""
+        ...
+
+    # ---- Requests per path (capability LINK_USE, #455) ----
+    def add_link_use(self, counts: dict[str, int], now: int) -> None:
+        """Add to each path's count; ValueError for a path that is not in LINK_PATHS."""
+        ...
+
+    def list_link_use(self) -> list[LinkUseRow]: ...
+
+    def reset_link_use(self, now: int) -> None:
+        """Every path in LINK_PATHS counts from zero again, from ``now``."""
         ...
 
     # ---- Sessions + snapshots ----

@@ -42,6 +42,9 @@ from ...backends import (
     VerdictRow,
     ClientKeyKnown,
     ClientRow,
+    LINK_PATHS,
+    LinkUseRow,
+    checked_link_counts,
     PairingRow,
 )
 from ...db import KnowledgeDB, log
@@ -239,7 +242,7 @@ class SqliteStorage(TypedEntries):
     CONTRACT_VERSION: int = CONTRACT_VERSION
     capabilities: set[Capability] = {
         Capability.SESSION_HISTORY, Capability.RELATION_LIMIT, Capability.RELATION_ORIGIN,
-        Capability.RUMINATE_VERDICTS, Capability.CLIENT_REGISTRY}
+        Capability.RUMINATE_VERDICTS, Capability.CLIENT_REGISTRY, Capability.LINK_USE}
 
     def __init__(self, db_path: str | Any = ":memory:", db: Optional[KnowledgeDB] = None):
         # Either share a KnowledgeDB instance with sibling adapters, or
@@ -867,6 +870,29 @@ class SqliteStorage(TypedEntries):
         self._client_write(
             "INSERT INTO clients (id, name, spki, enrolled_at, last_seen_at, revoked_at) VALUES (?, ?, ?, ?, ?, ?)",
             (row.id, row.name, row.spki, row.enrolled_at, row.last_seen_at, row.revoked_at))
+
+    # ---- Requests per path (#455) ----
+
+    def add_link_use(self, counts: dict[str, int], now: int) -> None:
+        counts = checked_link_counts(counts)
+        with self.transaction():
+            for path, n in counts.items():
+                self._db.execute_write(
+                    "INSERT INTO link_use (path, requests, last_seen_at, since) VALUES (?, ?, ?, ?) "
+                    "ON CONFLICT(path) DO UPDATE SET requests = requests + excluded.requests, "
+                    "last_seen_at = MAX(COALESCE(last_seen_at, 0), excluded.last_seen_at)", (path, n, now, now))
+
+    def list_link_use(self) -> list[LinkUseRow]:
+        rows = self._db.execute("SELECT path, requests, last_seen_at, since FROM link_use ORDER BY path").fetchall()
+        return [LinkUseRow.of(r) for r in rows]
+
+    def reset_link_use(self, now: int) -> None:
+        with self.transaction():
+            for path in LINK_PATHS:
+                self._db.execute_write(
+                    "INSERT INTO link_use (path, requests, last_seen_at, since) VALUES (?, 0, NULL, ?) "
+                    "ON CONFLICT(path) DO UPDATE SET requests = 0, last_seen_at = NULL, since = excluded.since",
+                    (path, now))
 
     # ---- Sessions + snapshots ----
 

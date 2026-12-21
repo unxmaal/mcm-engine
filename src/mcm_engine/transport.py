@@ -31,6 +31,7 @@ from starlette.routing import Mount, Route
 from . import api as _api
 from . import clients as _clients
 from . import identity as _identity
+from . import oldpath as _oldpath
 from . import tokens as _tokens
 from .backends import Capability as _Capability
 from .principal import reset_principal as _reset_principal
@@ -409,7 +410,8 @@ def plain_warning(host: str) -> str:
         return ""
     return (f"plain HTTP is listening on {host}, beyond this machine: what clients send there is not encrypted. "
             f"It stays for now so that existing clients keep working, and from {_identity.PLAIN_OFF_RELEASE} "
-            "plain HTTP is served on loopback only. Clients should move to the TLS port.")
+            "plain HTTP is served on loopback only. `mcm-engine status` says which clients still use it "
+            "and what to do next.")
 
 
 _PEER_PROTOCOL: Any = None
@@ -515,8 +517,10 @@ def serve(
     dns_rebinding_protection: bool = True,
     tls_port: int = 0,
     identity_dir: Any = None,
+    plain_host: str = "",
 ) -> None:
-    """Run the engine over HTTP, and over TLS on tls_port when one is given. Blocks until told to stop."""
+    """Run the engine over HTTP, and over TLS on tls_port when one is given. Blocks until told to stop.
+    plain_host is where plain HTTP binds when that is not host (#455)."""
     import asyncio
     import contextlib
     import logging
@@ -524,6 +528,10 @@ def serve(
 
     import uvicorn
 
+    plain_host = plain_host or host
+    refusal = _oldpath.plain_refusal(plain_host)
+    if refusal:
+        raise _oldpath.Refused(refusal)
     _configure_transport_security(
         server,
         host=host,
@@ -532,8 +540,11 @@ def serve(
     )
     app = build_asgi_app(server, transport=transport)
     log = logging.getLogger("uvicorn.error")
-    plain_config = uvicorn.Config(app, host=host, port=port, log_level="info")
-    warning = plain_warning(host)
+    counts = _Capability.LINK_USE in getattr(server.ctx.storage, "capabilities", ())
+    tally = _oldpath.Tally(server.ctx.storage) if counts else None
+    plain_app = _oldpath.Counted(app, tally) if counts else app
+    plain_config = uvicorn.Config(plain_app, host=plain_host, port=port, log_level="info")
+    warning = plain_warning(plain_host)
     if warning:
         log.warning(warning)
     if tls_port and _Capability.CLIENT_REGISTRY not in getattr(server.ctx.storage, "capabilities", ()):
@@ -541,7 +552,11 @@ def serve(
         tls_port = 0
     if not tls_port:
         plain_config.timeout_graceful_shutdown = stop_grace()
-        uvicorn.Server(plain_config).run()
+        try:
+            uvicorn.Server(plain_config).run()
+        finally:
+            if tally:
+                tally.flush()
         return
     plain_config.timeout_graceful_shutdown = stop_grace() / 2
 
@@ -558,7 +573,8 @@ def serve(
             yield
 
     signer = _identity.ensure_signer(home)
-    gated = _clients.Gate(app, server.ctx.storage, home)
+    paired_app = _oldpath.Counted(app, tally, _oldpath.PAIRED) if counts else app
+    gated = _clients.Gate(paired_app, server.ctx.storage, home)
     plain, tls = Quiet(plain_config), Quiet(tls_config(gated, host=host, port=tls_port, ident=ident, signer=signer))
 
     def stop(sig: int, frame: Any) -> None:
@@ -570,4 +586,8 @@ def serve(
         if sig is not None:
             signal.signal(sig, stop)
     log.info("TLS on https://%s:%s, key pin %s", host, tls_port, ident.pin)
-    asyncio.run(_serve_both(plain, tls, ident, log))
+    try:
+        asyncio.run(_serve_both(plain, tls, ident, log))
+    finally:
+        if tally:
+            tally.flush()

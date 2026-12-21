@@ -48,6 +48,9 @@ from ...backends import (
     VerdictRow,
     ClientKeyKnown,
     ClientRow,
+    LINK_PATHS,
+    LinkUseRow,
+    checked_link_counts,
     PairingRow,
 )
 from ...db import log
@@ -264,6 +267,15 @@ _DDL_STATEMENTS: list[str] = [
         expires_at    BIGINT NOT NULL,
         used_at       BIGINT,
         client_id     BIGINT
+    )
+    """,
+    # #455: requests counted by the path they came in on; no address, no client, no text.
+    """
+    CREATE TABLE IF NOT EXISTS link_use (
+        path          TEXT PRIMARY KEY,
+        requests      BIGINT NOT NULL DEFAULT 0,
+        last_seen_at  BIGINT,
+        since         BIGINT NOT NULL
     )
     """,
 
@@ -498,6 +510,7 @@ _OWNED_TABLES: list[str] = [
     "ruminate_verdicts",
     "clients",
     "pairing_tokens",
+    "link_use",
     "session_metrics",
     "snapshots",
     "sessions",
@@ -650,7 +663,7 @@ class PostgresStorage(TypedEntries):
     CONTRACT_VERSION: int = CONTRACT_VERSION
     capabilities: set[Capability] = {
         Capability.SESSION_HISTORY, Capability.RELATION_LIMIT, Capability.RELATION_ORIGIN,
-        Capability.RUMINATE_VERDICTS, Capability.CLIENT_REGISTRY}
+        Capability.RUMINATE_VERDICTS, Capability.CLIENT_REGISTRY, Capability.LINK_USE}
 
     def __init__(
         self,
@@ -1339,6 +1352,32 @@ class PostgresStorage(TypedEntries):
             "INSERT INTO clients (id, name, spki, enrolled_at, last_seen_at, revoked_at) "
             "VALUES (%s, %s, %s, %s, %s, %s)",
             (row.id, row.name, row.spki, row.enrolled_at, row.last_seen_at, row.revoked_at))
+
+    # ---- Requests per path (#455) ----
+
+    def add_link_use(self, counts: dict[str, int], now: int) -> None:
+        counts = checked_link_counts(counts)
+        with self.transaction(), self._conn.cursor() as cur:
+            for path, n in sorted(counts.items()):
+                cur.execute(
+                    "INSERT INTO link_use (path, requests, last_seen_at, since) VALUES (%s, %s, %s, %s) "
+                    "ON CONFLICT (path) DO UPDATE SET requests = link_use.requests + EXCLUDED.requests, "
+                    "last_seen_at = GREATEST(COALESCE(link_use.last_seen_at, 0), EXCLUDED.last_seen_at)",
+                    (path, n, now, now))
+
+    def list_link_use(self) -> list[LinkUseRow]:
+        with self._conn.cursor() as cur:
+            cur.execute("SELECT path, requests, last_seen_at, since FROM link_use ORDER BY path")
+            rows = cur.fetchall()
+        return [LinkUseRow.of(r) for r in rows]
+
+    def reset_link_use(self, now: int) -> None:
+        with self.transaction(), self._conn.cursor() as cur:
+            for path in LINK_PATHS:
+                cur.execute(
+                    "INSERT INTO link_use (path, requests, last_seen_at, since) VALUES (%s, 0, NULL, %s) "
+                    "ON CONFLICT (path) DO UPDATE SET requests = 0, last_seen_at = NULL, since = EXCLUDED.since",
+                    (path, now))
 
     # ---- Sessions + snapshots ----
 
