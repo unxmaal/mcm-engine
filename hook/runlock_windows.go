@@ -5,6 +5,7 @@ package main
 import (
 	"errors"
 	"os"
+	"path/filepath"
 	"syscall"
 	"unsafe"
 )
@@ -24,6 +25,11 @@ const (
 
 // readPrivate is the bytes of a regular file nobody but this user can read.
 func readPrivate(path string, max int64) ([]byte, error) {
+	// The access list read is the one of the file a link leads to, not of the link.
+	path, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return nil, errors.New("cannot be read")
+	}
 	info, err := os.Stat(path)
 	if err != nil {
 		return nil, errors.New("cannot be read")
