@@ -60,7 +60,28 @@ def _beyond(port: int) -> bool:
     return any(_open(ip, port) for ip in _local_ipv4s()[:2])
 
 
-def gather(storage: Any, home: Path, *, port: int, tls_port: int, version: str,
+def _admin_at(port: int) -> bool:
+    """Whether the program on this port of this machine is the admin UI: it says so in a header."""
+    import http.client
+
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=PROBE_S)
+    try:
+        conn.request("GET", "/healthz")
+        return conn.getresponse().getheader("Mcm-Listener") == "admin"
+    except (OSError, http.client.HTTPException):
+        return False
+    finally:
+        conn.close()
+
+
+def uncovered(said: dict) -> list[dict]:
+    """Each listener open beyond this machine that is not the encrypted port: what 6.0.0 refuses."""
+    listeners = said["listeners"]
+    return [{"listener": name, "port": listeners[name]["port"]} for name in ("plain", "admin")
+            if listeners.get(name, {}).get("up") and listeners[name].get("beyond_this_machine")]
+
+
+def gather(storage: Any, home: Path, *, port: int, tls_port: int, version: str, admin_port: int = 8090,
            env: Optional[Mapping[str, str]] = None, now: Optional[int] = None) -> dict:
     """What is true of this installation right now. Reads only: no key is made and nothing is written."""
     env = os.environ if env is None else env
@@ -79,6 +100,7 @@ def gather(storage: Any, home: Path, *, port: int, tls_port: int, version: str,
         guess = f"https://{(_local_ipv4s() or ['127.0.0.1'])[0]}:{tls_port}"
         address = {"url": guess, "source": "guess_in_container" if identity._in_container() else "guess"}
     plain_up = _open("127.0.0.1", port)
+    admin_up = bool(admin_port) and _admin_at(admin_port)
     answers, shown = _key_at(tls_port) if tls_port else (False, "")
     capabilities = getattr(storage, "capabilities", ())
     rows = storage.list_clients() if Capability.CLIENT_REGISTRY in capabilities else []
@@ -93,7 +115,8 @@ def gather(storage: Any, home: Path, *, port: int, tls_port: int, version: str,
         "address": address,
         "listeners": {"encrypted": {"port": tls_port, "up": answers,
                                     "holds_key": bool(pin) and shown == pin},
-                      "plain": {"port": port, "up": plain_up, "beyond_this_machine": plain_up and _beyond(port)}},
+                      "plain": {"port": port, "up": plain_up, "beyond_this_machine": plain_up and _beyond(port)},
+                      "admin": {"port": admin_port, "up": admin_up, "beyond_this_machine": admin_up and _beyond(admin_port)}},
         "identity": {"dir": str(home), "pin": pin, "survives_restart": not lost, "why": lost},
         "clients": {"registry": Capability.CLIENT_REGISTRY in capabilities,
                     "paired": sum(1 for r in rows if r.revoked_at is None),
@@ -102,7 +125,7 @@ def gather(storage: Any, home: Path, *, port: int, tls_port: int, version: str,
         "paths": paths, "now": at,
     }
     step = next_step(said)
-    return {**said, "ready": step.done, "next": step.text}
+    return {**said, "uncovered": uncovered(said), "ready": step.done, "next": step.text}
 
 
 def next_step(said: dict) -> Step:
@@ -150,6 +173,12 @@ def next_step(said: dict) -> Step:
         return Step(f"no client has used the old address since {_when(old['since'])}. Close it: start the server "
                     "with MCM_PLAIN_HOST=127.0.0.1 (or --plain-host 127.0.0.1), and stop publishing the plain "
                     f"port. {release} refuses to start until that is done.")
+    admin = said["listeners"].get("admin", {})
+    if admin.get("up") and admin.get("beyond_this_machine"):
+        return Step(f"the admin UI on port {admin['port']} is open beyond this machine as plain HTTP with no login. "
+                    "Stop it, and start it with --host 127.0.0.1 (or MCM_ADMIN_HOST=127.0.0.1); reach it from "
+                    f"another machine with `ssh -L` or `kubectl port-forward`. {release} refuses to start it "
+                    "anywhere else.")
     return Step(f"nothing. Every client that connects is paired, and this installation is ready for {release}.", True)
 
 
@@ -200,6 +229,12 @@ def render(said: dict) -> str:
                      f"on the way. From {release} it is served on this machine only.")
     else:
         lines.append(f"Plain port {plain['port']}: up, on this machine only")
+    admin = said["listeners"].get("admin", {})
+    if admin.get("up") and admin.get("beyond_this_machine"):
+        lines.append(f"Admin UI port {admin['port']}: up, and open beyond this machine with no login. From {release} "
+                     "it is served on this machine only.")
+    elif admin.get("up"):
+        lines.append(f"Admin UI port {admin['port']}: up, on this machine only")
     if not ident["pin"]:
         lines.append(f"Server key: none yet in {ident['dir']}; the server makes it on its first start")
     elif ident["survives_restart"]:

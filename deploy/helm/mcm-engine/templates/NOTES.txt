@@ -24,14 +24,19 @@ replaced, and you would have to pair every client again each time.
 {{- end }}
 {{- end }}
 
-{{- if .Values.service.port }}
+{{- if include "mcm-engine.plainPort" . }}
 
 The old address, plain HTTP, is still published on port {{ .Values.service.port }} so that clients not yet paired
 keep working: the streamable-http MCP endpoint is at /mcp. From 6.0.0 plain HTTP is not served
 beyond the pod; `service.port=0` does that now.
 {{- end }}
 
-{{- if and .Values.service.port .Values.ingress.enabled }}
+{{- if and .Values.ingress.enabled .Values.ingress.passthrough }}
+
+The Ingress sends connections to the encrypted port, {{ .Values.service.tlsPort }}. It must pass them through untouched:
+the chart cannot check that, and how it is turned on depends on your ingress controller. If the
+Ingress ends the connection itself, clients see its key in place of the server's and refuse to connect.
+{{- else if .Values.ingress.enabled }}
 
 Reachable via Ingress at:
 {{- range .Values.ingress.hosts }}
@@ -39,7 +44,10 @@ Reachable via Ingress at:
 {{- end }}
 Ensure each Ingress host is in mcm.allowedHosts (the chart adds them automatically)
 or the DNS-rebinding guard will reject requests with 421.
-{{- else if .Values.service.port }}
+This Ingress forwards plain HTTP to the server from another pod. 6.0.0 does not serve that, and
+with mcm.pairedOnly=true this chart does not render it. Paired clients do not need it; an Ingress
+that passes encrypted connections through to port {{ .Values.service.tlsPort }} is ingress.passthrough=true.
+{{- else if include "mcm-engine.plainPort" . }}
 
 No Ingress is enabled. Reach the service in-cluster, or port-forward:
 

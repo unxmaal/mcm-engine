@@ -13,9 +13,11 @@ spec:
   {{- with .Values.ingress.className }}
   ingressClassName: {{ . }}
   {{- end }}
+  {{- if not .Values.ingress.passthrough }}
   {{- with .Values.ingress.tls }}
   tls:
     {{- toYaml . | nindent 4 }}
+  {{- end }}
   {{- end }}
   rules:
     {{- range .Values.ingress.hosts }}
@@ -29,7 +31,7 @@ spec:
               service:
                 name: {{ include "mcm-engine.fullname" $ }}
                 port:
-                  number: {{ $.Values.service.port }}
+                  number: {{ ternary $.Values.service.tlsPort $.Values.service.port (default false $.Values.ingress.passthrough) }}
           {{- end }}
     {{- end }}
 {{- end }}
