@@ -1,0 +1,1590 @@
+{
+ "replies": [
+  {
+   "reply": "YES",
+   "verdict": "yes"
+  },
+  {
+   "reply": "yes.",
+   "verdict": "yes"
+  },
+  {
+   "reply": " No\n",
+   "verdict": "no"
+  },
+  {
+   "reply": "Yes, because it names the file",
+   "verdict": "yes"
+  },
+  {
+   "reply": "<think>hmm no</think> YES",
+   "verdict": "yes"
+  },
+  {
+   "reply": "<think>a\nb</think>\nno",
+   "verdict": "no"
+  },
+  {
+   "reply": "<think>unclosed YES",
+   "verdict": "unclear"
+  },
+  {
+   "reply": "",
+   "verdict": "unclear"
+  },
+  {
+   "reply": "maybe",
+   "verdict": "unclear"
+  },
+  {
+   "reply": "Y",
+   "verdict": "unclear"
+  },
+  {
+   "reply": "yes!!",
+   "verdict": "yes"
+  },
+  {
+   "reply": "**Yes**",
+   "verdict": "yes"
+  },
+  {
+   "reply": "YE\u017f",
+   "verdict": "unclear"
+  },
+  {
+   "reply": "no\u001cyes",
+   "verdict": "no"
+  },
+  {
+   "reply": "y e s",
+   "verdict": "unclear"
+  },
+  {
+   "reply": "NO.",
+   "verdict": "no"
+  },
+  {
+   "reply": "Yes/No",
+   "verdict": "unclear"
+  },
+  {
+   "reply": "<THINK>x</THINK> yes",
+   "verdict": "unclear"
+  },
+  {
+   "reply": "\uff59\uff45\uff53",
+   "verdict": "unclear"
+  },
+  {
+   "reply": "\u00a0yes",
+   "verdict": "yes"
+  },
+  {
+   "reply": "yes\u200b",
+   "verdict": "yes"
+  },
+  {
+   "reply": "\u212a",
+   "verdict": "unclear"
+  },
+  {
+   "reply": "no\u3000yes",
+   "verdict": "no"
+  },
+  {
+   "reply": "1. yes",
+   "verdict": "unclear"
+  },
+  {
+   "reply": "\"no\"",
+   "verdict": "no"
+  }
+ ],
+ "bodies": [
+  {
+   "body": "{\"choices\": [{\"message\": {\"content\": \"YES\"}}]}",
+   "verdict": "yes"
+  },
+  {
+   "body": "{\"choices\": [{\"message\": {\"content\": \"no\"}}]}",
+   "verdict": "no"
+  },
+  {
+   "body": "{\"choices\": [{\"message\": {\"content\": \"\"}}]}",
+   "verdict": "unclear"
+  },
+  {
+   "body": "{\"choices\": [{\"message\": {\"content\": null}}]}",
+   "verdict": "unclear"
+  },
+  {
+   "body": "{\"choices\": [{\"message\": {\"content\": \"perhaps\"}}]}",
+   "verdict": "unclear"
+  },
+  {
+   "body": "{\"choices\": [{\"message\": {\"content\": [\"yes\"]}}]}",
+   "verdict": "failed"
+  },
+  {
+   "body": "{\"choices\": [{\"message\": {\"content\": 1}}]}",
+   "verdict": "failed"
+  },
+  {
+   "body": "{\"choices\": [{\"message\": {\"content\": false}}]}",
+   "verdict": "failed"
+  },
+  {
+   "body": "{\"choices\": [{\"message\": {\"content\": {\"text\": \"yes\"}}}]}",
+   "verdict": "failed"
+  },
+  {
+   "body": "{\"choices\":[]}",
+   "verdict": "failed"
+  },
+  {
+   "body": "{}",
+   "verdict": "failed"
+  },
+  {
+   "body": "not json",
+   "verdict": "failed"
+  },
+  {
+   "body": "[]",
+   "verdict": "failed"
+  },
+  {
+   "body": "null",
+   "verdict": "failed"
+  },
+  {
+   "body": "{\"choices\":[{\"message\":{}}]}",
+   "verdict": "failed"
+  },
+  {
+   "body": "{\"choices\":{\"0\":1}}",
+   "verdict": "failed"
+  },
+  {
+   "body": "{\"choices\":[null]}",
+   "verdict": "failed"
+  },
+  {
+   "body": "{\"choices\":[{\"message\":null}]}",
+   "verdict": "failed"
+  },
+  {
+   "body": "{\"choices\":[{\"message\":{\"content\":\"yes\"}}]} x",
+   "verdict": "failed"
+  },
+  {
+   "body": "{\"choices\":[{\"message\":{\"content\":\"yes\"}}],\"x\":NaN}",
+   "verdict": "failed"
+  },
+  {
+   "body": "{\"choices\":[{\"message\":{\"content\":\"no\",\"role\":\"assistant\"},\"finish_reason\":\"stop\"},{\"message\":{\"content\":\"yes\"}}],\"usage\":{\"total_tokens\":9}}",
+   "verdict": "no"
+  },
+  {
+   "body": "",
+   "verdict": "failed"
+  },
+  {
+   "body": "{\"choices\":[{\"message\":{\"content\":\"YES\"}}]}}",
+   "verdict": "failed"
+  },
+  {
+   "body": "{\"choices\":[{\"message\":{\"content\":\"YES\"}}]}]",
+   "verdict": "failed"
+  },
+  {
+   "body": "{\"choices\":[{\"message\":{\"content\":\"YES\"}}]}]}",
+   "verdict": "failed"
+  },
+  {
+   "body": "{\"choices\":[{\"message\":{\"content\":\"YES\"}}]}{\"choices\":[{\"message\":{\"content\":\"YES\"}}]}",
+   "verdict": "failed"
+  },
+  {
+   "body": "{\"choices\":[{\"message\":{\"content\":\"YES\"}}]} \n\t\r",
+   "verdict": "yes"
+  },
+  {
+   "body": " \n{\"choices\":[{\"message\":{\"content\":\"YES\"}}]}",
+   "verdict": "yes"
+  },
+  {
+   "body": "{\"choices\":[{\"message\":{\"content\":\"YES\"}}]}\u00a0",
+   "verdict": "failed"
+  },
+  {
+   "body": "\ufeff{\"choices\":[{\"message\":{\"content\":\"YES\"}}]}",
+   "verdict": "failed"
+  },
+  {
+   "body": "{\"choices\":[{\"message\":{\"content\":\"YES\"}}]}/**/",
+   "verdict": "failed"
+  },
+  {
+   "body": "{\"choices\":[{\"message\":{\"content\":\"YES\"}}]}null",
+   "verdict": "failed"
+  },
+  {
+   "body": "{\"choices\":[{\"message\":{\"content\":\"YES\"}}],\"x\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}",
+   "verdict": "failed"
+  },
+  {
+   "body": "{\"choices\":[{\"message\":{\"content\":\"YES\"}}],\"x\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}",
+   "verdict": "yes"
+  },
+  {
+   "body": "{\"choices\":[{\"message\":{\"content\":\"YES\"}}],\"x\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":1}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}",
+   "verdict": "failed"
+  },
+  {
+   "body": "{\"choices\":[{\"message\":{\"content\":\"YES\"}}],\"x\":\"[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[\"}",
+   "verdict": "yes"
+  },
+  {
+   "body": "{\"choices\":[{\"message\":{\"content\":\"YES\"}}],\"x\":\"\\\"[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[\"}",
+   "verdict": "yes"
+  },
+  {
+   "body": "[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[",
+   "verdict": "failed"
+  }
+ ],
+ "urls": [
+  {
+   "url": "http://127.0.0.1:4000/v1",
+   "host": "127.0.0.1",
+   "endpoint": "http://127.0.0.1:4000/v1/chat/completions"
+  },
+  {
+   "url": "http://[::1]:8080/v1",
+   "host": "::1",
+   "endpoint": "http://[::1]:8080/v1/chat/completions"
+  },
+  {
+   "url": "HTTP://LocalHost/v1",
+   "host": "localhost",
+   "endpoint": "HTTP://LocalHost/v1/chat/completions"
+  },
+  {
+   "url": "https://api.example.com/v1/",
+   "host": "api.example.com",
+   "endpoint": "https://api.example.com/v1/chat/completions"
+  },
+  {
+   "url": "http://studio:11434",
+   "host": "studio",
+   "endpoint": "http://studio:11434/chat/completions"
+  },
+  {
+   "url": "http://my_box.lan:1/a-b/c~d",
+   "host": "my_box.lan",
+   "endpoint": "http://my_box.lan:1/a-b/c~d/chat/completions"
+  },
+  {
+   "url": "http://user:pw@host/v1",
+   "host": null,
+   "endpoint": null
+  },
+  {
+   "url": "http://host\\@evil.example.com/v1",
+   "host": null,
+   "endpoint": null
+  },
+  {
+   "url": "127.0.0.1:4000/v1",
+   "host": null,
+   "endpoint": null
+  },
+  {
+   "url": "ftp://host/v1",
+   "host": null,
+   "endpoint": null
+  },
+  {
+   "url": "http:///v1",
+   "host": null,
+   "endpoint": null
+  },
+  {
+   "url": "http://a b/v1",
+   "host": null,
+   "endpoint": null
+  },
+  {
+   "url": "http://host/v1?x=1",
+   "host": null,
+   "endpoint": null
+  },
+  {
+   "url": "http://host/v1#frag",
+   "host": null,
+   "endpoint": null
+  },
+  {
+   "url": "http://host:notaport/v1",
+   "host": null,
+   "endpoint": null
+  },
+  {
+   "url": "http://host:99999/v1",
+   "host": null,
+   "endpoint": null
+  },
+  {
+   "url": "http://exa%6dple.com/v1",
+   "host": null,
+   "endpoint": null
+  },
+  {
+   "url": "http://::1/v1",
+   "host": null,
+   "endpoint": null
+  },
+  {
+   "url": "http://h\u00f6st/v1",
+   "host": null,
+   "endpoint": null
+  },
+  {
+   "url": "",
+   "host": null,
+   "endpoint": null
+  },
+  {
+   "url": "http://host/v1\n",
+   "host": null,
+   "endpoint": null
+  },
+  {
+   "url": " http://host/v1",
+   "host": null,
+   "endpoint": null
+  },
+  {
+   "url": "http://[::1/v1",
+   "host": null,
+   "endpoint": null
+  },
+  {
+   "url": "http://134744072/v1",
+   "host": null,
+   "endpoint": null
+  },
+  {
+   "url": "http://0x08080808/v1",
+   "host": null,
+   "endpoint": null
+  },
+  {
+   "url": "http://0X7F000001/v1",
+   "host": null,
+   "endpoint": null
+  },
+  {
+   "url": "http://0/v1",
+   "host": null,
+   "endpoint": null
+  },
+  {
+   "url": "http://010.1.1.1/v1",
+   "host": null,
+   "endpoint": null
+  },
+  {
+   "url": "http://0177.0.0.1/v1",
+   "host": null,
+   "endpoint": null
+  },
+  {
+   "url": "http://1.2.3/v1",
+   "host": null,
+   "endpoint": null
+  },
+  {
+   "url": "http://127.1/v1",
+   "host": null,
+   "endpoint": null
+  },
+  {
+   "url": "http://1.2.3.4.5/v1",
+   "host": null,
+   "endpoint": null
+  },
+  {
+   "url": "http://0x7f.1/v1",
+   "host": null,
+   "endpoint": null
+  },
+  {
+   "url": "http://127.0.0.1./v1",
+   "host": null,
+   "endpoint": null
+  },
+  {
+   "url": "http://]/v1",
+   "host": null,
+   "endpoint": null
+  },
+  {
+   "url": "http://[]/v1",
+   "host": null,
+   "endpoint": null
+  },
+  {
+   "url": "http://[localhost]/v1",
+   "host": null,
+   "endpoint": null
+  },
+  {
+   "url": "http://[1.2.3.4]/v1",
+   "host": null,
+   "endpoint": null
+  },
+  {
+   "url": "http://host:/v1x y",
+   "host": null,
+   "endpoint": null
+  },
+  {
+   "url": "http://.local/v1",
+   "host": null,
+   "endpoint": null
+  },
+  {
+   "url": "http://a..b/v1",
+   "host": null,
+   "endpoint": null
+  },
+  {
+   "url": "http://host./v1",
+   "host": null,
+   "endpoint": null
+  },
+  {
+   "url": "http://1.2.3.4.local/v1",
+   "host": "1.2.3.4.local",
+   "endpoint": "http://1.2.3.4.local/v1/chat/completions"
+  },
+  {
+   "url": "http://[::FFFF:1.2.3.4]/v1",
+   "host": "::ffff:1.2.3.4",
+   "endpoint": "http://[::FFFF:1.2.3.4]/v1/chat/completions"
+  },
+  {
+   "url": "http://cafe/v1",
+   "host": "cafe",
+   "endpoint": "http://cafe/v1/chat/completions"
+  },
+  {
+   "url": "http://0x.example/v1",
+   "host": "0x.example",
+   "endpoint": "http://0x.example/v1/chat/completions"
+  }
+ ],
+ "numbers": [
+  {
+   "text": "120",
+   "value": 120
+  },
+  {
+   "text": " 5 ",
+   "value": 5
+  },
+  {
+   "text": "0.5",
+   "value": 0.5
+  },
+  {
+   "text": "2.50",
+   "value": 2.5
+  },
+  {
+   "text": "",
+   "value": null
+  },
+  {
+   "text": "abc",
+   "value": null
+  },
+  {
+   "text": "0",
+   "value": null
+  },
+  {
+   "text": "0.0",
+   "value": null
+  },
+  {
+   "text": "-3",
+   "value": null
+  },
+  {
+   "text": "1e2",
+   "value": null
+  },
+  {
+   "text": "1_0",
+   "value": null
+  },
+  {
+   "text": "0x10",
+   "value": null
+  },
+  {
+   "text": "inf",
+   "value": null
+  },
+  {
+   "text": "nan",
+   "value": null
+  },
+  {
+   "text": ".5",
+   "value": null
+  },
+  {
+   "text": "5.",
+   "value": null
+  },
+  {
+   "text": "+5",
+   "value": null
+  },
+  {
+   "text": "\u0665",
+   "value": null
+  },
+  {
+   "text": "99999999999",
+   "value": null
+  }
+ ],
+ "dials": [
+  {
+   "url": "http://127.0.0.1:8080/v1",
+   "mode": "local",
+   "declared": "",
+   "key": false,
+   "plain": false,
+   "resolves": {},
+   "why": "",
+   "dial": [
+    "127.0.0.1"
+   ],
+   "noted": false
+  },
+  {
+   "url": "http://127.8.9.1:8080/v1",
+   "mode": "local",
+   "declared": "",
+   "key": false,
+   "plain": false,
+   "resolves": {},
+   "why": "",
+   "dial": [
+    "127.8.9.1"
+   ],
+   "noted": false
+  },
+  {
+   "url": "http://[::1]:8080/v1",
+   "mode": "local",
+   "declared": "",
+   "key": false,
+   "plain": false,
+   "resolves": {},
+   "why": "",
+   "dial": [
+    "::1"
+   ],
+   "noted": false
+  },
+  {
+   "url": "http://10.1.2.3:8080/v1",
+   "mode": "local",
+   "declared": "",
+   "key": false,
+   "plain": false,
+   "resolves": {},
+   "why": "",
+   "dial": [
+    "10.1.2.3"
+   ],
+   "noted": false
+  },
+  {
+   "url": "http://172.16.0.1:8080/v1",
+   "mode": "local",
+   "declared": "",
+   "key": false,
+   "plain": false,
+   "resolves": {},
+   "why": "",
+   "dial": [
+    "172.16.0.1"
+   ],
+   "noted": false
+  },
+  {
+   "url": "http://172.31.255.254:8080/v1",
+   "mode": "local",
+   "declared": "",
+   "key": false,
+   "plain": false,
+   "resolves": {},
+   "why": "",
+   "dial": [
+    "172.31.255.254"
+   ],
+   "noted": false
+  },
+  {
+   "url": "http://192.168.1.5:8080/v1",
+   "mode": "local",
+   "declared": "",
+   "key": false,
+   "plain": false,
+   "resolves": {},
+   "why": "",
+   "dial": [
+    "192.168.1.5"
+   ],
+   "noted": false
+  },
+  {
+   "url": "http://169.254.1.1:8080/v1",
+   "mode": "local",
+   "declared": "",
+   "key": false,
+   "plain": false,
+   "resolves": {},
+   "why": "",
+   "dial": [
+    "169.254.1.1"
+   ],
+   "noted": false
+  },
+  {
+   "url": "http://[fe80::1]:8080/v1",
+   "mode": "local",
+   "declared": "",
+   "key": false,
+   "plain": false,
+   "resolves": {},
+   "why": "",
+   "dial": [
+    "fe80::1"
+   ],
+   "noted": false
+  },
+  {
+   "url": "http://[fd00::1]:8080/v1",
+   "mode": "local",
+   "declared": "",
+   "key": false,
+   "plain": false,
+   "resolves": {},
+   "why": "",
+   "dial": [
+    "fd00::1"
+   ],
+   "noted": false
+  },
+  {
+   "url": "http://[fc00::1]:8080/v1",
+   "mode": "local",
+   "declared": "",
+   "key": false,
+   "plain": false,
+   "resolves": {},
+   "why": "",
+   "dial": [
+    "fc00::1"
+   ],
+   "noted": false
+  },
+  {
+   "url": "http://[::ffff:10.0.0.1]:8080/v1",
+   "mode": "local",
+   "declared": "",
+   "key": false,
+   "plain": false,
+   "resolves": {},
+   "why": "",
+   "dial": [
+    "10.0.0.1"
+   ],
+   "noted": false
+  },
+  {
+   "url": "http://[::ffff:127.0.0.1]:8080/v1",
+   "mode": "local",
+   "declared": "",
+   "key": false,
+   "plain": false,
+   "resolves": {},
+   "why": "",
+   "dial": [
+    "127.0.0.1"
+   ],
+   "noted": false
+  },
+  {
+   "url": "http://172.32.0.1:8080/v1",
+   "mode": "local",
+   "declared": "",
+   "key": false,
+   "plain": false,
+   "resolves": {},
+   "why": "not_local",
+   "dial": null,
+   "noted": false
+  },
+  {
+   "url": "http://[::ffff:8.8.8.8]:8080/v1",
+   "mode": "local",
+   "declared": "",
+   "key": false,
+   "plain": false,
+   "resolves": {},
+   "why": "not_local",
+   "dial": null,
+   "noted": false
+  },
+  {
+   "url": "http://8.8.8.8:8080/v1",
+   "mode": "local",
+   "declared": "",
+   "key": false,
+   "plain": false,
+   "resolves": {},
+   "why": "not_local",
+   "dial": null,
+   "noted": false
+  },
+  {
+   "url": "http://[2001:4860:4860::8888]:8080/v1",
+   "mode": "local",
+   "declared": "",
+   "key": false,
+   "plain": false,
+   "resolves": {},
+   "why": "not_local",
+   "dial": null,
+   "noted": false
+  },
+  {
+   "url": "http://100.64.0.1:8080/v1",
+   "mode": "local",
+   "declared": "",
+   "key": false,
+   "plain": false,
+   "resolves": {},
+   "why": "not_local",
+   "dial": null,
+   "noted": false
+  },
+  {
+   "url": "http://198.18.0.1:8080/v1",
+   "mode": "local",
+   "declared": "",
+   "key": false,
+   "plain": false,
+   "resolves": {},
+   "why": "not_local",
+   "dial": null,
+   "noted": false
+  },
+  {
+   "url": "http://192.0.2.1:8080/v1",
+   "mode": "local",
+   "declared": "",
+   "key": false,
+   "plain": false,
+   "resolves": {},
+   "why": "not_local",
+   "dial": null,
+   "noted": false
+  },
+  {
+   "url": "http://0.0.0.0:8080/v1",
+   "mode": "local",
+   "declared": "",
+   "key": false,
+   "plain": false,
+   "resolves": {},
+   "why": "not_local",
+   "dial": null,
+   "noted": false
+  },
+  {
+   "url": "http://[::]:8080/v1",
+   "mode": "local",
+   "declared": "",
+   "key": false,
+   "plain": false,
+   "resolves": {},
+   "why": "not_local",
+   "dial": null,
+   "noted": false
+  },
+  {
+   "url": "http://240.0.0.1:8080/v1",
+   "mode": "local",
+   "declared": "",
+   "key": false,
+   "plain": false,
+   "resolves": {},
+   "why": "not_local",
+   "dial": null,
+   "noted": false
+  },
+  {
+   "url": "http://11.0.0.1:8080/v1",
+   "mode": "local",
+   "declared": "",
+   "key": false,
+   "plain": false,
+   "resolves": {},
+   "why": "not_local",
+   "dial": null,
+   "noted": false
+  },
+  {
+   "url": "http://192.169.0.1:8080/v1",
+   "mode": "local",
+   "declared": "",
+   "key": false,
+   "plain": false,
+   "resolves": {},
+   "why": "not_local",
+   "dial": null,
+   "noted": false
+  },
+  {
+   "url": "http://169.255.0.1:8080/v1",
+   "mode": "local",
+   "declared": "",
+   "key": false,
+   "plain": false,
+   "resolves": {},
+   "why": "not_local",
+   "dial": null,
+   "noted": false
+  },
+  {
+   "url": "http://[fec0::1]:8080/v1",
+   "mode": "local",
+   "declared": "",
+   "key": false,
+   "plain": false,
+   "resolves": {},
+   "why": "not_local",
+   "dial": null,
+   "noted": false
+  },
+  {
+   "url": "http://[fbff::1]:8080/v1",
+   "mode": "local",
+   "declared": "",
+   "key": false,
+   "plain": false,
+   "resolves": {},
+   "why": "not_local",
+   "dial": null,
+   "noted": false
+  },
+  {
+   "url": "http://localhost:11434/v1",
+   "mode": "local",
+   "declared": "",
+   "key": false,
+   "plain": false,
+   "resolves": {
+    "localhost": [
+     "::1",
+     "127.0.0.1"
+    ]
+   },
+   "why": "",
+   "dial": [
+    "::1",
+    "127.0.0.1"
+   ],
+   "noted": false
+  },
+  {
+   "url": "HTTP://LocalHost/v1",
+   "mode": "local",
+   "declared": "",
+   "key": false,
+   "plain": false,
+   "resolves": {
+    "localhost": [
+     "127.0.0.1"
+    ]
+   },
+   "why": "",
+   "dial": [
+    "127.0.0.1"
+   ],
+   "noted": false
+  },
+  {
+   "url": "http://localhost/v1",
+   "mode": "local",
+   "declared": "",
+   "key": false,
+   "plain": false,
+   "resolves": {
+    "localhost": [
+     "8.8.8.8"
+    ]
+   },
+   "why": "not_local",
+   "dial": null,
+   "noted": false
+  },
+  {
+   "url": "http://ollama.internal:11434",
+   "mode": "local",
+   "declared": "",
+   "key": false,
+   "plain": false,
+   "resolves": {
+    "ollama.internal": [
+     "203.0.113.7"
+    ]
+   },
+   "why": "not_local",
+   "dial": null,
+   "noted": false
+  },
+  {
+   "url": "http://ollama.internal:11434",
+   "mode": "local",
+   "declared": "",
+   "key": false,
+   "plain": false,
+   "resolves": {
+    "ollama.internal": [
+     "192.168.1.20"
+    ]
+   },
+   "why": "",
+   "dial": [
+    "192.168.1.20"
+   ],
+   "noted": false
+  },
+  {
+   "url": "http://ai",
+   "mode": "local",
+   "declared": "",
+   "key": false,
+   "plain": false,
+   "resolves": {
+    "ai": [
+     "198.51.100.1"
+    ]
+   },
+   "why": "not_local",
+   "dial": null,
+   "noted": false
+  },
+  {
+   "url": "http://studio:11434",
+   "mode": "local",
+   "declared": "",
+   "key": false,
+   "plain": false,
+   "resolves": {
+    "studio": [
+     "10.0.0.9"
+    ]
+   },
+   "why": "",
+   "dial": [
+    "10.0.0.9"
+   ],
+   "noted": false
+  },
+  {
+   "url": "http://evil.com.lan",
+   "mode": "local",
+   "declared": "",
+   "key": false,
+   "plain": false,
+   "resolves": {
+    "evil.com.lan": [
+     "93.184.216.34"
+    ]
+   },
+   "why": "not_local",
+   "dial": null,
+   "noted": false
+  },
+  {
+   "url": "http://1.2.3.4.local",
+   "mode": "local",
+   "declared": "",
+   "key": false,
+   "plain": false,
+   "resolves": {
+    "1.2.3.4.local": [
+     "1.2.3.4"
+    ]
+   },
+   "why": "not_local",
+   "dial": null,
+   "noted": false
+  },
+  {
+   "url": "http://x.home.arpa",
+   "mode": "local",
+   "declared": "",
+   "key": false,
+   "plain": false,
+   "resolves": {
+    "x.home.arpa": [
+     "2001:db8::1"
+    ]
+   },
+   "why": "not_local",
+   "dial": null,
+   "noted": false
+  },
+  {
+   "url": "http://nas.lan",
+   "mode": "local",
+   "declared": "",
+   "key": false,
+   "plain": false,
+   "resolves": {
+    "nas.lan": [
+     "192.168.1.5",
+     "2001:db8::5"
+    ]
+   },
+   "why": "",
+   "dial": [
+    "192.168.1.5"
+   ],
+   "noted": false
+  },
+  {
+   "url": "http://nas.lan",
+   "mode": "local",
+   "declared": "",
+   "key": false,
+   "plain": false,
+   "resolves": {
+    "nas.lan": [
+     "2001:db8::5",
+     "192.168.1.5",
+     "fd00::5",
+     "192.168.1.5"
+    ]
+   },
+   "why": "",
+   "dial": [
+    "192.168.1.5",
+    "fd00::5"
+   ],
+   "noted": false
+  },
+  {
+   "url": "http://mapped.lan",
+   "mode": "local",
+   "declared": "",
+   "key": false,
+   "plain": false,
+   "resolves": {
+    "mapped.lan": [
+     "::ffff:10.0.0.1"
+    ]
+   },
+   "why": "",
+   "dial": [
+    "10.0.0.1"
+   ],
+   "noted": false
+  },
+  {
+   "url": "http://zoned.lan",
+   "mode": "local",
+   "declared": "",
+   "key": false,
+   "plain": false,
+   "resolves": {
+    "zoned.lan": [
+     "fe80::1%en0"
+    ]
+   },
+   "why": "",
+   "dial": [
+    "fe80::1"
+   ],
+   "noted": false
+  },
+  {
+   "url": "http://gone.lan",
+   "mode": "local",
+   "declared": "",
+   "key": false,
+   "plain": false,
+   "resolves": {},
+   "why": "unresolved",
+   "dial": null,
+   "noted": false
+  },
+  {
+   "url": "http://empty.lan",
+   "mode": "local",
+   "declared": "",
+   "key": false,
+   "plain": false,
+   "resolves": {
+    "empty.lan": []
+   },
+   "why": "unresolved",
+   "dial": null,
+   "noted": false
+  },
+  {
+   "url": "http://junk.lan",
+   "mode": "local",
+   "declared": "",
+   "key": false,
+   "plain": false,
+   "resolves": {
+    "junk.lan": [
+     "not an address"
+    ]
+   },
+   "why": "unresolved",
+   "dial": null,
+   "noted": false
+  },
+  {
+   "url": "http://example.com/v1",
+   "mode": "local",
+   "declared": "",
+   "key": false,
+   "plain": false,
+   "resolves": {
+    "example.com": [
+     "93.184.216.34"
+    ]
+   },
+   "why": "not_local",
+   "dial": null,
+   "noted": false
+  },
+  {
+   "url": "http://gpu.example.com/v1",
+   "mode": "local",
+   "declared": "gpu.example.com",
+   "key": false,
+   "plain": false,
+   "resolves": {
+    "gpu.example.com": [
+     "93.184.216.34"
+    ]
+   },
+   "why": "",
+   "dial": null,
+   "noted": true
+  },
+  {
+   "url": "http://GPU.Example.com/v1",
+   "mode": "local",
+   "declared": " other.example.com , Gpu.example.COM ",
+   "key": false,
+   "plain": false,
+   "resolves": {},
+   "why": "",
+   "dial": null,
+   "noted": true
+  },
+  {
+   "url": "http://gpu.example.com/v1",
+   "mode": "local",
+   "declared": "other.example.com",
+   "key": false,
+   "plain": false,
+   "resolves": {
+    "gpu.example.com": [
+     "93.184.216.34"
+    ]
+   },
+   "why": "not_local",
+   "dial": null,
+   "noted": false
+  },
+  {
+   "url": "http://8.8.8.8/v1",
+   "mode": "local",
+   "declared": "8.8.8.8",
+   "key": false,
+   "plain": false,
+   "resolves": {},
+   "why": "",
+   "dial": null,
+   "noted": true
+  },
+  {
+   "url": "http://10.0.0.1/v1",
+   "mode": "local",
+   "declared": "10.0.0.1",
+   "key": false,
+   "plain": false,
+   "resolves": {},
+   "why": "",
+   "dial": [
+    "10.0.0.1"
+   ],
+   "noted": false
+  },
+  {
+   "url": "http://box.lan/v1",
+   "mode": "local",
+   "declared": "box.lan",
+   "key": false,
+   "plain": false,
+   "resolves": {
+    "box.lan": [
+     "10.0.0.2"
+    ]
+   },
+   "why": "",
+   "dial": [
+    "10.0.0.2"
+   ],
+   "noted": false
+  },
+  {
+   "url": "http://judge.example.com/v1",
+   "mode": "hosted",
+   "declared": "",
+   "key": false,
+   "plain": false,
+   "resolves": {
+    "judge.example.com": [
+     "93.184.216.34"
+    ]
+   },
+   "why": "",
+   "dial": null,
+   "noted": false
+  },
+  {
+   "url": "https://judge.example.com/v1",
+   "mode": "hosted",
+   "declared": "",
+   "key": true,
+   "plain": false,
+   "resolves": {},
+   "why": "",
+   "dial": null,
+   "noted": false
+  },
+  {
+   "url": "http://10.0.0.1/v1",
+   "mode": "hosted",
+   "declared": "",
+   "key": false,
+   "plain": false,
+   "resolves": {},
+   "why": "",
+   "dial": null,
+   "noted": false
+  },
+  {
+   "url": "http://127.0.0.1:4000/v1",
+   "mode": "local",
+   "declared": "",
+   "key": true,
+   "plain": false,
+   "resolves": {},
+   "why": "",
+   "dial": [
+    "127.0.0.1"
+   ],
+   "noted": false
+  },
+  {
+   "url": "http://[::1]:4000/v1",
+   "mode": "local",
+   "declared": "",
+   "key": true,
+   "plain": false,
+   "resolves": {},
+   "why": "",
+   "dial": [
+    "::1"
+   ],
+   "noted": false
+  },
+  {
+   "url": "http://192.168.1.20:4000/v1",
+   "mode": "local",
+   "declared": "",
+   "key": true,
+   "plain": false,
+   "resolves": {},
+   "why": "key_plain",
+   "dial": null,
+   "noted": false
+  },
+  {
+   "url": "http://192.168.1.20:4000/v1",
+   "mode": "local",
+   "declared": "",
+   "key": true,
+   "plain": true,
+   "resolves": {},
+   "why": "",
+   "dial": [
+    "192.168.1.20"
+   ],
+   "noted": false
+  },
+  {
+   "url": "https://192.168.1.20:4000/v1",
+   "mode": "local",
+   "declared": "",
+   "key": true,
+   "plain": false,
+   "resolves": {},
+   "why": "",
+   "dial": [
+    "192.168.1.20"
+   ],
+   "noted": false
+  },
+  {
+   "url": "http://192.168.1.20:4000/v1",
+   "mode": "local",
+   "declared": "",
+   "key": false,
+   "plain": false,
+   "resolves": {},
+   "why": "",
+   "dial": [
+    "192.168.1.20"
+   ],
+   "noted": false
+  },
+  {
+   "url": "http://8.8.8.8/v1",
+   "mode": "local",
+   "declared": "",
+   "key": true,
+   "plain": false,
+   "resolves": {},
+   "why": "not_local",
+   "dial": null,
+   "noted": false
+  },
+  {
+   "url": "http://localhost:4000/v1",
+   "mode": "local",
+   "declared": "",
+   "key": true,
+   "plain": false,
+   "resolves": {
+    "localhost": [
+     "127.0.0.1",
+     "192.168.1.4"
+    ]
+   },
+   "why": "",
+   "dial": [
+    "127.0.0.1"
+   ],
+   "noted": false
+  },
+  {
+   "url": "http://gateway.lan:4000/v1",
+   "mode": "local",
+   "declared": "",
+   "key": true,
+   "plain": false,
+   "resolves": {
+    "gateway.lan": [
+     "192.168.1.4"
+    ]
+   },
+   "why": "key_plain",
+   "dial": null,
+   "noted": false
+  },
+  {
+   "url": "http://gateway.lan:4000/v1",
+   "mode": "local",
+   "declared": "",
+   "key": true,
+   "plain": false,
+   "resolves": {
+    "gateway.lan": [
+     "93.184.216.34"
+    ]
+   },
+   "why": "not_local",
+   "dial": null,
+   "noted": false
+  },
+  {
+   "url": "http://judge.example.com/v1",
+   "mode": "hosted",
+   "declared": "",
+   "key": true,
+   "plain": false,
+   "resolves": {
+    "judge.example.com": [
+     "93.184.216.34"
+    ]
+   },
+   "why": "key_plain",
+   "dial": null,
+   "noted": false
+  },
+  {
+   "url": "http://judge.example.com/v1",
+   "mode": "hosted",
+   "declared": "",
+   "key": true,
+   "plain": false,
+   "resolves": {},
+   "why": "unresolved",
+   "dial": null,
+   "noted": false
+  },
+  {
+   "url": "http://judge.example.com/v1",
+   "mode": "hosted",
+   "declared": "",
+   "key": true,
+   "plain": true,
+   "resolves": {},
+   "why": "",
+   "dial": null,
+   "noted": false
+  },
+  {
+   "url": "http://tunnel.example.com/v1",
+   "mode": "hosted",
+   "declared": "",
+   "key": true,
+   "plain": false,
+   "resolves": {
+    "tunnel.example.com": [
+     "127.0.0.1"
+    ]
+   },
+   "why": "",
+   "dial": [
+    "127.0.0.1"
+   ],
+   "noted": false
+  },
+  {
+   "url": "http://10.0.0.1/v1",
+   "mode": "hosted",
+   "declared": "",
+   "key": true,
+   "plain": false,
+   "resolves": {},
+   "why": "key_plain",
+   "dial": null,
+   "noted": false
+  },
+  {
+   "url": "http://gpu.example.com/v1",
+   "mode": "local",
+   "declared": "gpu.example.com",
+   "key": true,
+   "plain": false,
+   "resolves": {
+    "gpu.example.com": [
+     "192.168.1.9"
+    ]
+   },
+   "why": "key_plain",
+   "dial": null,
+   "noted": false
+  },
+  {
+   "url": "http://gpu.example.com/v1",
+   "mode": "local",
+   "declared": "gpu.example.com",
+   "key": true,
+   "plain": false,
+   "resolves": {
+    "gpu.example.com": [
+     "127.0.0.1"
+    ]
+   },
+   "why": "",
+   "dial": [
+    "127.0.0.1"
+   ],
+   "noted": false
+  },
+  {
+   "url": "http://gpu.example.com/v1",
+   "mode": "local",
+   "declared": "gpu.example.com",
+   "key": true,
+   "plain": false,
+   "resolves": {
+    "gpu.example.com": [
+     "93.184.216.34"
+    ]
+   },
+   "why": "key_plain",
+   "dial": null,
+   "noted": false
+  },
+  {
+   "url": "http://gpu.example.com/v1",
+   "mode": "local",
+   "declared": "gpu.example.com",
+   "key": true,
+   "plain": false,
+   "resolves": {},
+   "why": "unresolved",
+   "dial": null,
+   "noted": false
+  },
+  {
+   "url": "http://gpu.example.com/v1",
+   "mode": "local",
+   "declared": "gpu.example.com",
+   "key": true,
+   "plain": true,
+   "resolves": {},
+   "why": "",
+   "dial": null,
+   "noted": true
+  },
+  {
+   "url": "https://gpu.example.com/v1",
+   "mode": "local",
+   "declared": "gpu.example.com",
+   "key": true,
+   "plain": false,
+   "resolves": {},
+   "why": "",
+   "dial": null,
+   "noted": true
+  }
+ ]
+}

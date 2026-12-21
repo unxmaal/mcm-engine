@@ -5,7 +5,9 @@ import hashlib
 import re
 from typing import Iterable
 
-from . import ruminate, ruminate_judge as rj, ruminate_links as rl
+from datetime import datetime, timezone
+
+from . import ruminate, ruminate_judge as rj, ruminate_links as rl, ruminate_report as rr
 from .tunables import env_int
 
 VERSION = 1
@@ -13,11 +15,14 @@ QUESTIONS_BATCH = env_int("MCM_RUMINATE_QUESTIONS_BATCH", 20)
 QUESTIONS_MAX = env_int("MCM_RUMINATE_QUESTIONS_MAX", 50)
 QUESTIONS_BYTES = env_int("MCM_RUMINATE_QUESTIONS_BYTES", 65536)
 RECALL_MAX = 200
+REPORT_ANSWERS_MAX = 5000
 SAID = ("yes", "no", "unclear", "failed")
 JUDGE = re.compile(r"none|local:\S+|hosted:[^\s:]+:\S+")
 RUN_ID = re.compile(r"rum-\d{8}T\d{6}Z-[0-9a-f]{8}")
 _NAME = re.compile(r"([a-z]+)#(\d+)")
 _KEPT: dict = {}
+_SIGS: dict = {}
+SIGNATURES_MAX = 20000
 
 
 class StepError(RuntimeError):
@@ -65,18 +70,17 @@ def claim(storage, run_id: str, judge: str) -> str:
 
 def questions(storage, judge: str, *, limit: int = 0, project: str = "", run_id: str = "") -> dict:
     """The next pairs this judge has not answered, as the model is to be sent them. Reads only. With a run
-    named, a pair that run already got an unclear answer on is not sent again."""
+    named, a pair that run already got an unclear answer on is not sent again; with none, the reply names one."""
     judge = _judge(judge)
     skip = rl.settled(storage)
     seen = {}
-    if run_id and judge != "none" and rl._remembers(storage):
-        claim(storage, run_id, judge)
+    named, run_id = bool(run_id), claim(storage, run_id, judge)
+    if named and judge != "none" and rl._remembers(storage):
         seen = {((v.source_type, v.source_id), (v.target_type, v.target_id)): (v.source_rev, v.target_rev)
                 for v in storage.list_verdicts(judge=rl.memory_of(judge))
                 if v.run_id == run_id and v.verdict == "unclear"}
-    elif run_id:
-        claim(storage, run_id, judge)
-    head = {"version": VERSION, "judge": judge, "question_rev": rj.question_rev(), "system": rj.SYSTEM}
+    head = {"version": VERSION, "judge": judge, "run_id": run_id, "question_rev": rj.question_rev(),
+            "system": rj.SYSTEM}
     if judge == "none":
         return {**head, "questions": [], "more": False, "remembered": 0}
     n = max(1, min(limit if limit and limit > 0 else QUESTIONS_BATCH, QUESTIONS_MAX))
@@ -149,3 +153,33 @@ def undo(storage, run_id: str) -> dict:
         raise StepError("bad_run", "run_id is not one this server gave")
     n = rl.undo(storage, run_id)
     return {"run_id": run_id, "removed": n, "text": f"Run {run_id}: {n} links removed"}
+
+
+def report(storage, judge: str = "none", *, project: str = "", limit: int = 0, days: int = 0, as_of: str = "",
+           answers: Iterable = (), question_rev: str = "", final: bool = False) -> dict:
+    """Duplicates and dead weight, for someone to act on. Writes nothing and keeps nothing: with a model judge
+    the reply carries the next pairs to ask, and the client sends every answer it has with each call."""
+    judge = _judge(judge)
+    rows = list(answers) if isinstance(answers, (list, tuple)) else None
+    if rows is None or len(rows) > REPORT_ANSWERS_MAX:
+        raise StepError("too_many", f"at most {REPORT_ANSWERS_MAX} answers a call")
+    if rows and judge == "none":
+        raise StepError("bad_judge", "none asks nothing, so it has no answers")
+    if rows and question_rev != rr.question_rev():
+        raise StepError("question_changed", "the question's wording changed; ask for the report again")
+    try:
+        now = datetime.fromisoformat(as_of).replace(tzinfo=timezone.utc) if as_of else None
+    except (TypeError, ValueError):
+        raise StepError("bad_date", "as_of is a date, YYYY-MM-DD") from None
+    asker = None
+    if judge != "none":
+        room = 0 if final else max(1, min(QUESTIONS_BATCH, QUESTIONS_MAX))
+        asker = rr.Posted(rows, limit if limit and limit > 0 else None, room, QUESTIONS_BYTES, _SIGS)
+    doc = rr.report(ruminate.reads_of(storage), None, judge, project=project, days=days if days and days > 0 else None,
+                    now=now, asker=asker, shortlists=_lists, sigs=_SIGS)
+    # Signatures are most of a report's time (#440); the oldest go when there are too many.
+    for key in list(_SIGS)[:max(0, len(_SIGS) - SIGNATURES_MAX)]:
+        del _SIGS[key]
+    return {"version": VERSION, **doc, "question_rev": rr.question_rev(), "system": rr.SAME,
+            "questions": asker.questions if asker else [], "more": bool(asker and asker.more),
+            **({"refused": asker.refused()} if asker and asker.refused() else {}), "text": rr.format_report(doc)}

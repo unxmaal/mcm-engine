@@ -112,11 +112,24 @@ class _UnionFind:
 NEAR_DUPLICATE = 0.9
 
 
-def pair_similarity(a: str, b: str, *, signature=None, min_entropy: Optional[float] = None) -> Optional[float]:
+def _weighed(text: str, kept: Optional[dict]) -> tuple:
+    """A text's entropy and a digest of its normalized form; worked out once a text when kept is given."""
+    key = ("weighed", hashlib.sha256(text.encode("utf-8")).digest())
+    if kept is not None and key in kept:
+        return kept[key]
+    out = (shannon_entropy(text), hashlib.sha256(normalize(text).encode("utf-8")).digest())
+    if kept is not None:
+        kept[key] = out
+    return out
+
+
+def pair_similarity(a: str, b: str, *, signature=None, min_entropy: Optional[float] = None,
+                    kept: Optional[dict] = None) -> Optional[float]:
     """The estimate find_near_duplicates verifies one pair with; None when either text is too thin to compare."""
-    if min(shannon_entropy(a), shannon_entropy(b)) < (MIN_ENTROPY if min_entropy is None else min_entropy):
+    (ea, na), (eb, nb) = _weighed(a, kept), _weighed(b, kept)
+    if min(ea, eb) < (MIN_ENTROPY if min_entropy is None else min_entropy):
         return None
-    if normalize(a) == normalize(b):
+    if na == nb:
         return 1.0
     signature = signature or minhash_signature
     return _signature_similarity(signature(a), signature(b))
