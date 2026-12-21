@@ -422,6 +422,22 @@ def cmd_ruminate_report(args):
     print(_json.dumps(doc, indent=2) if args.json else ruminate_report.format_report(doc))
 
 
+def cmd_ruminate_wait(args):
+    """Time each rumination call through a running server, and a search beside it (#440)."""
+    import json as _json
+    from .eval import ruminate_wait
+
+    try:
+        batches = tuple(int(b) for b in args.batch.split(","))
+        if not batches or min(batches) < 1 or args.repeat < 1:
+            raise ValueError("--batch and --repeat are 1 or more")
+        doc = ruminate_wait.measure(args.url, batches=batches, repeat=args.repeat, query=args.query)
+    except (ruminate_wait.WaitError, ValueError, KeyError) as e:
+        print(f"ruminate wait: {e}", file=sys.stderr)
+        sys.exit(2)
+    print(_json.dumps(doc, indent=2) if args.json else ruminate_wait.format_report(doc))
+
+
 def cmd_ruminate_sample(args):
     """Write pairs to label by hand (#404): open problems, each with its first candidate and one other."""
     import json as _json
@@ -2657,6 +2673,15 @@ def main():
             sp.add_argument("--project", default="", help="only this project's entries and those with none")
         sp.add_argument("--json", action="store_true")
         sp.set_defaults(func=fn)
+
+    ru_wait = ru_sub.add_parser("wait", help="time each rumination call through a running server, and a search "
+                                             "sent beside it (#440); what it writes it takes back")
+    ru_wait.add_argument("--url", required=True, help="the server, as http://127.0.0.1:PORT")
+    ru_wait.add_argument("--batch", default="5,10,20", help="batch sizes to time, comma separated")
+    ru_wait.add_argument("--repeat", type=int, default=3)
+    ru_wait.add_argument("--query", default="error", help="the search sent beside each call")
+    ru_wait.add_argument("--json", action="store_true")
+    ru_wait.set_defaults(func=cmd_ruminate_wait)
 
     hs_parser = subparsers.add_parser(
         "hook-switches", help="List each smart-hook stage's switch, its default and whether "
