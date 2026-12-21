@@ -277,8 +277,7 @@ mcm-engine serve --project-root /path/to/project \
   A server started before its database answers keeps running: `/healthz` says 200, `/readyz`
   says 503 with `waiting for the database at HOST/NAME: ...`, the log says the same every
   30 seconds, and the store is started by a try every 2 seconds. It is ready within 20
-  seconds of the database answering (each try first asks, on a connection of its own, whether
-  the database can be reached). A database that goes away later is waited for the same way.
+  seconds of the database answering. A database that goes away later is waited for the same way.
 - Optional bearer-token auth: `MCM_AUTH_REQUIRED=true` (mint tokens with `mcm-engine mint-token`).
   Only the postgres store keeps bearer tokens. A good token is served; a missing, unknown or
   revoked one is `401` with a JSON `error`; a token store that cannot be read is `503`. On a

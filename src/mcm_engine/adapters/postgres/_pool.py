@@ -156,7 +156,7 @@ def _wrap(method):
 
 # Public methods that must NOT borrow a connection (they manage the pool itself,
 # or otherwise don't touch a connection).
-_NO_BORROW = frozenset({"close", "ping"})  # ping asks whether a connection can be made at all
+_NO_BORROW = frozenset({"close"})
 
 
 def pooled_adapter(cls):

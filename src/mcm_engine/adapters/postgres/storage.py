@@ -724,12 +724,6 @@ class PostgresStorage(TypedEntries):
         with self._pool.connection() as conn:
             return tokens.validate_token(conn, plaintext)
 
-    def ping(self) -> None:
-        """Raise unless the database accepts a connection now; on one of its own, so the pool is not waited on (#459)."""
-        from ...dbwait import PING_S
-
-        self._psycopg.connect(self._dsn, connect_timeout=max(1, int(PING_S))).close()
-
     def ensure_schema(self, *, dry_run: Optional[Callable[[], None]] = None) -> None:
         """Bring the store to this version. The whole start is the one
         transaction of this call's connection: a refusal leaves the store as it
