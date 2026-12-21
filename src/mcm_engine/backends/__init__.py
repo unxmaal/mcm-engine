@@ -393,6 +393,7 @@ class RelationOriginRow:
     created_at: Optional[datetime] = None
     ended_reason: Optional[str] = None
     ended_at: Optional[datetime] = None
+    answered_by: Optional[str] = None
 
 
 @dataclass
@@ -410,6 +411,7 @@ class VerdictRow:
     run_id: Optional[str] = None
     id: int = 0
     created_at: Optional[datetime] = None
+    answered_by: Optional[str] = None
 
 
 @dataclass
@@ -757,11 +759,12 @@ class StorageBackend(Protocol):
 
     def insert_relation_with_origin(
         self, row: RelationRow, origin: str, run_id: str,
-        source_rev: Optional[str], target_rev: Optional[str],
+        source_rev: Optional[str], target_rev: Optional[str], answered_by: Optional[str] = None,
     ) -> Optional[int]:
         """Capability RELATION_ORIGIN: insert the relation and its origin row
         atomically. Returns the relation id, or None with nothing written if the
-        relation exists or an end names no entry. ``row.id`` is not used."""
+        relation exists or an end names no entry. ``row.id`` is not used.
+        ``answered_by`` is the model that gave the judge's answer, None when unknown."""
         ...
 
     def list_relation_origins(self, *, run_id: Optional[str] = None,

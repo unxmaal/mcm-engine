@@ -12,6 +12,7 @@ from .backends import Capability, EntityType, RelationRow, VerdictRow
 STALE = "stale"
 REMOVED = "removed"
 STATES = ("standing", "stale", "removed")
+NOT_RECORDED = "(not recorded)"
 
 
 class LinkError(RuntimeError):
@@ -73,7 +74,7 @@ def write(storage, doc: dict, run_id: str) -> dict:
         row = RelationRow(id=0, source_type=EntityType(a[0]), source_id=a[1], target_type=EntityType(b[0]),
                           target_id=b[1], relation=f["relation"], note=f["reason"])
         made = storage.insert_relation_with_origin(row, f"ruminator:{f['judge']}", run_id,
-                                                   f["source_rev"], f["target_rev"])
+                                                   f["source_rev"], f["target_rev"], answered_by=f.get("answered_by") or None)
         written += bool(made)
         refused += not made
     rows = []
@@ -81,7 +82,7 @@ def write(storage, doc: dict, run_id: str) -> dict:
         a, b = _ref(v["source"]), _ref(v["target"])
         rows.append(VerdictRow(source_type=a[0], source_id=a[1], target_type=b[0], target_id=b[1], judge=memory_of(doc["judge"]),
                                verdict=v["verdict"], source_rev=v["source_rev"], target_rev=v["target_rev"],
-                               run_id=run_id))
+                               run_id=run_id, answered_by=v.get("answered_by") or None))
     return {"run_id": run_id, "written": written, "refused": refused,
             "recorded": storage.record_verdicts(rows) if rows else 0}
 
@@ -122,15 +123,16 @@ def audit(storage, reads) -> dict:
 
     def blank() -> dict:
         return {"links": 0, **{s: 0 for s in STATES}}
-    total, by_origin, by_run, ended = blank(), {}, {}, {}
+    total, by_origin, by_run, by_model, ended = blank(), {}, {}, {}, {}
     for o in storage.list_relation_origins():
         if o.ended_reason and o.ended_reason != REMOVED:
             ended[o.ended_reason] = ended.get(o.ended_reason, 0) + 1
     for o, state in _states(storage, reads):
-        for bucket in (total, by_origin.setdefault(o.origin, blank()), by_run.setdefault(o.run_id, blank())):
+        for bucket in (total, by_origin.setdefault(o.origin, blank()), by_run.setdefault(o.run_id, blank()),
+                       by_model.setdefault(o.answered_by or NOT_RECORDED, blank())):
             bucket["links"] += 1
             bucket[state] += 1
-    return {**total, "ended": ended, "by_origin": by_origin, "by_run": by_run}
+    return {**total, "ended": ended, "by_origin": by_origin, "by_run": by_run, "by_model": by_model}
 
 
 def settle(storage, reads) -> int:
@@ -148,6 +150,7 @@ def format_audit(doc: dict) -> str:
     if doc["ended"]:
         lines.append("  ended by the ruminator: " + ", ".join(f"{k} {v}" for k, v in sorted(doc["ended"].items())))
     lines += ["By who made them"] + [line(k, v) for k, v in sorted(doc["by_origin"].items())]
+    lines += ["By the model that answered"] + [line(k, v) for k, v in sorted(doc.get("by_model", {}).items())]
     lines += ["By run"] + [line(k, v) for k, v in sorted(doc["by_run"].items())]
     return "\n".join(lines)
 

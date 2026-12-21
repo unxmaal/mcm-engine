@@ -32,11 +32,17 @@ RELATED_MAX = env_int("MCM_RUMINATE_RELATED_MAX", 5)
 MARKS = "marks"
 REPLY_MAX = 1 << 20
 REPLY_DEPTH = 64
+BODY_MAX = 4096
+MODEL_MAX = 128
+RESERVED = frozenset({"model", "messages", "stream"})
+ANSWER_KEYS = ("answer", "verdict")
 _FOLD = {c: c + 32 for c in range(65, 91)}
 _HOST = re.compile(r"[a-z0-9._\-]+")
 _NUMERIC = re.compile(r"0[xX][0-9a-fA-F]*|[0-9]+")
 _URL = re.compile(r"[Hh][Tt][Tt][Pp][Ss]?://[A-Za-z0-9.\-_:\[\]]+(/[A-Za-z0-9.\-_~/]*)?")
 _NUMBER = re.compile(r"[0-9]+(\.[0-9]+)?")
+_HEADER = re.compile(r"[A-Za-z0-9\-]{1,64}")
+_THINK = re.compile(r"<think>.*?</think>", re.S)
 LOCAL_NETS = tuple(ipaddress.ip_network(n) for n in (
     "127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "::1/128", "fc00::/7", "fe80::/10"))
 LOOPBACK_NETS = tuple(ipaddress.ip_network(n) for n in ("127.0.0.0/8", "::1/128"))
@@ -50,6 +56,15 @@ SYSTEM = (
 
 class JudgeError(RuntimeError):
     """The judge could not be set up or reached."""
+
+
+BODY_WHY = {
+    "too_big": f"MCM_RUMINATE_JUDGE_BODY is over {BODY_MAX} bytes",
+    "too_deep": "MCM_RUMINATE_JUDGE_BODY is nested too deeply",
+    "not_json": "MCM_RUMINATE_JUDGE_BODY is not JSON",
+    "not_object": "MCM_RUMINATE_JUDGE_BODY must be a JSON object, such as {\"seed\": 1}",
+    "reserved": "MCM_RUMINATE_JUDGE_BODY may not set model, messages or stream: the judge sets those",
+}
 
 
 def _name(ref: tuple) -> str:
@@ -89,11 +104,93 @@ def question(problem, note, tie) -> dict:
             "NOTE": _excerpt(ruminate.text_of(note), marks, CANDIDATE_CHARS)}
 
 
+def _word(value) -> str:
+    """yes or no for a string that is that word whatever its case, or for a boolean; else nothing."""
+    if isinstance(value, bool):
+        return "yes" if value else "no"
+    if isinstance(value, str):
+        said = value.strip().translate(_FOLD)
+        return said if said in ("yes", "no") else ""
+    return ""
+
+
+def _structured(text: str) -> str:
+    """The answer of a reply that is exactly one JSON object with an answer key; else nothing."""
+    if not text.startswith("{") or _too_deep(text.encode("utf-8", "replace")):
+        return ""
+    try:
+        doc = json.loads(text, parse_constant=_strict)
+    except (ValueError, RecursionError):
+        return ""
+    found = {_word(doc[k]) for k in ANSWER_KEYS if isinstance(doc, dict) and k in doc} - {""}
+    return found.pop() if len(found) == 1 else ""
+
+
+def reading(reply: str) -> str:
+    """yes, no or unclear, or failed when the model said nothing. A JSON object with an answer key is its answer;
+    anything else is read by its first word."""
+    text = _THINK.sub(" ", reply or "")
+    if not text.split():
+        return "failed"
+    said = _structured(text.strip())
+    if said:
+        return said
+    word = "".join(c for c in text.split()[0] if c.isascii() and c.isalpha()).lower()
+    return word if word in ("yes", "no") else "unclear"
+
+
 def verdict(reply: str) -> Optional[bool]:
     """Yes, no, or None for anything that is not one of the two words."""
-    text = re.sub(r"<think>.*?</think>", " ", reply or "", flags=re.S)
-    word = "".join(c for c in (text.split() or [""])[0] if c.isascii() and c.isalpha()).lower()
-    return {"yes": True, "no": False}.get(word)
+    return {"yes": True, "no": False}.get(reading(reply))
+
+
+def parse_extra(text: str) -> tuple:
+    """The fields MCM_RUMINATE_JUDGE_BODY adds to the request, and why not when it may not (a word, "" when it may)."""
+    text = (text or "").strip()
+    if not text:
+        return {}, ""
+    raw = text.encode("utf-8", "replace")
+    if len(raw) > BODY_MAX:
+        return {}, "too_big"
+    if _too_deep(raw):
+        return {}, "too_deep"
+    try:
+        doc = json.loads(text, parse_constant=_strict)
+    except (ValueError, RecursionError):
+        return {}, "not_json"
+    if not isinstance(doc, dict):
+        return {}, "not_object"
+    if any(k.translate(_FOLD) in RESERVED for k in doc):
+        return {}, "reserved"
+    return doc, ""
+
+
+def header_name(text: str) -> Optional[str]:
+    """The reply header that names the answering model: "" for none, None for a name that is not a header's."""
+    text = (text or "").strip()
+    if not text:
+        return ""
+    return text if _HEADER.fullmatch(text) else None
+
+
+def clean_model(value) -> str:
+    """A model name as text only: printable ASCII, at most MODEL_MAX characters. Never read for a decision."""
+    if not isinstance(value, str):
+        return ""
+    return "".join(c for c in value if " " <= c <= "~")[:MODEL_MAX].strip(" ")
+
+
+def answered_by(body_model, header_values) -> str:
+    """The model that answered: the first value of the named header when it has one, else the reply's own field."""
+    for value in list(header_values)[:1]:
+        if clean_model(value):
+            return clean_model(value)
+    return clean_model(body_model)
+
+
+class Reply(str):
+    """The words of a model's reply, and the name of the model that gave them."""
+    model = ""
 
 
 def by_marks(tie) -> list:
@@ -274,20 +371,27 @@ def _too_deep(raw: bytes) -> bool:
     return False
 
 
-def _content(raw: bytes) -> str:
-    """The words of a chat completion; anything else raises one of the errors ask counts as a failed answer."""
+def _parse(raw: bytes) -> tuple:
+    """The words of a chat completion and the model field it names; anything else raises one of the errors ask
+    counts as a failed answer."""
     if len(raw) > REPLY_MAX:
         raise ValueError("too large")
     if _too_deep(raw):
         raise ValueError("too deep")
-    content = json.loads(raw.decode("utf-8"), parse_constant=_strict)["choices"][0]["message"]["content"]
+    doc = json.loads(raw.decode("utf-8"), parse_constant=_strict)
+    content = doc["choices"][0]["message"]["content"]
     if content is not None and not isinstance(content, str):
         raise TypeError("content")
-    return content or ""
+    return content or "", doc.get("model") if isinstance(doc, dict) else None
+
+
+def _content(raw: bytes) -> str:
+    return _parse(raw)[0]
 
 
 def _model_judge(endpoint: str, model: str, key: str, timeout: float, max_tokens: int,
-                 system: Optional[str] = None, proxied: bool = False, route=None) -> Callable[[dict], str]:
+                 system: Optional[str] = None, proxied: bool = False, route=None, extra: Optional[dict] = None,
+                 header: str = "") -> Callable[[dict], str]:
     # The request goes to the address given and nowhere else: no redirect, and a proxy only for a hosted judge.
     handlers = [_NoRedirect] + ([] if proxied and route is None else [urllib.request.ProxyHandler({})])
     if route is not None:
@@ -295,14 +399,18 @@ def _model_judge(endpoint: str, model: str, key: str, timeout: float, max_tokens
     opener = urllib.request.build_opener(*handlers)
 
     def ask(q: dict) -> str:
-        body = json.dumps({"model": model, "temperature": 0, "max_tokens": max_tokens,
+        body = json.dumps({"temperature": 0, "max_tokens": max_tokens, **(extra or {}), "model": model,
                            "messages": [{"role": "system", "content": system or SYSTEM},
                                         {"role": "user", "content": json.dumps(q)}]}).encode("utf-8")
         headers = {"Content-Type": "application/json", **({"Authorization": f"Bearer {key}"} if key else {})}
         try:
             with opener.open(urllib.request.Request(endpoint, data=body, headers=headers), timeout=timeout) as resp:
                 raw = resp.read(REPLY_MAX + 1)
-            return _content(raw)
+                named = resp.headers.get_all(header) or [] if header else []
+            content, said = _parse(raw)
+            out = Reply(content)
+            out.model = answered_by(said, named)
+            return out
         except urllib.error.HTTPError as e:
             raise JudgeError(f"the judge answered {e.code}") from None
         except (OSError, ValueError, KeyError, IndexError, TypeError, RecursionError, http.client.HTTPException) as e:
@@ -319,6 +427,13 @@ def plan(mode: str, env: Mapping[str, str]) -> dict:
     if not model:
         raise JudgeError(f"judge {mode} needs MCM_RUMINATE_JUDGE_MODEL")
     endpoint, host = _address(url)
+    extra, why = parse_extra(env.get("MCM_RUMINATE_JUDGE_BODY", ""))
+    if why:
+        raise JudgeError(BODY_WHY[why])
+    header = header_name(env.get("MCM_RUMINATE_JUDGE_MODEL_HEADER", ""))
+    if header is None:
+        raise JudgeError("MCM_RUMINATE_JUDGE_MODEL_HEADER must be the name of a header: letters, digits and hyphens, at "
+                         "most 64")
     # A host is ASCII, and Go and Python fold other letters differently, so only A to Z is folded.
     declared = {h.strip().translate(_FOLD) for h in env.get("MCM_RUMINATE_JUDGE_LOCAL_HOSTS", "").split(",") if h.strip()}
     key = env.get("MCM_RUMINATE_JUDGE_KEY", "")
@@ -328,6 +443,7 @@ def plan(mode: str, env: Mapping[str, str]) -> dict:
         return _route(host, port, mode, declared, key_plain)
     dial, noted = route(urlparse(url).port or (80 if url[:5].lower() == "http:" else 443))
     return {"endpoint": endpoint, "host": host, "model": model, "key": key, "dial": dial, "noted": noted,
+            "extra": extra, "header": header,
             "route": route if dial is not None else None,
             "identity": f"local:{model}" if mode == "local" else f"hosted:{host}:{model}"}
 
@@ -345,7 +461,8 @@ def make_judge(mode: str, env: Mapping[str, str], system: Optional[str] = None) 
               "its address was not checked", file=sys.stderr)
     tokens = int(_amount(env.get("MCM_RUMINATE_JUDGE_MAX_TOKENS", ""), 16))
     ask = _model_judge(p["endpoint"], p["model"], p["key"], _amount(env.get("MCM_RUMINATE_JUDGE_TIMEOUT", ""), 120.0),
-                       tokens if tokens >= 1 else 16, system, proxied=mode == "hosted", route=p["route"])
+                       tokens if tokens >= 1 else 16, system, proxied=mode == "hosted", route=p["route"],
+                       extra=p["extra"], header=p["header"])
     return ask, p["identity"]
 
 
@@ -373,15 +490,16 @@ class _Asker:
 
     def __init__(self, ask: Optional[Callable[[dict], str]], remembered: Optional[Mapping] = None):
         self.ask, self.asked, self.unclear, self.failed, self.streak, self.stopped = ask, 0, 0, 0, 0, ""
-        self.remembered, self.recalled, self.verdicts, self.waiting = remembered or {}, 0, [], 0
+        self.remembered, self.recalled, self.verdicts, self.waiting, self.model = remembered or {}, 0, [], 0, ""
 
     def reply(self, problem, note, tie) -> str:
         """yes, no, unclear or failed; nothing when the pair was not put to the model."""
         try:
-            said = verdict(self.ask(question(problem, note, tie)))
+            got = self.ask(question(problem, note, tie))
         except JudgeError:
             return "failed"
-        return "unclear" if said is None else "yes" if said else "no"
+        self.model = clean_model(getattr(got, "model", ""))
+        return reading(got)
 
     def knows(self, problem, note) -> bool:
         """This judge already said no to the pair as it reads now."""
@@ -403,6 +521,7 @@ class _Asker:
         if self.knows(problem, note):
             self.recalled += 1
             return False
+        self.model = ""
         said = "" if self.stopped else self.reply(problem, note, tie)
         self.asked += bool(said)
         if said == "failed":
@@ -415,7 +534,7 @@ class _Asker:
         self.unclear += said == "unclear"
         if said in ("yes", "no", "unclear"):
             self.verdicts.append({"source": _name(key[0]), "target": _name(key[1]), "verdict": said,
-                                  "source_rev": revs[0], "target_rev": revs[1]})
+                                  "source_rev": revs[0], "target_rev": revs[1], "answered_by": self.model or None})
         if said not in ("yes", "no"):
             self.waiting += 1
             return None
@@ -460,11 +579,12 @@ class Replay(_Asker):
         key, revs = _pair(problem, note)
         if key not in self.posted:
             return ""
-        said, *theirs = self.posted[key]
+        said, *theirs, model = self.posted[key]
         self.used.add(key)
         if tuple(theirs) != revs:
             self.changed += 1
             return ""
+        self.model = model or ""
         return said
 
 
@@ -495,10 +615,10 @@ def run(source, ask: Optional[Callable[[dict], str]], identity: str, *, project:
                    key=lambda e: (not _open_problem(e), _stamp(e) if _open_problem(e) else "", e.kind, e.id))
     asker, found, read, held = asker or _Asker(ask, remembered), {}, 0, set()
 
-    def note(a, b, relation, reason, judge):
+    def note(a, b, relation, reason, judge, model=None):
         found.setdefault(frozenset((a, b)), {
             "source": _name(a), "target": _name(b), "relation": relation, "reason": reason, "judge": judge,
-            "source_rev": revision(by_ref[a]), "target_rev": revision(by_ref[b])})
+            "source_rev": revision(by_ref[a]), "target_rev": revision(by_ref[b]), "answered_by": model})
     for anchor in order:
         ref = (anchor.kind, anchor.id)
         ties, room = [], PACKET_CANDIDATES
@@ -524,7 +644,8 @@ def run(source, ask: Optional[Callable[[dict], str]], identity: str, *, project:
             if said:
                 if found.pop(pair, None):
                     related.subtract(pair)
-                note(tie.ref, ref, "fixes", "the judge read the note as the cause or fix of the problem", identity)
+                note(tie.ref, ref, "fixes", "the judge read the note as the cause or fix of the problem", identity,
+                     asker.model or None)
             elif said is None:
                 held.add(pair)
             elif by_marks(tie) and pair not in found and pair not in held and max(related[ref], related[tie.ref]) < RELATED_MAX:

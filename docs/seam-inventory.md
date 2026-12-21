@@ -1065,3 +1065,13 @@ reads `entries` and consults it for visibility, rank terms and the hit text.
   client writes share, and `copy_client` carries the column in the INSERT it
   already had. Postgres adds the column with `ADD COLUMN IF NOT EXISTS` in
   its DDL list.
+
+## Addendum: the model that answered (issue #491)
+
+- `schema.py`: 81 → 82. Schema 32 adds `answered_by` (null unless the reply
+  named a model) to `relation_origins` and `ruminate_verdicts`: the columns are
+  in the `CORE_SCHEMA` text for a new store, and the v31→v32 migration is one
+  ALTER, looped over the two tables, for an older one.
+- `adapters/sqlite/storage.py` and `adapters/postgres/storage.py`: unchanged
+  in count. The origin and verdict INSERTs and the origin copy carry the new
+  column; Postgres adds it with `ADD COLUMN IF NOT EXISTS` in its DDL list.

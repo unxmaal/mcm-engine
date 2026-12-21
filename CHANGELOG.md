@@ -39,6 +39,18 @@ versioning.
   together.
 
 ### Added
+- **The rumination judge takes extra request fields, names the model that answered, and reads a
+  structured answer** (#491, part of #404). `MCM_RUMINATE_JUDGE_BODY` is a JSON object merged
+  into the request (a reasoning model behind llama.cpp needs `{"chat_template_kwargs":
+  {"enable_thinking": false}}`); it may not set `model`, `messages` or `stream`, is at most
+  4096 bytes, and a bad one stops the run before any request, naming the setting and never
+  printing it. The model that answered (the reply's `model`, or the header
+  `MCM_RUMINATE_JUDGE_MODEL_HEADER` names, which wins) is sent with each answer and stored with
+  each recorded answer and each fixes link (schema 32, `answered_by`, null when none was named).
+  `ruminate links` and `ruminate report` show it, and `mcm-hook status` says once when a
+  scheduled run's model differs from the last run's. A reply that is one JSON object with an
+  `answer` or `verdict` of yes or no is that answer, and an empty reply is a failed answer, never
+  a no. A server older than this ignores the extra field; a client older than this sends none.
 - **The admin pages over the paired link: `mcm-hook admin`** (#475). The server serves them
   under `/admin` on the encrypted port to a paired client that carries the admin mark
   (`mcm-engine clients admin NAME`, `--off` to clear, shown in `clients list`; schema 31,

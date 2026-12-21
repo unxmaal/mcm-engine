@@ -258,11 +258,12 @@ type rumQuestion struct {
 }
 
 type rumAnswer struct {
-	Source    string `json:"source"`
-	Target    string `json:"target"`
-	SourceRev string `json:"source_rev"`
-	TargetRev string `json:"target_rev"`
-	Verdict   string `json:"verdict"`
+	Source     string `json:"source"`
+	Target     string `json:"target"`
+	SourceRev  string `json:"source_rev"`
+	TargetRev  string `json:"target_rev"`
+	Verdict    string `json:"verdict"`
+	AnsweredBy string `json:"answered_by,omitempty"`
 }
 
 type rumTally struct {
@@ -279,6 +280,26 @@ type rumTally struct {
 	Related  int            `json:"related"`
 	Waiting  int            `json:"waiting"`
 	Stopped  string         `json:"stopped"`
+	// Models are the models that answered, once each in the order first seen; seq is every change of model.
+	Models []string `json:"answered_by,omitempty"`
+	seq    []string
+}
+
+// see keeps the model that gave an answer, when the reply named one.
+func (t *rumTally) see(model string) {
+	if model == "" {
+		return
+	}
+	known := false
+	for _, m := range t.Models {
+		known = known || m == model
+	}
+	if !known {
+		t.Models = append(t.Models, model)
+	}
+	if len(t.seq) == 0 || t.seq[len(t.seq)-1] != model {
+		t.seq = append(t.seq, model)
+	}
 }
 
 // asker puts questions to the judge one at a time and keeps the failures in a row; it is shared by run and report.
@@ -289,6 +310,8 @@ type asker struct {
 	streak  int
 	why     string
 	stopped string
+	// model is the one that gave the answer last asked for; empty when the reply named none or was not an answer.
+	model string
 }
 
 func newAsker(j *judge, e rumIO) *asker {
@@ -304,14 +327,18 @@ func newAsker(j *judge, e rumIO) *asker {
 
 // ask is yes, no, unclear or failed; nothing when the run was stopped while the model was thinking.
 func (a *asker) ask(ctx context.Context, system, user string) string {
-	reply, err := a.j.ask(ctx, system, user)
+	a.model = ""
+	reply, err := a.j.exchange(ctx, system, user)
 	if ctx.Err() != nil {
 		a.stopped = "interrupted"
 		return ""
 	}
 	if err == nil {
-		a.streak = 0
-		return judgeVerdict(reply)
+		if said := judgeVerdict(reply.Text); said != "failed" {
+			a.streak, a.model = 0, reply.Model
+			return said
+		}
+		err = errors.New("the judge answered with nothing")
 	}
 	a.streak++
 	a.why = err.Error()
@@ -468,7 +495,8 @@ func rumRunTo(ctx context.Context, e rumIO, flags map[string]string, tally *rumT
 			if said == "" {
 				break
 			}
-			answers = append(answers, rumAnswer{q.Source, q.Target, q.SourceRev, q.TargetRev, said})
+			answers = append(answers, rumAnswer{q.Source, q.Target, q.SourceRev, q.TargetRev, said, asked.model})
+			tally.see(asked.model)
 			tally.Asked++
 			switch said {
 			case "yes":
@@ -548,6 +576,9 @@ func rumRunTo(ctx context.Context, e rumIO, flags map[string]string, tally *rumT
 		}
 		if mode != "none" {
 			fmt.Fprintf(e.out, "asked %d: yes %d, no %d, unclear %d, failed %d\n", tally.Asked, tally.Yes, tally.No, tally.Unclear, tally.Failed)
+			if len(tally.Models) > 0 {
+				fmt.Fprintf(e.out, "answered by %s\n", strings.Join(tally.Models, ", "))
+			}
 			fmt.Fprintf(e.out, "fixes links written %d; answers remembered %d; answers the server refused %d%s\n", tally.Written, tally.Recorded, refused, why)
 		}
 		if marked != "" {
@@ -579,11 +610,12 @@ func rumReport(ctx context.Context, e rumIO, flags map[string]string) int {
 	}
 	asked := newAsker(j, e)
 	type answer struct {
-		A       string `json:"a"`
-		B       string `json:"b"`
-		ARev    string `json:"a_rev"`
-		BRev    string `json:"b_rev"`
-		Verdict string `json:"verdict"`
+		A          string `json:"a"`
+		B          string `json:"b"`
+		ARev       string `json:"a_rev"`
+		BRev       string `json:"b_rev"`
+		Verdict    string `json:"verdict"`
+		AnsweredBy string `json:"answered_by,omitempty"`
 	}
 	answers, seen, final, rev := []answer{}, map[string]bool{}, false, ""
 	for {
@@ -619,7 +651,7 @@ func rumReport(ctx context.Context, e rumIO, flags map[string]string) int {
 				asked.explain()
 				return asked.code()
 			}
-			answers = append(answers, answer{q.A, q.B, q.ARev, q.BRev, said})
+			answers = append(answers, answer{q.A, q.B, q.ARev, q.BRev, said, asked.model})
 			if asked.stopped != "" {
 				break
 			}

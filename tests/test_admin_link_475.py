@@ -53,7 +53,7 @@ def _enrolled(storage, name: str = "a", spki: str = "sha256:" + "1" * 64):
 def test_the_schema_number():
     from mcm_engine.schema import CORE_VERSION
 
-    assert CORE_VERSION == 31
+    assert CORE_VERSION == 32
 
 
 @pytest.mark.parametrize("backend", BACKENDS)

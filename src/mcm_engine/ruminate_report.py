@@ -11,7 +11,7 @@ from typing import Callable, Iterable, Optional
 from . import dedup, ruminate
 from .eval import click_labels
 from .ruminate_judge import (ANCHOR_CHARS, MAX_FAILURES, PACKET_CANDIDATES, JudgeError, _excerpt, _name, _share,
-                             _stamp, revision, verdict)
+                             _stamp, clean_model, reading, revision)
 from .tunables import env_int
 
 DEAD_DAYS = env_int("MCM_RUMINATE_DEAD_DAYS", 90)
@@ -48,7 +48,7 @@ class _Same:
         self.ask, self.limit, self.sigs = ask, limit, {} if sigs is None else sigs
         self.pace: Optional[ruminate.Slice] = None
         self.asked = self.unclear = self.failed = self.streak = 0
-        self.stopped = ""
+        self.stopped, self.models = "", {}
 
     def _sig(self, text: str) -> tuple:
         key = hashlib.sha256(text.encode("utf-8")).digest()
@@ -78,7 +78,10 @@ class _Same:
         """yes, no or unclear from the model; failed when it could not be read; nothing when it was not asked."""
         self.asked += 1
         try:
-            said = verdict(self.ask(q))
+            got = self.ask(q)
+            said = reading(got)
+            if said == "failed":
+                raise JudgeError("the judge answered with nothing")
         except JudgeError:
             self.failed += 1
             self.streak += 1
@@ -86,11 +89,18 @@ class _Same:
                 self.stopped = "judge_failed"
             return "failed"
         self.streak = 0
-        self.unclear += said is None
-        return "unclear" if said is None else "yes" if said else "no"
+        self.unclear += said == "unclear"
+        self.model(getattr(got, "model", ""))
+        return said
+
+    def model(self, name) -> None:
+        name = clean_model(name)
+        if name:
+            self.models[name] = self.models.get(name, 0) + 1
 
     def counts(self) -> dict:
-        return {"asked": self.asked, "unclear": self.unclear, "failed": self.failed, "stopped": self.stopped}
+        return {"asked": self.asked, "unclear": self.unclear, "failed": self.failed, "stopped": self.stopped,
+                **({"answered_by": dict(sorted(self.models.items()))} if self.models else {})}
 
 
 class Posted(_Same):
@@ -108,7 +118,11 @@ class Posted(_Same):
             except (KeyError, TypeError):
                 self.bad += 1
                 continue
-            self.posted[key] = (row["verdict"], row["a_rev"], row["b_rev"])
+            model = row.get("answered_by")
+            if model is not None and not isinstance(model, str):
+                self.bad += 1
+                continue
+            self.posted[key] = (row["verdict"], row["a_rev"], row["b_rev"], model)
 
     def refused(self) -> int:
         """Answers that fit no pair as it reads now."""
@@ -117,11 +131,12 @@ class Posted(_Same):
     def said(self, a, b, q: dict) -> str:
         key, revs = (_name((a.kind, a.id)), _name((b.kind, b.id))), (revision(a), revision(b))
         got = self.posted.get(key)
-        if got and got[1:] == revs:
+        if got and got[1:3] == revs:
             self.used.add(key)
             self.asked += 1
             self.unclear += got[0] == "unclear"
             self.failed += got[0] == "failed"
+            self.model(got[3])
             return got[0]
         if self.limit is not None and self.asked + len(self.questions) >= self.limit:
             return ""
@@ -277,7 +292,8 @@ def format_report(doc: dict) -> str:
              f"{doc['entries']} live entries as of {doc['as_of']}; nothing was changed",
              f"  duplicates: {len(dup['pairs'])} proposed from {dup['candidates']} candidate pairs of one kind "
              f"(model asked {dup['asked']} times; unclear answers: {dup['unclear']}; failures: {dup['failed']}; "
-             f"pairs not read: {dup['unread']})",
+             f"pairs not read: {dup['unread']})"
+             + (f"; answered by {', '.join(f'{k} ({v})' for k, v in dup['answered_by'].items())}" if dup.get("answered_by") else ""),
              f"  dead weight: {dead['proposed']} proposed (older than {dead['days']} days, never hit or not since, "
              "never reinforced, not pinned, no relation)"
              + ("" if dead["fetched"] is None else f"; {dead['fetched']} more were opened in a session and left out, "

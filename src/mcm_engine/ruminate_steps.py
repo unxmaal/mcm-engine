@@ -131,8 +131,12 @@ def _posted(rows: Iterable) -> tuple:
                 or not all(isinstance(row.get(k), str) for k in ("source_rev", "target_rev"))):
             bad += 1
             continue
+        model = row.get("answered_by")
+        if model is not None and not isinstance(model, str):
+            bad += 1
+            continue
         key = tuple((m.group(1), int(m.group(2))) for m in names)
-        posted[key] = (row["verdict"], row["source_rev"], row["target_rev"])
+        posted[key] = (row["verdict"], row["source_rev"], row["target_rev"], rj.clean_model(model))
     return posted, bad
 
 
