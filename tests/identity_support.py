@@ -81,7 +81,9 @@ class Served:
         self.port, self.tls_port = free_port(), (free_port() if tls else 0)
         self.log = tmp / "serve.log"
         (tmp / "mcm-engine.yaml").write_text("project_name: t\ndb_path: t.db\n" + config, encoding="utf-8")
-        child = {**os.environ, "MCM_IDENTITY_DIR": str(self.identity), "PYTHONUNBUFFERED": "1", **(env or {})}
+        # A short grace: a connection a test forgot costs a second at stop, not the wait below (#446).
+        child = {**os.environ, "MCM_IDENTITY_DIR": str(self.identity), "PYTHONUNBUFFERED": "1",
+                 "MCM_STOP_GRACE": "2", **(env or {})}
         self.out = self.log.open("w", encoding="utf-8")
         self.proc = subprocess.Popen(
             [sys.executable, "-m", "mcm_engine.cli", "serve", "--config", str(tmp / "mcm-engine.yaml"),
