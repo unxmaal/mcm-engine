@@ -25,6 +25,14 @@ from ...db import KnowledgeDB, build_fts_queries, build_like_patterns, sanitize_
 from ...entries import KINDS
 from ...schema import entries_fts_table
 
+UNPARSED = ("fts5:", "no such column", "unterminated string", "unknown special query", "malformed match")
+
+
+def _unparsed(e: sqlite3.OperationalError) -> bool:
+    """Whether the index refused the query's wording; anything else is the store failing."""
+    return any(s in str(e).lower() for s in UNPARSED)
+
+
 class SqliteSearch:
     """SearchBackend on the embedded SQLite reference."""
 
@@ -73,7 +81,9 @@ class SqliteSearch:
                 ).fetchall()
                 if rows:
                     break
-            except sqlite3.OperationalError:
+            except sqlite3.OperationalError as e:
+                if not _unparsed(e):
+                    raise
                 continue
         like_patterns = build_like_patterns(query)
         if not rows and like_patterns:
@@ -141,7 +151,9 @@ class SqliteSearch:
                     f"WHERE {scope.fts_table} MATCH ? ORDER BY rank LIMIT ?",
                     (fts_query, limit),
                 ).fetchall()
-            except sqlite3.OperationalError:
+            except sqlite3.OperationalError as e:
+                if not _unparsed(e):
+                    raise
                 rows = []
 
         # LIKE fallback.

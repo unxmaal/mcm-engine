@@ -4,9 +4,11 @@ Hit counts are bumped as a live search bumps them: run it on a copy."""
 from __future__ import annotations
 
 import asyncio
+import json
 import statistics
 import threading
 import time
+import urllib.request
 from contextlib import contextmanager
 from typing import Any, Iterator
 
@@ -241,6 +243,18 @@ async def _http(server, probe: Probe, queries: list[str], repeat: int, limit: in
         await asyncio.to_thread(call_tools, url, [args(q) for q in qs], timeout=120)
         return (time.perf_counter() - t0) * 1000
 
+    def post(q: str) -> None:
+        req = urllib.request.Request(f"http://127.0.0.1:{port}/api/v1/call/search", method="POST",
+                                     data=json.dumps(args(q)[1]).encode("utf-8"),
+                                     headers={"content-type": "application/json"})
+        with urllib.request.urlopen(req, timeout=120) as reply:
+            json.load(reply)["text"]
+
+    async def through_api(qs: list[str]) -> float:
+        t0 = time.perf_counter()
+        await asyncio.gather(*[asyncio.to_thread(post, q) for q in qs])
+        return (time.perf_counter() - t0) * 1000
+
     try:
         deadline = time.monotonic() + 30
         while not uv.started:
@@ -248,12 +262,25 @@ async def _http(server, probe: Probe, queries: list[str], repeat: int, limit: in
                 raise RuntimeError("search-bench: the HTTP server did not start")
             await asyncio.sleep(0.02)
         await lookup(queries[:1])
-        session, one, many = [], [], []
-        peak = 0
+        await through_api(queries[:1])
+        session, one, many, api_one, api_many = [], [], [], [], []
+        peak = api_peak = 0
+        api_same = api_serial_same = True
         for _ in range(repeat):
             session.append(await lookup([]))
             for q in dict.fromkeys(queries):
                 one.append(await lookup([q]))
+            probe.take()
+            for q in queries:
+                api_one.append(await through_api([q]))
+            want = _ids_by_query(probe.take()["found"])
+            for q in reversed(queries):  # the control: a search moves hit counts, so order alone can change a result
+                api_one.append(await through_api([q]))
+            api_serial_same = (_ids_by_query(probe.take()["found"]) == want) and api_serial_same
+            api_many.append(await through_api(queries))
+            got = probe.take()
+            api_peak = max(api_peak, got["peak"])
+            api_same = (_ids_by_query(got["found"]) == want) and api_same
             probe.take()
             many.append(await lookup(queries))
             peak = max(peak, probe.take()["peak"])
@@ -262,7 +289,9 @@ async def _http(server, probe: Probe, queries: list[str], repeat: int, limit: in
         await serving
     one_ms, n_ms = statistics.median(one), statistics.median(many)
     return {"n": len(queries), "session_ms": statistics.median(session), "one_ms": one_ms,
-            "n_ms": n_ms, "in_flight": peak, "n_over_one": n_ms / one_ms}
+            "n_ms": n_ms, "in_flight": peak, "n_over_one": n_ms / one_ms,
+            "api_one_ms": statistics.median(api_one), "api_n_ms": statistics.median(api_many),
+            "api_in_flight": api_peak, "api_same_ids": api_same, "api_serial_same_ids": api_serial_same}
 
 
 async def _run(server, queries, n, repeat, limit, http) -> dict:
@@ -330,5 +359,11 @@ def format_report(rep: dict) -> str:
             f"  {'1 search':<26}{http['one_ms']:>9.1f} ms",
             f"  {f'{n} searches at once':<26}{http['n_ms']:>9.1f} ms  "
             f"{http['n_over_one']:.2f}x one search, {http['in_flight']} running at a time",
+            f"over HTTP, through the API, no session to open, median of {rep['repeat']}",
+            f"  {'1 search':<26}{http['api_one_ms']:>9.1f} ms",
+            f"  {f'{n} searches at once':<26}{http['api_n_ms']:>9.1f} ms  "
+            f"{http['api_in_flight']} running at a time, "
+            f"same entries found: {'yes' if http['api_same_ids'] else 'NO'} "
+            f"(one after another in the other order: {'yes' if http['api_serial_same_ids'] else 'NO'})",
         ]
     return "\n".join(lines)

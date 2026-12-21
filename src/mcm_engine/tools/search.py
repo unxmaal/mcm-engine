@@ -294,11 +294,15 @@ def _spread_linked(etype, top, storage, counters, *, include_archived, cap, deta
     shown = set() if shown is None else shown
     skip = {(etype, eid) for _, _, eid in top} | shown
     answers, hand, guessed_answers, guessed = [], [], [], []
+    unread, why = [], ""
     for _, _, hid in top:
         try:
             outs = storage.list_outgoing_relations(etype, hid)
             ins = storage.list_incoming_relations(etype, hid)
-        except Exception:
+        except Exception as e:
+            log(f"search: links of {etype.value} #{hid} could not be read: {e}")
+            unread.append(f"#{hid}")
+            why = f"{type(e).__name__}: {e}"
             continue
         if not outs and not ins:
             continue
@@ -331,6 +335,8 @@ def _spread_linked(etype, top, storage, counters, *, include_archived, cap, deta
             shown.add((otype, oid))
             # After the "[RULE #<id>]" tag: the id is inside it, so a bare "[RULE]" no longer matches.
             out.append(res[1].replace("]", "]" + tag, 1))
+    if unread:
+        out.append(f"[links not read: {etype.name} {', '.join(unread)}] {why}")
     return out
 
 
@@ -538,8 +544,10 @@ def _search_all_scopes(
             try:
                 scope_results = search_backend.search_plugin(scope, query, limit)
                 results.extend(scope_results)
-            except Exception:
-                pass
+            except Exception as e:
+                label = getattr(scope, "label", "") or "plugin"
+                log(f"search: plugin scope {label} failed ({e})")
+                results.append(f"[{label}] search failed: {type(e).__name__}: {e}")
 
     return "\n\n".join(results) if results else ""
 
