@@ -30,6 +30,15 @@ func schedKeyFile(t *testing.T) string {
 	return path
 }
 
+// schedTool runs one of the system's own checkers, with an end.
+func schedTool(name string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.WaitDelay = time.Second
+	return cmd.CombinedOutput()
+}
+
 func schedDir() string {
 	file, _ := defaultServerFile()
 	return filepath.Dir(file)
@@ -109,7 +118,7 @@ func TestTheEntryForEachSystemParsesNamesThisBinaryAndCarriesNoSecret(t *testing
 			if lint, err := exec.LookPath("plutil"); err == nil {
 				path := filepath.Join(t.TempDir(), "x.plist")
 				os.WriteFile(path, []byte(body), 0o644)
-				if out, err := exec.Command(lint, "-lint", path).CombinedOutput(); err != nil {
+				if out, err := schedTool(lint, "-lint", path); err != nil {
 					t.Errorf("plutil: %s", out)
 				}
 			}
@@ -123,7 +132,7 @@ func TestTheEntryForEachSystemParsesNamesThisBinaryAndCarriesNoSecret(t *testing
 				for _, f := range plan.files {
 					os.WriteFile(filepath.Join(dir, filepath.Base(f.path)), []byte(f.body), 0o644)
 				}
-				out, err := exec.Command(verify, "verify", "--user", filepath.Join(dir, filepath.Base(plan.files[1].path))).CombinedOutput()
+				out, err := schedTool(verify, "verify", "--user", filepath.Join(dir, filepath.Base(plan.files[1].path)))
 				if err != nil && strings.Contains(string(out), filepath.Base(plan.files[0].path)) {
 					t.Errorf("systemd-analyze: %s", out)
 				}
@@ -265,11 +274,11 @@ func TestOnACIWindowsRunnerTheTaskSchedulerTakesTheEntry(t *testing.T) {
 	os.MkdirAll(filepath.Dir(plan.files[0].path), 0o755)
 	os.WriteFile(plan.files[0].path, []byte(plan.files[0].body), 0o644)
 	name := "mcm-hook-test-" + filepath.Base(t.TempDir())
-	out, err := exec.Command("schtasks", "/Create", "/TN", name, "/XML", plan.files[0].path, "/F").CombinedOutput()
+	out, err := schedTool("schtasks", "/Create", "/TN", name, "/XML", plan.files[0].path, "/F")
 	if err != nil {
 		t.Fatalf("schtasks refused the entry: %s", out)
 	}
-	exec.Command("schtasks", "/Delete", "/TN", name, "/F").Run()
+	schedTool("schtasks", "/Delete", "/TN", name, "/F")
 }
 
 func TestTheScheduleCodeStartsNoProgram(t *testing.T) {
