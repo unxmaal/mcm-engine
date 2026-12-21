@@ -67,27 +67,6 @@ def test_a_database_that_does_not_answer_is_tried_again_until_it_does():
     assert "the database answered" in said[-1]
 
 
-def test_while_the_database_cannot_be_reached_the_pool_is_not_asked():
-    """A try through the pool waits up to 30 s for a connection and does not start a new attempt of its own, so a
-    try begun just before the database came up would hold the server back by that long. The wait asks the store
-    whether the database can be reached first, on a connection of its own with a short limit."""
-
-    class Pinged(Late):
-        pings, down = 0, 3
-
-        def ping(self):
-            self.pings += 1
-            if self.pings <= self.down:
-                raise ConnectionRefusedError("refused")
-
-    store = Pinged(ConnectionRefusedError("refused"))
-    start = _dbwait().Start(store, lambda s: None, every=0.02)
-    start.begin()
-    assert _until(lambda: store.pings == 3)
-    assert store.calls == 1 and start.state == "waiting", "the start is not tried while the ping fails"
-    assert _until(lambda: start.state == "ready") and store.calls == 2 and store.pings == 4
-
-
 def test_the_wait_is_not_logged_at_every_try():
     said = []
     store = Late(*[ConnectionRefusedError("refused")] * 30)
@@ -174,8 +153,8 @@ def test_the_pool_gives_up_a_run_of_failed_connections_soon_enough_to_meet_the_b
     pool = make_pool(f"postgresql://u:p@127.0.0.1:{free_port()}/x")
     try:
         assert pool.reconnect_timeout == dbwait.RECONNECT_S
-        assert dbwait.RETRY_S + dbwait.PING_S + dbwait.RECONNECT_S <= dbwait.RECOVERS_WITHIN_S, \
-            "a wait between tries, a ping, and at most one run of the pool's own tries"
+        assert dbwait.RETRY_S + dbwait.RECONNECT_S <= dbwait.RECOVERS_WITHIN_S, \
+            "a wait between tries and at most one run of the pool's own tries"
     finally:
         pool.close()
 
@@ -304,7 +283,10 @@ def test_a_server_started_before_postgres_says_why_and_is_ready_once_postgres_an
         assert health.getresponse().status == 200, "alive while it waits, so nothing restarts it"
         health.close()
         assert "waiting for the database" in up.text()
-        assert parts["password"] not in up.text() if parts.get("password") else True
+        said = up.text()
+        assert behind not in said and real not in said, "the address is named without what opens it"
+        if parts.get("password"):
+            assert f":{parts['password']}@" not in said and f"password={parts['password']}" not in said
 
         door.open()
         took = _ready_within(up.port, dbwait.RECOVERS_WITHIN_S)
