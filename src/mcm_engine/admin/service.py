@@ -61,25 +61,26 @@ def parse_host(value: str) -> Optional[tuple]:
 
 
 def allowed_names(hosts: Iterable[str]) -> frozenset:
-    """The names an operator listed, as parse_host reads a Host header."""
+    """(name, port or None) for each name an operator listed; an entry without a port matches any port."""
     out = set()
     for h in hosts:
         text = (h or "").strip().lower()
         try:
-            out.add(str(ipaddress.ip_address(text)))
+            out.add((str(ipaddress.ip_address(text)), None))
             continue
         except ValueError:
             pass
         got = parse_host(text)
         if got:
-            out.add(got[0])
+            out.add(got)
     return frozenset(out)
 
 
-def host_refusal(headers: Any, allowed: Iterable[str] = LOCAL_NAMES, port: Optional[int] = None) -> str:
-    """Why a request is refused for its Host (DNS rebinding): not exactly a name in ``allowed``, or not on ``port`` when one is given."""
+def host_refusal(headers: Any, allowed: Iterable[str] = LOCAL_NAMES) -> str:
+    """Why a request is refused for its Host (DNS rebinding): not a name in ``allowed``, or not the port an entry names."""
     got = parse_host(headers.get("host", ""))
-    if got and got[0] in allowed_names(allowed) and (port is None or got[1] in (None, port)):
+    names = allowed_names(allowed)
+    if got and ((got[0], None) in names or (got in names and got[1] is not None)):
         return ""
     return "this admin UI is served for the names its operator gave it only; open it by one of them"
 

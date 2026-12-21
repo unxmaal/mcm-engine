@@ -657,7 +657,7 @@ it on 127.0.0.1 and reach it with `ssh -L 8090:127.0.0.1:8090 SERVER`. `mcm-engi
 names an admin UI, or plain HTTP, that is open beyond the machine. Beyond loopback the admin
 UI also needs the names people open it by, from `MCM_ALLOWED_HOSTS` and the host of
 `MCM_PUBLIC_URL` (the same two settings as the server): a request whose `Host` is not one of
-them, or is not on the port it listens on, is answered 421, and without any it does not start.
+them is answered 421, and without any it does not start. A name matches on any port (`-p 9000:8090` and a reverse proxy work); an entry that carries a port, such as `kb.example:9000`, matches that port only. A write's `Origin` must equal its `Host` exactly.
 A write is attributed to `MCM_ACTOR` (default `admin-ui`), never to a name in the request.
 It does not defend against another program on the machine that runs the browser: that program
 can open the same address.

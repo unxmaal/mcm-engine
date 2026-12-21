@@ -156,7 +156,7 @@ func (p *adminProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	defer resp.Body.Close()
 	kind, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
-	if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusUnauthorized || !adminTypes[kind] {
+	if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusUnauthorized || resp.StatusCode/100 == 3 || !adminTypes[kind] {
 		p.refuse(w, p.turned(resp.StatusCode), p.said(resp))
 		return
 	}

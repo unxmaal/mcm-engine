@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -90,7 +91,9 @@ func adminUnder(t *testing.T, f *adminFake, pin string) (host string, stop func(
 	mine := selfSigned(t)
 	conf := pinnedTLS(pin)
 	conf.GetClientCertificate = func(*tls.CertificateRequestInfo) (*tls.Certificate, error) { return &mine, nil }
-	up := &upstream{base: f.srv.URL, client: &http.Client{Transport: &http.Transport{TLSClientConfig: conf}}, timeout: adminTimeout}
+	up := &upstream{base: f.srv.URL, client: &http.Client{Transport: &http.Transport{TLSClientConfig: conf}, CheckRedirect: func(*http.Request, []*http.Request) error {
+		return errors.New("the server answered with a redirect, which is not followed")
+	}}, timeout: adminTimeout}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

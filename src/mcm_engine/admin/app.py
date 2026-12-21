@@ -44,9 +44,9 @@ def make_handler(storage, *, index_html: str | None = None, graph_html: str | No
                  read_timeout: float = service.READ_TIMEOUT):
     """Build a request handler class bound to ``storage``. The static pages are
     read once at construction (override in tests). A Host that is not one of
-    ``allowed_hosts`` (on this machine: the local names, any port) is refused
+    ``allowed_hosts`` (on this machine: the local names; an entry names a port only if it says so) is refused
     with 421 (#482). Every write is attributed to ``actor``, never to the body."""
-    names = service.allowed_names(service.LOCAL_NAMES if local else allowed_hosts)
+    names = tuple(service.LOCAL_NAMES if local else allowed_hosts)
     writer = actor or os.environ.get("MCM_ACTOR", "").strip() or "admin-ui"
     html = index_html if index_html is not None else _load_index()
     graph = graph_html if graph_html is not None else _load_static("graph.html")
@@ -74,7 +74,7 @@ def make_handler(storage, *, index_html: str | None = None, graph_html: str | No
 
         def _refused(self, write: bool = False) -> bool:
             headers = {k.lower(): v for k, v in self.headers.items()}
-            why = service.host_refusal(headers, names, None if local else self.server.server_address[1])
+            why = service.host_refusal(headers, names)
             if why:
                 self._json(421, {"error": why})
                 return True
