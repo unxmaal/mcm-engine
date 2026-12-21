@@ -1,5 +1,6 @@
 """Shared fixtures for mcm-engine tests."""
 import os
+import re
 import sqlite3
 import sys
 import tempfile
@@ -15,6 +16,103 @@ from mcm_engine.tracker import SessionTracker
 
 # A hook started by a test must not find the project of the session running the tests (#349).
 os.environ.pop("CLAUDE_PROJECT_DIR", None)
+# A test's call is whole unless the test sets a slice: a slow machine must not cut it into pieces (#440).
+os.environ.setdefault("MCM_RUMINATE_SLICE_MS", "0")
+
+GIVEN_POSTGRES_DSN = os.environ.get("MCM_TEST_POSTGRES_DSN", "")
+_RUN_DATABASE = ""
+_OWNER = None
+# A run's database: when it was made, the pid that made it, a random part. Nothing else is ever swept.
+_RUN_NAME = re.compile(r"mcm_run_(\d{9,})_\d+_[0-9a-f]{8}")
+OWNER_LOCK = 465
+# A run between making its database and locking it is not yet owned by the lock: it is left this long.
+MAKING_GRACE = 120
+
+
+def _dsn_for(given: str, name: str) -> str:
+    """The same server, another database. A URL stays a URL: Postgres is told from SQLite by how the text begins."""
+    from urllib.parse import urlsplit, urlunsplit
+
+    from psycopg.conninfo import make_conninfo
+
+    url = urlsplit(given)
+    return urlunsplit(url._replace(path="/" + name)) if url.scheme else make_conninfo(given, dbname=name)
+
+
+def own(given: str, name: str):
+    """A connection that owns a run's database for as long as it lives: Postgres drops the lock when it ends,
+    however the run ended (#465)."""
+    import psycopg
+
+    conn = psycopg.connect(_dsn_for(given, name), autocommit=True)
+    conn.execute("select pg_advisory_lock(%s, 0)", (OWNER_LOCK,))
+    return conn
+
+
+def sweep_run_databases(given: str, *, grace: float = MAKING_GRACE, only: str = "") -> list[str]:
+    """Drop the run databases on this server that no live connection owns; the names dropped."""
+    import time
+
+    import psycopg
+
+    dropped = []
+    with psycopg.connect(given, autocommit=True) as c:
+        rows = c.execute(
+            "select d.datname from pg_database d where d.datname like 'mcm\\_run\\_%%' and not exists ("
+            "select 1 from pg_locks l where l.locktype = 'advisory' and l.database = d.oid "
+            "and l.classid = %s and l.granted)", (OWNER_LOCK,)).fetchall()
+        for (name,) in rows:
+            made = _RUN_NAME.fullmatch(name)
+            if not made or time.time() - int(made.group(1)) < grace or (only and name != only):
+                continue
+            try:
+                c.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
+                dropped.append(name)
+            except psycopg.Error:
+                pass
+    return dropped
+
+
+def _own_database() -> None:
+    """This run's own database on the server it was given: two runs at once never share a schema (#465)."""
+    global _RUN_DATABASE, _OWNER
+    if not GIVEN_POSTGRES_DSN or _RUN_DATABASE:
+        return
+    import atexit
+    import time
+    import uuid
+
+    import psycopg
+
+    sweep_run_databases(GIVEN_POSTGRES_DSN)
+    name = f"mcm_run_{int(time.time())}_{os.getpid()}_{uuid.uuid4().hex[:8]}"
+    with psycopg.connect(GIVEN_POSTGRES_DSN, autocommit=True) as c:
+        c.execute(f'CREATE DATABASE "{name}"')
+    _RUN_DATABASE, _OWNER = name, own(GIVEN_POSTGRES_DSN, name)
+    os.environ["MCM_TEST_POSTGRES_DSN"] = _dsn_for(GIVEN_POSTGRES_DSN, name)
+    atexit.register(_drop_own_database)
+
+
+def _drop_own_database() -> None:
+    global _RUN_DATABASE, _OWNER
+    if not _RUN_DATABASE:
+        return
+    import psycopg
+
+    name, _RUN_DATABASE = _RUN_DATABASE, ""
+    os.environ["MCM_TEST_POSTGRES_DSN"] = GIVEN_POSTGRES_DSN
+    if _OWNER is not None:
+        _OWNER.close()
+        _OWNER = None
+    with psycopg.connect(GIVEN_POSTGRES_DSN, autocommit=True) as c:
+        c.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
+
+
+_own_database()
+
+
+def pytest_unconfigure(config):
+    _drop_own_database()
 
 
 @pytest.fixture(autouse=True)

@@ -36,6 +36,7 @@ type rumFake struct {
 	mu      sync.Mutex
 	calls   []rumSeen
 	batches [][]rumQuestion
+	working map[string]int
 	answer  func(n int, w http.ResponseWriter, args map[string]any) bool
 	srv     *httptest.Server
 }
@@ -68,15 +69,24 @@ func (f *rumFake) serve(w http.ResponseWriter, r *http.Request, name string) {
 			n++
 		}
 	}
+	still := f.working[name] > 0
+	if still {
+		f.working[name]--
+	}
 	var batch []rumQuestion
 	more := false
-	if name == "ruminate_questions" && len(f.batches) > 0 {
+	if name == "ruminate_questions" && len(f.batches) > 0 && !still {
 		batch, f.batches = f.batches[0], f.batches[1:]
 		more = len(f.batches) > 0
 	}
 	answer := f.answer
 	f.mu.Unlock()
 	if answer != nil && answer(n, w, args) {
+		return
+	}
+	if still {
+		rumObject(w, map[string]any{"version": 1, "run_id": rumTestRun, "question_rev": "rev1", "system": "SYSTEM TEXT", "questions": []any{},
+			"more": true, "written": 0, "working": map[string]any{"stage": "signatures", "done": n, "of": 9}, "text": "Still working: signatures"})
 		return
 	}
 	run, _ := args["run_id"].(string)

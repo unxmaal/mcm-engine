@@ -41,6 +41,17 @@ versioning.
   together with `ingress.tls`, since an Ingress that ends the connection shows
   clients its own key in place of the server's. The Compose example gives the
   setting to the admin container, and the 6.0.0 trial step starts without it.
+- **Revoking a client ends the replies it has open** (#442, part of #422).
+  `mcm-engine clients revoke` already turned a client away from its next
+  request on. A reply that was streaming when the revocation landed, such as an
+  MCP event stream, stayed open until it ended by itself. The TLS listener now
+  looks at the registry every `MCM_REVOKE_CHECK` seconds (5) while any reply is
+  open and ends those of clients that are revoked or gone: a stream ends as a
+  whole reply, a reply not yet begun is `403 revoked`, and the server logs how
+  many it ended for which client. The cost is one registry read a round for the
+  whole server, not one a stream or a chunk, and none when no reply is open. A
+  registry that cannot be read ends the open replies too.
+
 - **`mcm-hook ruminate`: rumination from a client, through the server** (#419, the
   client half; part of #404). `run` fetches questions from the server, asks a model one
   word for each, and posts the answers; `survey`, `links`, `recall`, `undo` and `report`
@@ -54,7 +65,14 @@ versioning.
   call carries the answers. Each text's signature is kept between calls, which took a
   call on 2,188 entries from 5.7 s to 0.2 s after the first (#440).
 - **`mcm-engine ruminate wait`** times each rumination call through a running server and
-  a search sent beside it (#440).
+  a search sent beside it (#440); `--first`, `--alone` and `--agents` time the first call
+  after a start and a crowd of agents beside a run.
+- **No rumination call holds the server for the whole of its slow work** (#440). The first
+  `ruminate_report` after a start held it 5.5 s and the first `ruminate_questions` 0.85 s
+  (2,188 entries), and every other client waited. A call now starts no more slow work
+  after `MCM_RUMINATE_SLICE_MS` (100), replies `"working"` and is sent again by the
+  client; the longest piece held 233 ms. The marks of each text are kept, so one changed
+  entry costs 0.18 s of that work in place of 0.71 s.
 - **The move to the paired link: one status command, safe defaults, and the
   switch for 6.0.0** (#455, step 6 of #422; takes in #435). `mcm-engine status`
   says in plain words which ports are up, whether the server's key survives a

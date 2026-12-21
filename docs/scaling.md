@@ -17,6 +17,9 @@ limit of one (issue #89). Consequences:
 - A **slow** tool (`sift_candidates`, a large `search`, `consolidation_report`)
   makes the other tool calls on that pod wait, but the loop stays free:
   `/healthz` and protocol traffic are answered while it runs.
+- The rumination calls cut their slow work into slices (`MCM_RUMINATE_SLICE_MS`, #440):
+  one replies `"working"` and the client sends it again, so the others wait one slice
+  and the read of the entries, not the whole call. That read grows with the store.
 - Most of the DB-layer data races the audit found stay **latent**: they need
   two handlers running at once, which the limit of one prevents.
 

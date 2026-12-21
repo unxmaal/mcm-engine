@@ -412,7 +412,8 @@ Some things worth knowing afterwards:
   the screen. In a container the guess is wrong: set `MCM_PUBLIC_URL`, and run it as
   `docker exec CONTAINER mcm-engine pair --name laptop`.
 - Each client has its own identity. `mcm-engine clients revoke NAME` turns one away from
-  its next request on, with no restart, and leaves the others alone. `clients rename OLD
+  its next request on, with no restart, and leaves the others alone. A reply it still has
+  open, such as an MCP event stream, is ended within `MCM_REVOKE_CHECK` seconds (5). `clients rename OLD
   NEW` changes what one is called. To let a revoked machine back in, pair it again.
   Both take a client's name or its id. A name cannot be all digits, so the two never
   collide; `--id` says the word is an id and nothing else, and a word that could mean two
@@ -436,8 +437,9 @@ From then on every request must come with that certificate, and the server looks
 up in its registry each time: unknown and revoked keys get a JSON refusal (`401
 client_certificate_required`, `403 unknown_client`, `403 revoked`). A client certificate
 lasts `MCM_CLIENT_CERT_DAYS` (3650); the registry decides who is served, so the
-certificate only has to outlive the machine. A revocation does not cut off a reply that
-is already streaming; it ends with that reply.
+certificate only has to outlive the machine. A reply that is already streaming when its
+client is revoked is ended at the next look at the registry, within `MCM_REVOKE_CHECK`
+seconds.
 
 ### Connecting an agent through `mcm-hook mcp`
 
@@ -685,7 +687,9 @@ efficiency retro) · `session_handoff` (snapshot for next session) · `session_s
 `save_snapshot` (mid-session checkpoint) · `get_resume_context` · `consolidation_report`
 
 **Rumination (#419).** The store side of `ruminate`, so the machine with the model needs no
-database access: `ruminate_survey` · `ruminate_questions` (the next pairs a model should be
+database access. A call that is out of its slice of time for slow work (`MCM_RUMINATE_SLICE_MS`,
+#440) replies `"working": {"stage", "done", "of"}` and has written nothing; send the same call
+again, with the `run_id` it named, until a reply has no `working`. `mcm-hook ruminate` does. The tools: `ruminate_survey` · `ruminate_questions` (the next pairs a model should be
 asked about: both refs, the system text, the user text, a digest of each entry and of the
 question's wording; read-only, counter-neutral, at most `MCM_RUMINATE_QUESTIONS_BATCH` a
 call) · `ruminate_answers` (a yes becomes a `fixes` link marked as inferred, a yes or no is
@@ -774,7 +778,7 @@ find_duplicate_rules / find_conflicting_rules   →   review   →   supersede_r
 | `mcm-engine ruminate links --store STORE [--settle] [--json]` | Counts how the ruminator's links have fared, in all and by maker and run: standing, stale (an entry's text changed, or the entry was superseded or deleted), or removed by someone (the relation was unlinked; the removal is recorded when it happens). `--settle` ends the stale ones: the relation is deleted and its record says why, so the pair can be judged again |
 | `mcm-engine ruminate undo --store STORE --run ID [--json]` | Removes every link one run made, and nothing else |
 | `mcm-engine ruminate recall --store STORE [--labels FILE] [--json]` | Measures what following links adds: for each problem with an inferred `fixes` link (or each `fixes` pair in a labelled file), searches the problem's own two rarest words and counts how often the fixing note is shown, with inferred links followed and without. Moves no hit counter |
-| `mcm-engine ruminate wait --url http://127.0.0.1:PORT [--batch 5,10,20] [--repeat N] [--query Q] [--json]` | Times each rumination call through a running server and a search sent 20 ms after it started (#440): how long the call holds the server, and how long the search waits. The answers it posts are all `failed`, which the server does not keep, and the links of its no-model pass are undone. |
+| `mcm-engine ruminate wait --url http://127.0.0.1:PORT [--batch 5,10,20] [--repeat N] [--query Q] [--first report\|questions] [--alone] [--agents N --seconds S --think MS] [--json]` | Times each rumination call through a running server and a search sent 20 ms after it started (#440): how long the call holds the server, how many pieces it came in, and how long the search waits. The first call (start the server fresh) is timed with one agent searching back to back beside it, or with `--alone` nothing beside it, so a piece's time is what it held the server. `--agents N` adds N agents searching back to back for S seconds, alone and then beside a run whose client takes MS over each batch as a model would. The answers it posts are all `failed`, which the server does not keep, and the links of its no-model pass are undone. |
 | `mcm-engine ruminate report --store STORE [--judge none\|local\|hosted] [--limit N] [--days N] [--as-of DATE] [--fetched FILE] [--labels FILE] [--json]` | Proposes, and changes nothing (#418). Duplicates: pairs of one kind from the shortlists that `dedup` calls near-duplicates, or that a judge reads as the same note (one yes/no question a pair, `--limit` bounds the questions; a failed call is counted as not read, never as a no). Dead weight: live entries older than `--days` that were never hit or not since, never reinforced, not pinned and in no relation. `--fetched` takes the file `click-labels` writes, counts the dead weight a session opened and leaves it out. `--labels` scores the duplicate call on pairs labelled `duplicate` or `distinct`, which `ruminate sample --of duplicates` writes |
 | `mcm-engine hook-marketplace [--version X] [--out FILE]` | Write the plugin marketplace file this repository serves (`.claude-plugin/marketplace.json`): one entry per platform, each the zip attached to the release for `X` (default: this package's version) (#304) |
 | `mcm-engine install-hook [--version X] [--dir DIR]` | Download `mcm-hook` for this machine from the release for `X` (default: this package's version), check it against `SHA256SUMS`, install it to `DIR` (default `~/.local/bin`) and print the `settings.json` hooks block that uses it: prepared mode, unless `--plain` is given. `--from-dir` installs from a `hook-build` directory. |
@@ -1096,6 +1100,7 @@ re-indexes on every query (O(N)), so it is not suitable for production query loa
 | `MCM_TLS_PORT` / `MCM_IDENTITY_DIR` | the encrypted port `serve` listens on (8443; `0` = off) and the directory that holds the server's key (`~/.mcm-engine/identity`; `/home/mcm/identity` in the image) |
 | `MCM_PUBLIC_URL` / `MCM_CLIENT_CERT_DAYS` | the address `mcm-engine pair` puts in a pairing string when `--url` is not given (`https://host:port`; default a guess from this machine's network), and how long a paired client's certificate lasts (3650 days; the client registry, not the certificate, decides who is served) |
 | `MCM_STOP_GRACE` | seconds `mcm-engine serve` may take to stop after SIGTERM or Ctrl-C, in all (8, so it ends by itself inside the 10 seconds `docker stop` allows before it kills; Kubernetes allows 30). A request already being handled is answered first; an idle connection, a reply still streaming and a request that has not finished by then are cut, and the log says how many. With both listeners each gets half, the encrypted one first. Raise it together with the container's stop period, never past it |
+| `MCM_REVOKE_CHECK` | seconds between looks at the client registry while a paired client has a reply open (5, never under 0.2). A revoked client's open stream ends within this long. It costs one registry read a round for the whole server, however many streams are open, and none when no reply is open (#442) |
 | `MCM_TLS_CERT_DAYS` / `MCM_TLS_RENEW_DAYS` / `MCM_TLS_RENEW_CHECK` | how long a certificate the server makes for itself lasts (90 days), how long before its end it is remade (30 days), and how often a running server looks (3600 seconds) |
 | `MCM_API_SESSIONS` / `MCM_API_BODY_MAX` | the native API: how many named sessions the server remembers (1024), and the largest request body in bytes (8388608) |
 | `MCM_SIFT_MAX_SPANS` / `MCM_EXPORT_PAGE_MAX` / `MCM_SCROLL_PAGE_MAX` | per-call caps for `sift_candidates` (25), `export_rules` (200), `scroll_entries` (100) |
@@ -1106,6 +1111,7 @@ re-indexes on every query (O(N)), so it is not suitable for production query loa
 | `MCM_RUMINATE_ANCHOR_CHARS` / `MCM_RUMINATE_CANDIDATE_CHARS` / `MCM_RUMINATE_PACKET_CANDIDATES` | what the judge is shown: 2000 characters of the problem and 800 of the note, each cut around what the two share, for at most 8 candidates per entry in one run; only a question to the model counts toward the 8: a pair the judge already said no to does not, so later runs reach the rest of the shortlist (#421), and the shared file name and identifier rule reads the whole shortlist (#426). A pair still waiting for the model is never linked by that rule |
 | `MCM_RUMINATE_MAX_FAILURES` / `MCM_RUMINATE_NONE_STRONG` / `MCM_RUMINATE_RELATED_MAX` | a run stops after 3 judge failures in a row; two shared file names or identifiers make a pair `related` under every judge; an entry gets at most 5 `related` links from shared marks, so reruns do not pile them up |
 | `MCM_RUMINATE_QUESTIONS_BATCH` / `MCM_RUMINATE_QUESTIONS_MAX` / `MCM_RUMINATE_QUESTIONS_BYTES` | server only, the `ruminate_questions` tool (#419): 20 questions a call when the client names no limit, never more than 50 (also the most answers `ruminate_answers` takes), and no more than 65536 bytes of question text a call, one question always allowed |
+| `MCM_RUMINATE_SLICE_MS` | server only (#440): how long one `ruminate_questions`, `ruminate_answers`, `ruminate_marks` or `ruminate_report` call goes on starting slow work (the shortlists, the report's signatures) before it replies `"working"` and the client sends the same call again. Default 100; a call always does one piece; 0 means no slice, the whole call in one go. Shortlists started over three times running, because entries changed each time, are built in one go so they cannot be put off for ever. What is built is kept, so only the first calls after a start, or after many entries changed, come in pieces. Reading the entries is on top of the slice: at 2,188 entries a call holds the server about 250 ms at most |
 | `MCM_RUMINATE_JUDGE_KEY_FILE` / `MCM_RUMINATE_BATCH` | `mcm-hook ruminate` only: a file whose first line is the judge key, used when `MCM_RUMINATE_JUDGE_KEY` is empty; and how many questions a round fetches (10, the server allows up to `MCM_RUMINATE_QUESTIONS_MAX`) |
 | `MCM_RUMINATE_DEAD_DAYS` | `ruminate report` proposes an entry as dead weight when it is older than this many days and unused for as long (90) |
 | `MCM_DEDUP_*` | duplicate detection: `TOPIC_THRESHOLD` 0.5, `BODY_THRESHOLD` 0.4, `SUBSUME_THRESHOLD` 0.8, `MIN_ENTROPY` 1.5 |

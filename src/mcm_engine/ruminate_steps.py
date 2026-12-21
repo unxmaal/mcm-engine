@@ -3,7 +3,8 @@ from __future__ import annotations
 
 import hashlib
 import re
-from typing import Iterable
+import time
+from typing import Iterable, Optional
 
 from datetime import datetime, timezone
 
@@ -22,7 +23,11 @@ RUN_ID = re.compile(r"rum-\d{8}T\d{6}Z-[0-9a-f]{8}")
 _NAME = re.compile(r"([a-z]+)#(\d+)")
 _KEPT: dict = {}
 _SIGS: dict = {}
+_MARKS: dict = {}
 SIGNATURES_MAX = 20000
+SLICE_MS = env_int("MCM_RUMINATE_SLICE_MS", 100)
+RESTARTS = 3
+_now = time.monotonic
 
 
 class StepError(RuntimeError):
@@ -33,17 +38,40 @@ class StepError(RuntimeError):
         self.code = code
 
 
-def _lists(entries) -> dict:
-    """The shortlists of these entries, built once for as long as no entry's text, kind or id changes."""
+def _lists(entries, pace: Optional[ruminate.Slice] = None) -> dict:
+    """The shortlists of these entries, built once for as long as no entry's text, kind or id changes, and a
+    slice at a time when there is a pace. Lists started over RESTARTS times running are built in one go."""
     knobs = (ruminate.PER_ANCHOR, ruminate.RARE_STRONG, ruminate.RARE_STRONG_SHARE, ruminate.RARE_WORD,
              ruminate.RARE_WORD_SHARE, ruminate.MIN_WORDS, sorted(ruminate.WEIGHT.items()))
     key = hashlib.sha256("|".join([repr(knobs)] + [f"{e.kind}#{e.id}:{rj.revision(e)}" for e in entries])
                          .encode("utf-8")).hexdigest()
     if _KEPT.get("key") != key:
-        lists = ruminate.shortlists(entries)
+        again = _KEPT.get("again", 0) + 1 if "work" in _KEPT else 0
         _KEPT.clear()
-        _KEPT.update(key=key, lists=lists)
+        _KEPT.update(key=key, work=ruminate.shortlisting(entries, kept=_MARKS), again=again)
+    while "lists" not in _KEPT:
+        if pace is not None and _KEPT["again"] < RESTARTS and pace.over():
+            raise ruminate.Later(*_KEPT.get("at", ("marks", 0, len(entries))))
+        try:
+            _KEPT["at"] = next(_KEPT["work"])
+        except StopIteration as end:
+            _KEPT.clear()
+            _KEPT.update(key=key, lists=end.value)
+            for old in list(_MARKS)[:max(0, len(_MARKS) - SIGNATURES_MAX)]:
+                del _MARKS[old]
     return _KEPT["lists"]
+
+
+def _paced() -> tuple:
+    """This call's slice, and the shortlists as it paces them."""
+    pace = ruminate.Slice(SLICE_MS, _now)
+    return pace, lambda entries: _lists(entries, pace)
+
+
+def _working(later: ruminate.Later, **reply) -> dict:
+    return {"version": VERSION, **reply,
+            "working": {"stage": later.stage, "done": later.done, "of": later.of},
+            "text": f"Still working: {later.stage}, {later.done} of {later.of}. Send the same call again."}
 
 
 def _judge(judge: str) -> str:
@@ -85,7 +113,12 @@ def questions(storage, judge: str, *, limit: int = 0, project: str = "", run_id:
         return {**head, "questions": [], "more": False, "remembered": 0}
     n = max(1, min(limit if limit and limit > 0 else QUESTIONS_BATCH, QUESTIONS_MAX))
     asker = rj.Collect(rl.remembered(storage, judge), n, QUESTIONS_BYTES, seen)
-    rj.run(ruminate.reads_of(storage), None, judge, project=project, skip=skip, asker=asker, shortlists=_lists)
+    try:
+        rj.run(ruminate.reads_of(storage), None, judge, project=project, skip=skip, asker=asker,
+               shortlists=_paced()[1])
+    except ruminate.Later as later:
+        return _working(later, **{k: v for k, v in head.items() if k != "version"}, questions=[], more=True,
+                        remembered=0)
     return {**head, "questions": asker.questions, "more": asker.stopped == "batch", "remembered": asker.recalled}
 
 
@@ -117,8 +150,11 @@ def answers(storage, judge: str, rows: list, *, question_rev: str, run_id: str =
     run_id = claim(storage, run_id, judge)
     posted, bad = _posted(rows)
     asker = rj.Replay(rl.remembered(storage, judge), posted)
-    doc = rj.run(ruminate.reads_of(storage), None, judge, project=project, anchors={key[1] for key in posted},
-                 skip=skip, asker=asker, shortlists=_lists)
+    try:
+        doc = rj.run(ruminate.reads_of(storage), None, judge, project=project, anchors={key[1] for key in posted},
+                     skip=skip, asker=asker, shortlists=_paced()[1])
+    except ruminate.Later as later:
+        return _working(later, run_id=run_id, judge=judge, written=0, recorded=0, unclear=0, failed=0, refused={})
     doc["findings"] = [f for f in doc["findings"] if f["relation"] == "fixes"]
     out = rl.write(storage, doc, run_id)
     refused = {"changed": asker.changed, "not_pending": len(posted) - len(asker.used), "bad": bad,
@@ -138,8 +174,11 @@ def marks(storage, judge: str = "none", *, run_id: str = "", limit: int = 0, pro
     skip = rl.settled(storage)
     run_id = claim(storage, run_id, judge)
     asker = rj._Asker(None) if judge == "none" else rj.Replay(rl.remembered(storage, judge), {})
-    doc = rj.run(ruminate.reads_of(storage), None, judge, project=project, limit=limit if limit and limit > 0 else None,
-                 skip=skip, asker=asker, shortlists=_lists)
+    try:
+        doc = rj.run(ruminate.reads_of(storage), None, judge, project=project,
+                     limit=limit if limit and limit > 0 else None, skip=skip, asker=asker, shortlists=_paced()[1])
+    except ruminate.Later as later:
+        return _working(later, run_id=run_id, judge=judge, written=0, refused=0, waiting=0)
     doc["verdicts"] = []
     out = rl.write(storage, doc, run_id)
     text = (f"Run {run_id}: {out['written']} related links written from shared file names and identifiers; "
@@ -175,8 +214,13 @@ def report(storage, judge: str = "none", *, project: str = "", limit: int = 0, d
     if judge != "none":
         room = 0 if final else max(1, min(QUESTIONS_BATCH, QUESTIONS_MAX))
         asker = rr.Posted(rows, limit if limit and limit > 0 else None, room, QUESTIONS_BYTES, _SIGS)
-    doc = rr.report(ruminate.reads_of(storage), None, judge, project=project, days=days if days and days > 0 else None,
-                    now=now, asker=asker, shortlists=_lists, sigs=_SIGS)
+    pace, lists = _paced()
+    try:
+        doc = rr.report(ruminate.reads_of(storage), None, judge, project=project,
+                        days=days if days and days > 0 else None, now=now, asker=asker, shortlists=lists, sigs=_SIGS,
+                        pace=pace)
+    except ruminate.Later as later:
+        return _working(later, judge=judge, question_rev=rr.question_rev(), system=rr.SAME, questions=[], more=True)
     # Signatures are most of a report's time (#440); the oldest go when there are too many.
     for key in list(_SIGS)[:max(0, len(_SIGS) - SIGNATURES_MAX)]:
         del _SIGS[key]
