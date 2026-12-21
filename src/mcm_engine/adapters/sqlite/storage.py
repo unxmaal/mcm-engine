@@ -875,13 +875,18 @@ class SqliteStorage(TypedEntries):
     def rename_client(self, client_id: int, name: str) -> bool:
         return self._client_write("UPDATE clients SET name = ? WHERE id = ?", (name, client_id)) == 1
 
+    def set_client_admin(self, client_id: int, on: bool) -> bool:
+        return self._client_write(
+            "UPDATE clients SET admin = ? WHERE id = ? AND admin <> ?", (int(on), client_id, int(on))) == 1
+
     def touch_client(self, client_id: int, now: int) -> None:
         self._client_write("UPDATE clients SET last_seen_at = ? WHERE id = ?", (now, client_id))
 
     def copy_client(self, row: ClientRow) -> None:
         self._client_write(
-            "INSERT INTO clients (id, name, spki, enrolled_at, last_seen_at, revoked_at) VALUES (?, ?, ?, ?, ?, ?)",
-            (row.id, row.name, row.spki, row.enrolled_at, row.last_seen_at, row.revoked_at))
+            "INSERT INTO clients (id, name, spki, enrolled_at, last_seen_at, revoked_at, admin) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (row.id, row.name, row.spki, row.enrolled_at, row.last_seen_at, row.revoked_at, int(row.admin)))
 
     # ---- Requests per path (#455) ----
 

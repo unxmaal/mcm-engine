@@ -64,7 +64,7 @@ class Admin:
         self.proc = subprocess.Popen(
             [sys.executable, "-m", "mcm_engine.cli", "admin", "--config", str(tmp / "mcm-engine.yaml"),
              "--project-root", str(tmp), "--host", host, "--port", str(self.port)],
-            cwd=str(tmp), env={**os.environ, "PYTHONUNBUFFERED": "1", **(env or {})},
+            cwd=str(tmp), env={**os.environ, "PYTHONUNBUFFERED": "1", "MCM_ALLOWED_HOSTS": "127.0.0.1", **(env or {})},
             stdout=self.out, stderr=subprocess.STDOUT)
 
     def text(self) -> str:

@@ -7,6 +7,18 @@ versioning.
 ## [Unreleased]
 
 ### Security
+- **The stdlib admin UI beyond loopback, its actor, its numbers and its body** (#475, review
+  of #484). Beyond loopback it needs `MCM_ALLOWED_HOSTS` or `MCM_PUBLIC_URL`, refuses any
+  other `Host` with 421 and a write whose `Origin` is not its `Host`, and does not start with none. The
+  `Host` header is parsed strictly. The audit actor is decided by the server, never read from
+  the body. A bad number in a query is a 400 naming it; a body needs a sane `Content-Length`
+  of at most 64 KiB and arrives within a bound. The forwarder's error pages no longer name
+  the server's address, and a redirect from the server is an error page.
+- **The admin UI refuses a write another web page could send** (#482). `POST
+  /api/rules/<id>/metadata` took any body from any page open in the operator's browser. A
+  change now needs `Content-Type: application/json`, the page's own `X-Mcm-Admin` header and,
+  when the browser sends `Origin`, the same host as `Host`. Served on this machine, the UI
+  also refuses a `Host` that names another one (DNS rebinding), and no page may frame it.
 - **The rumination judge sends to the address it was given and nowhere else** (#458).
   It followed redirects with the key attached, took a host of digits as local, and used
   a proxy from the environment under `--judge local`. Now a redirect is a failure, a
@@ -27,6 +39,13 @@ versioning.
   together.
 
 ### Added
+- **The admin pages over the paired link: `mcm-hook admin`** (#475). The server serves them
+  under `/admin` on the encrypted port to a paired client that carries the admin mark
+  (`mcm-engine clients admin NAME`, `--off` to clear, shown in `clients list`; schema 31,
+  off for every client). `mcm-hook admin` listens on the client's loopback, on a port the
+  system chooses unless `--port` is given, and forwards the admin pages and nothing else.
+  A container installation has its admin pages back with `MCM_PAIRED_ONLY` on; the refusal
+  and `mcm-engine status` name the command. A change is logged under the client's name.
 - **`MCM_PAIRED_ONLY` covers every listener** (#460). With the setting on,
   `mcm-engine admin` refuses to start on a host beyond loopback and names the
   fix (`--host 127.0.0.1`, reached with `ssh -L` or `kubectl port-forward`);

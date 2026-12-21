@@ -39,7 +39,7 @@ def _get(url):
 def _post(url, obj):
     data = json.dumps(obj).encode("utf-8")
     req = urllib.request.Request(url, data=data, method="POST",
-                                 headers={"Content-Type": "application/json"})
+                                 headers={"Content-Type": "application/json", "X-Mcm-Admin": "1"})
     try:
         with urllib.request.urlopen(req, timeout=5) as r:
             return r.status, json.loads(r.read())

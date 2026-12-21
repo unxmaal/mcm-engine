@@ -202,7 +202,7 @@ WAIVERS = {
         'src/mcm_engine/hooks/mcp_enforcement.py:_append_event': 'append-only diagnostic log, one write per line, never read back for a decision',
     },
     'nothing-and-failed-return-the-same-value': {
-        'src/mcm_engine/admin/app.py:make_handler.Handler.do_POST:except': 'answers 400 "invalid JSON body"; the bare return ends the handler',
+        'src/mcm_engine/admin/app.py:serve:chooser': _ONE_CHOOSER,
         'src/mcm_engine/cli.py:_ingest_bulk:chooser': _ONE_CHOOSER,
         'src/mcm_engine/cli.py:cmd_apply_rules:chooser': _ONE_CHOOSER,
         'src/mcm_engine/cli.py:cmd_consolidate:chooser': _ONE_CHOOSER,

@@ -40,7 +40,8 @@ def _ask(port: int, method: str, path: str, body: dict | None = None) -> tuple[i
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=20)
     try:
         conn.request(method, path, json.dumps(body) if body is not None else None,
-                     {"Content-Type": "application/json"} if body is not None else {})
+                     {"Content-Type": "application/json", "X-Mcm-Admin": "1",
+                      "Origin": f"http://127.0.0.1:{port}"} if body is not None else {})
         reply = conn.getresponse()
         return reply.status, json.loads(reply.read() or b"{}")
     finally:

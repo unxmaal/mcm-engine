@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from . import identity
+from .admin import paired as _admin
 from .backends import ClientKeyKnown, ClientRow
 from .principal import reset_principal, set_principal
 from .tunables import env_float
@@ -224,6 +225,7 @@ class Gate:
         self.app, self.storage, self.home, self._seen = app, storage, Path(home), {}
         self._open: set = set()
         self._watch: Any = None
+        self._admin: Any = None
 
     def watching(self) -> bool:
         return self._watch is not None and not self._watch.done()
@@ -286,6 +288,15 @@ class Gate:
         except Exception as e:
             _log.error("a request on the TLS listener was not answered: %s", type(e).__name__)
             await _reply(send, 500, {"error": "server_error"})
+            return
+        if _admin.covers(scope.get("path", "")):
+            # Under /admin nothing reaches the rest of the server, marked or not.
+            if not row.admin:
+                await _reply(send, 403, _admin.not_allowed(row.name))
+                return
+            if self._admin is None:
+                self._admin = _admin.Pages(self.storage)
+            await self._admin(scope, receive, send, actor=f"client:{row.id}:{row.name}")
             return
         scope = {**scope, "state": {**scope["state"], CLIENT: row.id}}
         bound = set_principal(f"client:{row.id}:{row.name}")

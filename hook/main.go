@@ -78,6 +78,8 @@ func run(args []string) (code int) {
 		return runUnpair(args[1:])
 	case "ruminate":
 		return runRuminate(args[1:])
+	case "admin":
+		return runAdmin(args[1:])
 	}
 	asked = false
 	for _, a := range args[:len(args)-1] {

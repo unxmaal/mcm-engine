@@ -84,6 +84,7 @@ services:
       MCM_BACKENDS_SEARCH: postgres
       MCM_POSTGRES_DSN: postgresql://mcm:${POSTGRES_PASSWORD}@postgres:5432/mcm
       MCM_PAIRED_ONLY: ${MCM_PAIRED_ONLY:-}
+      MCM_ALLOWED_HOSTS: 127.0.0.1,localhost
     # Override the image's baked healthcheck: it probes ${MCM_PORT} (8080), but
     # the admin UI listens on 8090, so the default would always report unhealthy.
     healthcheck:

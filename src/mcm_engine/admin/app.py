@@ -13,16 +13,19 @@ Routes:
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+from .. import identity
 from . import service
 
 _STATIC = Path(__file__).parent / "static"
-_METADATA_RE = re.compile(r"^/api/rules/(\d+)/metadata$")
+_METADATA_RE = re.compile(r"/api/rules/([0-9]{1,18})/metadata")
 
 
 def _load_static(name: str) -> str:
@@ -33,13 +36,18 @@ def _load_index() -> str:
     return _load_static("index.html")
 
 
-def _truthy(v: str) -> bool:
-    return v.strip().lower() in ("1", "true", "yes", "on")
+_truthy = service.truthy
 
 
-def make_handler(storage, *, index_html: str | None = None, graph_html: str | None = None):
+def make_handler(storage, *, index_html: str | None = None, graph_html: str | None = None, local: bool = False,
+                 allowed_hosts=(), actor: str | None = None,
+                 read_timeout: float = service.READ_TIMEOUT):
     """Build a request handler class bound to ``storage``. The static pages are
-    read once at construction (override in tests)."""
+    read once at construction (override in tests). A Host that is not one of
+    ``allowed_hosts`` (on this machine: the local names; an entry names a port only if it says so) is refused
+    with 421 (#482). Every write is attributed to ``actor``, never to the body."""
+    names = tuple(service.LOCAL_NAMES if local else allowed_hosts)
+    writer = actor or os.environ.get("MCM_ACTOR", "").strip() or "admin-ui"
     html = index_html if index_html is not None else _load_index()
     graph = graph_html if graph_html is not None else _load_static("graph.html")
 
@@ -53,6 +61,8 @@ def make_handler(storage, *, index_html: str | None = None, graph_html: str | No
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Mcm-Listener", "admin")  # `mcm-engine status` tells this port from another program's
+            for name, value in service.PAGE_HEADERS.items():
+                self.send_header(name, value)
             self.end_headers()
             if self.command != "HEAD":
                 self.wfile.write(body)
@@ -60,10 +70,58 @@ def make_handler(storage, *, index_html: str | None = None, graph_html: str | No
         def _json(self, status: int, obj: dict) -> None:
             self._send(status, json.dumps(obj).encode("utf-8"), "application/json")
 
+        timeout = read_timeout
+
+        def _refused(self, write: bool = False) -> bool:
+            headers = {k.lower(): v for k, v in self.headers.items()}
+            why = service.host_refusal(headers, names)
+            if why:
+                self._json(421, {"error": why})
+                return True
+            why = service.write_refusal(headers) if write else ""
+            if why:
+                self._json(403, {"error": why})
+                return True
+            return False
+
+        def _body(self) -> bytes | None:
+            """The request body, or None after answering why it was refused; never longer than MAX_BODY or read_timeout."""
+            self.close_connection = True
+            raw = self.headers.get("Content-Length")
+            if raw is None:
+                self._json(411, {"error": "a change carries Content-Length"})
+                return None
+            try:
+                length = service.parse_number("Content-Length", raw, high=service.MAX_BODY + 1)
+            except service.BadParam as e:
+                self._json(400, {"error": str(e)})
+                return None
+            if length > service.MAX_BODY:
+                self._json(413, {"error": f"a change is at most {service.MAX_BODY} bytes"})
+                return None
+            end, body = time.monotonic() + read_timeout, b""
+            try:
+                while len(body) < length:
+                    left = end - time.monotonic()
+                    if left <= 0:
+                        raise TimeoutError
+                    self.connection.settimeout(left)
+                    chunk = self.rfile.read1(length - len(body))
+                    if not chunk:
+                        raise TimeoutError
+                    body += chunk
+            except (TimeoutError, OSError):
+                self.close_connection = True
+                self._json(408, {"error": "the change did not arrive in time"})
+                return None
+            return body
+
         def do_GET(self) -> None:
             parsed = urlparse(self.path)
             if parsed.path in ("/healthz", "/readyz"):
                 self._json(200, {"status": "ok"})
+                return
+            if self._refused():
                 return
             if parsed.path in ("/", "/index.html"):
                 self._send(200, html.encode("utf-8"), "text/html; charset=utf-8")
@@ -86,11 +144,11 @@ def make_handler(storage, *, index_html: str | None = None, graph_html: str | No
                 q = parse_qs(parsed.query)
                 include_archived = _truthy(q.get("include_archived", ["0"])[0])
                 try:
-                    min_importance = int(q.get("min_importance", ["0"])[0] or 0)
-                except ValueError:
-                    min_importance = 0
-                limit_raw = q.get("limit", [""])[0]
-                limit = int(limit_raw) if limit_raw.isdigit() else None
+                    min_importance = service.parse_number("min_importance", q.get("min_importance", [""])[0], default=0)
+                    limit = service.parse_number("limit", q.get("limit", [""])[0])
+                except service.BadParam as e:
+                    self._json(400, {"error": str(e)})
+                    return
                 try:
                     payload = service.rules_payload(
                         storage,
@@ -107,44 +165,49 @@ def make_handler(storage, *, index_html: str | None = None, graph_html: str | No
 
         def do_POST(self) -> None:
             parsed = urlparse(self.path)
-            m = _METADATA_RE.match(parsed.path)
+            m = _METADATA_RE.fullmatch(parsed.path)
             if not m:
                 self._json(404, {"error": "not found"})
                 return
+            if self._refused(write=True):
+                return
             rule_id = int(m.group(1))
-            length = int(self.headers.get("Content-Length") or 0)
-            raw = self.rfile.read(length) if length else b"{}"
+            raw = self._body()
+            if raw is None:
+                return
             try:
                 body = json.loads(raw or b"{}")
             except json.JSONDecodeError:
+                body = None
+            if not isinstance(body, dict):
                 self._json(400, {"error": "invalid JSON body"})
                 return
-
-            importance = body.get("importance")
-            # Tolerate a numeric string from a form field; leave validation to
-            # the storage layer for anything it can't cleanly coerce.
-            if isinstance(importance, str) and importance.strip():
-                try:
-                    importance = int(importance)
-                except ValueError:
-                    pass
 
             status, resp = service.apply_metadata(
                 storage,
                 rule_id,
-                importance=importance,
+                importance=service.importance_of(body),
                 scope=body.get("scope"),
                 kind=body.get("kind"),
                 category=body.get("category"),
-                actor=body.get("actor") or "admin-ui",
+                actor=writer,
             )
             self._json(status, resp)
 
     return Handler
 
 
-def make_server(storage, *, host: str = "127.0.0.1", port: int = 8090) -> ThreadingHTTPServer:
-    return ThreadingHTTPServer((host, port), make_handler(storage))
+def make_server(storage, *, host: str = "127.0.0.1", port: int = 8090, local: bool | None = None,
+                allowed_hosts=None, actor: str | None = None,
+                read_timeout: float = service.READ_TIMEOUT) -> ThreadingHTTPServer:
+    local = host in service.LOCAL_NAMES if local is None else local
+    names = identity.configured_hosts(allowed_hosts or ())
+    if not local and not service.allowed_names(names):
+        raise ValueError(
+            f"the admin UI is served beyond this machine (--host {host}) and no host name is given for it: set "
+            "MCM_ALLOWED_HOSTS (comma separated names) or MCM_PUBLIC_URL to the name people open it by")
+    return ThreadingHTTPServer((host, port), make_handler(
+        storage, local=local, allowed_hosts=names, actor=actor, read_timeout=read_timeout))
 
 
 def wait_readable(storage, say, *, every: float | None = None) -> None:

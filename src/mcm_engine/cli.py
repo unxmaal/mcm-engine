@@ -84,16 +84,9 @@ def cmd_serve(args):
     # Env fallbacks for container deploys, where the reachable host (a docker
     # -p published address) is not visible from inside the container and can't
     # be auto-detected. MCM_ALLOWED_HOSTS is comma/space separated.
-    allowed_hosts = list(args.allowed_host)
-    env_hosts = os.environ.get("MCM_ALLOWED_HOSTS", "")
-    allowed_hosts.extend(h for h in env_hosts.replace(",", " ").split() if h)
+    from .identity import configured_hosts
 
-    # The address clients are given is one they may connect by (#455).
-    from urllib.parse import urlsplit
-
-    named = urlsplit(os.environ.get("MCM_PUBLIC_URL", "").strip()).hostname
-    if named:
-        allowed_hosts.append(named)
+    allowed_hosts = configured_hosts(args.allowed_host)
 
     protection = not args.no_dns_rebinding_protection
     if os.environ.get("MCM_DNS_REBINDING_PROTECTION", "").strip().lower() in (
@@ -240,7 +233,7 @@ def _when(seconds) -> str:
 
 
 def cmd_clients(args):
-    """List the enrolled clients, revoke one, or rename one (#438)."""
+    """List the enrolled clients, revoke one, rename one (#438), or set and clear its admin mark (#475)."""
     import json
     import time
     from dataclasses import asdict
@@ -254,10 +247,11 @@ def cmd_clients(args):
             if args.json:
                 print(json.dumps([asdict(r) for r in rows], indent=2))
                 return
-            print(f"{'ID':>4}  {'NAME':<24} {'STATE':<8} {'ENROLLED (UTC)':<17} {'LAST SEEN (UTC)':<17} KEY PIN")
+            print(f"{'ID':>4}  {'NAME':<24} {'STATE':<8} {'ADMIN':<5} {'ENROLLED (UTC)':<17} {'LAST SEEN (UTC)':<17} KEY PIN")
             for r in rows:
                 state = "active" if r.revoked_at is None else "revoked"
-                print(f"{r.id:>4}  {r.name:<24} {state:<8} {_when(r.enrolled_at):<17} {_when(r.last_seen_at):<17} {r.spki}")
+                print(f"{r.id:>4}  {r.name:<24} {state:<8} {'yes' if r.admin else 'no':<5} {_when(r.enrolled_at):<17} "
+                      f"{_when(r.last_seen_at):<17} {r.spki}")
             if not rows:
                 print("No clients yet. `mcm-engine pair` prints a pairing string for one.", file=sys.stderr)
             return
@@ -267,6 +261,19 @@ def cmd_clients(args):
                 print(f"mcm-engine clients: client {row.id} ({row.name}) was already revoked", file=sys.stderr)
                 sys.exit(1)
             print(f"Revoked client {row.id} ({row.name}). Its next request is refused; no restart is needed.")
+            return
+        if args.clients_command == "admin":
+            if row.revoked_at is not None:
+                print(f"mcm-engine clients: client {row.id} ({row.name}) is revoked; pair the machine again first",
+                      file=sys.stderr)
+                sys.exit(1)
+            storage.set_client_admin(row.id, not args.off)
+            if args.off:
+                print(f"Client {row.id} ({row.name}) is no longer shown the admin pages, from its next request on.")
+            else:
+                print(f"Client {row.id} ({row.name}) may read and change the rules through the admin pages. On that "
+                      "machine, `mcm-hook admin` opens them at an address of its own. "
+                      f"`mcm-engine clients admin {row.name} --off` takes this back.")
             return
         name = clients.checked_name(args.name)
         storage.rename_client(row.id, name)
@@ -2207,18 +2214,21 @@ def main():
     pair_parser.add_argument("--dir", default="", help="the identity directory (default: as serve)")
     pair_parser.set_defaults(func=cmd_pair)
 
-    clients_parser = subparsers.add_parser("clients", help="the enrolled clients: list, revoke, rename")
+    clients_parser = subparsers.add_parser("clients", help="the enrolled clients: list, revoke, rename, admin")
     clients_sub = clients_parser.add_subparsers(dest="clients_command", required=True)
     list_parser = clients_sub.add_parser("list", help="every client, revoked ones included")
     list_parser.add_argument("--json", action="store_true", help="as JSON")
     revoke_parser = clients_sub.add_parser("revoke", help="refuse a client from its next request on")
     rename_parser = clients_sub.add_parser("rename", help="change what a client is called")
-    for sub in (revoke_parser, rename_parser):
+    mark_parser = clients_sub.add_parser(
+        "admin", help="let a client see the admin pages over the paired link (`mcm-hook admin` there); --off takes it back")
+    mark_parser.add_argument("--off", action="store_true", help="clear the mark")
+    for sub in (revoke_parser, rename_parser, mark_parser):
         sub.add_argument("client", help="its id or its name")
         sub.add_argument("--id", dest="by_id", action="store_true", help="CLIENT is an id, never a name")
     rename_parser.add_argument("name", help="the new name")
     clients_parser.set_defaults(func=cmd_clients)
-    for sub in (pair_parser, list_parser, revoke_parser, rename_parser, status_parser):
+    for sub in (pair_parser, list_parser, revoke_parser, rename_parser, mark_parser, status_parser):
         sub.add_argument("--config", help="Path to mcm-engine.yaml (default: as serve)")
         sub.add_argument("--project-root", help="Project root directory (default: as serve)")
 

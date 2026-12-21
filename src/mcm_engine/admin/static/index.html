@@ -254,7 +254,7 @@ async function save(id, patch, cell, entry) {
   setStatus("saving…");
   try {
     const r = await fetch(`/api/rules/${id}/metadata`, {
-      method: "POST", headers: { "Content-Type": "application/json" },
+      method: "POST", headers: { "Content-Type": "application/json", "X-Mcm-Admin": "1" },
       body: JSON.stringify(patch),
     });
     const data = await r.json();
