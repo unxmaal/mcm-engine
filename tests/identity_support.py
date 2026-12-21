@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import http.client
+import json
 import os
 import socket
 import ssl
@@ -25,13 +26,15 @@ class RefusedPin(Exception):
     pass
 
 
-def pinned(port: int, pin: str, *, host: str = "127.0.0.1", maximum=None) -> http.client.HTTPSConnection:
+def pinned(port: int, pin: str, *, host: str = "127.0.0.1", maximum=None, cert=None) -> http.client.HTTPSConnection:
     """An open connection to a server whose key matches pin; nothing is sent before the check."""
     from mcm_engine import identity
 
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE
+    if cert is not None:
+        ctx.load_cert_chain(str(cert[0]), str(cert[1]))
     if maximum is not None:
         ctx.maximum_version = maximum
     conn = http.client.HTTPSConnection(host, port, context=ctx, timeout=20)
@@ -128,3 +131,68 @@ def leaks(text: str, secrets: list[str]) -> list[str]:
 
 def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def new_key(tmp: Path, name: str = "client", *, kind: str = "p256"):
+    """A new private key on disk and a certificate request signed by it."""
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec, rsa
+    from cryptography.x509.oid import NameOID
+
+    key = ec.generate_private_key(ec.SECP256R1()) if kind == "p256" else rsa.generate_private_key(65537, 2048)
+    path = tmp / f"{name}.key"
+    path.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                       serialization.NoEncryption()))
+    csr = (x509.CertificateSigningRequestBuilder()
+           .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, name)])).sign(key, hashes.SHA256()))
+    return path, csr.public_bytes(serialization.Encoding.PEM).decode("ascii")
+
+
+def cli(tmp: Path, *args: str, identity: Path | None = None, stdin: str | None = None,
+        env: dict | None = None) -> subprocess.CompletedProcess:
+    """One mcm-engine command against the scratch store a Served server uses."""
+    child = {**os.environ, "MCM_IDENTITY_DIR": str(identity or tmp / "identity"), **(env or {})}
+    return subprocess.run([sys.executable, "-m", "mcm_engine.cli", *args, "--config", str(tmp / "mcm-engine.yaml"),
+                           "--project-root", str(tmp)], cwd=str(tmp), env=child, input=stdin, capture_output=True,
+                          text=True, timeout=120)
+
+
+def send(conn, method: str, path: str, body=None, headers: dict | None = None) -> tuple[int, dict]:
+    raw = None if body is None else (body if isinstance(body, (bytes, str)) else json.dumps(body))
+    conn.request(method, path, body=raw, headers={"content-type": "application/json", **(headers or {})})
+    reply = conn.getresponse()
+    text = reply.read().decode("utf-8", "replace")
+    try:
+        said = json.loads(text)
+    except ValueError:
+        said = {"_text": text}
+    return reply.status, said if isinstance(said, dict) else {"_value": said}
+
+
+class Client:
+    """A client enrolled with a real server: its key, its certificate, and what the server called it."""
+
+    def __init__(self, up: "Served", name: str = "t", *, into: Path | None = None):
+        from mcm_engine import clients, identity
+
+        self.up, self.dir = up, into or up.tmp
+        ran = cli(up.tmp, "pair", "--name", name, "--url", f"https://127.0.0.1:{up.tls_port}", identity=up.identity)
+        assert ran.returncode == 0, ran.stderr
+        self.pairing = ran.stdout.strip()
+        self.said = ran.stderr
+        pair = clients.parse_pairing(self.pairing)
+        assert pair.pin == identity.pin(up.identity)
+        self.key, csr = new_key(self.dir, f"client-{name}")
+        conn = pinned(up.tls_port, pair.pin)
+        self.status, self.reply = send(conn, "POST", "/api/v1/enroll", {"token": pair.token, "csr": csr})
+        conn.close()
+        assert self.status == 200, self.reply
+        self.cert = self.dir / f"client-{name}.crt"
+        self.cert.write_text(self.reply["certificate"], encoding="ascii")
+        self.id, self.name, self.token = self.reply["client"]["id"], self.reply["client"]["name"], pair.token
+
+    def open(self) -> http.client.HTTPSConnection:
+        from mcm_engine import identity
+
+        return pinned(self.up.tls_port, identity.pin(self.up.identity), cert=(self.cert, self.key))
