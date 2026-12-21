@@ -151,7 +151,6 @@ def test_status_of_a_running_server_and_of_one_that_is_stopped(tmp_path):
     assert "not running" in said["next"]
 
 
-@pytest.mark.gauntlet("nothing-and-failed-return-the-same-value", site="src/mcm_engine/status.py:_key_at:except")
 def test_a_port_another_program_holds_is_not_taken_for_the_server(tmp_path):
     """No key shown has three causes, and the report tells them apart: another server, a program that is not
     one, and nothing there."""
@@ -160,7 +159,7 @@ def test_a_port_another_program_holds_is_not_taken_for_the_server(tmp_path):
     (tmp_path / "other").mkdir()
     deaf = socket.socket()
     deaf.bind(("127.0.0.1", 0))
-    deaf.listen(1)
+    deaf.listen(8)
     closed = free_port()
     with Served(tmp_path) as up, Served(tmp_path / "other") as other:
         def look(tls_port):

@@ -33,21 +33,25 @@ def _open(host: str, port: int) -> bool:
         return False
 
 
-def _key_at(port: int) -> str:
-    """The pin of the key the program on this port shows; empty when it shows none."""
+def _key_at(port: int) -> tuple[bool, str]:
+    """Whether a program answers on this port, and the pin of the key it shows (empty when it shows none)."""
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE
     try:
-        with socket.create_connection(("127.0.0.1", port), timeout=PROBE_S) as raw:
+        raw = socket.create_connection(("127.0.0.1", port), timeout=PROBE_S)
+    except OSError:
+        return False, ""
+    with raw:
+        try:
             with ctx.wrap_socket(raw) as conn:
                 der = conn.getpeercert(binary_form=True)
                 try:
                     conn.unwrap()
                 except (OSError, ssl.SSLError):
                     pass
-        return identity.pin_of_der(der) if der else ""
-    except (OSError, ssl.SSLError, ValueError):
-        return ""
+            return True, identity.pin_of_der(der) if der else ""
+        except (OSError, ssl.SSLError, ValueError):
+            return True, ""
 
 
 def _beyond(port: int) -> bool:
@@ -75,7 +79,7 @@ def gather(storage: Any, home: Path, *, port: int, tls_port: int, version: str,
         guess = f"https://{(_local_ipv4s() or ['127.0.0.1'])[0]}:{tls_port}"
         address = {"url": guess, "source": "guess_in_container" if identity._in_container() else "guess"}
     plain_up = _open("127.0.0.1", port)
-    shown = _key_at(tls_port) if tls_port else ""
+    answers, shown = _key_at(tls_port) if tls_port else (False, "")
     capabilities = getattr(storage, "capabilities", ())
     rows = storage.list_clients() if Capability.CLIENT_REGISTRY in capabilities else []
     seen = [r.last_seen_at for r in rows if r.revoked_at is None and r.last_seen_at]
@@ -87,7 +91,7 @@ def gather(storage: Any, home: Path, *, port: int, tls_port: int, version: str,
     said = {
         "version": version, "paired_only": oldpath.paired_only(env), "paired_only_from": identity.PLAIN_OFF_RELEASE,
         "address": address,
-        "listeners": {"encrypted": {"port": tls_port, "up": bool(shown) or (bool(tls_port) and _open("127.0.0.1", tls_port)),
+        "listeners": {"encrypted": {"port": tls_port, "up": answers,
                                     "holds_key": bool(pin) and shown == pin},
                       "plain": {"port": port, "up": plain_up, "beyond_this_machine": plain_up and _beyond(port)}},
         "identity": {"dir": str(home), "pin": pin, "survives_restart": not lost, "why": lost},
