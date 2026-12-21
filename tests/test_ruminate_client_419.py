@@ -310,8 +310,9 @@ def test_the_judge_key_reaches_the_judge_and_no_one_else(binary, tmp_path, start
     up, store = served(tmp_path, started)
     judge = started(Judge())
     proxy = started(Proxy(up.port))
-    for source in ("environment", "file"):
+    for source in ("environment", "file") if POSIX else ("environment",):
         (tmp_path / "key").write_text(KEY + "\n", encoding="utf-8")
+        os.chmod(tmp_path / "key", 0o600)
         more = {"MCM_RUMINATE_JUDGE_KEY": KEY} if source == "environment" else {"MCM_RUMINATE_JUDGE_KEY_FILE": str(tmp_path / "key")}
         ran = hook(binary, tmp_path / "home", proxy.url, "run", judge=judge, **more)
         assert ran.returncode == 0, ran.stderr
@@ -326,7 +327,7 @@ def test_the_judge_key_reaches_the_judge_and_no_one_else(binary, tmp_path, start
 def test_local_with_a_judge_off_this_network_asks_the_server_for_nothing(binary, tmp_path, started):
     up, store = served(tmp_path, started)
     proxy = started(Proxy(up.port))
-    env = {"MCM_RUMINATE_JUDGE_URL": "http://judge.example.com/v1", "MCM_RUMINATE_JUDGE_MODEL": "m"}
+    env = {"MCM_RUMINATE_JUDGE_URL": "http://203.0.113.9/v1", "MCM_RUMINATE_JUDGE_MODEL": "m"}
     for command in (["run"], ["run", "--judge", "local"], ["report", "--judge", "local"]):
         ran = hook(binary, tmp_path / "home", proxy.url, *command, **env)
         assert ran.returncode == 3 and "hosted" in ran.stderr, ran.stderr
@@ -395,7 +396,7 @@ def test_the_go_judge_and_the_python_judge_send_the_same_request_and_read_every_
 
 
 def test_the_go_judge_refuses_what_the_python_judge_refuses(binary, tmp_path):
-    for url, local in [("http://judge.example.com/v1", False), ("http://134744072/v1", False), ("http://studio.local/v1", True),
+    for url, local in [("http://203.0.113.9/v1", False), ("http://134744072/v1", False), ("http://10.1.2.3:9/v1", True),
                        ("http://user:pw@127.0.0.1/v1", False), ("http://127.0.0.1:1/v1?x=1", False)]:
         env = {"MCM_RUMINATE_JUDGE_URL": url, "MCM_RUMINATE_JUDGE_MODEL": "m1", "MCM_RUMINATE_JUDGE_TIMEOUT": "0.2"}
         try:

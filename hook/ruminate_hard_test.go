@@ -31,6 +31,8 @@ type dialRow struct {
 	Noted    bool                `json:"noted"`
 }
 
+var realResolve = judgeResolve
+
 // resolveAs makes the resolver know only these names; rumSetup puts the real one back.
 func resolveAs(names map[string][]string) {
 	judgeResolve = func(_ context.Context, host string) ([]string, error) {
@@ -234,7 +236,7 @@ func TestTheRealResolverAndDialerReachAJudgeOnThisMachine(t *testing.T) {
 	if code, _, errOut := rum(context.Background(), "run"); code != rumDone || !strings.Contains(judge.everything(), "Bearer "+rumTestKey) {
 		t.Fatalf("exit %d: %s", code, errOut)
 	}
-	if found, err := judgeResolve(context.Background(), "localhost"); err != nil || len(found) == 0 {
+	if found, err := realResolve(context.Background(), "localhost"); err != nil || len(found) == 0 {
 		t.Fatalf("the real resolver does not know localhost: %v", err)
 	}
 }

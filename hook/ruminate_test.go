@@ -226,6 +226,8 @@ func rumSetup(t *testing.T, server string, judge string) *[]time.Duration {
 	var slept []time.Duration
 	oldSleep, oldBackoff, oldResolve := rumSleep, rumBackoff, judgeResolve
 	rumSleep = func(_ context.Context, d time.Duration) { slept = append(slept, d) }
+	// No test asks the network for a name.
+	resolveAs(map[string][]string{"localhost": {"127.0.0.1"}})
 	t.Cleanup(func() { rumSleep, rumBackoff, judgeDial, judgeResolve = oldSleep, oldBackoff, nil, oldResolve })
 	return &slept
 }

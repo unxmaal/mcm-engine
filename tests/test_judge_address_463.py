@@ -190,3 +190,20 @@ def test_every_error_the_http_client_can_raise_is_a_failure(monkeypatch, endpoin
     monkeypatch.setattr(rj, "_connect", broken)
     with pytest.raises(rj.JudgeError):
         ask({"A": 1})
+
+
+@pytest.mark.gauntlet("nothing-and-failed-return-the-same-value", site="src/mcm_engine/ruminate_judge.py:_candidates:except")
+@pytest.mark.gauntlet("nothing-and-failed-return-the-same-value", site="src/mcm_engine/ruminate_judge.py:_route:none-message")
+@pytest.mark.parametrize("answer", [OSError("resolver down"), UnicodeError("label too long"), [], ["junk"]],
+                         ids=["resolver failed", "name cannot be encoded", "no addresses", "no address that is one"])
+def test_a_lookup_that_failed_and_one_that_found_nothing_both_refuse_and_neither_is_dialled(answer, wired, monkeypatch):
+    def resolve(host, port):
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+    monkeypatch.setattr(rj, "_resolve", resolve)
+    for mode, key in (("local", ""), ("local", KEY), ("hosted", KEY)):
+        with pytest.raises(rj.Refused) as e:
+            rj.make_judge(mode, env_of("http://judge.lan/v1", MCM_RUMINATE_JUDGE_KEY=key))
+        assert e.value.why == "unresolved" and "no address" in str(e.value)
+    assert wired.dialed == [] and wired.server.seen == []
