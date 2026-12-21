@@ -19,6 +19,7 @@ Token-auth additive surface:
 from __future__ import annotations
 
 import json
+import time
 from typing import Any
 
 from starlette.applications import Starlette
@@ -105,7 +106,7 @@ def _make_readyz(server: Any):
 # Paths the middleware lets through without auth. Health probes must
 # stay reachable to Kubernetes liveness/readiness checks regardless
 # of token configuration.
-_UNAUTHENTICATED_PATHS: frozenset[str] = frozenset({"/healthz", "/readyz"})
+_UNAUTHENTICATED_PATHS: frozenset[str] = frozenset(_oldpath.QUIET)
 
 
 class BearerTokenMiddleware(BaseHTTPMiddleware):
@@ -540,10 +541,20 @@ def serve(
     )
     app = build_asgi_app(server, transport=transport)
     log = logging.getLogger("uvicorn.error")
-    counts = _Capability.LINK_USE in getattr(server.ctx.storage, "capabilities", ())
-    tally = _oldpath.Tally(server.ctx.storage) if counts else None
-    plain_app = _oldpath.Counted(app, tally) if counts else app
-    plain_config = uvicorn.Config(plain_app, host=plain_host, port=port, log_level="info")
+    storage = getattr(getattr(server, "ctx", None), "storage", None)
+    counts = _Capability.LINK_USE in getattr(storage, "capabilities", ())
+    tally = _oldpath.Tally(storage) if counts else None
+    plain_app = app
+    if counts:
+        from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
+
+        try:
+            storage.begin_link_use(int(time.time()))
+        except Exception as e:
+            log.warning("could not note when counting of requests per path began: %s", type(e).__name__)
+        # Counted sees the connection's own address; the app still sees what a local proxy forwards, as before.
+        plain_app = _oldpath.Counted(ProxyHeadersMiddleware(app, trusted_hosts="127.0.0.1"), tally)
+    plain_config = uvicorn.Config(plain_app, host=plain_host, port=port, log_level="info", proxy_headers=not counts)
     warning = plain_warning(plain_host)
     if warning:
         log.warning(warning)

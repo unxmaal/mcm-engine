@@ -16,6 +16,7 @@ PAIRED, OLD, LOCAL = LINK_PATHS
 SWITCH = "MCM_PAIRED_ONLY"
 PAIRED_ONLY_DEFAULT = False
 FLUSH_EVERY = 2.0
+# Health checks: not counted here, and let through without a token by the transport.
 QUIET = ("/healthz", "/readyz")
 _YES, _NO = ("1", "true", "on", "yes"), ("0", "false", "off", "no")
 _log = logging.getLogger("mcm_engine.oldpath")

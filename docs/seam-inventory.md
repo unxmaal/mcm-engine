@@ -1044,3 +1044,13 @@ reads `entries` and consults it for visibility, rank terms and the hit text.
 - `schema.py`: unchanged in count. Schema 29 adds the `clients` and
   `pairing_tokens` tables to the `CORE_SCHEMA` text, so the v28→v29 migration
   has no statement of its own.
+
+## Addendum: requests per path (issue #455)
+
+- `adapters/sqlite/storage.py`: 75 → 79 and `adapters/postgres/storage.py`:
+  76 → 80. `add_link_use` is one upsert that adds to a path's count, run once
+  per path in one transaction; `list_link_use` one SELECT; `begin_link_use` an
+  INSERT that leaves a path already counted alone; `reset_link_use` an upsert
+  that sets a path back to nothing.
+- `schema.py`: unchanged in count. Schema 30 adds the `link_use` table to the
+  `CORE_SCHEMA` text, so the v29→v30 migration has no statement of its own.

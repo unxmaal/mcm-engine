@@ -886,6 +886,13 @@ class SqliteStorage(TypedEntries):
         rows = self._db.execute("SELECT path, requests, last_seen_at, since FROM link_use ORDER BY path").fetchall()
         return [LinkUseRow.of(r) for r in rows]
 
+    def begin_link_use(self, now: int) -> None:
+        with self.transaction():
+            for path in LINK_PATHS:
+                self._db.execute_write(
+                    "INSERT INTO link_use (path, requests, last_seen_at, since) VALUES (?, 0, NULL, ?) "
+                    "ON CONFLICT(path) DO NOTHING", (path, now))
+
     def reset_link_use(self, now: int) -> None:
         with self.transaction():
             for path in LINK_PATHS:

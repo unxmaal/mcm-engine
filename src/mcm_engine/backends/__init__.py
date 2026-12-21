@@ -827,6 +827,10 @@ class StorageBackend(Protocol):
 
     def list_link_use(self) -> list[LinkUseRow]: ...
 
+    def begin_link_use(self, now: int) -> None:
+        """Counting starts at ``now`` for each path with no row yet; a path already counted is left as it is."""
+        ...
+
     def reset_link_use(self, now: int) -> None:
         """Every path in LINK_PATHS counts from zero again, from ``now``."""
         ...

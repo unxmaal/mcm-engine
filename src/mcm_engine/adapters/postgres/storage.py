@@ -1371,6 +1371,13 @@ class PostgresStorage(TypedEntries):
             rows = cur.fetchall()
         return [LinkUseRow.of(r) for r in rows]
 
+    def begin_link_use(self, now: int) -> None:
+        with self.transaction(), self._conn.cursor() as cur:
+            for path in LINK_PATHS:
+                cur.execute(
+                    "INSERT INTO link_use (path, requests, last_seen_at, since) VALUES (%s, 0, NULL, %s) "
+                    "ON CONFLICT (path) DO NOTHING", (path, now))
+
     def reset_link_use(self, now: int) -> None:
         with self.transaction(), self._conn.cursor() as cur:
             for path in LINK_PATHS:

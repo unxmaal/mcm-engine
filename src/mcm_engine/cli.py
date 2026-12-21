@@ -88,6 +88,13 @@ def cmd_serve(args):
     env_hosts = os.environ.get("MCM_ALLOWED_HOSTS", "")
     allowed_hosts.extend(h for h in env_hosts.replace(",", " ").split() if h)
 
+    # The address clients are given is one they may connect by (#455).
+    from urllib.parse import urlsplit
+
+    named = urlsplit(os.environ.get("MCM_PUBLIC_URL", "").strip()).hostname
+    if named:
+        allowed_hosts.append(named)
+
     protection = not args.no_dns_rebinding_protection
     if os.environ.get("MCM_DNS_REBINDING_PROTECTION", "").strip().lower() in (
         "0", "false", "no", "off",

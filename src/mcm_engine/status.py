@@ -15,6 +15,10 @@ from .backends import LINK_PATHS, Capability
 PROBE_S = 3.0
 
 
+# How long the old address must be watched and unused before status says to close it.
+WATCH_S = 86400
+
+
 @dataclass(frozen=True)
 class Step:
     text: str
@@ -103,8 +107,9 @@ def next_step(said: dict) -> Step:
     old = said["paths"][oldpath.OLD]
     release = said["paired_only_from"]
     if not enc["up"] and not plain["up"]:
-        return Step("the server is not running here. Start it (`mcm-engine serve`, or start its container), "
-                    "then run `mcm-engine status` again.")
+        return Step(f"nothing answers on port {plain['port']} or port {enc['port']} of this machine, so the server "
+                    "is not running here. Start it (`mcm-engine serve`, or start its container), then run "
+                    "`mcm-engine status` again. If it listens on other ports, name them: --port and --tls-port.")
     if not said["clients"].get("registry", True):
         return Step("this store cannot keep a list of paired clients, so no client can be paired with it.")
     if not enc["port"] or not enc["up"]:
@@ -130,6 +135,13 @@ def next_step(said: dict) -> Step:
                     "it: `mcm-engine pair --name NAME` here, `mcm-hook pair` there, and take the old address out of "
                     "its settings. When every client is moved, `mcm-engine status --reset-counts` starts the count "
                     "again so that you can see it stay at nothing.")
+    watched = said["now"] - old["since"] if old["since"] else 0
+    if plain["beyond_this_machine"] and watched < WATCH_S:
+        seen = f"in the {_span(watched)} it has been watched" if old["since"] else "yet, and it has not been watched"
+        return Step(f"wait. No client has used the old address {seen}, which is too short to know that every "
+                    "client has moved: one that is switched off has not been seen. Run `mcm-engine status` again "
+                    "after a day of normal use. If the count is still nothing, start the server with "
+                    "MCM_PLAIN_HOST=127.0.0.1 (or --plain-host 127.0.0.1) and stop publishing the plain port.")
     if plain["beyond_this_machine"]:
         return Step(f"no client has used the old address since {_when(old['since'])}. Close it: start the server "
                     "with MCM_PLAIN_HOST=127.0.0.1 (or --plain-host 127.0.0.1), and stop publishing the plain "
@@ -149,15 +161,16 @@ def _when(seconds: Optional[int]) -> str:
     return datetime.fromtimestamp(seconds, timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
 
 
-def _ago(now: int, then: Optional[int]) -> str:
-    if not then:
-        return "never"
-    gap = max(0, now - then)
+def _span(gap: int) -> str:
     for size, word in ((86400, "day"), (3600, "hour"), (60, "minute")):
         if gap >= size:
             n = gap // size
-            return f"{n} {word}{'' if n == 1 else 's'} ago"
-    return "less than a minute ago"
+            return f"{n} {word}{'' if n == 1 else 's'}"
+    return "less than a minute"
+
+
+def _ago(now: int, then: Optional[int]) -> str:
+    return f"{_span(max(0, now - then))} ago" if then else "never"
 
 
 def render(said: dict) -> str:
