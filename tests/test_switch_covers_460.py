@@ -315,5 +315,5 @@ def test_the_notes_run_as_6_without_the_admin_container_and_say_why():
     readme_steps = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(readme_steps)
     assert "--scale mcm-admin=0" in readme_steps.steps("upgrade-try-6")
-    readme = (REPO / "README.md").read_text(encoding="utf-8")
+    readme = " ".join((REPO / "README.md").read_text(encoding="utf-8").split())
     assert "the admin UI's container does not start" in readme
