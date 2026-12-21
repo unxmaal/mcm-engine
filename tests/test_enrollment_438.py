@@ -676,11 +676,11 @@ def test_a_store_of_schema_28_gains_the_registry_and_loses_nothing(backend, tmp_
     assert not {"clients", "pairing_tokens"} & _tables(store)
 
     s = open_context(store).storage
-    assert _raw(store, VERSION_SQL, fetch=True)[0][0] == CORE_VERSION == 29
+    assert _raw(store, VERSION_SQL, fetch=True)[0][0] == CORE_VERSION >= 29
     assert {"clients", "pairing_tokens"} <= _tables(store)
     assert kept and _raw(store, KEPT_SQL, fetch=True)[0][0] == 1 and s.list_clients() == []
     s = open_context(store).storage
-    assert _raw(store, VERSION_SQL, fetch=True)[0][0] == 29, "a second start changes nothing"
+    assert _raw(store, VERSION_SQL, fetch=True)[0][0] == CORE_VERSION, "a second start changes nothing"
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
@@ -699,7 +699,7 @@ def test_a_build_of_schema_28_still_starts_and_serves_on_the_new_store(backend, 
         from mcm_engine.adapters.postgres import storage as pg
         monkeypatch.setattr(pg, "CORE_VERSION", 28)
     old = open_context(store).storage
-    assert _raw(store, VERSION_SQL, fetch=True)[0][0] == 29
+    assert _raw(store, VERSION_SQL, fetch=True)[0][0] == CORE_VERSION
     new = old.insert_knowledge(KnowledgeRow(id=0, topic="later", summary="written by 28"))
     assert new and _raw(store, KEPT_SQL.replace("kept", "later"), fetch=True)[0][0] == 1
     assert len(_raw(store, CLIENTS_SQL, fetch=True)) == 1, "the registry is still there for the newer build"

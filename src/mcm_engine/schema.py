@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from .db import KnowledgeDB, log
 
-CORE_VERSION = 29
+CORE_VERSION = 30
 
 # Unified entries (issue #179, 4.0 program #176): additive expand-step tables
 # beside the four legacy tables. One row per (kind, id); facets_json carries
@@ -597,6 +597,14 @@ CREATE TABLE IF NOT EXISTS pairing_tokens (
     client_id INTEGER
 );
 
+-- v30 (#455): requests counted by the path they came in on. No address, no client, no text.
+CREATE TABLE IF NOT EXISTS link_use (
+    path TEXT PRIMARY KEY,
+    requests INTEGER NOT NULL DEFAULT 0,
+    last_seen_at INTEGER,
+    since INTEGER NOT NULL
+);
+
 -- Numbered mid-session checkpoints
 CREATE TABLE IF NOT EXISTS snapshots (
     id INTEGER PRIMARY KEY,
@@ -1135,6 +1143,11 @@ def _migrate_v28_to_v29(db: KnowledgeDB) -> None:
     log("Migration v28->v29: clients and pairing_tokens tables (applied via CORE_SCHEMA)")
 
 
+def _migrate_v29_to_v30(db: KnowledgeDB) -> None:
+    """v29 -> v30: the link_use table (issue #455), applied via CORE_SCHEMA."""
+    log("Migration v29->v30: link_use table (applied via CORE_SCHEMA)")
+
+
 def _migrate_v24_to_v25(db: KnowledgeDB) -> None:
     """v24 -> v25: the quarantine table (issue #275), applied via CORE_SCHEMA. The
     storage adapter moves any recalled rule into it and renews the triggers."""
@@ -1177,6 +1190,7 @@ _MIGRATIONS = [
     (26, 27, _migrate_v26_to_v27),
     (27, 28, _migrate_v27_to_v28),
     (28, 29, _migrate_v28_to_v29),
+    (29, 30, _migrate_v29_to_v30),
 ]
 
 
