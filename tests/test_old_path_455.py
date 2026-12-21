@@ -43,7 +43,7 @@ def _rows(storage) -> dict:
 # ---- the store ----
 
 def test_the_schema_is_30_and_both_adapters_keep_the_counter(store):
-    assert CORE_VERSION == 31
+    assert CORE_VERSION == 32
     assert Capability.LINK_USE in store.storage.capabilities
     assert store.storage.list_link_use() == []
 
