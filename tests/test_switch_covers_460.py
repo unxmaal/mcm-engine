@@ -130,8 +130,8 @@ def test_the_admin_ui_says_so_when_the_setting_is_not_a_yes_or_a_no(tmp_path):
 @pytest.mark.parametrize("on", ["0", "1"])
 def test_in_both_positions_the_admin_ui_is_served_on_this_machine_and_says_what_it_is(tmp_path, on):
     with Admin(tmp_path, "127.0.0.1", {"MCM_PAIRED_ONLY": on}) as admin:
-        status, headers, body = _get(admin.port, "/api/rules")
-        assert status == 200 and "rules" in json.loads(body)
+        status, headers, body = _get(admin.port, "/")
+        assert status == 200 and b"<html" in body.lower()
         assert headers.get("Mcm-Listener") == "admin"
         assert "no login" not in admin.text(), "nothing to warn about on this machine"
 
@@ -296,3 +296,24 @@ def test_the_chart_readme_says_what_a_terminating_ingress_does_to_the_key():
     readme = (CHART / "README.md").read_text(encoding="utf-8")
     for want in ("mcm.pairedOnly", "ingress.passthrough", "its own key"):
         assert want in readme, want
+
+
+# ---- the Compose example and the notes ----
+
+def test_the_example_gives_the_setting_to_the_admin_ui_as_well_as_the_server():
+    import yaml
+
+    doc = yaml.safe_load((REPO / "examples" / "docker-compose.yml").read_text(encoding="utf-8"))
+    for service in ("mcm-engine", "mcm-admin"):
+        assert doc["services"][service]["environment"]["MCM_PAIRED_ONLY"] == "${MCM_PAIRED_ONLY:-}", service
+
+
+def test_the_notes_run_as_6_without_the_admin_container_and_say_why():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("readme_steps", REPO / "scripts" / "readme_steps.py")
+    readme_steps = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(readme_steps)
+    assert "--scale mcm-admin=0" in readme_steps.steps("upgrade-try-6")
+    readme = (REPO / "README.md").read_text(encoding="utf-8")
+    assert "the admin UI's container does not start" in readme

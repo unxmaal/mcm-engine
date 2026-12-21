@@ -336,6 +336,8 @@ def test_the_upgrade_notes_as_written_take_a_5_4_0_installation_to_the_paired_li
     six = stack.steps("upgrade-try-6")
     assert "refused (MCM_PAIRED_ONLY is on)" in six.stdout, six.stdout
     assert "kept-from-5-4-0" in stack.agent_call("search", {"query": "kept-from-5-4-0"})
+    admin = stack.sh("docker compose run --rm --no-deps mcm-admin", check=False, env={"MCM_PAIRED_ONLY": "1"})
+    assert admin.returncode == 2 and "--host 127.0.0.1" in admin.stderr, admin.stderr  # #460
     refused = stack.sh("docker compose -f docker-compose.yml -f docker-compose.old-address.yml up -d --wait "
                        "--wait-timeout 60", check=False, env={"MCM_PAIRED_ONLY": "1"})
     assert refused.returncode != 0, "with the setting on, the server started with plain HTTP published"
