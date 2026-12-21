@@ -201,7 +201,7 @@ def test_local_recall_reads_entries(ctx, monkeypatch, tmp_path):
 
     ids = _seed(ctx.storage)
     monkeypatch.setenv("MCM_PROJECT_NAME", "t")
-    monkeypatch.setattr(wiring, "build_verified_context", lambda config: ctx)
+    monkeypatch.setattr(wiring, "open_store", lambda config, root=None, **kw: ctx)
     assert enf._local_recall("numbat", tmp_path) == ("Nudge deadlock fix", "rules/x.md")
     assert enf._local_recall("zzqqxx", tmp_path) is None
     assert ids["r1"]

@@ -248,6 +248,15 @@ class Stack:
     def logs(self) -> str:
         return self.sh("docker compose logs --no-color mcm-engine 2>&1 | tail -80", check=False).stdout
 
+    def logs_say(self, text: str, within: float = 60.0) -> str:
+        """The engine's log once it says ``text``: a container that was just recreated has not spoken yet when `up` gives up."""
+        deadline = time.monotonic() + within
+        while True:
+            said = self.logs()
+            if text in said or time.monotonic() > deadline:
+                return said if text in said else said + "\n" + self.sh("docker compose ps -a", check=False).stdout
+            time.sleep(1)
+
     def down(self) -> None:
         self.sh("docker compose down -v --remove-orphans", check=False)
 
@@ -341,7 +350,8 @@ def test_the_upgrade_notes_as_written_take_a_5_4_0_installation_to_the_paired_li
     refused = stack.sh("docker compose -f docker-compose.yml -f docker-compose.old-address.yml up -d --wait "
                        "--wait-timeout 60", check=False, env={"MCM_PAIRED_ONLY": "1"})
     assert refused.returncode != 0, "with the setting on, the server started with plain HTTP published"
-    assert "--plain-host 127.0.0.1" in stack.logs()
+    said = stack.logs_say("--plain-host 127.0.0.1")
+    assert "--plain-host 127.0.0.1" in said, said
 
     # The way back: the client, then the release.
     stack.steps("back-client")

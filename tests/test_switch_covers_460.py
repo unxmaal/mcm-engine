@@ -55,7 +55,10 @@ class Admin:
 
     def __init__(self, tmp: Path, host: str, env: dict | None = None):
         self.port = free_port()
+        from mcm_engine.replay_queries import open_context
+
         (tmp / "mcm-engine.yaml").write_text("project_name: t\ndb_path: t.db\n", encoding="utf-8")
+        open_context(str(tmp / "t.db"))  # admin refuses a store that is not there (#474)
         self.log = tmp / f"admin-{self.port}.log"
         self.out = self.log.open("w", encoding="utf-8")
         self.proc = subprocess.Popen(
