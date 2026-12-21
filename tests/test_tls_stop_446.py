@@ -9,7 +9,7 @@ import time
 
 import pytest
 
-from .identity_support import Client, Served, send
+from .identity_support import REPO, Client, Served, send
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="no SIGTERM on Windows; a stop there is not checked")
 
@@ -20,7 +20,7 @@ INITIALIZE = {"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {
 MCP_HEADERS = {"content-type": "application/json", "accept": "application/json, text/event-stream"}
 
 
-def stopped(up: Served, *, after=None) -> str:
+def stopped(up: Served, *, after=None, code_wanted=(0,)) -> str:
     """SIGTERM, then the process ends by itself inside the grace period, with exit code 0. Never killed here."""
     up.proc.terminate()
     if after is not None:
@@ -32,7 +32,7 @@ def stopped(up: Served, *, after=None) -> str:
         up.proc.kill()
         pytest.fail(f"serve was still running {GRACE + 6}s after SIGTERM with MCM_STOP_GRACE={GRACE}:\n{said[-1500:]}")
     said = up.text()
-    assert code == 0, said[-1500:]
+    assert code in code_wanted, (code, said[-1500:])
     return said
 
 
@@ -56,7 +56,8 @@ def test_control_an_idle_plain_client_never_held_the_stop(tmp_path):
     up = Served(tmp_path, tls=False, env=ENV).wait()
     held = http.client.HTTPConnection("127.0.0.1", up.port, timeout=20)
     assert send(held, "GET", "/api")[0] == 200
-    assert stopped(up).count("Finished server process") == 1 and held
+    # With one listener uvicorn's own handler runs: it stops cleanly, then ends on the signal, as before #446.
+    assert stopped(up, code_wanted=(0, -15)).count("Finished server process") == 1 and held
 
 
 @pytest.mark.parametrize("listener", ["tls", "plain"])
@@ -129,6 +130,7 @@ def test_the_grace_period_is_one_setting_split_between_the_listeners(tmp_path, m
 
     from mcm_engine import identity, transport
 
+    monkeypatch.delenv("MCM_STOP_GRACE", raising=False)
     assert transport.STOP_GRACE == 8, "under Docker's 10 seconds before it kills"
     ident = identity.ensure(tmp_path / "id", now=datetime.now(timezone.utc))
     config = transport.tls_config(lambda *a: None, host="127.0.0.1", port=0, ident=ident)
@@ -139,5 +141,20 @@ def test_the_grace_period_is_one_setting_split_between_the_listeners(tmp_path, m
     monkeypatch.setattr(uvicorn.Server, "run", lambda self, *a, **k: ran.append(self.config.timeout_graceful_shutdown))
     transport.serve(object(), port=18080, tls_port=0)
     assert ran == [transport.STOP_GRACE], "with one listener it has the whole period"
-    readme = (transport.__file__ and __import__("pathlib").Path(__file__).parent.parent / "README.md").read_text(encoding="utf-8")
+    for raw, want in (("0", 0.2), ("-3", 0.2), ("soon", 8), ("2.5", 2.5)):
+        monkeypatch.setenv("MCM_STOP_GRACE", raw)
+        assert transport.stop_grace() == want, "never no bound at all, never a wait of nothing"
+    readme = (REPO / "README.md").read_text(encoding="utf-8")
     assert "MCM_STOP_GRACE" in readme and "docker stop" in readme
+
+
+def test_an_idle_tls_client_does_not_cost_the_whole_grace_period(tmp_path):
+    up = Served(tmp_path, env={"MCM_STOP_GRACE": "8"}).wait()
+    held = Client(up, "idle").open()
+    assert send(held, "GET", "/api")[0] == 200
+    began = time.monotonic()
+    up.proc.terminate()
+    assert up.proc.wait(timeout=20) == 0, up.text()[-800:]
+    took = time.monotonic() - began
+    assert took < 3 and held, f"an idle connection has nothing to lose, yet the stop took {took:.1f}s of a possible 8"
+    assert "timeout graceful shutdown exceeded" not in up.text()

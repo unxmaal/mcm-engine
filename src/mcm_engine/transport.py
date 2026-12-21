@@ -35,6 +35,14 @@ from . import tokens as _tokens
 from .backends import Capability as _Capability
 from .principal import reset_principal as _reset_principal
 from .principal import set_principal as _set_principal
+from .tunables import env_float as _env_float
+
+STOP_GRACE = 8.0
+
+
+def stop_grace() -> float:
+    """Seconds a stop may take in all (#446); with two listeners each gets half, since one ends after the other."""
+    return max(0.2, _env_float("MCM_STOP_GRACE", STOP_GRACE))
 
 
 def _liveness(_request: Request) -> JSONResponse:
@@ -424,7 +432,8 @@ def peer_protocol() -> Any:
     return _PEER_PROTOCOL
 
 
-def tls_config(app: Any, *, host: str, port: int, ident: Any, signer: Any = None) -> Any:
+def tls_config(app: Any, *, host: str, port: int, ident: Any, signer: Any = None,
+               grace: float | None = None) -> Any:
     """The TLS listener's settings: the server's own key and certificate, TLS 1.3 only (#433). With a signer,
     a client may present a certificate that signer issued; who it is is the gate's question (#438)."""
     import ssl
@@ -435,7 +444,9 @@ def tls_config(app: Any, *, host: str, port: int, ident: Any, signer: Any = None
     if signer is not None:
         mutual = dict(ssl_ca_certs=str(signer.cert), ssl_cert_reqs=ssl.CERT_OPTIONAL, http=peer_protocol(),
                       proxy_headers=False, ws="none")
+    # A TLS connection is not closed until the client answers the close; one that never does waits out this.
     config = uvicorn.Config(app, host=host, port=port, log_level="info", lifespan="off",
+                            timeout_graceful_shutdown=stop_grace() / 2 if grace is None else grace,
                             ssl_keyfile=str(ident.key), ssl_certfile=str(ident.cert), **mutual)
     config.load()
     config.ssl.minimum_version = ssl.TLSVersion.TLSv1_3
@@ -513,8 +524,10 @@ def serve(
         log.error("this store keeps no client registry, so no client could be paired: the encrypted port is not opened")
         tls_port = 0
     if not tls_port:
+        plain_config.timeout_graceful_shutdown = stop_grace()
         uvicorn.Server(plain_config).run()
         return
+    plain_config.timeout_graceful_shutdown = stop_grace() / 2
 
     home = _identity.directory() if identity_dir is None else identity_dir
     names = [host, *(allowed_hosts or []), *(_local_ipv4s() if host in _WILDCARD_BINDS else [])]
