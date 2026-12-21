@@ -27,6 +27,17 @@ versioning.
   together.
 
 ### Added
+- **Revoking a client ends the replies it has open** (#442, part of #422).
+  `mcm-engine clients revoke` already turned a client away from its next
+  request on. A reply that was streaming when the revocation landed, such as an
+  MCP event stream, stayed open until it ended by itself. The TLS listener now
+  looks at the registry every `MCM_REVOKE_CHECK` seconds (5) while any reply is
+  open and ends those of clients that are revoked or gone: a stream ends as a
+  whole reply, a reply not yet begun is `403 revoked`, and the server logs how
+  many it ended for which client. The cost is one registry read a round for the
+  whole server, not one a stream or a chunk, and none when no reply is open. A
+  registry that cannot be read ends the open replies too.
+
 - **`mcm-hook ruminate`: rumination from a client, through the server** (#419, the
   client half; part of #404). `run` fetches questions from the server, asks a model one
   word for each, and posts the answers; `survey`, `links`, `recall`, `undo` and `report`

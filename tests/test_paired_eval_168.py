@@ -325,21 +325,22 @@ def test_pilot_checks_fail_an_empty_workdir(tmp_path):
 
 
 @pytest.mark.skipif(not os.environ.get("MCM_TEST_POSTGRES_DSN"), reason="needs Postgres")
-def test_scratch_kb_serves_a_copy_and_drops_it(tmp_path, empty_template):
+def test_scratch_kb_serves_a_copy_and_drops_it(tmp_path, empty_template, monkeypatch):
     import psycopg
     from mcm_engine.hooks.mcp_enforcement import mcp_http_call_tool
 
     dsn = os.environ["MCM_TEST_POSTGRES_DSN"]
     engine = str(Path(sys.executable).with_name("mcm-engine"))
-    names = lambda: {r[0] for r in psycopg.connect(dsn).execute("select datname from pg_database")}
-    before = names()
+    from .pg_support import database_exists, recorded_copies  # trap_answers imports this file by its bare name
+
+    made = recorded_copies(monkeypatch)
     template = empty_template
     with paired.scratch_kb(dsn, template, engine, tmp_path) as url:
-        assert len(names() - before) == 1
+        assert len(made) == 1 and database_exists(dsn, made[0]), "one copy, this run's own"
         assert url.startswith("http://127.0.0.1:") and url.endswith("/mcp")
         out = mcp_http_call_tool(url, "search", {"query": "anything"}, timeout=10)
         assert out is not None
-    assert names() == before
+    assert not database_exists(dsn, made[0]) and database_exists(dsn, template)
 
 
 def test_a_relative_out_still_hands_the_client_absolute_paths(tmp_path, claude, battery, monkeypatch):
@@ -431,20 +432,22 @@ def test_report_shows_each_task_beside_the_means_and_names_the_price_basis():
 
 
 @pytest.mark.skipif(not os.environ.get("MCM_TEST_POSTGRES_DSN"), reason="needs Postgres")
-def test_scratch_kb_cleans_up_when_the_run_inside_it_dies(tmp_path, empty_template):
+def test_scratch_kb_cleans_up_when_the_run_inside_it_dies(tmp_path, empty_template, monkeypatch):
     import psycopg
     import socket
 
     dsn = os.environ["MCM_TEST_POSTGRES_DSN"]
     engine = str(Path(sys.executable).with_name("mcm-engine"))
-    names = lambda: {r[0] for r in psycopg.connect(dsn).execute("select datname from pg_database")}
-    before = names()
+    from .pg_support import database_exists, recorded_copies  # trap_answers imports this file by its bare name
+
+    made = recorded_copies(monkeypatch)
     template = empty_template
     with pytest.raises(KeyboardInterrupt):
         with paired.scratch_kb(dsn, template, engine, tmp_path) as url:
             port = int(url.split(":")[2].split("/")[0])
+            assert database_exists(dsn, made[0])
             raise KeyboardInterrupt
-    assert names() == before
+    assert len(made) == 1 and not database_exists(dsn, made[0])
     with socket.socket() as s:
         assert s.connect_ex(("127.0.0.1", port)) != 0
 
