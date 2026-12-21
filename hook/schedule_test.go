@@ -177,6 +177,9 @@ func TestPrintShowsTheEntryAndTheSettingsAndWritesNothing(t *testing.T) {
 	for _, system := range []string{"darwin", "linux", "cron", "windows"} {
 		code, out, errOut := rum(context.Background(), "schedule", "--print", "--os", system, "--every", "12h")
 		self, _ := os.Executable()
+		if real, err := filepath.EvalSymlinks(self); err == nil {
+			self = real
+		}
 		if code != rumDone || !strings.Contains(out, self) || !strings.Contains(out, "--unattended") || !strings.Contains(out, "ruminate-schedule.json") ||
 			!strings.Contains(out, strings.Trim(jsonOf(keyFile), `"`)) || !strings.Contains(out, "http://127.0.0.1:9/v1") {
 			t.Fatalf("%s: exit %d: %s%s", system, code, out, errOut)
@@ -222,7 +225,11 @@ func TestInstallWritesTheEntryAndTheSettingsOnlyAndRemoveTakesThemBack(t *testin
 	if code != rumDone {
 		t.Fatalf("exit %d: %s", code, errOut)
 	}
-	plan, _ := schedulePlan(runtime.GOOS, "/x/mcm-hook", 6, scheduleDirs())
+	self, _ := os.Executable()
+	plan, err := schedulePlan(runtime.GOOS, self, 6, scheduleDirs())
+	if err != nil {
+		t.Fatal(err)
+	}
 	var added []string
 	for _, f := range schedFilesUnder(root) {
 		if !strings.Contains("\n"+strings.Join(before, "\n")+"\n", "\n"+f+"\n") {
