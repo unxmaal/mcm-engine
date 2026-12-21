@@ -478,7 +478,11 @@ func TestAdminRealServer(t *testing.T) {
 		if err := json.Unmarshal([]byte(os.Getenv(name)), &argv); err != nil || len(argv) == 0 {
 			t.Fatalf("%s is not a command", name)
 		}
-		if out, err := exec.Command(argv[0], argv[1:]...).CombinedOutput(); err != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+		cmd.WaitDelay = 10 * time.Second
+		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("%s: %v\n%s", name, err, out)
 		}
 	}

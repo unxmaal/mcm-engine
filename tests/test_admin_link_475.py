@@ -16,6 +16,7 @@ import pytest
 
 from .identity_support import Client, Served, cli, free_port, pinned, send
 from .test_entries_only_193 import BACKENDS, _dsn, _pg_exec
+from .test_mcp_adapter_439 import binary  # noqa: F401
 
 REPO = Path(__file__).resolve().parents[1]
 HOOK = REPO / "hook"
@@ -23,15 +24,25 @@ WRITE = {"x-mcm-admin": "1"}
 needs_go = pytest.mark.skipif(shutil.which("go") is None, reason="no Go toolchain; the forwarder is not exercised")
 
 
-def _store(backend: str, tmp_path):
+@pytest.fixture
+def store(tmp_path):
+    """A scratch store per backend; the shared Postgres database is left empty, as it was found."""
     from mcm_engine.replay_queries import open_context
 
-    if backend == "sqlite":
-        return open_context(str(tmp_path / "s.sqlite")).storage
-    _dsn()
-    pytest.importorskip("psycopg_pool")
-    _pg_exec("DROP SCHEMA public CASCADE; CREATE SCHEMA public")
-    return open_context(_dsn()).storage
+    used = []
+
+    def make(backend: str):
+        if backend == "sqlite":
+            return open_context(str(tmp_path / "s.sqlite")).storage
+        _dsn()
+        pytest.importorskip("psycopg_pool")
+        _pg_exec("DROP SCHEMA public CASCADE; CREATE SCHEMA public")
+        used.append(backend)
+        return open_context(_dsn()).storage
+
+    yield make
+    if used:
+        _pg_exec("DROP SCHEMA public CASCADE; CREATE SCHEMA public")
 
 
 def _enrolled(storage, name: str = "a", spki: str = "sha256:" + "1" * 64):
@@ -46,8 +57,8 @@ def test_the_schema_number():
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
-def test_a_client_has_no_admin_mark_until_it_is_set_and_it_can_be_cleared(backend, tmp_path):
-    storage = _store(backend, tmp_path)
+def test_a_client_has_no_admin_mark_until_it_is_set_and_it_can_be_cleared(backend, tmp_path, store):
+    storage = store(backend)
     row = _enrolled(storage)
     assert row.admin is False and storage.get_client(row.spki).admin is False
     assert storage.set_client_admin(row.id, True) is True
@@ -59,10 +70,10 @@ def test_a_client_has_no_admin_mark_until_it_is_set_and_it_can_be_cleared(backen
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
-def test_a_store_from_before_the_mark_gains_it_unset_and_keeps_its_clients(backend, tmp_path):
+def test_a_store_from_before_the_mark_gains_it_unset_and_keeps_its_clients(backend, tmp_path, store):
     from mcm_engine.replay_queries import open_context
 
-    storage = _store(backend, tmp_path)
+    storage = store(backend)
     row = _enrolled(storage)
     if backend == "sqlite":
         del storage
@@ -80,10 +91,10 @@ def test_a_store_from_before_the_mark_gains_it_unset_and_keeps_its_clients(backe
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
-def test_a_copied_client_keeps_its_mark(backend, tmp_path):
+def test_a_copied_client_keeps_its_mark(backend, tmp_path, store):
     from dataclasses import replace
 
-    storage = _store(backend, tmp_path)
+    storage = store(backend)
     row = _enrolled(storage)
     storage.copy_client(replace(row, id=row.id + 1, spki="sha256:" + "2" * 64, admin=True))
     assert [c.admin for c in storage.list_clients()] == [False, True]
@@ -405,3 +416,51 @@ def test_the_forwarder_test_says_so_when_no_server_was_given():
                          cwd=str(HOOK), env={**os.environ, "ADMIN_SEAM_PAIRING": ""}, capture_output=True, text=True,
                          timeout=600)
     assert ran.returncode == 0 and "--- SKIP: TestAdminRealServer" in ran.stdout, ran.stdout + ran.stderr
+
+
+# --- the command as a process
+
+
+@needs_go
+def test_the_command_stops_when_told_and_leaves_its_address_closed(tmp_path, binary):
+    import signal
+    import socket
+
+    from .test_client_pairing_445 import _pair, _scratch_env
+
+    exe, home = binary, tmp_path / "home"
+    (tmp_path / "srv").mkdir()
+    with Served(tmp_path / "srv") as up:
+        assert _pair(exe, up, home, "desk").returncode == 0
+        refused = subprocess.run([str(exe), "admin"], capture_output=True, text=True, cwd=str(home),
+                                 env=_scratch_env(home), timeout=60)
+        assert refused.returncode == 3 and "mcm-engine clients admin desk" in refused.stderr and refused.stdout == ""
+        assert cli(tmp_path / "srv", "clients", "admin", "desk").returncode == 0
+        wide = subprocess.run([str(exe), "admin", "--bind", "0.0.0.0"], capture_output=True, text=True, cwd=str(home),
+                              env=_scratch_env(home), timeout=60)
+        assert wide.returncode == 2 and "loopback" in wide.stderr and wide.stdout == ""
+        port = free_port()
+        proc = subprocess.Popen([str(exe), "admin", "--port", str(port)], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                text=True, cwd=str(home), env=_scratch_env(home))
+        try:
+            assert proc.stdout.readline().strip() == f"http://127.0.0.1:{port}/"
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=20)
+            status, headers, text = _page(conn, "/")
+            assert status == 200 and "<html" in text.lower()
+            for name in ("set-cookie", "authorization", "access-control-allow-origin"):
+                assert name not in headers
+            conn.close()
+            held = socket.create_connection(("127.0.0.1", port), timeout=5)
+            if os.name == "nt":
+                proc.terminate()
+            else:
+                proc.send_signal(signal.SIGINT)
+            code = proc.wait(timeout=15)
+            held.close()
+            assert os.name == "nt" or code == 0, proc.stderr.read()
+            with pytest.raises(OSError):
+                socket.create_connection(("127.0.0.1", port), timeout=2).close()
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=20)

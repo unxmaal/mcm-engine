@@ -659,7 +659,7 @@ def test_both_adapters_declare_the_capability_and_the_row():
         assert all(callable(getattr(adapter, n)) for n in names)
     assert all(hasattr(backends.StorageBackend, n) for n in names)
     assert [f.name for f in dataclasses.fields(backends.ClientRow)] == [
-        "id", "name", "spki", "enrolled_at", "last_seen_at", "revoked_at"]
+        "id", "name", "spki", "enrolled_at", "last_seen_at", "revoked_at", "admin"]
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
