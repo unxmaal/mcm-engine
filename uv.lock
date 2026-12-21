@@ -430,8 +430,8 @@ wheels = [
 
 [[package]]
 name = "gauntlet"
-version = "0.3.3"
-source = { git = "https://github.com/unxmaal/gauntlet?rev=v0.3.3#a21357e0dfd0fcf80b17766d418891a74e1a5930" }
+version = "0.3.9"
+source = { git = "https://github.com/unxmaal/gauntlet?rev=v0.3.9#4c593f41731ae2c4cea384f5e270f2118629522b" }
 
 [package.optional-dependencies]
 hcl = [
@@ -639,7 +639,7 @@ requires-dist = [
 provides-extras = ["dev", "postgres", "redis", "opensearch"]
 
 [package.metadata.requires-dev]
-dev = [{ name = "gauntlet", extras = ["hcl"], marker = "python_full_version >= '3.12'", git = "https://github.com/unxmaal/gauntlet?rev=v0.3.3" }]
+dev = [{ name = "gauntlet", extras = ["hcl"], marker = "python_full_version >= '3.12'", git = "https://github.com/unxmaal/gauntlet?rev=v0.3.9" }]
 
 [[package]]
 name = "mcp"
