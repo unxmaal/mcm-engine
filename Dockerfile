@@ -50,9 +50,9 @@ ENV PATH="/opt/venv/bin:${PATH}" \
 
 WORKDIR /home/mcm
 USER mcm
-RUN mkdir -p /home/mcm/.claude /home/mcm/rules
+RUN mkdir -p /home/mcm/.claude /home/mcm/rules && mkdir -m 700 /home/mcm/identity
 
-EXPOSE 8080
+EXPOSE 8080 8443
 
 # Configurable bind + project via env, with sane defaults for container
 # ops. Override MCM_PROJECT_NAME in deployment manifests to brand the
@@ -63,6 +63,8 @@ EXPOSE 8080
 # Loopback is always allowed; leave empty only for loopback-only access.
 ENV MCM_HOST=0.0.0.0 \
     MCM_PORT=8080 \
+    MCM_TLS_PORT=8443 \
+    MCM_IDENTITY_DIR=/home/mcm/identity \
     MCM_TRANSPORT=sse \
     MCM_ALLOWED_HOSTS="" \
     MCM_PROJECT_NAME=mcm-engine
@@ -70,4 +72,4 @@ ENV MCM_HOST=0.0.0.0 \
 HEALTHCHECK --interval=10s --timeout=3s --start-period=15s --retries=3 \
     CMD curl -fsS http://127.0.0.1:${MCM_PORT}/healthz || exit 1
 
-CMD ["sh", "-c", "exec mcm-engine serve --host ${MCM_HOST} --port ${MCM_PORT} --transport ${MCM_TRANSPORT}"]
+CMD ["sh", "-c", "exec mcm-engine serve --host ${MCM_HOST} --port ${MCM_PORT} --tls-port ${MCM_TLS_PORT} --transport ${MCM_TRANSPORT}"]

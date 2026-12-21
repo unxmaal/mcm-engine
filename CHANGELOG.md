@@ -7,6 +7,19 @@ versioning.
 ## [Unreleased]
 
 ### Added
+- **The server has its own key and an encrypted port** (#433, step 3 of #422).
+  `serve` listens with TLS 1.3 on port 8443 (`--tls-port`, `MCM_TLS_PORT`, `0` =
+  off) beside plain HTTP, serving the same `/api` and `/mcp`. On first start it
+  makes a P-256 key in the identity directory (`MCM_IDENTITY_DIR`,
+  `~/.mcm-engine/identity`, `/home/mcm/identity` in the image), readable by its
+  user alone, and never makes another while the file exists. A client trusts
+  the server by the key's pin, `sha256:` and the SHA-256 of its Subject Public
+  Key Info in hex, printed at start and by `mcm-engine identity pin`. The
+  certificate is remade from the same key before it runs out, with no restart
+  and no change of pin. `mcm-engine identity replace --yes` is the one way to
+  change the key. Plain HTTP bound beyond loopback still serves and warns at
+  start that 6.0.0 turns it off. `cryptography` is now a direct dependency.
+
 - **Native API v1** (#424, step 2 of #422). Every capability the MCP tools
   offer is served as plain HTTP JSON under `/api/v1/` from the same
   registration: `GET /api/v1/capabilities` gives each one's JSON Schema and

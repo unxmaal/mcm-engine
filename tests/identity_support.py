@@ -58,7 +58,8 @@ def serial(conn) -> int:
 class Served:
     """`mcm-engine serve` on a scratch store and a scratch identity directory."""
 
-    def __init__(self, tmp: Path, *, host: str = "127.0.0.1", tls: bool = True, env: dict | None = None):
+    def __init__(self, tmp: Path, *, host: str = "127.0.0.1", tls: bool = True, env: dict | None = None,
+                 transport: str = "streamable-http"):
         self.tmp, self.host = tmp, host
         self.identity = tmp / "identity"
         self.port, self.tls_port = free_port(), (free_port() if tls else 0)
@@ -69,7 +70,7 @@ class Served:
         self.proc = subprocess.Popen(
             [sys.executable, "-m", "mcm_engine.cli", "serve", "--config", str(tmp / "mcm-engine.yaml"),
              "--project-root", str(tmp), "--host", host, "--port", str(self.port), "--tls-port", str(self.tls_port),
-             "--transport", "streamable-http"],
+             "--transport", transport],
             cwd=str(tmp), env=child, stdout=self.out, stderr=subprocess.STDOUT)
 
     def wait(self, seconds: float = 60) -> "Served":

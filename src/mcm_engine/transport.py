@@ -29,6 +29,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import Mount, Route
 
 from . import api as _api
+from . import identity as _identity
 from . import tokens as _tokens
 from .principal import reset_principal as _reset_principal
 from .principal import set_principal as _set_principal
@@ -356,7 +357,7 @@ def _configure_transport_security(
         # Bound to every interface: allow this machine's LAN IPs so it is
         # reachable by address, not just by loopback.
         extra.extend(_local_ipv4s())
-    elif host not in ("127.0.0.1", "localhost", "::1"):
+    elif host not in _identity.LOCAL_NAMES:
         # Bound to one concrete non-loopback address: allow exactly that.
         extra.append(host)
 
@@ -389,6 +390,64 @@ def _configure_transport_security(
     )
 
 
+def plain_warning(host: str) -> str:
+    """What to say at start when plain HTTP is offered beyond this machine (#433)."""
+    if host in _identity.LOCAL_NAMES:
+        return ""
+    return (f"plain HTTP is listening on {host}, beyond this machine: what clients send there is not encrypted. "
+            f"It stays for now so that existing clients keep working, and from {_identity.PLAIN_OFF_RELEASE} "
+            "plain HTTP is served on loopback only. Clients should move to the TLS port.")
+
+
+def tls_config(app: Any, *, host: str, port: int, ident: Any) -> Any:
+    """The TLS listener's settings: the server's own key and certificate, TLS 1.3 only (#433)."""
+    import ssl
+
+    import uvicorn
+
+    config = uvicorn.Config(app, host=host, port=port, log_level="info", lifespan="off",
+                            ssl_keyfile=str(ident.key), ssl_certfile=str(ident.cert))
+    config.load()
+    config.ssl.minimum_version = ssl.TLSVersion.TLSv1_3
+    return config
+
+
+async def _renewing(ident: Any, context: Any, log: Any) -> None:
+    import asyncio
+
+    while True:
+        await asyncio.sleep(_identity.RENEW_CHECK)
+        try:
+            if _identity.renew(ident, context):
+                log.info("the TLS certificate was remade from the same key; the key pin is unchanged")
+        except (_identity.IdentityError, OSError) as e:
+            log.error("the TLS certificate could not be renewed: %s", e)
+
+
+async def _serve_both(plain: Any, tls: Any, ident: Any, log: Any) -> None:
+    """Plain HTTP owns the app's lifespan; the TLS listener starts after it and stops before it."""
+    import asyncio
+
+    first = asyncio.create_task(plain.serve())
+    while not plain.started and not first.done():
+        await asyncio.sleep(0.02)
+    if first.done():
+        return first.result()
+    second = asyncio.create_task(tls.serve())
+    renewal = asyncio.create_task(_renewing(ident, tls.config.ssl, log))
+    try:
+        await asyncio.wait({first, second}, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        renewal.cancel()
+        tls.should_exit = True
+        await asyncio.gather(second, return_exceptions=True)
+        plain.should_exit = True
+        await asyncio.gather(first, return_exceptions=True)
+    for task in (second, first):
+        if not task.cancelled() and task.exception() is not None:
+            raise task.exception()
+
+
 def serve(
     server: Any,
     *,
@@ -397,8 +456,15 @@ def serve(
     transport: str = "sse",
     allowed_hosts: list[str] | None = None,
     dns_rebinding_protection: bool = True,
+    tls_port: int = 0,
+    identity_dir: Any = None,
 ) -> None:
-    """Run the engine over HTTP/SSE. Blocks until the process is killed."""
+    """Run the engine over HTTP, and over TLS on tls_port when one is given. Blocks until told to stop."""
+    import asyncio
+    import contextlib
+    import logging
+    import signal
+
     import uvicorn
 
     _configure_transport_security(
@@ -408,4 +474,36 @@ def serve(
         enable=dns_rebinding_protection,
     )
     app = build_asgi_app(server, transport=transport)
-    uvicorn.run(app, host=host, port=port, log_level="info")
+    log = logging.getLogger("uvicorn.error")
+    plain_config = uvicorn.Config(app, host=host, port=port, log_level="info")
+    warning = plain_warning(host)
+    if warning:
+        log.warning(warning)
+    if not tls_port:
+        uvicorn.Server(plain_config).run()
+        return
+
+    home = _identity.directory() if identity_dir is None else identity_dir
+    names = [host, *(allowed_hosts or []), *(_local_ipv4s() if host in _WILDCARD_BINDS else [])]
+    ident = _identity.ensure(home, names=names)
+    lost = _identity.survives(home)
+    if lost:
+        log.warning(lost)
+
+    class Quiet(uvicorn.Server):
+        @contextlib.contextmanager
+        def capture_signals(self):
+            yield
+
+    plain, tls = Quiet(plain_config), Quiet(tls_config(app, host=host, port=tls_port, ident=ident))
+
+    def stop(sig: int, frame: Any) -> None:
+        if tls.should_exit and sig == signal.SIGINT:
+            plain.force_exit = tls.force_exit = True
+        tls.should_exit = True
+
+    for sig in (signal.SIGINT, signal.SIGTERM, getattr(signal, "SIGBREAK", None)):
+        if sig is not None:
+            signal.signal(sig, stop)
+    log.info("TLS on https://%s:%s, key pin %s", host, tls_port, ident.pin)
+    asyncio.run(_serve_both(plain, tls, ident, log))

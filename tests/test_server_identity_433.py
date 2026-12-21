@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import http.client
+import json
 import os
 import re
 import socket
@@ -121,7 +122,7 @@ def test_replacing_the_key_is_one_deliberate_command(tmp_path):
     done = subprocess.run([*cli, "replace", "--yes"], env=env, capture_output=True, text=True)
     new = identity.pin(tmp_path / "id")
     assert done.returncode == 0 and new != first.pin and new in done.stdout
-    assert "every client" in done.stdout and "restart" in done.stdout
+    assert "every client" in done.stdout.lower() and "restart" in done.stdout
     none = subprocess.run([*cli, "pin"], env={**env, "MCM_IDENTITY_DIR": str(tmp_path / "none")},
                           capture_output=True, text=True)
     assert none.returncode == 1 and none.stdout == "" and "first start" in none.stderr
@@ -213,6 +214,7 @@ def test_a_renewed_certificate_is_served_without_a_restart_and_an_open_connectio
 
 def test_the_listener_refuses_tls_1_2_and_plain_http(tmp_path):
     with _Live(tmp_path) as live:
+        assert live.config.ssl.minimum_version == ssl.TLSVersion.TLSv1_3, "by setting, not by a cipher default"
         with pytest.raises((ssl.SSLError, ConnectionError, OSError)):
             pinned(live.port, live.ident.pin, maximum=ssl.TLSVersion.TLSv1_2)
         plain = http.client.HTTPConnection("127.0.0.1", live.port, timeout=10)
@@ -257,6 +259,45 @@ def test_the_real_server_keeps_its_identity_and_serves_both_listeners(tmp_path):
     with Served(tmp_path) as again:
         assert identity.pin(again.identity) == pin
         assert get(pinned(again.tls_port, pin), "/healthz")[0] == 200
+
+
+INITIALIZE = {"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {
+    "protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}}}
+
+
+def test_mcp_is_served_over_tls_by_both_transports(tmp_path):
+    from mcm_engine import identity
+
+    (tmp_path / "a").mkdir(), (tmp_path / "b").mkdir()
+    with Served(tmp_path / "a") as up:
+        conn = pinned(up.tls_port, identity.pin(up.identity))
+        conn.request("POST", "/mcp", body=json.dumps(INITIALIZE), headers={
+            "content-type": "application/json", "accept": "application/json, text/event-stream"})
+        reply = conn.getresponse()
+        body = reply.read().decode("utf-8")
+        assert reply.status == 200 and "serverInfo" in body, body[:200]
+    with Served(tmp_path / "b", transport="sse") as up:
+        conn = pinned(up.tls_port, identity.pin(up.identity))
+        conn.request("GET", "/sse", headers={"accept": "text/event-stream"})
+        reply = conn.getresponse()
+        assert reply.status == 200 and reply.getheader("content-type", "").startswith("text/event-stream")
+        assert b"endpoint" in reply.fp.readline() + reply.fp.readline()
+        conn.close()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="no SIGTERM on Windows; what a stop leaves there is not checked")
+def test_a_stop_signal_ends_both_listeners_cleanly(tmp_path):
+    from mcm_engine import identity
+
+    with Served(tmp_path) as up:
+        assert get(pinned(up.tls_port, identity.pin(up.identity)), "/healthz")[0] == 200
+        up.proc.terminate()
+        assert up.proc.wait(timeout=30) == 0
+        said = up.text()
+    assert said.count("Finished server process") == 2 and "Application shutdown complete" in said
+    for port in (up.port, up.tls_port):
+        with pytest.raises(OSError):
+            socket.create_connection(("127.0.0.1", port), timeout=1)
 
 
 def test_no_key_material_reaches_a_log_line_or_a_reply(tmp_path):
@@ -304,3 +345,147 @@ def test_cryptography_is_a_direct_dependency_and_the_image_serves_tls():
     ci = (REPO / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     assert "identity_smoke.sh" in ci and (REPO / ".github" / "scripts" / "identity_smoke.sh").exists()
     assert "tests/test_identity_seam_433.py" in ci, "the pinning client and the key's privacy run on all three systems"
+
+
+@pytest.mark.gauntlet("a-child-that-outlives-its-owner", site="src/mcm_engine/identity.py:temp")
+def test_no_copy_of_the_key_is_left_beside_it(tmp_path, monkeypatch):
+    identity = _identity()
+    home = tmp_path / "id"
+    identity.ensure(home, now=T0)
+    assert sorted(p.name for p in home.iterdir()) == [identity.CERT, identity.KEY]
+
+    def no_links(src, dst):
+        raise OSError(95, "Operation not supported")
+
+    monkeypatch.setattr(os, "link", no_links)
+    flat = tmp_path / "flat"
+    made = identity.ensure(flat, now=T0)
+    assert made.made_key and sorted(p.name for p in flat.iterdir()) == [identity.CERT, identity.KEY]
+    assert identity.others_can_read(made.key) == []
+
+    def dies(path):
+        raise RuntimeError("died while making the key private")
+
+    monkeypatch.setattr(identity, "private", dies)
+    with pytest.raises(RuntimeError):
+        identity.ensure(tmp_path / "dead" / "id", now=T0)
+    assert list((tmp_path / "dead").rglob("*.key*")) == []
+
+
+@pytest.mark.gauntlet("a-wait-with-no-deadline-owner-or-end-state", site="src/mcm_engine/transport.py:_serve_both")
+def test_a_plain_port_that_cannot_be_had_ends_the_start_and_no_tls_listener_is_left(tmp_path):
+    with socket.socket() as taken:
+        taken.bind(("127.0.0.1", 0))
+        taken.listen(1)
+        (tmp_path / "mcm-engine.yaml").write_text("project_name: t\ndb_path: t.db\n", encoding="utf-8")
+        tls_port = free_port()
+        proc = subprocess.run(
+            [sys.executable, "-m", "mcm_engine.cli", "serve", "--config", str(tmp_path / "mcm-engine.yaml"),
+             "--project-root", str(tmp_path), "--port", str(taken.getsockname()[1]), "--tls-port", str(tls_port)],
+            cwd=str(tmp_path), env={**os.environ, "MCM_IDENTITY_DIR": str(tmp_path / "identity")},
+            capture_output=True, text=True, timeout=60)
+    assert proc.returncode != 0, proc.stderr[-400:]
+    assert "Uvicorn running on https" not in proc.stderr + proc.stdout
+    with pytest.raises(OSError):
+        socket.create_connection(("127.0.0.1", tls_port), timeout=1)
+
+
+@pytest.mark.gauntlet("a-wait-with-no-deadline-owner-or-end-state", site="src/mcm_engine/transport.py:_renewing")
+def test_the_renewal_watch_survives_a_failure_and_ends_when_its_owner_cancels_it(tmp_path, monkeypatch):
+    import logging
+
+    from mcm_engine import identity, transport
+
+    ident = identity.ensure(tmp_path / "id", now=T0)
+    calls, said = [], []
+
+    def renew(got, context):
+        calls.append(got.pin)
+        if len(calls) == 1:
+            raise identity.IdentityError("first look failed")
+        return len(calls) == 2
+
+    class Log(logging.Logger):
+        def error(self, msg, *args):
+            said.append(("error", msg % args))
+
+        def info(self, msg, *args):
+            said.append(("info", msg % args))
+
+    monkeypatch.setattr(identity, "RENEW_CHECK", 0.01)
+    monkeypatch.setattr(identity, "renew", renew)
+
+    async def run():
+        task = asyncio.create_task(transport._renewing(ident, object(), Log("t")))
+        deadline = time.monotonic() + 10
+        while len(calls) < 3 and time.monotonic() < deadline:
+            await asyncio.sleep(0.01)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        return task.cancelled()
+
+    assert asyncio.run(run()) is True
+    assert len(calls) >= 3, "a failed look did not end the watch"
+    assert said[0] == ("error", "the TLS certificate could not be renewed: first look failed")
+    assert said[1][0] == "info" and "pin is unchanged" in said[1][1]
+
+
+@pytest.mark.gauntlet("each-half-verified-against-its-own-spec-the-seam-against-nothing",
+                      site="env:KUBERNETES_SERVICE_HOST")
+def test_a_pod_counts_as_a_container_when_asking_whether_the_key_survives(tmp_path, monkeypatch):
+    identity = _identity()
+    monkeypatch.setattr(identity, "_CONTAINER_MARKS", ())
+    monkeypatch.delenv("KUBERNETES_SERVICE_HOST", raising=False)
+    monkeypatch.setattr(identity, "_on_a_mount", lambda path: False)
+    assert identity.survives(tmp_path) == ""
+    monkeypatch.setenv("KUBERNETES_SERVICE_HOST", "10.0.0.1")
+    assert "will not survive" in identity.survives(tmp_path)
+    monkeypatch.setattr(identity, "_on_a_mount", lambda path: True)
+    assert identity.survives(tmp_path) == ""
+
+
+@pytest.mark.gauntlet("each-half-verified-against-its-own-spec-the-seam-against-nothing", site="env:MCM_TLS_PORT")
+def test_the_port_the_image_sets_is_the_port_serve_listens_on(tmp_path):
+    docker = (REPO / "Dockerfile").read_text(encoding="utf-8")
+    assert re.search(r"MCM_TLS_PORT=8443\b", docker) and "--tls-port ${MCM_TLS_PORT}" in docker
+    probe = ("import sys; from mcm_engine import cli, transport\n"
+             "transport.serve = lambda server, **kw: print('tls_port', kw['tls_port'])\n"
+             "sys.argv = ['mcm-engine', 'serve', '--config', sys.argv[1], '--project-root', sys.argv[2]]\n"
+             "cli.main()\n")
+    (tmp_path / "mcm-engine.yaml").write_text("project_name: t\ndb_path: t.db\n", encoding="utf-8")
+    for env, want in (({"MCM_TLS_PORT": "9443"}, "9443"), ({"MCM_TLS_PORT": "0"}, "0"), ({}, "8443")):
+        base = {k: v for k, v in os.environ.items() if k != "MCM_TLS_PORT"}
+        ran = subprocess.run([sys.executable, "-c", probe, str(tmp_path / "mcm-engine.yaml"), str(tmp_path)],
+                             cwd=str(tmp_path), env={**base, **env}, capture_output=True, text=True, timeout=60)
+        assert f"tls_port {want}" in ran.stdout, ran.stderr[-400:]
+
+
+def test_a_certificate_left_from_another_key_is_not_served(tmp_path):
+    from cryptography import x509
+
+    identity = _identity()
+    mine = identity.ensure(tmp_path / "id", now=T0)
+    other = identity.ensure(tmp_path / "other", now=T0)
+    mine.cert.write_bytes(other.cert.read_bytes())
+    again = identity.ensure(tmp_path / "id", now=T0)
+    shown = x509.load_pem_x509_certificate(again.cert.read_bytes())
+    assert again.made_cert and identity.pin_of(shown.public_key()) == mine.pin != other.pin
+    mine.cert.write_bytes(b"not a certificate")
+    assert identity.ensure(tmp_path / "id", now=T0).made_cert
+
+
+def test_a_key_replaced_under_a_running_listener_is_not_taken_up_quietly(tmp_path):
+    from mcm_engine import identity
+
+    with _Live(tmp_path) as live:
+        new = identity.replace(live.ident.home, now=T0)
+        assert new.pin != live.ident.pin
+        with pytest.raises(identity.IdentityError) as err:
+            identity.renew(live.ident, live.config.ssl, now=T0 + timedelta(days=identity.CERT_DAYS))
+        assert "restart" in str(err.value)
+        conn = pinned(live.port, live.ident.pin)
+        assert get(conn, "/old-key")[0] == 200, "the listener still answers with the key it started with"
+        conn.close()
+        with pytest.raises(RefusedPin):
+            pinned(live.port, new.pin)

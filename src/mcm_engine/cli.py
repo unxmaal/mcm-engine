@@ -94,14 +94,43 @@ def cmd_serve(args):
     ):
         protection = False
 
-    serve(
-        server,
-        host=args.host,
-        port=args.port,
-        transport=args.transport,
-        allowed_hosts=allowed_hosts,
-        dns_rebinding_protection=protection,
-    )
+    from .identity import IdentityError
+
+    try:
+        serve(
+            server,
+            host=args.host,
+            port=args.port,
+            transport=args.transport,
+            allowed_hosts=allowed_hosts,
+            dns_rebinding_protection=protection,
+            tls_port=args.tls_port,
+            identity_dir=Path(args.identity_dir) if args.identity_dir else None,
+        )
+    except IdentityError as e:
+        print(f"mcm-engine serve: {e}", file=sys.stderr)
+        sys.exit(1)
+
+
+def cmd_identity(args):
+    """Show the pin of the server's key, or put a new key in its place (#433)."""
+    from . import identity
+
+    home = Path(args.dir) if args.dir else identity.directory()
+    try:
+        if args.identity_command == "pin":
+            print(identity.pin(home))
+            return
+        if not args.yes:
+            print(f"This puts a new key in {home}. Every client that trusts this server must re-trust it "
+                  "before it can connect again. Run it again with --yes to go ahead.", file=sys.stderr)
+            sys.exit(2)
+        ident = identity.replace(home)
+        print(f"New server key in {home}.\nKey pin: {ident.pin}\nEvery client must re-trust the server with "
+              "this pin. If the server is running, restart it: it serves the old key until then.")
+    except identity.IdentityError as e:
+        print(f"mcm-engine identity: {e}", file=sys.stderr)
+        sys.exit(1)
 
 
 def cmd_admin(args):
@@ -1968,7 +1997,26 @@ def main():
         help="Disable Host/Origin validation entirely. Only for a trusted "
              "network; leaves the daemon open to DNS-rebinding attacks.",
     )
+    serve_parser.add_argument(
+        "--tls-port", type=int, default=int(os.environ.get("MCM_TLS_PORT", "8443")),
+        help="serve TLS here with the server's own key (default 8443, env MCM_TLS_PORT); 0 serves plain HTTP only",
+    )
+    serve_parser.add_argument(
+        "--identity-dir", default="",
+        help="where the server's key lives (default: env MCM_IDENTITY_DIR, else ~/.mcm-engine/identity)",
+    )
     serve_parser.set_defaults(func=cmd_serve)
+
+    identity_parser = subparsers.add_parser(
+        "identity", help="the server's own key: show its pin, or replace it",
+    )
+    identity_sub = identity_parser.add_subparsers(dest="identity_command", required=True)
+    pin_parser = identity_sub.add_parser("pin", help="print the pin clients trust; it is not a secret")
+    replace_parser = identity_sub.add_parser("replace", help="put a new key in place; every client must re-trust")
+    replace_parser.add_argument("--yes", action="store_true", help="go ahead")
+    for sub in (pin_parser, replace_parser):
+        sub.add_argument("--dir", default="", help="the identity directory (default: as serve)")
+    identity_parser.set_defaults(func=cmd_identity)
 
     # admin (KB hierarchy tuning UI — issue #64)
     admin_parser = subparsers.add_parser(

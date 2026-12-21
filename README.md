@@ -244,11 +244,42 @@ Point a client at it:
 { "mcpServers": { "knowledge": { "url": "http://192.168.8.88:8080/mcp" } } }
 ```
 
+#### The encrypted port
+
+`serve` also listens with encryption, on port 8443 unless `--tls-port` or `MCM_TLS_PORT`
+says otherwise (`0` turns it off). It serves the same `/api` and `/mcp`. There is nothing
+to set up and no certificate to buy, make or renew:
+
+- On its first start the server makes its own key and keeps it in the identity directory:
+  `MCM_IDENTITY_DIR`, or `--identity-dir`, or `~/.mcm-engine/identity`. Only the server's
+  user can read it. The server never makes a second key while that file exists; a file it
+  cannot use stops the start and is left as it is.
+- A client trusts the server by its **key pin**, one line of text. The start-up log prints
+  it, and so does `mcm-engine identity pin`. It is not a secret. A client that holds the
+  pin talks only to the server that holds the key, and sends nothing to any other.
+- The certificate the server shows is remade from the same key before it runs out (every
+  `MCM_TLS_CERT_DAYS`, 90, less `MCM_TLS_RENEW_DAYS`, 30; checked at start and every
+  `MCM_TLS_RENEW_CHECK` seconds, 3600), with no restart. The pin does not change, so
+  clients notice nothing.
+- `mcm-engine identity replace --yes` puts a new key in place. Do this only when the old
+  key may have been copied: every client must then be given the new pin, and a running
+  server must be restarted.
+
+Plain HTTP on `--port` stays. On `127.0.0.1` it is for local use and the container's own
+health check. Bound beyond this machine it still serves in this release, with a warning
+at start: from 6.0.0 plain HTTP is served on loopback only.
+
+```bash
+mcm-engine identity pin        # sha256:9f2c...  give this to a client
+curl -sk https://127.0.0.1:8443/healthz
+```
+
 ### As a container
 
 ```bash
 docker build -t mcm-engine:latest .
-docker run -d -p 8080:8080 \
+docker run -d -p 8080:8080 -p 8443:8443 \
+  -v mcm-identity:/home/mcm/identity \
   -e MCM_PROJECT_NAME=myproject \
   -e MCM_TRANSPORT=streamable-http \
   -e MCM_ALLOWED_HOSTS=192.168.8.88 \
@@ -261,6 +292,13 @@ The image bundles every adapter extra. `MCM_HOST` / `MCM_PORT` / `MCM_TRANSPORT`
 the bind; `MCM_ALLOWED_HOSTS` is required for non-loopback access, because a container
 cannot auto-detect its published address. The reference `terraform/aws/` module provisions
 ECR, RDS, ElastiCache, OpenSearch, and App Runner.
+
+The server's key lives in `/home/mcm/identity` (`MCM_IDENTITY_DIR`). Mount a volume there,
+as above, and the server keeps its key pin when the container is replaced. With no volume
+the server still starts and serves, and says at start that its key will not survive; each
+replacement then gives it a new pin. `docker exec CONTAINER mcm-engine identity pin` prints
+the pin. The image's health check and the Helm chart's probes use plain HTTP on port 8080,
+as before; the chart does not yet publish the encrypted port or keep the key on a volume.
 
 ### With Docker Compose
 
@@ -381,6 +419,7 @@ find_duplicate_rules / find_conflicting_rules   →   review   →   supersede_r
 | `mcm-engine migrate --from DSN --to DSN` | Copy every row between backends, IDs preserved. |
 | `mcm-engine ingest SOURCE` | Import from an external corpus (e.g. a Markdown vault). |
 | `mcm-engine ingest SOURCE --remote` | Sift a **local** codebase against a **remote** KB over MCP — spans (not files) go to `sift_candidates`; no direct DB access. Add `--remote-loose` to also surface descriptive facts (architecture, "X does Y") that carry no normative marker. |
+| `mcm-engine identity pin [--dir DIR]` / `identity replace --yes [--dir DIR]` | Print the pin of the server's key, which a client trusts the server by (#433); or put a new key in place, after which every client must be given the new pin. `pin` never makes a key: with none there it exits 1. |
 | `mcm-engine consolidate --from DSN [--max-age-days N]` | Print the KB-hygiene report (cron-friendly). |
 | `mcm-engine mint-token --principal NAME` | Mint a bearer token (Postgres storage; HTTP auth). |
 | `mcm-engine replay-eval TRANSCRIPT... [--kb]` | Replay transcripts through the retrieval-trigger policies and report weighted misses and false alarms. `--kb` labels each risky op by asking the configured store whether it held an entry for the op's topic before the op ran. Read-only. |
@@ -719,6 +758,8 @@ re-indexes on every query (O(N)), so it is not suitable for production query loa
 | `MCM_NEG_ERR_SUMMARY_CAP` | negative and error hits shown per all-scope summary search (default 3) |
 | `MCM_SEARCH_LINKED_CAP` | 3 | `search` and `report_error` follow relations one hop from each hit and append the linked entries, of any kind, after the hits. A link made by hand shows as `[answers ERROR #n]` or `[related]`; one the ruminator inferred shows as `[may answer ERROR #n]` or `[may be related]`. This is the most inferred links one kind's hits bring along, answers first; 0 shows none. Links made by hand are bounded by the search's own limit (#404) |
 | `MCM_REPORT_ERROR_BUDGET` | byte budget for the matches `report_error` returns (default 3500, `0` = no budget) |
+| `MCM_TLS_PORT` / `MCM_IDENTITY_DIR` | the encrypted port `serve` listens on (8443; `0` = off) and the directory that holds the server's key (`~/.mcm-engine/identity`; `/home/mcm/identity` in the image) |
+| `MCM_TLS_CERT_DAYS` / `MCM_TLS_RENEW_DAYS` / `MCM_TLS_RENEW_CHECK` | how long a certificate the server makes for itself lasts (90 days), how long before its end it is remade (30 days), and how often a running server looks (3600 seconds) |
 | `MCM_API_SESSIONS` / `MCM_API_BODY_MAX` | the native API: how many named sessions the server remembers (1024), and the largest request body in bytes (8388608) |
 | `MCM_SIFT_MAX_SPANS` / `MCM_EXPORT_PAGE_MAX` / `MCM_SCROLL_PAGE_MAX` | per-call caps for `sift_candidates` (25), `export_rules` (200), `scroll_entries` (100) |
 | `MCM_SEARCH_RANK_THRESHOLD` / `MCM_SEARCH_STALE_DAYS` / `MCM_SEARCH_EXPIRED_PENALTY` | search cut-off score (1.0), days until a hit is tagged stale (90), rank factor for expired entries (0.1) |

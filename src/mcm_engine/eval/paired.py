@@ -433,7 +433,7 @@ def _serve_scratch(name: str, copy_dsn: str, engine_bin: str, root: Path, ready_
     port = _free_port()
     env = {**os.environ, "MCM_PROJECT_NAME": "paired-eval", "MCM_BACKENDS_STORAGE": "postgres",
            "MCM_BACKENDS_SEARCH": "postgres", "MCM_BACKENDS_COUNTERS": "postgres",
-           "MCM_POSTGRES_DSN": copy_dsn}
+           "MCM_POSTGRES_DSN": copy_dsn, "MCM_TLS_PORT": "0"}
     log = (root / f"{name}.log").open("w", encoding="utf-8")
     proc = subprocess.Popen([engine_bin, "serve", "--port", str(port), "--transport",
                              "streamable-http", "--project-root", str(root)],
