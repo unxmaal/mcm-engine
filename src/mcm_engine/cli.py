@@ -95,6 +95,7 @@ def cmd_serve(args):
         protection = False
 
     from .identity import IdentityError
+    from .transport import StartRefused
 
     try:
         serve(
@@ -107,7 +108,7 @@ def cmd_serve(args):
             tls_port=args.tls_port,
             identity_dir=Path(args.identity_dir) if args.identity_dir else None,
         )
-    except IdentityError as e:
+    except (IdentityError, StartRefused) as e:
         print(f"mcm-engine serve: {e}", file=sys.stderr)
         sys.exit(1)
 

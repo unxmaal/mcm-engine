@@ -650,7 +650,7 @@ class PostgresStorage(TypedEntries):
     CONTRACT_VERSION: int = CONTRACT_VERSION
     capabilities: set[Capability] = {
         Capability.SESSION_HISTORY, Capability.RELATION_LIMIT, Capability.RELATION_ORIGIN,
-        Capability.RUMINATE_VERDICTS, Capability.CLIENT_REGISTRY}
+        Capability.RUMINATE_VERDICTS, Capability.CLIENT_REGISTRY, Capability.BEARER_TOKENS}
 
     def __init__(
         self,
@@ -702,6 +702,13 @@ class PostgresStorage(TypedEntries):
                 _active_conn.reset(token)
 
     # ---- Schema management ----
+
+    def token_principal(self, plaintext: str) -> Optional[str]:
+        """Whose bearer token this is, or None; on a connection of its own, outside any caller's transaction (#83)."""
+        from ... import tokens
+
+        with self._pool.connection() as conn:
+            return tokens.validate_token(conn, plaintext)
 
     def ensure_schema(self, *, dry_run: Optional[Callable[[], None]] = None) -> None:
         """Bring the store to this version. The whole start is the one

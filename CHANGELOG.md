@@ -79,6 +79,18 @@ versioning.
   dead weight that a real session opened, from a `click-labels` file.
 
 ### Fixed
+- **Requiring bearer tokens on a SQLite store no longer answers 500** (#429).
+  With `MCM_AUTH_REQUIRED` set, any bearer token sent to a SQLite server got a
+  500: the check reached for a Postgres connection pool that store does not
+  have. Only the postgres store keeps bearer tokens, and a store now says so
+  (`Capability.BEARER_TOKENS`, `token_principal`). On a store that keeps none
+  every bearer token is a `401` whose JSON `error` gives the reason; paired
+  clients on the encrypted port are served as before; and `serve --tls-port 0`
+  refuses to start there and names the three ways out. On postgres a good
+  token is served and a bad one is `401`, as before; a token store that cannot
+  be read is now `503`, not 500. A bearer token never stands in for a client
+  certificate on the encrypted port, and a client's certificate is all that
+  port asks for.
 - **`mcm-engine serve` stops when told to, whatever its clients are doing**
   (#446). Nothing bounded the stop: a reply still streaming held it for good,
   and an encrypted connection whose client did not answer the close held it

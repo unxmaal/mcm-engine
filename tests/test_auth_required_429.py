@@ -72,8 +72,9 @@ def test_a_token_store_that_cannot_be_read_is_503_and_a_token_it_knows_is_served
 
     monkeypatch.setattr(store, "token_principal", known, raising=False)
     with TestClient(app, raise_server_exceptions=False) as client:
-        down = client.get("/api", headers=_bearer("boom"))
+        down = client.get("/api", headers={**_bearer("boom"), "host": "127.0.0.1:8080"})
         assert (down.status_code, down.json()) == (503, {"error": "the token store could not be read: ConnectionError"})
+        client.headers["host"] = "127.0.0.1:8080"
         bad = client.get("/api", headers=_bearer("other"))
         assert (bad.status_code, bad.json()) == (401, {"error": "invalid or revoked token"})
         assert client.get("/api", headers=_bearer("good")).status_code == 200
@@ -84,7 +85,8 @@ def test_serve_on_sqlite_with_no_encrypted_port_refuses_to_start_and_says_why(tm
     env = {**os.environ, "MCM_AUTH_REQUIRED": "true", "MCM_IDENTITY_DIR": str(tmp_path / "identity")}
     ran = subprocess.run(
         [sys.executable, "-m", "mcm_engine.cli", "serve", "--config", str(tmp_path / "mcm-engine.yaml"),
-         "--project-root", str(tmp_path), "--port", str(free_port()), "--transport", "streamable-http"],
+         "--project-root", str(tmp_path), "--port", str(free_port()), "--tls-port", "0",
+         "--transport", "streamable-http"],
         cwd=str(tmp_path), env=env, capture_output=True, text=True, timeout=60)
     assert ran.returncode == 1, ran.stderr
     assert "MCM_AUTH_REQUIRED" in ran.stderr and "keeps no bearer tokens" in ran.stderr and "--tls-port" in ran.stderr
