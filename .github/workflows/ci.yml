@@ -83,7 +83,7 @@ jobs:
         run: uv sync --extra dev
 
       - name: Build the hook and run it against the contract cases
-        run: uv run python -m pytest tests/test_go_hook_294.py tests/test_hook_binary_294.py -v
+        run: uv run python -m pytest tests/test_go_hook_294.py tests/test_hook_binary_294.py tests/test_identity_seam_433.py -v
 
       - name: Time the hook
         shell: bash
@@ -441,3 +441,10 @@ jobs:
           done
           docker logs mcm-engine-ci
           exit 1
+
+      - name: The image keeps its identity on a volume and says so when it has none
+        env:
+          META_TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          IMAGE_REF=$(printf '%s\n' "$META_TAGS" | grep ':sha-' | head -1)
+          bash .github/scripts/identity_smoke.sh "$IMAGE_REF"

@@ -16,6 +16,12 @@ from mcm_engine.tracker import SessionTracker
 os.environ.pop("CLAUDE_PROJECT_DIR", None)
 
 
+@pytest.fixture(autouse=True)
+def _scratch_identity(tmp_path_factory, monkeypatch):
+    """A server started by a test keeps its key under the test run's own directory (#433)."""
+    monkeypatch.setenv("MCM_IDENTITY_DIR", str(tmp_path_factory.getbasetemp() / "identity"))
+
+
 @pytest.fixture
 def tmp_dir(tmp_path):
     """A temporary directory for test files."""
