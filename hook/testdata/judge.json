@@ -247,6 +247,16 @@
     "8.8.8.8"
    ],
    "local": true
+  },
+  {
+   "host": "10.0.0.1%eth0",
+   "declared": [],
+   "local": false
+  },
+  {
+   "host": ".local",
+   "declared": [],
+   "local": true
   }
  ],
  "replies": [
@@ -439,6 +449,201 @@
   {
    "body": "",
    "verdict": "failed"
+  }
+ ],
+ "urls": [
+  {
+   "url": "http://127.0.0.1:4000/v1",
+   "host": "127.0.0.1",
+   "endpoint": "http://127.0.0.1:4000/v1/chat/completions"
+  },
+  {
+   "url": "http://[::1]:8080/v1",
+   "host": "::1",
+   "endpoint": "http://[::1]:8080/v1/chat/completions"
+  },
+  {
+   "url": "HTTP://LocalHost/v1",
+   "host": "localhost",
+   "endpoint": "HTTP://LocalHost/v1/chat/completions"
+  },
+  {
+   "url": "https://api.example.com/v1/",
+   "host": "api.example.com",
+   "endpoint": "https://api.example.com/v1/chat/completions"
+  },
+  {
+   "url": "http://studio:11434",
+   "host": "studio",
+   "endpoint": "http://studio:11434/chat/completions"
+  },
+  {
+   "url": "http://my_box.lan:1/a-b/c~d",
+   "host": "my_box.lan",
+   "endpoint": "http://my_box.lan:1/a-b/c~d/chat/completions"
+  },
+  {
+   "url": "http://user:pw@host/v1",
+   "host": null,
+   "endpoint": null
+  },
+  {
+   "url": "http://host\\@evil.example.com/v1",
+   "host": null,
+   "endpoint": null
+  },
+  {
+   "url": "127.0.0.1:4000/v1",
+   "host": null,
+   "endpoint": null
+  },
+  {
+   "url": "ftp://host/v1",
+   "host": null,
+   "endpoint": null
+  },
+  {
+   "url": "http:///v1",
+   "host": null,
+   "endpoint": null
+  },
+  {
+   "url": "http://a b/v1",
+   "host": null,
+   "endpoint": null
+  },
+  {
+   "url": "http://host/v1?x=1",
+   "host": null,
+   "endpoint": null
+  },
+  {
+   "url": "http://host/v1#frag",
+   "host": null,
+   "endpoint": null
+  },
+  {
+   "url": "http://host:notaport/v1",
+   "host": null,
+   "endpoint": null
+  },
+  {
+   "url": "http://host:99999/v1",
+   "host": null,
+   "endpoint": null
+  },
+  {
+   "url": "http://exa%6dple.com/v1",
+   "host": null,
+   "endpoint": null
+  },
+  {
+   "url": "http://::1/v1",
+   "host": null,
+   "endpoint": null
+  },
+  {
+   "url": "http://h\u00f6st/v1",
+   "host": null,
+   "endpoint": null
+  },
+  {
+   "url": "",
+   "host": null,
+   "endpoint": null
+  },
+  {
+   "url": "http://host/v1\n",
+   "host": null,
+   "endpoint": null
+  },
+  {
+   "url": " http://host/v1",
+   "host": null,
+   "endpoint": null
+  },
+  {
+   "url": "http://[::1/v1",
+   "host": null,
+   "endpoint": null
+  }
+ ],
+ "numbers": [
+  {
+   "text": "120",
+   "value": 120
+  },
+  {
+   "text": " 5 ",
+   "value": 5
+  },
+  {
+   "text": "0.5",
+   "value": 0.5
+  },
+  {
+   "text": "2.50",
+   "value": 2.5
+  },
+  {
+   "text": "",
+   "value": null
+  },
+  {
+   "text": "abc",
+   "value": null
+  },
+  {
+   "text": "0",
+   "value": null
+  },
+  {
+   "text": "0.0",
+   "value": null
+  },
+  {
+   "text": "-3",
+   "value": null
+  },
+  {
+   "text": "1e2",
+   "value": null
+  },
+  {
+   "text": "1_0",
+   "value": null
+  },
+  {
+   "text": "0x10",
+   "value": null
+  },
+  {
+   "text": "inf",
+   "value": null
+  },
+  {
+   "text": "nan",
+   "value": null
+  },
+  {
+   "text": ".5",
+   "value": null
+  },
+  {
+   "text": "5.",
+   "value": null
+  },
+  {
+   "text": "+5",
+   "value": null
+  },
+  {
+   "text": "\u0665",
+   "value": null
+  },
+  {
+   "text": "99999999999",
+   "value": null
   }
  ]
 }

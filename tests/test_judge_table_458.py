@@ -86,7 +86,23 @@ def test_an_endpoint_reply_reads_by_the_table(row, endpoint):
     assert said == row["verdict"]
 
 
+@pytest.mark.parametrize("row", TABLE["urls"], ids=lambda r: repr(r["url"]))
+def test_an_address_is_read_by_the_table(row):
+    try:
+        got = rj._address(row["url"])
+    except rj.JudgeError:
+        got = (None, None)
+    assert got == (row["endpoint"], row["host"])
+
+
+@pytest.mark.parametrize("row", TABLE["numbers"], ids=lambda r: repr(r["text"]))
+def test_a_number_setting_is_read_by_the_table(row):
+    assert rj._amount(row["text"], -1.0) == (-1.0 if row["value"] is None else row["value"])
+
+
 def test_the_table_has_both_answers_for_every_question():
+    assert {r["host"] is None for r in TABLE["urls"]} == {True, False}
+    assert {r["value"] is None for r in TABLE["numbers"]} == {True, False}
     assert {r["local"] for r in TABLE["hosts"]} == {True, False}
     assert {r["verdict"] for r in TABLE["replies"]} == {"yes", "no", "unclear"}
     assert {r["verdict"] for r in TABLE["bodies"]} == {"yes", "no", "unclear", "failed"}
