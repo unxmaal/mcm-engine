@@ -493,6 +493,20 @@ async def _renewing(ident: Any, context: Any, log: Any) -> None:
             log.error("the TLS certificate could not be renewed: %s", e)
 
 
+def quiet_server(config: Any) -> Any:
+    """A uvicorn server that takes no signal handler: for a second listener, or a server inside a longer process."""
+    import contextlib
+
+    import uvicorn
+
+    class Quiet(uvicorn.Server):
+        @contextlib.contextmanager
+        def capture_signals(self):
+            yield
+
+    return Quiet(config)
+
+
 async def _serve_both(plain: Any, tls: Any, ident: Any, log: Any) -> None:
     """Plain HTTP owns the app's lifespan; the TLS listener starts after it and stops before it."""
     import asyncio
@@ -532,7 +546,6 @@ def serve(
     """Run the engine over HTTP, and over TLS on tls_port when one is given. Blocks until told to stop.
     plain_host is where plain HTTP binds when that is not host (#455)."""
     import asyncio
-    import contextlib
     import logging
     import signal
 
@@ -592,15 +605,10 @@ def serve(
     if lost:
         log.warning(lost)
 
-    class Quiet(uvicorn.Server):
-        @contextlib.contextmanager
-        def capture_signals(self):
-            yield
-
     signer = _identity.ensure_signer(home)
     paired_app = _oldpath.Counted(app, tally, _oldpath.PAIRED) if counts else app
     gated = _clients.Gate(paired_app, server.ctx.storage, home)
-    plain, tls = Quiet(plain_config), Quiet(tls_config(gated, host=host, port=tls_port, ident=ident, signer=signer))
+    plain, tls = quiet_server(plain_config), quiet_server(tls_config(gated, host=host, port=tls_port, ident=ident, signer=signer))
 
     def stop(sig: int, frame: Any) -> None:
         if tls.should_exit and sig == signal.SIGINT:
