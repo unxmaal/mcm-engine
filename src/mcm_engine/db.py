@@ -1,6 +1,7 @@
 """KnowledgeDB — SQLite wrapper with WAL, write-retry, and FTS5 helpers."""
 from __future__ import annotations
 
+import functools
 import sqlite3
 import threading
 import time
@@ -131,6 +132,15 @@ class Fetched:
 
     def close(self) -> None:
         self._at = len(self._rows)
+
+
+def atomic(method):
+    """Run a method that writes through self._db as one unit: lock held throughout, one commit or one rollback (#434)."""
+    @functools.wraps(method)
+    def whole(self, *args, **kwargs):
+        with self._db.transaction():
+            return method(self, *args, **kwargs)
+    return whole
 
 
 class KnowledgeDB:
