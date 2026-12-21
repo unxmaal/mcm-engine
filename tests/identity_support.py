@@ -59,12 +59,12 @@ class Served:
     """`mcm-engine serve` on a scratch store and a scratch identity directory."""
 
     def __init__(self, tmp: Path, *, host: str = "127.0.0.1", tls: bool = True, env: dict | None = None,
-                 transport: str = "streamable-http"):
+                 transport: str = "streamable-http", config: str = ""):
         self.tmp, self.host = tmp, host
         self.identity = tmp / "identity"
         self.port, self.tls_port = free_port(), (free_port() if tls else 0)
         self.log = tmp / "serve.log"
-        (tmp / "mcm-engine.yaml").write_text("project_name: t\ndb_path: t.db\n", encoding="utf-8")
+        (tmp / "mcm-engine.yaml").write_text("project_name: t\ndb_path: t.db\n" + config, encoding="utf-8")
         child = {**os.environ, "MCM_IDENTITY_DIR": str(self.identity), "PYTHONUNBUFFERED": "1", **(env or {})}
         self.out = self.log.open("w", encoding="utf-8")
         self.proc = subprocess.Popen(
