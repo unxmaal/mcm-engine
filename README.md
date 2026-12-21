@@ -315,8 +315,9 @@ ends when the host closes its input or stops it. In `.mcp.json`:
 - **One session.** Every call of one `mcm-hook mcp` process is one session to the server,
   so nudges and the consultation block arrive as they do over `/mcp`.
 - **Differences from `/mcp`.** An argument the tool does not take is refused by name
-  (`/mcp` drops it without a word). A tool that returns JSON returns the same value with
-  the API's spacing. `serverInfo.version` is the version of `mcm-hook`. Tools are the only
+  (`/mcp` drops it without a word), and a wrong argument is described in the API's words.
+  A tool that returns JSON returns the same value with the API's spacing. A method the
+  adapter does not serve is JSON-RPC error `-32601`. `serverInfo.version` is the version of `mcm-hook`. Tools are the only
   MCP feature served; the server offers no resources or prompts over `/mcp` either.
 - **Messages only on stdout.** Anything else the adapter has to say goes to stderr: one
   line at start naming the server, and the reason when it cannot be used. It never writes
