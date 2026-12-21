@@ -733,7 +733,7 @@ class SqliteStorage(TypedEntries):
 
     def insert_relation_with_origin(
         self, row: RelationRow, origin: str, run_id: str,
-        source_rev: Optional[str], target_rev: Optional[str],
+        source_rev: Optional[str], target_rev: Optional[str], answered_by: Optional[str] = None,
     ) -> Optional[int]:
         link = (row.source_type.value, row.source_id, row.target_type.value, row.target_id,
                 row.relation)
@@ -745,9 +745,9 @@ class SqliteStorage(TypedEntries):
             except sqlite3.IntegrityError:
                 return None  # it exists, or an end names no entry; the statement wrote nothing
             self._db.execute_write(
-                "INSERT INTO relation_origins (source_type, source_id, target_type, target_id, relation, origin, run_id, source_rev, target_rev) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (*link, origin, run_id, source_rev, target_rev))
+                "INSERT INTO relation_origins (source_type, source_id, target_type, target_id, relation, origin, run_id, source_rev, target_rev, "
+                "answered_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (*link, origin, run_id, source_rev, target_rev, answered_by))
         return new_id
 
     def list_relation_origins(self, *, run_id: Optional[str] = None,
@@ -763,7 +763,7 @@ class SqliteStorage(TypedEntries):
             origin=r["origin"], run_id=r["run_id"],
             source_rev=r["source_rev"], target_rev=r["target_rev"],
             created_at=_parse_dt(r["created_at"]), ended_reason=r["ended_reason"],
-            ended_at=_parse_dt(r["ended_at"])) for r in rows]
+            ended_at=_parse_dt(r["ended_at"]), answered_by=r["answered_by"]) for r in rows]
 
     def end_relation_origins(self, origin_ids: Sequence[int], reason: str) -> int:
         ids = _json.dumps([int(i) for i in origin_ids])
@@ -790,11 +790,11 @@ class SqliteStorage(TypedEntries):
     def copy_relation_origin(self, row: RelationOriginRow) -> None:
         self._db.execute_write(
             "INSERT INTO relation_origins (id, source_type, source_id, target_type, target_id, relation, origin, run_id, source_rev, target_rev, "
-            "created_at, ended_reason, ended_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')), ?, ?)",
+            "created_at, ended_reason, ended_at, answered_by) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')), ?, ?, ?)",
             (row.id or None, row.source_type, row.source_id, row.target_type, row.target_id,
              row.relation, row.origin, row.run_id, row.source_rev, row.target_rev,
-             _iso(row.created_at), row.ended_reason, _iso(row.ended_at)))
+             _iso(row.created_at), row.ended_reason, _iso(row.ended_at), row.answered_by))
         self._db.commit()
 
     def record_verdicts(self, rows: Sequence[VerdictRow]) -> int:
@@ -805,13 +805,13 @@ class SqliteStorage(TypedEntries):
             for r in rows:
                 self._db.execute_write(
                     "INSERT INTO ruminate_verdicts (source_type, source_id, target_type, target_id, judge, verdict, source_rev, target_rev, "
-                    "run_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now'))) "
+                    "run_id, created_at, answered_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')), ?) "
                     "ON CONFLICT (source_type, source_id, target_type, target_id, judge) DO UPDATE SET "
                     "verdict = excluded.verdict, source_rev = excluded.source_rev, "
                     "target_rev = excluded.target_rev, run_id = excluded.run_id, "
-                    "created_at = excluded.created_at",
+                    "created_at = excluded.created_at, answered_by = excluded.answered_by",
                     (r.source_type, r.source_id, r.target_type, r.target_id, r.judge, r.verdict,
-                     r.source_rev, r.target_rev, r.run_id, _iso(r.created_at)))
+                     r.source_rev, r.target_rev, r.run_id, _iso(r.created_at), r.answered_by))
         return len(rows)
 
     def list_verdicts(self, *, judge: Optional[str] = None) -> list[VerdictRow]:
@@ -822,7 +822,7 @@ class SqliteStorage(TypedEntries):
             id=r["id"], source_type=r["source_type"], source_id=r["source_id"],
             target_type=r["target_type"], target_id=r["target_id"], judge=r["judge"],
             verdict=r["verdict"], source_rev=r["source_rev"], target_rev=r["target_rev"],
-            run_id=r["run_id"], created_at=_parse_dt(r["created_at"])) for r in rows]
+            run_id=r["run_id"], created_at=_parse_dt(r["created_at"]), answered_by=r["answered_by"]) for r in rows]
 
     # ---- Clients + pairing tokens (#438) ----
 

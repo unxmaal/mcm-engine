@@ -28,6 +28,7 @@ done
 OLDER_IMAGE_DSN="postgresql://mcm:mcm@127.0.0.1:$pg_port/mcm" OLDER_IMAGE_HOME="$work/identity" uv run python - <<'PY'
 import os
 from mcm_engine import clients, identity
+from mcm_engine.backends import RelationOriginRow, VerdictRow
 from mcm_engine.replay_queries import open_context
 from mcm_engine.schema import CORE_VERSION
 from cryptography import x509
@@ -43,6 +44,10 @@ csr = x509.CertificateSigningRequestBuilder().subject_name(x509.Name([])).sign(k
 said = clients.enroll(storage, home, token=clients.parse_pairing(text).token,
                       csr=csr.public_bytes(serialization.Encoding.PEM).decode("ascii"))
 storage.set_client_admin(said["client"]["id"], True)
+run = "rum-20261221T000000Z-0a0b0c0d"
+storage.copy_relation_origin(RelationOriginRow(id=1, source_type="rule", source_id=1, target_type="error", target_id=1,
+                                               relation="fixes", origin="ruminator:local:m", run_id=run, answered_by="alias-smoke"))
+storage.record_verdicts([VerdictRow("rule", 1, "error", 1, "local:m#abc", "yes", "a", "b", run_id=run, answered_by="alias-smoke")])
 print(f"store at schema {CORE_VERSION}, one client paired and marked for the admin pages")
 PY
 
@@ -87,6 +92,12 @@ assert "older-image-smoke" in call(2, "search", {"query": "older-image-smoke"})
 print("the older image wrote a finding and found it again")
 PY
 
+# What the older image's own INSERTs look like: the column list it knows, no answered_by.
+docker exec "$tag-pg" psql -U mcm -d mcm -v ON_ERROR_STOP=1 -c "INSERT INTO ruminate_verdicts (source_type, source_id, target_type, target_id, judge, verdict, source_rev, target_rev, run_id) VALUES ('rule', 2, 'error', 2, 'x', 'no', 'a', 'b', 'r')" \
+  -c "INSERT INTO relation_origins (source_type, source_id, target_type, target_id, relation, origin, run_id, source_rev, target_rev) VALUES ('rule', 2, 'error', 2, 'fixes', 'ruminator:x', 'r', 'a', 'b')" >/dev/null \
+  || { echo "an INSERT of the older column list failed on the migrated store" >&2; exit 1; }
+named=$(docker exec "$tag-pg" psql -U mcm -d mcm -Atc "SELECT (SELECT count(*) FROM ruminate_verdicts WHERE answered_by = 'alias-smoke') || ',' || (SELECT count(*) FROM relation_origins WHERE answered_by = 'alias-smoke') || ',' || (SELECT count(*) FROM ruminate_verdicts WHERE answered_by IS NULL) || ',' || (SELECT count(*) FROM relation_origins WHERE answered_by IS NULL)")
+[ "$named" = "1,1,1,1" ] || { echo "the answering model did not survive the older image: $named" >&2; exit 1; }
 version=$(docker exec "$tag-pg" psql -U mcm -d mcm -Atc "SELECT version FROM _mcm_versions WHERE component = 'core'")
 kept=$(docker exec "$tag-pg" psql -U mcm -d mcm -Atc "SELECT count(*) FROM clients WHERE name = 'kept'")
 [ "$kept" = "1" ] || { echo "the client registry did not survive the older image: $kept rows" >&2; exit 1; }
@@ -97,4 +108,4 @@ if docker logs "$tag-old" 2>&1 | grep -ci "traceback" >/dev/null; then
   echo "$image logged a traceback on the migrated store" >&2
   exit 1
 fi
-echo "older image ok: $image serves a store at schema $version; the client registry and its admin mark are intact"
+echo "older image ok: $image serves a store at schema $version; the client registry, its admin mark and the answering model are intact"

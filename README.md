@@ -557,6 +557,29 @@ settings as `mcm-hook mcp` (the pairing first) and never opens the database.
   named there is used as local whatever its address, and the run says so in one line. A
   host written as a number in another notation (`2130706433`, `0x7f000001`, `127.1`) is
   refused under every judge, since resolvers read those differently.
+- **Extra request fields, the answering model and a structured answer.** Some servers need
+  more in the request than the judge sends, such as a switch that turns thinking off, a
+  `seed` or a `response_format`. `MCM_RUMINATE_JUDGE_BODY` is a JSON object that is merged
+  into the request body, for example `{"chat_template_kwargs": {"enable_thinking": false}}`;
+  a field it names replaces the judge's own `temperature` or `max_tokens`. It may not set
+  `model`, `messages` or `stream` (in any letter case), and it must be an object of at most
+  4096 bytes nested at most 64 deep: anything else stops the run, before any request, with
+  the setting named and its text never printed. The body is never sent to the server and is
+  printed nowhere; `schedule --print` shows only that it is set. The model that answered is
+  read from the reply's `model` field, or from the reply header named by
+  `MCM_RUMINATE_JUDGE_MODEL_HEADER` (letters, digits and hyphens) when the reply has it;
+  the header wins. It is kept as text only, printable ASCII, at most 128 characters, and is
+  never used to decide anything. It is sent with each answer and stored with each recorded
+  answer and each fixes link that answer made (schema 32). When no model is named it is
+  stored as nothing, never guessed. `ruminate links` lists the links by answering model,
+  `ruminate report` names the models that answered its questions, and `mcm-hook status`
+  says when a scheduled run's answering model differs from the last run's, once. A reply
+  that is one JSON object whose `answer` or `verdict` is yes or no (any case) or true or
+  false is read as that answer, so a `response_format` schema works; any other reply is
+  read by its first word, as before. A reply with nothing in it is a failed answer, never a
+  no: it is not stored and counts toward `MCM_RUMINATE_MAX_FAILURES`. A server older than
+  this release ignores the model sent with an answer, and a client older than this release
+  sends none.
 - **The key** comes from `MCM_RUMINATE_JUDGE_KEY`, or from the first line of the file
   `MCM_RUMINATE_JUDGE_KEY_FILE` names. It is never an argument (an argument the command
   does not take is refused without being printed), and it is sent to the judge only. The
@@ -1144,6 +1167,7 @@ re-indexes on every query (O(N)), so it is not suitable for production query loa
 | `MCM_RUMINATE_MAX_FAILURES` / `MCM_RUMINATE_NONE_STRONG` / `MCM_RUMINATE_RELATED_MAX` | a run stops after 3 judge failures in a row; two shared file names or identifiers make a pair `related` under every judge; an entry gets at most 5 `related` links from shared marks, so reruns do not pile them up |
 | `MCM_RUMINATE_QUESTIONS_BATCH` / `MCM_RUMINATE_QUESTIONS_MAX` / `MCM_RUMINATE_QUESTIONS_BYTES` | server only, the `ruminate_questions` tool (#419): 20 questions a call when the client names no limit, never more than 50 (also the most answers `ruminate_answers` takes), and no more than 65536 bytes of question text a call, one question always allowed |
 | `MCM_RUMINATE_SLICE_MS` | server only (#440): how long one `ruminate_questions`, `ruminate_answers`, `ruminate_marks` or `ruminate_report` call goes on starting slow work (the shortlists, the report's signatures) before it replies `"working"` and the client sends the same call again. Default 100; a call always does one piece; 0 means no slice, the whole call in one go. Shortlists started over three times running, because entries changed each time, are built in one go so they cannot be put off for ever. What is built is kept, so only the first calls after a start, or after many entries changed, come in pieces. Reading the entries is on top of the slice: at 2,188 entries a call holds the server about 250 ms at most |
+| `MCM_RUMINATE_JUDGE_BODY` / `MCM_RUMINATE_JUDGE_MODEL_HEADER` | the judge's request and reply (#491), read by `mcm-engine ruminate` and `mcm-hook ruminate` alike: a JSON object of extra top-level request fields, at most 4096 bytes, never `model`, `messages` or `stream`; and the name of a reply header that carries the model that answered, which wins over the reply's `model` field. A bad value stops the run before any request |
 | `MCM_RUMINATE_JUDGE_KEY_FILE` / `MCM_RUMINATE_BATCH` | `mcm-hook ruminate` only: a file whose first line is the judge key, used when `MCM_RUMINATE_JUDGE_KEY` is empty; and how many questions a round fetches (10, the server allows up to `MCM_RUMINATE_QUESTIONS_MAX`) |
 | `MCM_RUMINATE_DEAD_DAYS` | `ruminate report` proposes an entry as dead weight when it is older than this many days and unused for as long (90) |
 | `MCM_DEDUP_*` | duplicate detection: `TOPIC_THRESHOLD` 0.5, `BODY_THRESHOLD` 0.4, `SUBSUME_THRESHOLD` 0.8, `MIN_ENTROPY` 1.5 |

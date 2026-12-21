@@ -272,7 +272,9 @@ func TestTheBodyDoesNotChangeWhereTheKeyMayGo(t *testing.T) {
 
 func TestTheExtraBodyAppearsInNoOutputAndIsNeverSentToTheServer(t *testing.T) {
 	server := newRumFake(t, []rumQuestion{q(1, 1), q(2, 2)})
-	judge := newBodyJudge(t, func(n int, _ map[string]any, _ http.ResponseWriter) (string, string) { return []string{"YES", "perhaps"}[n-1], "m-a" })
+	judge := newBodyJudge(t, func(n int, _ map[string]any, _ http.ResponseWriter) (string, string) {
+		return []string{"YES", "perhaps"}[n-1], "m-a"
+	})
 	rumSetup(t, server.srv.URL, judge.srv.URL)
 	t.Setenv(bodySetting, `{"seed": 1, "note": "`+planted+`"}`)
 	for _, command := range [][]string{{"run"}, {"run", "--json"}, {"report", "--judge", "local"}, {"schedule", "--print"}} {
@@ -370,7 +372,7 @@ func TestTheModelNameIsCutAndCleanedBeforeItIsSent(t *testing.T) {
 
 // unattendedWith installs a schedule, then runs unattended with the judge naming the given model each time.
 func TestAChangedAnsweringModelIsReportedOnceAndAbsentOrSameIsNot(t *testing.T) {
-	models := []string{"", "m-a", "m-a", "m-b", "m-b", "", "m-b", "m-c"}
+	models := []string{"", "m-a", "m-a", "m-b", "", "m-b", "", "m-b", "m-c"}
 	var which int
 	server := newRumFake(t)
 	judge := newBodyJudge(t, func(int, map[string]any, http.ResponseWriter) (string, string) { return "NO", models[which] })
@@ -416,16 +418,20 @@ func TestAChangedAnsweringModelIsReportedOnceAndAbsentOrSameIsNot(t *testing.T) 
 				t.Fatalf("run 3: %+v\n%s", state, status())
 			}
 		case 4:
+			if state.AnsweredBy != "m-b" || state.AnsweredByWas != "m-a" || !strings.Contains(status(), "from m-a to m-b") {
+				t.Fatalf("run 4: a run that names no model neither clears a change nor makes one: %+v\n%s", state, status())
+			}
+		case 5:
 			if state.AnsweredBy != "m-b" || state.AnsweredByWas != "" || strings.Contains(status(), "changed") {
-				t.Fatalf("run 4: the same model after a change: %+v\n%s", state, status())
+				t.Fatalf("run 5: the same model after a change: %+v\n%s", state, status())
 			}
-		case 5, 6:
-			if state.AnsweredBy != "m-b" || strings.Contains(status(), "changed") {
-				t.Fatalf("run %d: a run with no model kept or changed it: %+v\n%s", which, state, status())
+		case 6, 7:
+			if state.AnsweredBy != "m-b" || state.AnsweredByWas != "" || strings.Contains(status(), "changed") {
+				t.Fatalf("run %d: %+v\n%s", which, state, status())
 			}
-		case 7:
+		case 8:
 			if state.AnsweredBy != "m-c" || state.AnsweredByWas != "m-b" || !strings.Contains(status(), "from m-b to m-c") {
-				t.Fatalf("run 7: %+v\n%s", state, status())
+				t.Fatalf("run 8: %+v\n%s", state, status())
 			}
 		}
 		*at = at.Add(6 * time.Hour)

@@ -6,7 +6,7 @@ import os
 import subprocess
 import sys
 import threading
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -14,9 +14,11 @@ import pytest
 from mcm_engine import ruminate, ruminate_judge as rj, ruminate_links as rl
 from mcm_engine.replay_queries import open_context
 
-from .test_judge_table_458 import TABLE, env_of
-from .test_ruminate_server_419 import ME, call, fixture, tools_of, _open
 from .test_entries_only_193 import BACKENDS
+from .test_judge_table_458 import TABLE, env_of
+from .test_mcp_adapter_439 import _url, binary  # noqa: F401
+from .test_ruminate_client_419 import hook, served, started  # noqa: F401
+from .test_ruminate_server_419 import ME, _open, call, fixture, says, tools_of
 
 REPO = Path(__file__).resolve().parents[1]
 BODY = "MCM_RUMINATE_JUDGE_BODY"
@@ -307,3 +309,96 @@ def test_a_report_names_the_model_that_answered_its_questions(ctx):
     older = call(tools, "ruminate_report", judge=ME, answers=[{k: v for k, v in r.items() if k != "answered_by"} for r in rows],
                  question_rev=first["question_rev"])
     assert "answered_by" not in older["duplicates"] and "answered by" not in older["text"]
+
+
+class Naming(ThreadingHTTPServer):
+    """A chat endpoint that names the model that answered, in the reply body and in a header."""
+    daemon_threads = True
+
+    def __init__(self, body_model="", header_model="", header="X-Served-By", answer=says):
+        super().__init__(("127.0.0.1", 0), _NamingHandler)
+        self.body_model, self.header_model, self.header, self.answer, self.seen = body_model, header_model, header, answer, []
+        threading.Thread(target=self.serve_forever, daemon=True).start()
+
+    @property
+    def env(self) -> dict:
+        return {"MCM_RUMINATE_JUDGE_URL": f"http://127.0.0.1:{self.server_port}/v1", "MCM_RUMINATE_JUDGE_MODEL": "configured-alias"}
+
+    def stop(self) -> None:
+        self.shutdown()
+        self.server_close()
+
+
+class _NamingHandler(BaseHTTPRequestHandler):
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        self.server.seen.append(body)
+        doc = chat(self.server.answer(body["messages"][1]["content"]), **({"model": self.server.body_model} if self.server.body_model else {}))
+        out = json.dumps(doc).encode()
+        self.send_response(200)
+        if self.server.header_model:
+            self.send_header(self.server.header, self.server.header_model)
+        self.send_header("Content-Length", str(len(out)))
+        self.end_headers()
+        self.wfile.write(out)
+
+    def log_message(self, *args):
+        pass
+
+
+@pytest.mark.parametrize("settings,named", [({}, "from-body"), ({"MCM_RUMINATE_JUDGE_MODEL_HEADER": "x-served-by"}, "from-header"),
+                                            ({"MCM_RUMINATE_JUDGE_MODEL_HEADER": "X-Not-Sent"}, "from-body")])
+def test_the_hook_stores_the_model_that_answered_with_each_answer_and_each_fixes_link(binary, tmp_path, started, settings, named):
+    up, store = served(tmp_path, started)
+    judge = started(Naming("from-body", "from-header"))
+    ran = hook(binary, tmp_path / "home", _url(up), "run", "--json", judge=judge, **settings)
+    assert ran.returncode == 0, ran.stderr
+    assert json.loads(ran.stdout)["answered_by"] == [named]
+    s = open_context(str(store), ensure=False).storage
+    assert {v.answered_by for v in s.list_verdicts()} == {named} and len(s.list_verdicts()) == 5
+    made = s.list_relation_origins()
+    assert {o.answered_by for o in made if o.relation == "fixes"} == {named}
+    assert {o.answered_by for o in made if o.relation == "related"} == {None}
+    links = hook(binary, tmp_path / "home", _url(up), "links")
+    assert links.returncode == 0 and named in links.stdout and rl.NOT_RECORDED in links.stdout
+
+
+def test_a_model_that_names_no_model_leaves_the_answers_with_none_and_the_server_takes_them(binary, tmp_path, started):
+    up, store = served(tmp_path, started)
+    judge = started(Naming())
+    ran = hook(binary, tmp_path / "home", _url(up), "run", "--json", judge=judge, MCM_RUMINATE_JUDGE_MODEL_HEADER="X-Served-By")
+    assert ran.returncode == 0, ran.stderr
+    assert "answered_by" not in json.loads(ran.stdout)
+    s = open_context(str(store), ensure=False).storage
+    assert {v.answered_by for v in s.list_verdicts()} == {None} and len(s.list_verdicts()) == 5
+
+
+def test_a_reply_with_nothing_in_it_is_failed_and_never_recorded_as_no_through_the_real_server(binary, tmp_path, started):
+    up, store = served(tmp_path, started)
+    judge = started(Naming(answer=lambda user: ""))
+    ran = hook(binary, tmp_path / "home", _url(up), "run", "--json", judge=judge)
+    assert ran.returncode == 4 and json.loads(ran.stdout)["failed"] == 3
+    s = open_context(str(store), ensure=False).storage
+    assert s.list_verdicts() == [] and [o for o in s.list_relation_origins() if o.relation == "fixes"] == []
+
+
+def test_a_body_that_names_the_model_is_refused_by_the_hook_before_any_request(binary, tmp_path, started):
+    up, store = served(tmp_path, started)
+    judge = started(Naming())
+    secret = "planted-body-text-do-not-echo"
+    ran = hook(binary, tmp_path / "home", _url(up), "run", judge=judge, MCM_RUMINATE_JUDGE_BODY=json.dumps({"model": secret}))
+    assert ran.returncode == 3 and BODY in ran.stderr and secret not in ran.stdout + ran.stderr and judge.seen == []
+
+
+def test_a_report_judge_that_answers_nothing_is_failed_and_stops_the_run_after_three(tmp_path):
+    from .test_ruminate_report_404 import Judge, filler, report, rule
+    ctx = _open("sqlite", tmp_path)
+    s = ctx.storage
+    filler(s)
+    for i in range(rj.MAX_FAILURES + 3):
+        rule(s, f"a{i}", f"w{i}_loader.py must close w{i}_widget handles", days=1)
+        rule(s, f"b{i}", f"close every w{i}_widget handle in w{i}_loader.py", days=2)
+    judge = Judge(reply=" \n")
+    dup = report(s, judge)["duplicates"]
+    assert dup["pairs"] == [] and dup["failed"] == rj.MAX_FAILURES == len(judge.seen) and dup["unclear"] == 0
+    assert dup["stopped"] == "judge_failed"

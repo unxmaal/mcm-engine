@@ -172,8 +172,14 @@ def corpus(seed: int, count: int) -> dict:
         settings.append({"url": url, "declared": declared, "model": rng.choice(["m", " m ", "m m", "\x1fm", "m\u00a0", "a:b"]),
                          "mode": rng.choice(["local", "local", "hosted"]), "key": rng.random() < .5, "plain": rng.random() < .2,
                          "resolves": names})
-    extras = [pick(XP, 0, 9) for _ in range(count)] + ['{"a":' * 200000, "[" * 200000, '{"a":"' + "x" * 5000 + '"}', '{"a":1}' + " " * 5000]
+    keys = ["model", "Model", "MESSAGES", "stream", "seed", "a", "", "max_tokens", "mode\u0130l"]
+    values = ["1", '"x"', "[]", "{}", "null", "true", "1.5", '{"a": {"model": 1}}']
+    shaped = ["{" + ", ".join(f'"{rng.choice(keys)}": {rng.choice(values)}' for _ in range(rng.randint(0, 3))) + "}" for _ in range(count)]
+    extras = [pick(XP, 0, 9) for _ in range(count)] + shaped + ['{"a":' * 70 + "1" + "}" * 70, '{"a":' * 64 + "1" + "}" * 64] + ['{"a":' * 200000, "[" * 200000, '{"a":"' + "x" * 5000 + '"}', '{"a":1}' + " " * 5000]
     models = [{"body": pick(BP, 1, 10).encode("utf-8"), "values": [pick(MP, 0, 5) for _ in range(rng.randint(0, 2))]} for _ in range(count)]
+    models += [{"body": json.dumps({"model": rng.choice([pick(MP, 0, 5), pick(MP, 0, 5), 7, None, ["a"]]),
+                                    "choices": [{"message": {"content": "YES"}}]}).encode(),
+                "values": [pick(MP, 0, 5) for _ in range(rng.randint(0, 2))]} for _ in range(count)]
     return {"settings": settings, "replies": [pick(RP, 0, 8) for _ in range(count)],
             "bodies": [pick(BP, 1, 10).encode("utf-8") for _ in range(count)] + [d.encode() for d in DEEP],
             "numbers": [pick(NP, 0, 6) for _ in range(count // 3)], "extras": extras, "models": models}
