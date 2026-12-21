@@ -775,4 +775,9 @@ def test_uvicorn_still_hands_a_protocols_app_state_to_the_request():
     proto = transport.peer_protocol()
     assert issubclass(proto, h11_impl.H11Protocol) and proto is transport.peer_protocol(), why
     assert set(vars(proto)) - {"__module__", "__qualname__", "__doc__", "__firstlineno__",
-                               "__static_attributes__"} == {"connection_made"}, "the subclass changes one method"
+                               "__static_attributes__"} == {
+        "connection_made", "shutdown", "on_response_complete", "_drop_if_closing"}, "the subclass changes three methods"
+    stop = ("the subclass drops a closed connection at a stop (#446) from uvicorn's `shutdown` and "
+            "`on_response_complete`; if they moved, an idle TLS client costs the whole grace period again")
+    assert "def shutdown(self)" in source and "def on_response_complete(self)" in source, stop
+    assert "self.transport.close()" in inspect.getsource(h11_impl.H11Protocol.shutdown), stop
