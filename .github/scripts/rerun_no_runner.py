@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Rerun a CI run once when its only unfinished jobs never got a runner (#345). Stdlib only."""
 import argparse
+import datetime
 import json
 import os
 import subprocess
@@ -44,6 +45,40 @@ def decide(run, jobs, tip, default_branch="main", tag=False):
     if run.get("head_sha") != tip:
         return False, f"head {str(run.get('head_sha'))[:7]} is not the tip {tip[:7]}"
     return True, "cancelled before a runner took it: " + ", ".join(str(j.get("name")) for j in unfinished)
+
+
+def _seconds(start, end):
+    if not start or not end:
+        return None
+    at = [datetime.datetime.fromisoformat(t.replace("Z", "+00:00")) for t in (start, end)]
+    return int((at[1] - at[0]).total_seconds())
+
+
+def explain(job, notes):
+    """One line on why a job did not finish; notes are GitHub's annotations on it (#477)."""
+    name, how = job.get("name"), job.get("conclusion") or job.get("status")
+    whole, steps = _seconds(job.get("started_at"), job.get("completed_at")), job.get("steps") or []
+    said = "GitHub: " + " / ".join(" ".join(str(n).split()) for n in notes) if notes else "GitHub said nothing"
+    if not started(job):
+        return f"{name}: {how}, no runner took it in {whole} s, no step ran. {said}"
+    at = next((s for s in steps if s.get("started_at") and s.get("conclusion") not in DONE), None)
+    if at is None:
+        return f"{name}: {how} before its first step, {whole} s in all. {said}"
+    there = _seconds(at.get("started_at"), at.get("completed_at") or job.get("completed_at"))
+    return f'{name}: {how} in step "{at.get("name")}" after {there} s there, {whole} s in all. {said}'
+
+
+def why(run_id, repo, attempts):
+    lines = []
+    for attempt in attempts:
+        jobs = json.loads(gh("api", f"repos/{repo}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100"))["jobs"]
+        open_ = [j for j in jobs if j.get("conclusion") not in DONE]
+        for job in open_:
+            notes = [n.get("message") for n in json.loads(gh("api", f"repos/{repo}/check-runs/{job['id']}/annotations"))]
+            lines.append(f"run {run_id} attempt {attempt}: {explain(job, notes)}")
+        if not open_:
+            lines.append(f"run {run_id} attempt {attempt}: every job finished")
+    return lines
 
 
 def trim(run, jobs):
@@ -101,7 +136,12 @@ def main(argv=None):
     ap.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY"), required="GITHUB_REPOSITORY" not in os.environ)
     ap.add_argument("--dry-run", action="store_true", help="say what would be done; rerun nothing")
     ap.add_argument("--record", action="store_true", help="print the run and its jobs cut down to what the decision reads")
+    ap.add_argument("--why", action="store_true", help="say why each unfinished job of each attempt stopped; rerun nothing")
     a = ap.parse_args(argv)
+    if a.why:
+        last = json.loads(gh("api", f"repos/{a.repo}/actions/runs/{a.run_id}"))["run_attempt"]
+        print("\n".join(why(a.run_id, a.repo, range(1, last + 1))))
+        return 0
     run = json.loads(gh("api", f"repos/{a.repo}/actions/runs/{a.run_id}" + ("/attempts/1" if a.record else "")))
     listing = json.loads(gh("api", f"repos/{a.repo}/actions/runs/{a.run_id}/attempts/1/jobs?per_page=100"))
     jobs = listing["jobs"]

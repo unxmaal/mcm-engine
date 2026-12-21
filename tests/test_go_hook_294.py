@@ -57,7 +57,7 @@ def test_go_vet_fmt_and_unit_tests_are_clean():
     fmt = subprocess.run([shutil.which("gofmt") or "gofmt", "-l", "."], cwd=str(HOOK),
                          capture_output=True, text=True, encoding="utf-8")
     assert fmt.stdout.strip() == "", f"gofmt would change: {fmt.stdout}"
-    p = _go("test", "./...")
+    p = _go("test", "-timeout", "240s", "./...")
     assert p.returncode == 0, p.stdout + p.stderr
 
 

@@ -7,6 +7,7 @@ on:
 
 permissions:
   actions: write
+  checks: read
   contents: read
   pull-requests: read
 
@@ -31,4 +32,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ github.event.workflow_run.id }}
-        run: python3 .github/scripts/rerun_no_runner.py "$RUN_ID"
+        run: |
+          { python3 .github/scripts/rerun_no_runner.py "$RUN_ID" --why 2>&1 | tee -a "$GITHUB_STEP_SUMMARY" >&2; } || true
+          python3 .github/scripts/rerun_no_runner.py "$RUN_ID"

@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from .test_ci_rerun_345 import MACOS, POSIX, R, SCRIPT, _answers, _calls, _fake, _mod
+from .test_ci_rerun_345 import POSIX, R, SCRIPT, WORKFLOW, _calls, _fake, _mod
 
 REPO = Path(__file__).resolve().parent.parent
 CI = yaml.safe_load((REPO / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
@@ -84,16 +84,12 @@ def test_the_command_goes_through_every_attempt_and_says_why_each_unfinished_job
     assert not any(c[:2] == ["run", "rerun"] for c in _calls(tmp_path)), "asking why reruns nothing"
 
 
-@POSIX
-def test_the_rerun_says_what_github_said_about_the_job_it_reruns(tmp_path):
-    rid, answers = _answers("main_no_runner")
-    job = next(j for j in answers[f"api repos/{R}/actions/runs/{rid}/attempts/1/jobs?per_page=100"]["jobs"] if j["name"] == MACOS)
-    answers[f"api repos/{R}/check-runs/{job['id']}/annotations"] = [{"message": NO_RUNNER}]
-    env = _fake(tmp_path, answers)
-    p = subprocess.run([sys.executable, "-I", "-S", str(SCRIPT), str(rid)], env=env, capture_output=True, text=True)
-    assert p.returncode == 0, p.stderr
-    assert p.stdout.splitlines()[0] == f"run {rid}: rerun, cancelled before a runner took it: {MACOS}"
-    assert NO_RUNNER in p.stdout.splitlines()[1] and p.stdout.splitlines()[1].startswith(f"run {rid} attempt 1: {MACOS}: cancelled")
+def test_the_rerun_step_says_why_before_it_reruns_and_a_failed_why_stops_nothing():
+    flow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    lines = [line.strip() for s in flow["jobs"]["rerun"]["steps"] for line in str(s.get("run", "")).splitlines() if "rerun_no_runner.py" in line]
+    assert len(lines) == 2 and "--why" in lines[0] and "--why" not in lines[1]
+    assert lines[0].endswith("|| true") and "GITHUB_STEP_SUMMARY" in lines[0]
+    assert flow["permissions"]["checks"] == "read", "annotations are read through the checks API"
 
 
 # --- the workflow ---------------------------------------------------------------
@@ -110,8 +106,8 @@ def test_every_job_that_runs_tests_is_found():
 @pytest.mark.parametrize("name", sorted(_pytest_jobs()))
 def test_a_test_step_ends_before_its_job_does_and_its_output_is_kept_when_it_does_not_pass(name):
     job = CI["jobs"][name]
-    kept = [s for s in job["steps"] if str(s.get("uses", "")).startswith("actions/upload-artifact@") and "ci-log" in str(s["with"]["path"])]
-    assert len(kept) == 1, "one step uploads ci-log/"
+    kept = [s for s in job["steps"] if str(s.get("uses", "")).startswith("actions/upload-artifact@") and str(s["with"]["path"]) == "${{ runner.temp }}/ci-log/"]
+    assert len(kept) == 1, "one step uploads the log directory, which is outside the checkout the tests scan"
     assert "failure()" in kept[0]["if"] and "cancelled()" in kept[0]["if"]
     assert "github.run_attempt" in kept[0]["with"]["name"], "a rerun must not replace the first attempt's output"
     if "matrix" in job.get("strategy", {}):
@@ -121,7 +117,7 @@ def test_a_test_step_ends_before_its_job_does_and_its_output_is_kept_when_it_doe
             continue
         assert step.get("timeout-minutes", 10 ** 6) < job["timeout-minutes"], step["name"]
         assert step.get("shell") == "bash", "tee and pipefail are bash's; Windows would use PowerShell"
-        assert re.search(r"python -m pytest\b[^|]*2>&1 \| tee ci-log/\S+", " ".join(step["run"].split()).replace("\\ ", "")), step["name"]
+        assert re.search(r'python -m pytest\b[^|]*2>&1 \| tee "\$RUNNER_TEMP/ci-log/\S+"', " ".join(step["run"].split()).replace("\\ ", "")), step["name"]
         assert job["steps"].index(step) < job["steps"].index(kept[0])
 
 
@@ -172,7 +168,6 @@ def test_the_scan_tells_a_child_with_an_end_from_one_without():
     assert _children('cmd := exec.CommandContext(ctx, "git")\ncmd.WaitDelay = time.Second\n') == ([], 1, 1)
 
 
-@pytest.mark.gauntlet("a-wait-with-no-deadline-owner-or-end-state", site="hook/ruminate_hard_test.go:startHelper")
 def test_no_go_test_starts_a_process_without_a_deadline():
     found, started = {}, 0
     for path in sorted((REPO / "hook").glob("*_test.go")):

@@ -233,7 +233,7 @@ def scratch_project(tmp_path):
 
 def test_the_go_suite_does_not_write_into_a_project_dir_it_inherits(tmp_path):
     live = scratch_project(tmp_path)
-    p = subprocess.run([GO, "test", "-count=1", "-run", "TestAPreparedPreToolUseHandsOver|TestStopHandsOver|TestWithoutAUsable",
+    p = subprocess.run([GO, "test", "-timeout", "240s", "-count=1", "-run", "TestAPreparedPreToolUseHandsOver|TestStopHandsOver|TestWithoutAUsable",
                         "."], cwd=str(REPO / "hook"), capture_output=True, text=True,
                        env={**os.environ, "CGO_ENABLED": "0", "CLAUDE_PROJECT_DIR": live.as_posix()})
     assert p.returncode == 0, p.stdout[-2000:]

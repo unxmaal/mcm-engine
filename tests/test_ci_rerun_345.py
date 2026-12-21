@@ -411,8 +411,8 @@ def test_the_job_starts_only_for_a_first_attempt_that_failed_on_a_push_or_a_same
         "github.event.workflow_run.head_repository.full_name == github.repository))")
 
 
-def test_the_permissions_are_exactly_these_three():
-    assert _yaml(WORKFLOW)["permissions"] == {"actions": "write", "contents": "read", "pull-requests": "read"}
+def test_the_permissions_are_exactly_these_four():
+    assert _yaml(WORKFLOW)["permissions"] == {"actions": "write", "checks": "read", "contents": "read", "pull-requests": "read"}
     assert "permissions" not in _job()
 
 
