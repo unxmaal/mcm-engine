@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"runtime"
 	"strings"
 	"unicode"
@@ -143,7 +144,8 @@ func decodeJSON(raw []byte) (any, error) {
 	if err := dec.Decode(&v); err != nil {
 		return nil, err
 	}
-	if dec.More() {
+	// More is false before a closing bracket, so only the end of input says the value was the whole body.
+	if _, err := dec.Token(); err != io.EOF {
 		return nil, errTrailing
 	}
 	return v, nil

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import random
 from collections import Counter
 from datetime import datetime, timezone
@@ -10,7 +11,7 @@ from typing import Callable, Iterable, Optional
 from . import dedup, ruminate
 from .eval import click_labels
 from .ruminate_judge import (ANCHOR_CHARS, MAX_FAILURES, PACKET_CANDIDATES, JudgeError, _excerpt, _name, _share,
-                             _stamp, verdict)
+                             _stamp, revision, verdict)
 from .tunables import env_int
 
 DEAD_DAYS = env_int("MCM_RUMINATE_DEAD_DAYS", 90)
@@ -31,10 +32,10 @@ def question_rev() -> str:
     return hashlib.sha256(f"{SAME}|{ANCHOR_CHARS}".encode("utf-8")).hexdigest()[:8]
 
 
-def candidates(entries: Iterable) -> list:
+def candidates(entries: Iterable, shortlists: Optional[Callable] = None) -> list:
     """Pairs of one kind from the shortlists, each once, most alike first."""
     best: dict = {}
-    for a, ties in ruminate.shortlists(entries).items():
+    for a, ties in (shortlists or ruminate.shortlists)(entries).items():
         for t in [t for t in ties if t.ref[0] == a[0]][:PACKET_CANDIDATES]:
             best.setdefault(tuple(sorted((a, t.ref))), t)
     return sorted(best.items(), key=lambda kv: (-kv[1].score, kv[0]))
@@ -43,20 +44,21 @@ def candidates(entries: Iterable) -> list:
 class _Same:
     """Says whether a pair is one note twice: by dedup's measure, else by asking; a failed call is not an answer."""
 
-    def __init__(self, ask: Optional[Callable[[dict], str]], limit: Optional[int] = None):
-        self.ask, self.limit, self.sigs = ask, limit, {}
+    def __init__(self, ask: Optional[Callable[[dict], str]], limit: Optional[int] = None, sigs: Optional[dict] = None):
+        self.ask, self.limit, self.sigs = ask, limit, {} if sigs is None else sigs
         self.asked = self.unclear = self.failed = self.streak = 0
         self.stopped = ""
 
     def _sig(self, text: str) -> tuple:
-        if text not in self.sigs:
-            self.sigs[text] = dedup.minhash_signature(text)
-        return self.sigs[text]
+        key = hashlib.sha256(text.encode("utf-8")).digest()
+        if key not in self.sigs:
+            self.sigs[key] = dedup.minhash_signature(text)
+        return self.sigs[key]
 
     def same(self, a, b, tie) -> Optional[str]:
         """Why the pair is proposed, "" when it is not, None when it could not be read."""
         ta, tb = ruminate.text_of(a), ruminate.text_of(b)
-        alike = dedup.pair_similarity(ta, tb, signature=self._sig)
+        alike = dedup.pair_similarity(ta, tb, signature=self._sig, kept=self.sigs)
         if alike is not None and alike >= dedup.NEAR_DUPLICATE:
             return f"dedup {alike:.2f}"
         if self.ask is None:
@@ -64,21 +66,70 @@ class _Same:
         if self.stopped or (self.limit is not None and self.asked >= self.limit):
             return None
         marks = [m for _, m in tie.reasons]
+        said = self.said(a, b, {"A": _excerpt(ta, marks, ANCHOR_CHARS), "B": _excerpt(tb, marks, ANCHOR_CHARS)})
+        if said in ("", "failed"):
+            return None
+        return "the judge read both as the same note" if said == "yes" else ""
+
+    def said(self, a, b, q: dict) -> str:
+        """yes, no or unclear from the model; failed when it could not be read; nothing when it was not asked."""
         self.asked += 1
         try:
-            said = verdict(self.ask({"A": _excerpt(ta, marks, ANCHOR_CHARS), "B": _excerpt(tb, marks, ANCHOR_CHARS)}))
+            said = verdict(self.ask(q))
         except JudgeError:
             self.failed += 1
             self.streak += 1
             if self.streak >= MAX_FAILURES:
                 self.stopped = "judge_failed"
-            return None
+            return "failed"
         self.streak = 0
         self.unclear += said is None
-        return "the judge read both as the same note" if said else ""
+        return "unclear" if said is None else "yes" if said else "no"
 
     def counts(self) -> dict:
         return {"asked": self.asked, "unclear": self.unclear, "failed": self.failed, "stopped": self.stopped}
+
+
+class Posted(_Same):
+    """Takes each pair's answer from what a client posted, and gathers the next pairs to ask it about."""
+
+    def __init__(self, rows: Iterable, limit: Optional[int], count: int, room: int, sigs: Optional[dict] = None):
+        super().__init__(lambda q: "", limit, sigs)
+        self.posted, self.bad, self.used, self.questions, self.count, self.room, self.more = {}, 0, set(), [], count, room, False
+        for row in rows:
+            try:
+                key = (row["a"], row["b"])
+                if row["verdict"] not in ("yes", "no", "unclear", "failed") or not all(
+                        isinstance(row[k], str) for k in ("a", "b", "a_rev", "b_rev")):
+                    raise KeyError("verdict")
+            except (KeyError, TypeError):
+                self.bad += 1
+                continue
+            self.posted[key] = (row["verdict"], row["a_rev"], row["b_rev"])
+
+    def refused(self) -> int:
+        """Answers that fit no pair as it reads now."""
+        return self.bad + len(self.posted) - len(self.used)
+
+    def said(self, a, b, q: dict) -> str:
+        key, revs = (_name((a.kind, a.id)), _name((b.kind, b.id))), (revision(a), revision(b))
+        got = self.posted.get(key)
+        if got and got[1:] == revs:
+            self.used.add(key)
+            self.asked += 1
+            self.unclear += got[0] == "unclear"
+            self.failed += got[0] == "failed"
+            return got[0]
+        if self.limit is not None and self.asked + len(self.questions) >= self.limit:
+            return ""
+        user = json.dumps(q)
+        size = len(user.encode("utf-8"))
+        if len(self.questions) >= self.count or (self.questions and size > self.room):
+            self.more = self.more or self.count > 0
+            return ""
+        self.room -= size
+        self.questions.append({"a": key[0], "b": key[1], "user": user, "a_rev": revs[0], "b_rev": revs[1]})
+        return ""
 
 
 def _days(ts, now: datetime) -> Optional[int]:
@@ -132,12 +183,14 @@ def fetched_refs(path) -> set:
 
 def report(source, ask: Optional[Callable[[dict], str]], identity: str, *, project: str = "",
            limit: Optional[int] = None, days: Optional[int] = None, now: Optional[datetime] = None,
-           fetched: Optional[Iterable[tuple]] = None) -> dict:
-    """Propose duplicates and dead weight for someone to act on. limit bounds the questions to the model."""
+           fetched: Optional[Iterable[tuple]] = None, asker: Optional[_Same] = None,
+           shortlists: Optional[Callable] = None, sigs: Optional[dict] = None) -> dict:
+    """Propose duplicates and dead weight for someone to act on. limit bounds the questions to the model.
+    asker stands in for the model: Posted. sigs keeps each text's signature for the next call."""
     now = now or datetime.now(timezone.utc)
     entries = ruminate.corpus(source, project=project)
     by_ref = {(e.kind, e.id): e for e in entries}
-    cands, asker, pairs, read = candidates(entries), _Same(ask, limit), [], 0
+    cands, asker, pairs, read = candidates(entries, shortlists), asker or _Same(ask, limit, sigs), [], 0
     for (a, b), tie in cands:
         why = asker.same(by_ref[a], by_ref[b], tie)
         if why is None:

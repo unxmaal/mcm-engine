@@ -523,6 +523,71 @@ to stderr and the tool call goes ahead. Over the API an event is one request whe
 address took four; `mcm-engine hook-bench --link` starts a server, pairs with it and times
 both.
 
+### Rumination from a client: `mcm-hook ruminate`
+
+The server holds the entries and every answer; the client is a loop that fetches
+questions, asks a model for one word each, and posts the answers. It uses the same server
+settings as `mcm-hook mcp` (the pairing first) and never opens the database.
+
+| Command | What it does |
+|---|---|
+| `mcm-hook ruminate run [--judge local\|hosted\|none] [--limit N] [--project P] [--run ID] [--batch N] [--json]` | Prints `Run ID, judge NAME` as soon as the server names the run, before anything is written. Then, a batch at a time (`MCM_RUMINATE_BATCH`, 10): `ruminate_questions`, one question to the model as the server worded it, `ruminate_answers`; last, `ruminate_marks`. `--judge none` only calls `ruminate_marks`. `--limit` counts problems put to the model, and is passed to the no-model pass. Unlike `mcm-engine ruminate run`, which asks about 8 candidates of a problem a run, the client goes on until the problem has none left. |
+| `mcm-hook ruminate report [--judge none\|local\|hosted] [--limit N] [--project P] [--days N] [--as-of DATE]` | The report of `mcm-engine ruminate report`, from the server. With a model, the server sends the pairs to ask and the client sends every answer back with the next call; nothing is kept on either side. |
+| `mcm-hook ruminate survey`, `links [--settle]`, `recall [--pairs N]`, `undo --run ID` | Print what the server wrote for `ruminate_survey`, `ruminate_links`, `ruminate_recall` and `ruminate_undo`. `--json` on any command prints the server's object. |
+
+- **The judge** is named by `MCM_RUMINATE_JUDGE_URL` and `MCM_RUMINATE_JUDGE_MODEL`, read
+  the way `mcm-engine ruminate run` reads them. The request goes to that address only: a
+  redirect is a failure, and a local judge is never reached through a proxy.
+- **`local` is a rule about the address connected to, not the name.** The connection is
+  made only to an address that is this machine (127.0.0.0/8, ::1), private (10/8,
+  172.16/12, 192.168/16, fc00::/7) or link-local (169.254/16, fe80::/10). A name is looked
+  up and each address it has is checked; one that is none of those is never dialled, and a
+  name with no such address is refused. A name ending `.local` or `.lan` proves nothing.
+  The check is made once before the server is asked for anything, so no entry text is
+  fetched for a judge that is refused, and again each time a connection is made, to the
+  address that was checked. `MCM_RUMINATE_JUDGE_LOCAL_HOSTS` is the one exception: a host
+  named there is used as local whatever its address, and the run says so in one line. A
+  host written as a number in another notation (`2130706433`, `0x7f000001`, `127.1`) is
+  refused under every judge, since resolvers read those differently.
+- **The key** comes from `MCM_RUMINATE_JUDGE_KEY`, or from the first line of the file
+  `MCM_RUMINATE_JUDGE_KEY_FILE` names. It is never an argument (an argument the command
+  does not take is refused without being printed), and it is sent to the judge only. The
+  file must be a regular file of yours that nobody else can read (`chmod 600`; on Windows
+  an access list with only you on it), no larger than 4 KB; anything else stops the run.
+- **A key does not cross the network in clear.** Over `http://` the key is sent to this
+  machine only. For any other address, a LAN gateway included, the run stops before any
+  request and names the three ways on: use `https://`, unset the key, or set
+  `MCM_RUMINATE_JUDGE_KEY_PLAIN_HTTP=1` to send it anyway. `mcm-engine ruminate run` keeps
+  the same rule.
+- **Stopping and starting again.** A run can be stopped at any point and run again. The
+  server keeps each answer as it is posted, so the next run is sent only what is left;
+  answers the model gave that were not yet posted are asked again. Posting the same
+  answers twice writes nothing the second time, so a post whose reply was lost is sent
+  again (three attempts, 1 s then 2 s apart). On `SIGINT` or `SIGTERM` the answers in hand
+  are posted before the program ends. `mcm-hook ruminate undo --run ID` takes back what a
+  run wrote, with the id printed at its start.
+- **Every wait has an end.** A call to the server waits `MCM_SERVER_TIMEOUT_S` (300); a
+  question waits `MCM_RUMINATE_JUDGE_TIMEOUT` (120). A question the model fails is posted
+  as failed and not asked twice in one run; after `MCM_RUMINATE_MAX_FAILURES` (3) in a row
+  the run stops (the setting is held to 100 at most; the wait after a failure doubles from 1 s to 30 s and no further). An answer that is not yes or no is posted as unclear. An answer the server
+  refuses, because an entry changed, is counted and not sent again.
+- **One run a user.** The lock is a file in your own config directory, beside the pairing,
+  held with an operating-system lock for as long as the run lives: a run that is killed
+  frees it at once, and a live one never loses it. A second `run` ends at once with 6.
+  With no config directory (no `HOME`) the run stops with 7; the lock is never kept in a
+  shared directory and never opened through a link.
+
+| Exit | Meaning |
+|---|---|
+| 0 | done |
+| 1 | the server could not be reached, refused the call, or is older than the client |
+| 2 | an argument the command does not take |
+| 3 | the judge settings: no address or model, an address `local` refuses, a key file that cannot be read |
+| 4 | the judge failed too many times in a row; what it answered is stored |
+| 5 | stopped by a signal; what it answered is stored |
+| 6 | another run of yours holds the lock |
+| 7 | the lock could not be taken: no config directory, or its file could not be opened |
+
 ### As a container
 
 ```bash
@@ -630,7 +695,9 @@ so that the same run, named by `run_id` in `ruminate_questions`, is not sent the
 no-model pass: shared file names and identifiers make a pair `related`; with a model judge
 named it leaves the pairs still waiting for an answer) · `ruminate_links` (how the inferred
 links fared; `settle=True` ends the stale ones) · `ruminate_undo` (remove one run's links) ·
-`ruminate_recall` (does a search show the fixing note, with links and without). A client
+`ruminate_recall` (does a search show the fixing note, with links and without) ·
+`ruminate_report` (duplicates and dead weight; with a model judge the reply carries the
+pairs to ask and the next call carries the answers; keeps nothing). A client
 loops: questions, ask the model, answers, until no question is left, then marks. The server
 names the run: leave `run_id` empty on the first call and pass back the one returned; a run
 id of another judge is refused. `judge` is `none`, `local:MODEL` or `hosted:HOST:MODEL`.
@@ -707,6 +774,7 @@ find_duplicate_rules / find_conflicting_rules   →   review   →   supersede_r
 | `mcm-engine ruminate links --store STORE [--settle] [--json]` | Counts how the ruminator's links have fared, in all and by maker and run: standing, stale (an entry's text changed, or the entry was superseded or deleted), or removed by someone (the relation was unlinked; the removal is recorded when it happens). `--settle` ends the stale ones: the relation is deleted and its record says why, so the pair can be judged again |
 | `mcm-engine ruminate undo --store STORE --run ID [--json]` | Removes every link one run made, and nothing else |
 | `mcm-engine ruminate recall --store STORE [--labels FILE] [--json]` | Measures what following links adds: for each problem with an inferred `fixes` link (or each `fixes` pair in a labelled file), searches the problem's own two rarest words and counts how often the fixing note is shown, with inferred links followed and without. Moves no hit counter |
+| `mcm-engine ruminate wait --url http://127.0.0.1:PORT [--batch 5,10,20] [--repeat N] [--query Q] [--json]` | Times each rumination call through a running server and a search sent 20 ms after it started (#440): how long the call holds the server, and how long the search waits. The answers it posts are all `failed`, which the server does not keep, and the links of its no-model pass are undone. |
 | `mcm-engine ruminate report --store STORE [--judge none\|local\|hosted] [--limit N] [--days N] [--as-of DATE] [--fetched FILE] [--labels FILE] [--json]` | Proposes, and changes nothing (#418). Duplicates: pairs of one kind from the shortlists that `dedup` calls near-duplicates, or that a judge reads as the same note (one yes/no question a pair, `--limit` bounds the questions; a failed call is counted as not read, never as a no). Dead weight: live entries older than `--days` that were never hit or not since, never reinforced, not pinned and in no relation. `--fetched` takes the file `click-labels` writes, counts the dead weight a session opened and leaves it out. `--labels` scores the duplicate call on pairs labelled `duplicate` or `distinct`, which `ruminate sample --of duplicates` writes |
 | `mcm-engine hook-marketplace [--version X] [--out FILE]` | Write the plugin marketplace file this repository serves (`.claude-plugin/marketplace.json`): one entry per platform, each the zip attached to the release for `X` (default: this package's version) (#304) |
 | `mcm-engine install-hook [--version X] [--dir DIR]` | Download `mcm-hook` for this machine from the release for `X` (default: this package's version), check it against `SHA256SUMS`, install it to `DIR` (default `~/.local/bin`) and print the `settings.json` hooks block that uses it: prepared mode, unless `--plain` is given. `--from-dir` installs from a `hook-build` directory. |
@@ -1034,10 +1102,11 @@ re-indexes on every query (O(N)), so it is not suitable for production query loa
 | `MCM_SEARCH_RANK_THRESHOLD` / `MCM_SEARCH_STALE_DAYS` / `MCM_SEARCH_EXPIRED_PENALTY` | search cut-off score (1.0), days until a hit is tagged stale (90), rank factor for expired entries (0.1) |
 | `MCM_SCORE_*` | ranking weights and saturations, unvalidated guesses kept sweepable: `W_RELEVANCE` 2.0, `W_HIT` 0.1, `W_REINFORCEMENT` 0.3, `W_CORRECTNESS` 0.5, `W_RECENCY` 0.3, `W_IMPORTANCE` 0.5, `W_SCOPE` 0.1, `PINNED_WEIGHT` 2.0, `HIT_SATURATION` 10, `REINFORCEMENT_SATURATION` 3, `CORRECTNESS_SCALE` 2, `RECENCY_WINDOW_DAYS` 30, `RECENCY_MAX_BONUS` 1 |
 | `MCM_RUMINATE_*` | the model-free shortlist of `ruminate` (#404): `PER_ANCHOR` 20 candidates kept per entry; a file name, identifier or issue number counts as rare in at most `RARE_STRONG` 12 entries or `RARE_STRONG_SHARE` 0.01 of the store, a plain word in at most `RARE_WORD` 3 or `RARE_WORD_SHARE` 0.005; `MIN_WORDS` 3 shared rare words tie two entries that share nothing stronger |
-| `MCM_RUMINATE_JUDGE_URL` / `MCM_RUMINATE_JUDGE_MODEL` / `MCM_RUMINATE_JUDGE_KEY` | the model `ruminate run` and `ruminate eval` ask under `--judge local` or `--judge hosted`: the base of an OpenAI-style chat endpoint, the model name, and an optional bearer key. `local` refuses an address that is not on this machine or network, so entry text only leaves it under `hosted`; `MCM_RUMINATE_JUDGE_LOCAL_HOSTS` is a comma list of further host names to count as local. `MCM_RUMINATE_JUDGE_TIMEOUT` 120 seconds, `MCM_RUMINATE_JUDGE_MAX_TOKENS` 16 (the answer is one word) |
+| `MCM_RUMINATE_JUDGE_URL` / `MCM_RUMINATE_JUDGE_MODEL` / `MCM_RUMINATE_JUDGE_KEY` | the model `ruminate run` and `ruminate eval` ask under `--judge local` or `--judge hosted`: the base of an OpenAI-style chat endpoint, the model name, and an optional bearer key. `local` connects only to an address that is this machine, private or link-local, whatever the host is called, so entry text only leaves the network under `hosted`; `MCM_RUMINATE_JUDGE_LOCAL_HOSTS` is a comma list of hosts to use as local whatever their address. A key is sent over `http://` to this machine only, unless `MCM_RUMINATE_JUDGE_KEY_PLAIN_HTTP` is `1`. `MCM_RUMINATE_JUDGE_TIMEOUT` 120 seconds, `MCM_RUMINATE_JUDGE_MAX_TOKENS` 16 (the answer is one word) |
 | `MCM_RUMINATE_ANCHOR_CHARS` / `MCM_RUMINATE_CANDIDATE_CHARS` / `MCM_RUMINATE_PACKET_CANDIDATES` | what the judge is shown: 2000 characters of the problem and 800 of the note, each cut around what the two share, for at most 8 candidates per entry in one run; only a question to the model counts toward the 8: a pair the judge already said no to does not, so later runs reach the rest of the shortlist (#421), and the shared file name and identifier rule reads the whole shortlist (#426). A pair still waiting for the model is never linked by that rule |
 | `MCM_RUMINATE_MAX_FAILURES` / `MCM_RUMINATE_NONE_STRONG` / `MCM_RUMINATE_RELATED_MAX` | a run stops after 3 judge failures in a row; two shared file names or identifiers make a pair `related` under every judge; an entry gets at most 5 `related` links from shared marks, so reruns do not pile them up |
 | `MCM_RUMINATE_QUESTIONS_BATCH` / `MCM_RUMINATE_QUESTIONS_MAX` / `MCM_RUMINATE_QUESTIONS_BYTES` | server only, the `ruminate_questions` tool (#419): 20 questions a call when the client names no limit, never more than 50 (also the most answers `ruminate_answers` takes), and no more than 65536 bytes of question text a call, one question always allowed |
+| `MCM_RUMINATE_JUDGE_KEY_FILE` / `MCM_RUMINATE_BATCH` | `mcm-hook ruminate` only: a file whose first line is the judge key, used when `MCM_RUMINATE_JUDGE_KEY` is empty; and how many questions a round fetches (10, the server allows up to `MCM_RUMINATE_QUESTIONS_MAX`) |
 | `MCM_RUMINATE_DEAD_DAYS` | `ruminate report` proposes an entry as dead weight when it is older than this many days and unused for as long (90) |
 | `MCM_DEDUP_*` | duplicate detection: `TOPIC_THRESHOLD` 0.5, `BODY_THRESHOLD` 0.4, `SUBSUME_THRESHOLD` 0.8, `MIN_ENTROPY` 1.5 |
 | `MCM_RULESIFT_*` | ingest sifting: `KNOWN_THRESHOLD` 0.9, `NOVEL_THRESHOLD` 0.5, `MIN_TOKENS` 3, `MIN_SUBSTANCE_TOKENS` 6 |
