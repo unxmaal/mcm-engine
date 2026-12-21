@@ -186,12 +186,14 @@ def test_a_second_report_call_does_not_work_out_the_same_signatures_again(ctx, t
     dupes(ctx.storage)
     made, real = [], dedup.minhash_signature
     monkeypatch.setattr(dedup, "minhash_signature", lambda text, *a, **k: made.append(text) or real(text, *a, **k))
+    weighed, entropy = [], dedup.shannon_entropy
+    monkeypatch.setattr(dedup, "shannon_entropy", lambda text: weighed.append(text) or entropy(text))
     monkeypatch.setattr(steps, "_SIGS", {})
     first = call(tools, "ruminate_report", judge=ME, as_of=AS_OF)
-    assert len(made) >= 4
-    count = len(made)
+    assert len(made) >= 4 and weighed
+    count, weighings = len(made), len(weighed)
     again = call(tools, "ruminate_report", judge=ME, as_of=AS_OF)
-    assert len(made) == count and again == first
+    assert len(made) == count and again == first and len(weighed) == weighings
     rule(ctx.storage, "relay flush again", "The snark_buffer flush in frob_relay.py is tried a fourth time", days=41)
     call(tools, "ruminate_report", judge=ME, as_of=AS_OF)
     assert len(made) == count + 1, "only the new entry's text was worked out"
