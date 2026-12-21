@@ -7,6 +7,20 @@ versioning.
 ## [Unreleased]
 
 ### Added
+- **`MCM_PAIRED_ONLY` covers every listener** (#460). With the setting on,
+  `mcm-engine admin` refuses to start on a host beyond loopback and names the
+  fix (`--host 127.0.0.1`, reached with `ssh -L` or `kubectl port-forward`);
+  with it off it starts as before and warns that 6.0.0 will refuse. The admin
+  UI answers with a `Mcm-Listener: admin` header, and `mcm-engine status`
+  (`--admin-port`, default `MCM_ADMIN_PORT`) reports it, lists every listener
+  open beyond the machine that is not the encrypted port under `uncovered`,
+  and makes an open admin UI the next step. Chart: `mcm.pairedOnly=true` sets
+  the setting, publishes the encrypted port only and does not render an
+  Ingress to plain HTTP; `ingress.passthrough=true` sends the Ingress to port
+  8443 with no certificate of its own, in either position, and is refused
+  together with `ingress.tls`, since an Ingress that ends the connection shows
+  clients its own key in place of the server's. The Compose example gives the
+  setting to the admin container, and the 6.0.0 trial step starts without it.
 - **The move to the paired link: one status command, safe defaults, and the
   switch for 6.0.0** (#455, step 6 of #422; takes in #435). `mcm-engine status`
   says in plain words which ports are up, whether the server's key survives a

@@ -225,7 +225,8 @@ def cmd_status(args):
               "while: an old address that still shows requests has a client left on it.")
         return
     try:
-        said = status.gather(storage, home, port=args.port, tls_port=args.tls_port, version=_package_version())
+        said = status.gather(storage, home, port=args.port, tls_port=args.tls_port, version=_package_version(),
+                             admin_port=args.admin_port)
     except ValueError as e:
         print(f"mcm-engine status: {e}", file=sys.stderr)
         sys.exit(2)
@@ -286,8 +287,14 @@ def cmd_admin(args):
 
     config_path = Path(args.config) if args.config else None
     project_root = Path(args.project_root) if args.project_root else None
+    from . import oldpath
+
     config = load_config(config_path=config_path, project_root=project_root)
-    admin_serve(config, host=args.host, port=args.port)
+    try:
+        admin_serve(config, host=args.host, port=args.port)
+    except (oldpath.Refused, ValueError) as e:
+        print(f"mcm-engine admin: {e}", file=sys.stderr)
+        sys.exit(2)
 
 
 def cmd_migrate(args):
@@ -2171,6 +2178,8 @@ def main():
                                help="the plain port to look at (default: env MCM_PORT, else 8080)")
     status_parser.add_argument("--tls-port", type=int, default=int(os.environ.get("MCM_TLS_PORT", "8443")),
                                help="the encrypted port to look at (default: env MCM_TLS_PORT, else 8443)")
+    status_parser.add_argument("--admin-port", type=int, default=int(os.environ.get("MCM_ADMIN_PORT", "8090")),
+                               help="where to look for the admin UI (default: env MCM_ADMIN_PORT, else 8090)")
     status_parser.add_argument("--dir", default="", help="the identity directory (default: as serve)")
     status_parser.set_defaults(func=cmd_status)
 

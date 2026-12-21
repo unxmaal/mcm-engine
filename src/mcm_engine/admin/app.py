@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -51,6 +52,7 @@ def make_handler(storage, *, index_html: str | None = None, graph_html: str | No
             self.send_response(status)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
+            self.send_header("Mcm-Listener", "admin")  # `mcm-engine status` tells this port from another program's
             self.end_headers()
             if self.command != "HEAD":
                 self.wfile.write(body)
@@ -154,12 +156,19 @@ def serve(config=None, *, host: str = "0.0.0.0", port: int = 8090) -> None:
     from ..config import load_config
     from ..wiring import build_verified_context
 
+    from .. import oldpath
+
+    refusal = oldpath.admin_refusal(host)
+    if refusal:
+        raise oldpath.Refused(refusal)
     if config is None:
         config = load_config()
     ctx = build_verified_context(config)
     httpd = make_server(ctx.storage, host=host, port=port)
     identity = getattr(ctx.storage, "identity", "")
     print(f"mcm-engine admin UI on http://{host}:{port}  (store: {identity})", flush=True)
+    if oldpath.admin_warning(host):
+        print(f"WARNING: {oldpath.admin_warning(host)}", file=sys.stderr, flush=True)
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

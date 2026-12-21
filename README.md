@@ -559,7 +559,10 @@ the container. [Quick start](#quick-start) uses it as it is.
 [`examples/docker-compose.old-address.yml`](examples/docker-compose.old-address.yml), added
 with a second `-f`, also publishes plain HTTP on 8080 for clients that are not paired yet.
 The admin UI is published on the server's own loopback only (`http://127.0.0.1:8090`): it
-has no login.
+has no login. `mcm-engine admin --host` beyond loopback prints a warning in this release and
+is refused with `MCM_PAIRED_ONLY=1`, as it will be in 6.0.0; on a machine of its own, start
+it on 127.0.0.1 and reach it with `ssh -L 8090:127.0.0.1:8090 SERVER`. `mcm-engine status`
+names an admin UI, or plain HTTP, that is open beyond the machine.
 
 ### On Kubernetes (Helm)
 
@@ -999,7 +1002,7 @@ re-indexes on every query (O(N)), so it is not suitable for production query loa
 | `MCM_SERVER_NAME` / `MCM_SERVER_INSTRUCTIONS` / `MCM_CONFIG` / `MCM_LOG_PATH` | server identity / config path / log |
 | `MCM_HOST` / `MCM_PORT` / `MCM_TRANSPORT` | container bind address, port and transport (read by the image's start command) |
 | `MCM_METRICS_ENABLED` | `1` turns the metrics endpoint on (YAML `metrics.enabled` wins) |
-| `MCM_ADMIN_HOST` / `MCM_ADMIN_PORT` | bind of `mcm-engine admin` (default `127.0.0.1:8090`) |
+| `MCM_ADMIN_HOST` / `MCM_ADMIN_PORT` | bind of `mcm-engine admin` (default `127.0.0.1:8090`); a host beyond loopback is refused with `MCM_PAIRED_ONLY=1`. `status` looks for the admin UI on `MCM_ADMIN_PORT` |
 | `MCM_MCP_URL` / `MCM_MCP_TOKEN` | MCP endpoint and bearer token the hooks, `ingest --remote` and the scripts call |
 | `MCM_SERVER_URL` / `MCM_SERVER_PIN` | `mcm-hook mcp`: the server's address (`https://host:8443`, or `http://127.0.0.1:8080` for a server on this machine) and the pin of its key. Read before the settings file |
 | `MCM_SERVER_FILE` | `mcm-hook` (`mcp`, `pair`, `status`, `unpair` and the hook's own calls): the settings file to read and write in place of `mcm-hook/server.json` under the user's configuration directory |
@@ -1140,11 +1143,13 @@ Plain HTTP now stays inside the container, for its health check. `status` ends w
 
 **6. Optional: run as 6.0.0 will.** `MCM_PAIRED_ONLY=1` makes the server refuse to start
 with plain HTTP open beyond the container, and makes `mcm-hook` refuse an `http://` address
-on another machine:
+on another machine. It covers every listener: with it on, the admin UI's container does not
+start either, because inside a container it has to listen beyond loopback to be published at
+all, and it has no login. So this step leaves that container out:
 
 <!-- steps: upgrade-try-6 -->
 ```sh
-MCM_PAIRED_ONLY=1 docker compose up -d --wait
+MCM_PAIRED_ONLY=1 docker compose up -d --wait --scale mcm-admin=0
 docker compose exec mcm-engine mcm-engine status
 ```
 

@@ -37,6 +37,28 @@ kubectl port-forward svc/mcm-mcm-engine 8080:8080
 # then point an MCP client at http://127.0.0.1:8080/mcp
 ```
 
+## An Ingress
+
+Paired clients need no Ingress: give the Service an address. If you want one anyway, there
+are two kinds, and only one of them works with paired clients.
+
+An Ingress that **passes the connection through** hands the encrypted bytes to the server
+untouched. The client still sees the server's own key, which is the thing it checks, so
+pairing works as it does without an Ingress. Set `ingress.passthrough=true`: the Ingress then
+goes to port 8443 and holds no certificate. Turning passthrough on is done on the ingress
+controller and differs from one to the next, so the annotations are yours to add; the chart
+cannot check that it is on.
+
+An Ingress that **ends the connection itself** (one with a certificate, `ingress.tls`) shows
+clients its own key, not the server's. A paired client would refuse it, correctly: that is
+what a machine in the middle looks like. Such an Ingress can only carry plain HTTP on to the
+server, from another pod. That is the old address. It still renders in this release, with a
+note, and does not render with `mcm.pairedOnly=true`; 6.0.0 does not serve it.
+
+`mcm.pairedOnly=true` is what 6.0.0 does by default. The server refuses to start with plain
+HTTP open beyond its pod, the Service publishes the encrypted port only, and the probes go on
+working because they run inside the pod.
+
 ## The server's key
 
 The server makes a key on its first start and clients know it by that key. The chart keeps it
@@ -87,6 +109,8 @@ Or reference an existing secret (key `dsn`) with `externalDatabase.existingSecre
 | `podSecurityContext.fsGroup` | `1000` | Lets the image's user write the key to the volume. |
 | `deploymentStrategy` | `{}` | Left empty: `Recreate` when the key's volume is one a single pod can mount. |
 | `ingress.enabled` | `false` | Enable an Ingress (hosts add themselves to `allowedHosts`). |
+| `ingress.passthrough` | `false` | Send the Ingress to the encrypted port. Your controller must pass connections through untouched. Not with `ingress.tls`. |
+| `mcm.pairedOnly` | `false` | What 6.0.0 does: `MCM_PAIRED_ONLY=1`, no plain port on the Service, no Ingress to plain HTTP. |
 
 ## Probes
 

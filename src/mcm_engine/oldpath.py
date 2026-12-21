@@ -48,6 +48,27 @@ def plain_refusal(host: str, on: Optional[bool] = None) -> str:
             "still uses the old address; pair each one with `mcm-engine pair` here and `mcm-hook pair` there.")
 
 
+def admin_refusal(host: str, on: Optional[bool] = None) -> str:
+    """Why the admin UI is not started on this host, with what to do; empty when it may start."""
+    on = paired_only() if on is None else on
+    if not on or host in identity.LOCAL_NAMES:
+        return ""
+    return (f"the admin UI is plain HTTP with no login, and it is not served beyond this machine ({SWITCH} is on, "
+            f"the default from {identity.PLAIN_OFF_RELEASE}); --host {host} would open it there. Start it with "
+            "--host 127.0.0.1 (or MCM_ADMIN_HOST=127.0.0.1) and reach it from another machine through a connection "
+            "that is already encrypted: `ssh -L 8090:127.0.0.1:8090 SERVER`, or in Kubernetes "
+            "`kubectl port-forward POD 8090`, then open http://127.0.0.1:8090.")
+
+
+def admin_warning(host: str) -> str:
+    """What to say at start when the admin UI is offered beyond this machine."""
+    if host in identity.LOCAL_NAMES:
+        return ""
+    return (f"the admin UI is listening on {host}, beyond this machine, as plain HTTP with no login: anyone who can "
+            f"reach the port can read and change the rules. From {identity.PLAIN_OFF_RELEASE} it is refused there. "
+            "Start it with --host 127.0.0.1 and reach it through `ssh -L` or `kubectl port-forward`.")
+
+
 def _local(host: Any) -> bool:
     try:
         ip = ipaddress.ip_address(str(host))

@@ -30,6 +30,10 @@ mcm:
   # into every pairing string (`mcm-engine pair`); from inside a pod the server
   # cannot work it out, so set it once the Service has an address.
   publicUrl: ""
+  # What 6.0.0 does by default: the server refuses plain HTTP beyond its own pod
+  # (MCM_PAIRED_ONLY), the Service publishes the encrypted port only, and an
+  # Ingress to plain HTTP is not rendered.
+  pairedOnly: false
   # Host values clients reach the daemon by. REQUIRED past the DNS-rebinding
   # guard unless dnsRebindingProtection is false. When ingress.enabled is true,
   # the ingress hosts are added automatically. Loopback is always allowed.
@@ -121,7 +125,12 @@ ingress:
       paths:
         - path: /
           pathType: Prefix
+  # With passthrough false, a certificate for an Ingress that carries plain HTTP to the server.
   tls: []
+  # true: the Ingress goes to the encrypted port and must pass connections through
+  # untouched (set that on your controller; the annotations are yours). It must not
+  # end them itself: clients check the server's own key, and would see the Ingress's.
+  passthrough: false
 
 resources: {}
 

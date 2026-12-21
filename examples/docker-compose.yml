@@ -68,6 +68,8 @@ services:
   # command: an editable rules grid for tuning the hierarchy axes
   # (importance/scope/kind/category) with realtime colorize. There is no auth in
   # front of it, so it is published on this machine only: http://127.0.0.1:8090.
+  # With MCM_PAIRED_ONLY=1 it refuses to start: inside a container it has to listen
+  # beyond loopback to be published at all. Start without it: --scale mcm-admin=0.
   mcm-admin:
     image: ${ENGINE_IMAGE:-ghcr.io/unxmaal/mcm-engine:main}
     restart: unless-stopped
@@ -81,6 +83,7 @@ services:
       MCM_BACKENDS_COUNTERS: postgres
       MCM_BACKENDS_SEARCH: postgres
       MCM_POSTGRES_DSN: postgresql://mcm:${POSTGRES_PASSWORD}@postgres:5432/mcm
+      MCM_PAIRED_ONLY: ${MCM_PAIRED_ONLY:-}
     # Override the image's baked healthcheck: it probes ${MCM_PORT} (8080), but
     # the admin UI listens on 8090, so the default would always report unhealthy.
     healthcheck:
