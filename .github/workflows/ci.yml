@@ -473,7 +473,7 @@ jobs:
         env:
           META_TAGS: ${{ steps.meta.outputs.tags }}
         run: |
-          export MCM_TEST_IMAGE=$(printf '%s\n' "$META_TAGS" | grep ':sha-' | head -1)
+          export MCM_TEST_IMAGE=$(printf '%s\n' "$META_TAGS" | awk '/:sha-/ && !seen {print; seen=1}')
           uv run python -m pytest tests/test_readme_steps_455.py -v -rs | tee steps.out
           # A skip here would be a green step that ran nothing.
           ! grep -q "SKIPPED" steps.out
@@ -482,5 +482,5 @@ jobs:
         env:
           META_TAGS: ${{ steps.meta.outputs.tags }}
         run: |
-          IMAGE_REF=$(printf '%s\n' "$META_TAGS" | grep ':sha-' | head -1)
+          IMAGE_REF=$(printf '%s\n' "$META_TAGS" | awk '/:sha-/ && !seen {print; seen=1}')
           bash .github/scripts/chart_smoke.sh "$IMAGE_REF"
