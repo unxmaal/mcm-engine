@@ -23,6 +23,18 @@ def _scratch_identity(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("MCM_IDENTITY_DIR", str(tmp_path_factory.getbasetemp() / "identity"))
 
 
+@pytest.fixture(autouse=True)
+def _sse_exit_flag_kept():
+    """Fails the test that leaves the SSE library's process-wide exit flag set, not the SSE tests after it (#437)."""
+    yield
+    from sse_starlette.sse import AppStatus
+
+    if AppStatus.should_exit:
+        AppStatus.should_exit = False
+        pytest.fail("this test left sse_starlette's AppStatus.should_exit set: every later SSE reply in this "
+                    "process would end unsent (#437). A server started in-process must take no signal handler.")
+
+
 def _tool_homes() -> dict:
     """Where the tools the suite runs keep their caches and settings, fixed before HOME moves."""
     import shutil
