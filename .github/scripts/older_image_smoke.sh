@@ -89,7 +89,7 @@ PY
 version=$(docker exec "$tag-pg" psql -U mcm -d mcm -Atc "SELECT version FROM _mcm_versions WHERE component = 'core'")
 kept=$(docker exec "$tag-pg" psql -U mcm -d mcm -Atc "SELECT count(*) FROM clients WHERE name = 'kept'")
 [ "$kept" = "1" ] || { echo "the client registry did not survive the older image: $kept rows" >&2; exit 1; }
-if docker logs "$tag-old" 2>&1 | grep -qi "traceback"; then
+if docker logs "$tag-old" 2>&1 | grep -ci "traceback" >/dev/null; then
   docker logs "$tag-old" >&2
   echo "$image logged a traceback on the migrated store" >&2
   exit 1
