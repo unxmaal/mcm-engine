@@ -65,11 +65,6 @@ def env_of(url: str, **more) -> dict:
     return {"MCM_RUMINATE_JUDGE_URL": url, "MCM_RUMINATE_JUDGE_MODEL": "m1", **more}
 
 
-@pytest.mark.parametrize("row", TABLE["hosts"], ids=lambda r: r["host"] or "empty")
-def test_a_host_is_local_by_the_table(row):
-    assert rj._is_local(row["host"], set(row["declared"])) is row["local"]
-
-
 @pytest.mark.parametrize("row", TABLE["replies"], ids=lambda r: repr(r["reply"]))
 def test_a_reply_reads_by_the_table(row):
     assert SAID[rj.verdict(row["reply"])] == row["verdict"]
@@ -103,7 +98,8 @@ def test_a_number_setting_is_read_by_the_table(row):
 def test_the_table_has_both_answers_for_every_question():
     assert {r["host"] is None for r in TABLE["urls"]} == {True, False}
     assert {r["value"] is None for r in TABLE["numbers"]} == {True, False}
-    assert {r["local"] for r in TABLE["hosts"]} == {True, False}
+    assert {r["why"] for r in TABLE["dials"]} == {"", "not_local", "unresolved", "key_plain"}
+    assert {r["dial"] is None for r in TABLE["dials"] if not r["why"]} == {True, False}
     assert {r["verdict"] for r in TABLE["replies"]} == {"yes", "no", "unclear"}
     assert {r["verdict"] for r in TABLE["bodies"]} == {"yes", "no", "unclear", "failed"}
 
