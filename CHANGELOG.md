@@ -6,7 +6,30 @@ versioning.
 
 ## [Unreleased]
 
+### Security
+- **The rumination judge sends to the address it was given and nowhere else** (#458).
+  It followed redirects with the key attached, took a host of digits as local, and used
+  a proxy from the environment under `--judge local`. Now a redirect is a failure, a
+  local judge uses no proxy, the local ranges are listed, and the address must be a
+  plain `http(s)://host[:port]/path`. The Go judge and the Python judge are held to one
+  table of hosts, addresses, numbers and replies (`hook/testdata/judge.json`).
+
 ### Added
+- **`mcm-hook ruminate`: rumination from a client, through the server** (#419, the
+  client half; part of #404). `run` fetches questions from the server, asks a model one
+  word for each, and posts the answers; `survey`, `links`, `recall`, `undo` and `report`
+  print what the server wrote. The server names the run before anything is written, so a
+  run stopped at any point can be run again and undone by its id. The judge's address is
+  checked before the server is asked for anything, its key comes from the environment or
+  a file and goes to the judge only, every wait has an end, and each way of stopping has
+  its own exit code. `ruminate_questions` now returns `run_id`.
+- **`ruminate_report` is a capability.** The report of `mcm-engine ruminate report`,
+  from the server: with a model judge the reply carries the pairs to ask and the next
+  call carries the answers. Each text's signature is kept between calls, which took a
+  call on 2,188 entries from 5.7 s to 0.2 s after the first (#440).
+- **`mcm-engine ruminate wait`** times each rumination call through a running server and
+  a search sent beside it (#440).
+
 - **`mcm-hook pair`: a machine pairs once and every part of the hook uses it**
   (#445, step 5b of #422; covers #441). `mcm-hook pair` reads the line
   `mcm-engine pair` printed, from a prompt or a pipe and never from an argument,

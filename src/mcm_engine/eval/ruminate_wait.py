@@ -41,7 +41,7 @@ def _beside(url: str, name: str, args: dict, query: str, timeout: float) -> tupl
         try:
             box["held"], box["doc"] = call(url, name, args, timeout)
         except WaitError as e:
-            box["error"] = e
+            box["fault"] = e
     worker = threading.Thread(target=held)
     worker.start()
     time.sleep(LEAD_S)
@@ -49,8 +49,8 @@ def _beside(url: str, name: str, args: dict, query: str, timeout: float) -> tupl
         waited, _ = call(url, "search", {"query": query, "limit": 5}, timeout)
     finally:
         worker.join()
-    if "error" in box:
-        raise box["error"]
+    if "fault" in box:
+        raise box["fault"]
     return box["held"], waited, box["doc"]
 
 
