@@ -106,7 +106,8 @@ class Adapter:
         return reply["result"]
 
     def stderr(self) -> str:
-        self.err.flush()
+        if not self.err.closed:
+            self.err.flush()
         return self.err_path.read_text(encoding="utf-8", errors="replace")
 
     def close(self, timeout: float = 20) -> int:
@@ -273,7 +274,8 @@ def test_an_agent_is_told_the_same_through_the_adapter_as_by_the_server(binary, 
         assert "tools" in a["capabilities"]
         d_tools, a_tools = direct.ask("tools/list")["result"], adapter.ask("tools/list")["result"]
         assert a_tools == d_tools and len(a_tools["tools"]) > 40
-        assert all(set(t) == {"name", "description", "inputSchema", "outputSchema"} for t in a_tools["tools"])
+        assert {frozenset(t) for t in a_tools["tools"]} == {
+            frozenset({"name", "description", "inputSchema", "outputSchema"}), frozenset({"name", "description", "inputSchema"})}
         assert adapter.ask("ping")["result"] == {}
         for method, key in (("resources/list", "resources"), ("prompts/list", "prompts"),
                             ("resources/templates/list", "resourceTemplates")):
@@ -329,6 +331,7 @@ def test_stdout_carries_protocol_messages_and_nothing_else(binary, tmp_path):
         assert line.endswith(b"\n") and line.count(b"\n") == 1
         message = json.loads(line)
         assert message["jsonrpc"] == "2.0" and ("result" in message) != ("error" in message), line[:200]
+    assert "relaying to" in adapter.stderr(), "the log is where the adapter says what it is doing"
     assert PLANTED not in adapter.stderr(), "what an agent searched for is not written to the log"
 
 
@@ -567,8 +570,10 @@ def test_the_api_tells_the_adapter_what_mcp_tells_an_agent(tmp_path):
     for cap in body["capabilities"]:
         assert cap["result"] == tools[cap["name"]].outputSchema, cap["name"]
     wrapped = {"properties": {"result": {"title": "Result", "type": "string"}}, "required": ["result"], "type": "object"}
-    odd = [c["name"] for c in body["capabilities"] if {k: v for k, v in c["result"].items() if k != "title"} != wrapped]
-    assert odd == [], "a capability whose result is not one string needs the adapter taught its shape"
+    odd = [c["name"] for c in body["capabilities"]
+           if c["result"] is not None and {k: v for k, v in c["result"].items() if k != "title"} != wrapped]
+    assert odd == [], "a capability whose result is neither undeclared nor one string needs the adapter taught its shape"
+    assert {c["name"] for c in body["capabilities"] if c["result"] is None}, "the undeclared kind is exercised too"
 
 
 def test_a_reply_says_whether_it_is_text_or_an_object(tmp_path):

@@ -25,9 +25,12 @@ func fakeAPI(t *testing.T, call func(w http.ResponseWriter, r *http.Request, nam
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/capabilities":
 			w.Header().Set("Content-Type", "application/json")
+			one := `"result":{"properties":{"result":{"title":"Result","type":"string"}},"required":["result"],"title":"echoOutput","type":"object"}}`
 			io.WriteString(w, `{"api":"v1","instructions":"use search","server":{"name":"fake"},"capabilities":[`+
-				`{"name":"echo","description":"says <it> back","arguments":{"type":"object","properties":{"z":{"type":"string"},"a":{"type":"string"}}},`+
-				`"result":{"properties":{"result":{"title":"Result","type":"string"}},"required":["result"],"title":"echoOutput","type":"object"}}]}`)
+				`{"name":"echo","description":"says <it> back","arguments":{"type":"object","properties":{"z":{"type":"string"},"a":{"type":"string"}}},`+one+
+				`,{"name":"nudged","description":"","arguments":{"type":"object"},`+one+
+				`,{"name":"object","description":"","arguments":{"type":"object"},`+one+
+				`,{"name":"bare","description":"","arguments":{"type":"object"},"result":null}]}`)
 		case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/api/v1/call/"):
 			call(w, r, strings.TrimPrefix(r.URL.Path, "/api/v1/call/"))
 		default:
@@ -181,8 +184,6 @@ func TestToolsAndInstructionsComeFromTheServerUnchanged(t *testing.T) {
 		t.Fatalf("initialize: %v", first)
 	}
 	h.send(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
-	inR := h.out
-	_ = inR
 	msg := h.read()
 	tool := msg["result"].(map[string]any)["tools"].([]any)[0].(map[string]any)
 	if tool["description"] != "says <it> back" {
@@ -197,6 +198,7 @@ func TestToolsAndInstructionsComeFromTheServerUnchanged(t *testing.T) {
 func TestACallPastItsDeadlineIsAnErrorTheAgentCanReadNotAHang(t *testing.T) {
 	release := make(chan struct{})
 	srv := httptest.NewServer(fakeAPI(t, func(w http.ResponseWriter, r *http.Request, name string) {
+		io.Copy(io.Discard, r.Body)
 		select {
 		case <-release:
 		case <-r.Context().Done():
@@ -217,6 +219,7 @@ func TestACancelledCallIsDroppedUpstreamAndGetsNoAnswer(t *testing.T) {
 	arrived, dropped := make(chan struct{}), make(chan struct{})
 	srv := httptest.NewServer(fakeAPI(t, func(w http.ResponseWriter, r *http.Request, name string) {
 		if name == "slow" {
+			io.Copy(io.Discard, r.Body)
 			close(arrived)
 			<-r.Context().Done()
 			close(dropped)
@@ -305,6 +308,9 @@ func TestAReplyIsShownAsMCPWouldShowIt(t *testing.T) {
 		case "object":
 			w.Header().Set("Mcm-Result", "object")
 			io.WriteString(w, `{"text":"inner","count":2}`)
+		case "bare":
+			w.Header().Set("Mcm-Result", "text")
+			io.WriteString(w, `{"text":"no declared shape"}`)
 		case "refused":
 			w.WriteHeader(403)
 			io.WriteString(w, `{"error":"refused","detail":"ESCALATED BLOCK: call search"}`)
@@ -338,6 +344,9 @@ func TestAReplyIsShownAsMCPWouldShowIt(t *testing.T) {
 	if text, isErr, res := ask("object"); isErr || text != `{"text":"inner","count":2}` ||
 		res["structuredContent"].(map[string]any)["result"] != text {
 		t.Fatalf("object: %q %v", text, res)
+	}
+	if text, isErr, res := ask("bare"); isErr || text != "no declared shape" || res["structuredContent"] != nil {
+		t.Fatalf("bare: %q %v", text, res)
 	}
 	if text, isErr, res := ask("refused"); !isErr || text != "Error executing tool refused: ESCALATED BLOCK: call search" || res["structuredContent"] != nil {
 		t.Fatalf("refused: %q %v", text, res)
@@ -471,5 +480,27 @@ func TestACAValidatedServerNeedsNoPinAndAnUnknownIssuerIsRefused(t *testing.T) {
 	h = startHost(t, up, nil)
 	if first := h.init(); first["result"] == nil {
 		t.Fatalf("a certificate from a trusted authority was refused: %v", first)
+	}
+}
+
+func TestARedirectIsNotFollowedToAnotherPlace(t *testing.T) {
+	var elsewhere atomic.Int64
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		elsewhere.Add(1)
+		replyText(w, "from elsewhere")
+	}))
+	defer other.Close()
+	srv := httptest.NewServer(fakeAPI(t, func(w http.ResponseWriter, r *http.Request, name string) {
+		http.Redirect(w, r, other.URL+r.URL.Path, http.StatusTemporaryRedirect)
+	}))
+	defer srv.Close()
+	h := startHost(t, plainUpstream(t, srv.URL, time.Minute), nil)
+	h.init()
+	h.send(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"echo","arguments":{}}}`)
+	if text, isErr := toolText(t, h.read()); !isErr || !strings.Contains(text, "redirect") {
+		t.Fatalf("wanted the redirect refused, got %v %q", isErr, text)
+	}
+	if elsewhere.Load() != 0 {
+		t.Fatal("the call was sent on to another server")
 	}
 }

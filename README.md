@@ -212,13 +212,16 @@ speaking MCP.
 - `GET /api` lists the versions served. A path under a version the server does not serve
   is a `404` whose body names the ones it does. A change that breaks a client gets a new
   version; `v1` only gains capabilities and optional arguments.
-- `GET /api/v1/capabilities` is the schema: `{"api": "v1", "capabilities": [{"name",
-  "description", "arguments"}]}`, where `arguments` is the JSON Schema of that capability's
-  arguments, the same one MCP clients are given.
+- `GET /api/v1/capabilities` is the schema: `{"api": "v1", "instructions", "server":
+  {"name"}, "capabilities": [{"name", "description", "arguments", "result"}]}`, where
+  `arguments` is the JSON Schema of that capability's arguments and `result` the one of its
+  result (`null` where it declares none), the same ones MCP clients are given, and
+  `instructions` is the text the server gives an MCP client when a session starts.
 - `POST /api/v1/call/NAME` with `Content-Type: application/json` and a JSON object of
   arguments runs it. The reply is always a JSON object: where the capability returns a
   JSON object, that object; otherwise `{"text": "..."}`, with a server nudge, when there is
-  one, apart in `"nudge"`.
+  one, apart in `"nudge"`. The `Mcm-Result` header of the reply says which: `object` or
+  `text`.
 - Errors are JSON, `{"error": CODE, ...}`: `404 unknown_capability`, `422 bad_arguments`
   (`detail` lists each argument and what is wrong with it; an unknown argument is refused,
   not ignored, and values are never echoed), `403 refused` (the server will not run it now,
@@ -273,6 +276,57 @@ at start: from 6.0.0 plain HTTP is served on loopback only.
 mcm-engine identity pin        # sha256:9f2c...  give this to a client
 curl -sk https://127.0.0.1:8443/healthz
 ```
+
+### Connecting an agent through `mcm-hook mcp`
+
+`mcm-hook mcp` is an MCP server over stdio that an MCP host starts as it starts any
+command. It lists the server's tools and relays every call to the server's API
+(`/api/v1`), so an agent sees what it would see from the server's own `/mcp`. It lives as
+long as the agent session: it opens no port, starts no other process, writes no file, and
+ends when the host closes its input or stops it. In `.mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "knowledge": {
+      "command": "mcm-hook",
+      "args": ["mcp"],
+      "env": {"MCM_SERVER_URL": "https://kb.example.org:8443", "MCM_SERVER_PIN": "sha256:9f2c..."}
+    }
+  }
+}
+```
+
+- **Where the server is.** `MCM_SERVER_URL` and `MCM_SERVER_PIN`, as above, or one file for
+  every project: `mcm-hook/server.json` under the user's configuration directory
+  (`~/.config` on Linux, `~/Library/Application Support` on macOS, `%AppData%` on Windows),
+  holding `{"url": "...", "pin": "sha256:..."}`. `MCM_SERVER_FILE` names another file. The
+  file holds no secret. A member this version does not know is refused, not skipped. Where
+  the server asks for a bearer token, `MCM_MCP_TOKEN` is sent, after the key is checked.
+- **What is checked.** `https://` with a pin: the server must hold the pinned key, and
+  nothing else about its certificate is looked at. `https://` with no pin: the certificate
+  is checked against public authorities in the usual way. `http://` is accepted for
+  `127.0.0.1`, `::1` and `localhost` only. A server with another key gets nothing, not
+  even the request line, and the agent is told to pair again. No failure makes the adapter
+  try a weaker form.
+- **When the server is away.** Each call is answered with an error the agent can read, and
+  the next call after the server returns works with no restart of anything. Each call
+  waits at most `MCM_SERVER_TIMEOUT_S` seconds (300).
+- **One session.** Every call of one `mcm-hook mcp` process is one session to the server,
+  so nudges and the consultation block arrive as they do over `/mcp`.
+- **Differences from `/mcp`.** An argument the tool does not take is refused by name
+  (`/mcp` drops it without a word). A tool that returns JSON returns the same value with
+  the API's spacing. `serverInfo.version` is the version of `mcm-hook`. Tools are the only
+  MCP feature served; the server offers no resources or prompts over `/mcp` either.
+- **Messages only on stdout.** Anything else the adapter has to say goes to stderr: one
+  line at start naming the server, and the reason when it cannot be used. It never writes
+  what an agent sent.
+
+The URL form (`"type": "http", "url": "http://host:8080/mcp"`) still works in this release
+and may stay in `.mcp.json` beside or in place of the command form. The hook's own calls,
+made when a session starts or a tool fails, still go to `MCM_MCP_URL` or to the `url` in
+`.mcp.json`. A project that keeps only the command form must set `MCM_MCP_URL` for them
+(#441).
 
 ### As a container
 
@@ -742,6 +796,9 @@ re-indexes on every query (O(N)), so it is not suitable for production query loa
 | `MCM_METRICS_ENABLED` | `1` turns the metrics endpoint on (YAML `metrics.enabled` wins) |
 | `MCM_ADMIN_HOST` / `MCM_ADMIN_PORT` | bind of `mcm-engine admin` (default `127.0.0.1:8090`) |
 | `MCM_MCP_URL` / `MCM_MCP_TOKEN` | MCP endpoint and bearer token the hooks, `ingest --remote` and the scripts call |
+| `MCM_SERVER_URL` / `MCM_SERVER_PIN` | `mcm-hook mcp`: the server's address (`https://host:8443`, or `http://127.0.0.1:8080` for a server on this machine) and the pin of its key. Read before the settings file |
+| `MCM_SERVER_FILE` | `mcm-hook mcp`: the settings file to read in place of `mcm-hook/server.json` under the user's configuration directory |
+| `MCM_SERVER_TIMEOUT_S` | `mcm-hook mcp`: seconds one call may wait for the server (300) |
 | `MCM_RULES_DIR` | rules tree `scripts/import_rules.py` reads (default `~/projects/rules`) |
 | `MCM_COVERAGE_GATE` | `0` turns off the hook's look-first gate on consequential operations |
 | `MCM_PREPARED` | Go hook only. `1` (or the word `prepared` before the command, as in `mcm-hook prepared hook`) makes `PreToolUse` and `UserPromptSubmit` read the candidates file that `mcm-hook prepare` wrote and make no network call. `install-hook` writes that word and the plugin runs prepared unless this is `0`, `off`, `no` or `false`; a hook wired without the word stays plain (#396) |
