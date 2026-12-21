@@ -111,6 +111,25 @@ def test_a_failure_that_is_not_the_database_being_away_is_said_once_and_not_trie
     assert store.calls == 1 and len(said) == 1 and "ensure_schema failed" in said[0]
 
 
+def test_a_started_store_whose_database_goes_away_waits_for_it_again():
+    said, answers = [], [ConnectionResetError("gone"), ConnectionResetError("gone")]
+
+    def probe():
+        if answers:
+            raise answers.pop(0)
+
+    store = Late()
+    start = _dbwait().Start(store, said.append, every=0.05)
+    start.begin()
+    assert start.lost(ValueError("not the database"), probe) is False and start.state == "ready"
+    assert start.lost(ConnectionResetError("gone"), probe) is True
+    assert start.state == "waiting" and "ConnectionResetError" in start.why()
+    assert start.lost(ConnectionResetError("gone"), probe) is True, "a second report starts no second wait"
+    assert _until(lambda: start.state == "ready") and answers == []
+    assert store.calls == 1, "the store is not started twice; the probe is asked"
+    assert "the database answered" in said[-1]
+
+
 def test_stopping_ends_the_wait():
     store = Late(*[ConnectionRefusedError("refused")] * 10_000)
     start = _dbwait().Start(store, lambda s: None, every=0.01)
@@ -273,6 +292,10 @@ def test_a_server_started_before_postgres_says_why_and_is_ready_once_postgres_an
 
         door.shut()
         assert _until(lambda: _ready(up.port, timeout=60)[0] == 503, 60), "a database that goes away is noticed"
+        began = time.monotonic()
+        status, body = _ready(up.port)
+        assert status == 503 and body["checks"]["storage"].startswith("waiting for the database"), body
+        assert time.monotonic() - began < 5, "and from then on the reason is given at once"
         door.open()
         _ready_within(up.port, dbwait.RECOVERS_WITHIN_S)
         status, text = _call(up.port, "search", {"query": "late-459"})
