@@ -123,6 +123,9 @@ class Capability(StrEnum):
     #: Storage adapter keeps enrolled clients by key pin and single-use pairing tokens (#438).
     CLIENT_REGISTRY = "client_registry"
 
+    #: Storage adapter keeps bearer tokens and answers token_principal(plaintext) (#429).
+    BEARER_TOKENS = "bearer_tokens"
+
 
 # ---------------------------------------------------------------------------
 # Row dataclasses — the boundary shape between engine and adapter.

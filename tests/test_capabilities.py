@@ -106,9 +106,9 @@ def test_sqlite_storage_declares_exactly_what_it_implements(tmp_path):
     assert {str(c) for c in s.capabilities} == STORAGE_CAPABILITIES
 
 
-def test_postgres_storage_declares_what_sqlite_declares():
+def test_postgres_storage_declares_what_sqlite_declares_and_bearer_tokens():
     from mcm_engine.adapters.postgres.storage import PostgresStorage
-    assert {str(c) for c in PostgresStorage.capabilities} == STORAGE_CAPABILITIES
+    assert {str(c) for c in PostgresStorage.capabilities} == STORAGE_CAPABILITIES | {"bearer_tokens"}  # #429
 
 
 def test_sqlite_search_declares_no_capabilities(tmp_path):
