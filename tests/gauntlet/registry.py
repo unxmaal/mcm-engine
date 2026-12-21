@@ -1,4 +1,4 @@
-"""Gauntlet registry, written by `gauntlet init` 0.3.3; edit it by hand."""
+"""Gauntlet registry, written by `gauntlet init`; edit it by hand."""
 
 from pathlib import Path
 
@@ -161,6 +161,8 @@ _CONFORMANCE = "test method in the shipped conformance suite, not a production w
 _FAIL_OPEN = "hook fails open by design: a hook error must never break the tool call (RULE #61)"
 
 _ONE_WRITER = "one writer per adapter (sqlite, postgres) plus recall_entry; each UPDATE is guarded by the status it leaves (#221)"
+_SHOWN = "cuts a stored summary for display or a candidate row; nothing branches on the cut text"
+
 _ALL_ROWS = "migrate/export iterator: reads every session on purpose, no caller-facing scope"
 
 _ONE_CHOOSER = ("calls the one chooser with the caller's own config or a DSN the user typed: "
@@ -189,6 +191,13 @@ WAIVERS = {
     'a-closed-table-fronting-an-open-set': {
         'src/mcm_engine/hooks/mcp_enforcement.py:_COMMENT_PREFIX': 'advisory comment/code split for session metrics; an unlisted extension counts every line as code, on purpose',
         'src/mcm_engine/ingest/text_dir.py:_AST_UPGRADE_HINTS': 'suggestion table; an unlisted extension gets no upgrade suggestion, which is the intended answer',
+    },
+    'a-decision-read-back-out-of-a-sentence-the-code-wrote': {
+        'src/mcm_engine/ingest/python_ast.py:_class_candidate:summary': "summary[:300] caps the docstring line stored on the candidate; no reader decides on it",
+        'src/mcm_engine/ingest/python_ast.py:_function_candidate:summary': "summary[:300] caps the docstring line stored on the candidate; no reader decides on it",
+        'src/mcm_engine/policies.py:label:summary': _SHOWN,
+        'src/mcm_engine/testing/conformance.py:StorageConformance.test_insert_then_find_knowledge_by_topic_kind:detail': "asserts the value the test itself wrote reads back unchanged; not a decision",
+        'src/mcm_engine/tools/knowledge.py:register_knowledge_tools.add_knowledge:summary': "summary[:80] only in the 'was:' and 'similar entry' lines of the reply; the revise and insert paths branch on topic and kind",
     },
     'a-lifecycle-with-no-declared-state': {
     },
@@ -230,12 +239,10 @@ WAIVERS = {
 for _cid, _sites in WAIVERS.items():
     INDEX[_cid]["waivers"] = _sites
 
-# Unbound hits seeded by init; lower it as the backlog is bound, never raise it.
-BACKLOG_PIN = 0
-
 WAIVED = "not yet registered: gauntlet init found it"
 
 DETECTOR_CONFIG = {
+    "commit_then_link": {"committers": ("insert_session", "insert_snapshot", "insert_entry", "insert_relation", "update_entry")},
     "effect_reachable": {"effects": ("mcp_http_call_tool", "git_commit_tree", "_http_chat")},
     "empty_on_failure": {"choosers": ("open_store", "open_storage")},
     "one_sided_schema_check": {"versions": ("CORE_VERSION", "CONTRACT_VERSION")},
@@ -250,8 +257,7 @@ REGISTRY = Registry(
     index=INDEX,
     snapshot_file=HERE / "skill_classes.json",
     defects_file=HERE / "defects.json",
-    backlog_file=HERE / "backlog.json",
-    backlog_pin=BACKLOG_PIN,
+    backlog_file=HERE / "backlog.txt",
     frontends=("python", "hcl"),
     move_waivers=MOVE_WAIVERS,
     detector_config=DETECTOR_CONFIG,

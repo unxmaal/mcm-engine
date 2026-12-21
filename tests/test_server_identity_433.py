@@ -349,7 +349,6 @@ def test_cryptography_is_a_direct_dependency_and_the_image_serves_tls():
     assert "tests/test_identity_seam_433.py" in ci, "the pinning client and the key's privacy run on all three systems"
 
 
-@pytest.mark.gauntlet("a-child-that-outlives-its-owner", site="src/mcm_engine/identity.py:temp")
 def test_no_copy_of_the_key_is_left_beside_it(tmp_path, monkeypatch):
     identity = _identity()
     home = tmp_path / "id"
