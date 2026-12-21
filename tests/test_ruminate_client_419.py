@@ -375,7 +375,6 @@ def _sent(seen: dict) -> tuple:
 
 def test_the_go_judge_and_the_python_judge_send_the_same_request_and_read_every_reply_the_same(binary, tmp_path):
     question = {"PROBLEM": "w1_widget crashed <on> start & \u00e9", "NOTE": "w1_widget needs \"care\"\n"}
-    said = {True: "yes", False: "no", None: "unclear"}
     for row in TABLE["bodies"]:
         server = Recorder(body=row["body"].encode("utf-8"))
         try:
@@ -383,7 +382,7 @@ def test_the_go_judge_and_the_python_judge_send_the_same_request_and_read_every_
                    "MCM_RUMINATE_JUDGE_MAX_TOKENS": "24"}
             ask, identity = rj.make_judge("local", env)
             try:
-                python = said[rj.verdict(ask(question))]
+                python = rj.reading(ask(question))
             except rj.JudgeError:
                 python = "failed"
             go = _go_judge(binary, tmp_path / "home", env, question)
@@ -393,6 +392,30 @@ def test_the_go_judge_and_the_python_judge_send_the_same_request_and_read_every_
             assert _sent(server.seen[1])[2]["messages"][1]["content"] == json.dumps(question)
         finally:
             server.stop()
+
+
+@pytest.mark.parametrize("extra", ['{"seed": 7, "max_tokens": 64, "chat_template_kwargs": {"enable_thinking": false}, "x": 1e2}',
+                                   '{"response_format": {"type": "json_schema", "json_schema": {"name": "a", "schema": {"type": "object"}}}}',
+                                   '{"seed": 12345678901234567890, "temperature": 0.25, "z": [1, "a", null, true]}'])
+def test_the_go_judge_and_the_python_judge_send_the_same_request_with_a_body_and_name_the_same_model(binary, tmp_path, extra):
+    question = {"PROBLEM": "w1_widget crashed <on> start & \u00e9", "NOTE": "w1_widget needs \"care\"\n"}
+    server = Recorder(body=json.dumps({"model": "served-1", "choices": [{"message": {"content": "{\"answer\": \"yes\"}"}}]}).encode(),
+                      headers=[("X-Served-By", "header-1")])
+    try:
+        for header, named in (("", "served-1"), ("x-served-by", "header-1")):
+            env = {"MCM_RUMINATE_JUDGE_URL": server.url, "MCM_RUMINATE_JUDGE_MODEL": "m1", "MCM_RUMINATE_JUDGE_BODY": extra,
+                   "MCM_RUMINATE_JUDGE_MODEL_HEADER": header}
+            server.seen.clear()
+            ask, _ = rj.make_judge("local", env)
+            got = ask(question)
+            go = _go_judge(binary, tmp_path / "home", env, question)
+            assert rj.reading(got) == go["verdict"] == "yes" and got.model == go.get("model", "") == named
+            assert len(server.seen) == 2 and _sent(server.seen[0])[2] == _sent(server.seen[1])[2]
+            sent = _sent(server.seen[1])[2]
+            assert sent["model"] == "m1" and len(sent["messages"]) == 2 and "stream" not in sent
+            assert {k: sent[k] for k in json.loads(extra)} == json.loads(extra)
+    finally:
+        server.stop()
 
 
 def test_the_go_judge_refuses_what_the_python_judge_refuses(binary, tmp_path):

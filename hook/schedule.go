@@ -47,7 +47,7 @@ var schedSelf = func() (string, error) {
 // schedKept are the settings a schedule keeps for its runs. The judge key is not one: a run reads it from the file.
 var schedKept = []string{"RUMINATE_JUDGE_URL", "RUMINATE_JUDGE_MODEL", "RUMINATE_JUDGE_KEY_FILE", "RUMINATE_JUDGE_KEY_PLAIN_HTTP",
 	"RUMINATE_JUDGE_LOCAL_HOSTS", "RUMINATE_JUDGE_MAX_TOKENS", "RUMINATE_JUDGE_TIMEOUT", "RUMINATE_BATCH", "RUMINATE_MAX_FAILURES",
-	"SERVER_TIMEOUT_S"}
+	"SERVER_TIMEOUT_S", "RUMINATE_JUDGE_BODY", "RUMINATE_JUDGE_MODEL_HEADER"}
 
 type rumSchedule struct {
 	EveryHours int               `json:"every_hours"`
@@ -74,6 +74,10 @@ type rumState struct {
 	Written      int    `json:"written"`
 	Related      int    `json:"related"`
 	Stopped      string `json:"stopped,omitempty"`
+	// AnsweredBy is the model that gave the last answers any run got; AnsweredByWas is the one before it, set when
+	// the last run that named a model named another.
+	AnsweredBy    string `json:"answered_by,omitempty"`
+	AnsweredByWas string `json:"answered_by_was,omitempty"`
 }
 
 type schedFile struct {
@@ -296,6 +300,17 @@ func rumScheduleCmd(e rumIO, flags map[string]string) int {
 	}
 	raw, _ := json.MarshalIndent(sched, "", "  ")
 	raw = append(raw, '\n')
+	shown := raw
+	if _, has := sched.Settings["RUMINATE_JUDGE_BODY"]; has {
+		hidden := sched
+		hidden.Settings = map[string]string{}
+		for k, v := range sched.Settings {
+			hidden.Settings[k] = v
+		}
+		hidden.Settings["RUMINATE_JUDGE_BODY"] = "(kept for the scheduled run, not shown)"
+		shown, _ = json.MarshalIndent(hidden, "", "  ")
+		shown = append(shown, '\n')
+	}
 	if print {
 		for _, f := range plan.files {
 			fmt.Fprintf(e.out, "# %s\n%s\n", f.path, f.body)
@@ -305,7 +320,7 @@ func rumScheduleCmd(e rumIO, flags map[string]string) int {
 			how = "# the crontab line"
 		}
 		fmt.Fprintf(e.out, "%s:\n%s\n# to turn it off:\n%s\n# %s\n\n# the settings a scheduled run reads, %s (the judge key is never among them):\n%s", how, plan.on,
-			plan.off, plan.note, kept, raw)
+			plan.off, plan.note, kept, shown)
 		if system != runtime.GOOS {
 			fmt.Fprintf(e.out, "# The paths are this machine's; print it on the %s machine itself to use it.\n", system)
 		}
@@ -420,6 +435,18 @@ func rumUnattended(ctx context.Context, e rumIO, flags map[string]string) int {
 	now := rumNow().UTC().Format(time.RFC3339)
 	state, _ := readRumState()
 	state.At, state.Why = now, ""
+	// A change of model is looked for against the last model any run named; a run that names none leaves it alone.
+	changedFrom, changedTo := "", ""
+	if len(tally.seq) > 0 {
+		last := state.AnsweredBy
+		for _, m := range tally.seq {
+			if last != "" && m != last && changedFrom == "" {
+				changedFrom, changedTo = last, m
+			}
+			last = m
+		}
+		state.AnsweredBy, state.AnsweredByWas = last, changedFrom
+	}
 	switch code {
 	case rumDone:
 		state.Outcome = "ran"
@@ -466,6 +493,9 @@ func rumUnattended(ctx context.Context, e rumIO, flags map[string]string) int {
 		e.say("the state of this scheduled run could not be kept, so `mcm-hook status` cannot show it: %s", why)
 		return rumServer
 	}
+	if changedFrom != "" {
+		e.say("the answering model changed from %s to %s. Answers are kept with the model that gave them; this is said once, and `mcm-hook status` shows it until the next run", changedFrom, changedTo)
+	}
 	if fresh {
 		e.say("the scheduled run could not go on: %s. This is said once; `mcm-hook status` shows it until a run gets through", strings.TrimSuffix(why, "."))
 		return code
@@ -494,6 +524,9 @@ func rumStateLines() (*rumState, []string) {
 		lines = append(lines, line)
 	default:
 		lines = append(lines, fmt.Sprintf("scheduled rumination: fired %s and did not run (%s)", state.At, state.Outcome))
+	}
+	if state.AnsweredByWas != "" && state.AnsweredBy != "" {
+		lines = append(lines, fmt.Sprintf("scheduled rumination: the answering model changed from %s to %s since the run before", state.AnsweredByWas, state.AnsweredBy))
 	}
 	if at, err := time.Parse(time.RFC3339, state.At); err == nil && scheduled && sched.EveryHours > 0 &&
 		rumNow().Sub(at) > 2*time.Duration(sched.EveryHours)*time.Hour {

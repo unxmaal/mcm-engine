@@ -58,7 +58,7 @@ def test_the_row_has_the_agreed_fields():
         ("target_type", dataclasses.MISSING), ("target_id", dataclasses.MISSING),
         ("judge", dataclasses.MISSING), ("verdict", dataclasses.MISSING),
         ("source_rev", dataclasses.MISSING), ("target_rev", dataclasses.MISSING),
-        ("run_id", None), ("id", 0), ("created_at", None)]
+        ("run_id", None), ("id", 0), ("created_at", None), ("answered_by", None)]
 
 
 def test_both_adapters_declare_the_capability():

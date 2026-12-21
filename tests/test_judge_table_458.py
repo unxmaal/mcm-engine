@@ -67,7 +67,7 @@ def env_of(url: str, **more) -> dict:
 
 @pytest.mark.parametrize("row", TABLE["replies"], ids=lambda r: repr(r["reply"]))
 def test_a_reply_reads_by_the_table(row):
-    assert SAID[rj.verdict(row["reply"])] == row["verdict"]
+    assert rj.reading(row["reply"]) == row["verdict"]
 
 
 @pytest.mark.parametrize("row", TABLE["bodies"], ids=lambda r: r["body"][:40] or "empty")
@@ -75,7 +75,7 @@ def test_an_endpoint_reply_reads_by_the_table(row, endpoint):
     server = endpoint(body=row["body"].encode("utf-8"))
     ask, _ = rj.make_judge("local", env_of(server.url))
     try:
-        said = SAID[rj.verdict(ask({"A": 1}))]
+        said = rj.reading(ask({"A": 1}))
     except rj.JudgeError:
         said = "failed"
     assert said == row["verdict"]
@@ -100,7 +100,7 @@ def test_the_table_has_both_answers_for_every_question():
     assert {r["value"] is None for r in TABLE["numbers"]} == {True, False}
     assert {r["why"] for r in TABLE["dials"]} == {"", "not_local", "unresolved", "key_plain"}
     assert {r["dial"] is None for r in TABLE["dials"] if not r["why"]} == {True, False}
-    assert {r["verdict"] for r in TABLE["replies"]} == {"yes", "no", "unclear"}
+    assert {r["verdict"] for r in TABLE["replies"]} == {"yes", "no", "unclear", "failed"}
     assert {r["verdict"] for r in TABLE["bodies"]} == {"yes", "no", "unclear", "failed"}
 
 

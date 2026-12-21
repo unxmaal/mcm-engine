@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -23,6 +24,8 @@ import (
 const (
 	judgeReplyMax   = 1 << 20
 	judgeKeyFileMax = 4096
+	judgeBodyMax    = 4096
+	judgeModelMax   = 128
 )
 
 var (
@@ -30,6 +33,7 @@ var (
 	judgeURLForm = regexp.MustCompile(`^[Hh][Tt][Tt][Pp][Ss]?://[A-Za-z0-9.\-_:\[\]]+(/[A-Za-z0-9.\-_~/]*)?$`)
 	judgeNumber  = regexp.MustCompile(`^[0-9]+(\.[0-9]+)?$`)
 	hostName     = regexp.MustCompile(`^[a-z0-9._\-]+$`)
+	headerName   = regexp.MustCompile(`^[A-Za-z0-9\-]{1,64}$`)
 	numericLabel = regexp.MustCompile(`^(0[xX][0-9a-fA-F]*|[0-9]+)$`)
 	thinking     = regexp.MustCompile(`(?s)<think>.*?</think>`)
 	localNets    = localPrefixes("127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "::1/128", "fc00::/7", "fe80::/10")
@@ -242,15 +246,64 @@ func judgeAmount(text string, def float64) float64 {
 	return v
 }
 
-// judgeVerdict is ruminate_judge.verdict: yes, no, or unclear for anything that is not one of the two words.
+// judgeWord is yes or no for a string that is that word in any letter case, or for a boolean; else nothing.
+func judgeWord(v any) string {
+	switch x := v.(type) {
+	case bool:
+		if x {
+			return "yes"
+		}
+		return "no"
+	case string:
+		if said := lowerASCII(pyStrip(x)); said == "yes" || said == "no" {
+			return said
+		}
+	}
+	return ""
+}
+
+// judgeStructured is ruminate_judge._structured: the answer of a reply that is exactly one JSON object with an
+// answer or verdict key; two keys that disagree are no answer.
+func judgeStructured(text string) string {
+	if !strings.HasPrefix(text, "{") || tooDeep([]byte(text)) {
+		return ""
+	}
+	doc, err := decodeJSON([]byte(text))
+	obj, ok := doc.(map[string]any)
+	if err != nil || !ok {
+		return ""
+	}
+	found := map[string]bool{}
+	for _, key := range []string{"answer", "verdict"} {
+		if v, has := obj[key]; has {
+			if said := judgeWord(v); said != "" {
+				found[said] = true
+			}
+		}
+	}
+	if len(found) != 1 {
+		return ""
+	}
+	for said := range found {
+		return said
+	}
+	return ""
+}
+
+// judgeVerdict is ruminate_judge.reading: yes, no or unclear, or failed when the model said nothing. A JSON object
+// with an answer key is its answer; anything else is read by its first word.
 func judgeVerdict(reply string) string {
-	word := ""
-	if fields := pyFields(thinking.ReplaceAllString(reply, " ")); len(fields) > 0 {
-		word = fields[0]
+	text := thinking.ReplaceAllString(reply, " ")
+	fields := pyFields(text)
+	if len(fields) == 0 {
+		return "failed"
+	}
+	if said := judgeStructured(pyStrip(text)); said != "" {
+		return said
 	}
 	var kept []byte
-	for i := 0; i < len(word); i++ {
-		c := word[i]
+	for i := 0; i < len(fields[0]); i++ {
+		c := fields[0][i]
 		if c >= 'A' && c <= 'Z' {
 			c += 'a' - 'A'
 		}
@@ -264,44 +317,127 @@ func judgeVerdict(reply string) string {
 	return "unclear"
 }
 
-// judgeContent is the reply text of a chat completion; a body that is not one is an error.
-func judgeContent(raw []byte) (string, error) {
+// judgeBodyWhy is what each refusal of MCM_RUMINATE_JUDGE_BODY says; it never carries the body.
+var judgeBodyWhy = map[string]string{
+	"too_big":    "MCM_RUMINATE_JUDGE_BODY is over 4096 bytes",
+	"too_deep":   "MCM_RUMINATE_JUDGE_BODY is nested too deeply",
+	"not_json":   "MCM_RUMINATE_JUDGE_BODY is not JSON",
+	"not_object": `MCM_RUMINATE_JUDGE_BODY must be a JSON object, such as {"seed": 1}`,
+	"reserved":   "MCM_RUMINATE_JUDGE_BODY may not set model, messages or stream: the judge sets those",
+}
+
+// judgeExtra is ruminate_judge.parse_extra: the fields MCM_RUMINATE_JUDGE_BODY adds to the request, and why not
+// when it may not (a word; empty when it may).
+func judgeExtra(text string) (map[string]any, string) {
+	text = pyStrip(text)
+	if text == "" {
+		return map[string]any{}, ""
+	}
+	if len(text) > judgeBodyMax {
+		return nil, "too_big"
+	}
+	if tooDeep([]byte(text)) {
+		return nil, "too_deep"
+	}
+	doc, err := decodeJSON([]byte(text))
+	if err != nil {
+		return nil, "not_json"
+	}
+	obj, ok := doc.(map[string]any)
+	if !ok {
+		return nil, "not_object"
+	}
+	for key := range obj {
+		switch lowerASCII(key) {
+		case "model", "messages", "stream":
+			return nil, "reserved"
+		}
+	}
+	return obj, ""
+}
+
+// judgeHeaderName is ruminate_judge.header_name: empty for none, not ok for a name that is not a header's.
+func judgeHeaderName(text string) (string, bool) {
+	text = pyStrip(text)
+	if text == "" {
+		return "", true
+	}
+	if !headerName.MatchString(text) {
+		return "", false
+	}
+	return text, true
+}
+
+// cleanModel is ruminate_judge.clean_model: text only, printable ASCII, at most judgeModelMax characters.
+func cleanModel(v string) string {
+	var b strings.Builder
+	for _, r := range v {
+		if r >= ' ' && r <= '~' {
+			b.WriteRune(r)
+		}
+	}
+	out := b.String()
+	if len(out) > judgeModelMax {
+		out = out[:judgeModelMax]
+	}
+	return strings.Trim(out, " ")
+}
+
+// pickModel is ruminate_judge.answered_by: the first value of the named header when it has one, else the reply's field.
+func pickModel(bodyModel string, header []string) string {
+	if len(header) > 0 {
+		if named := cleanModel(header[0]); named != "" {
+			return named
+		}
+	}
+	return cleanModel(bodyModel)
+}
+
+// judgeBody is the reply text of a chat completion and the model field it names; a body that is not one is an error.
+func judgeBody(raw []byte) (string, string, error) {
 	bad := errors.New("the judge could not be read")
 	if !utf8.Valid(raw) || tooDeep(raw) {
-		return "", bad
+		return "", "", bad
 	}
 	doc, err := decodeJSON(raw)
 	if err != nil {
-		return "", bad
+		return "", "", bad
 	}
 	top, ok := doc.(map[string]any)
 	if !ok {
-		return "", bad
+		return "", "", bad
 	}
 	choices, ok := top["choices"].([]any)
 	if !ok || len(choices) == 0 {
-		return "", bad
+		return "", "", bad
 	}
 	first, ok := choices[0].(map[string]any)
 	if !ok {
-		return "", bad
+		return "", "", bad
 	}
 	message, ok := first["message"].(map[string]any)
 	if !ok {
-		return "", bad
+		return "", "", bad
 	}
 	content, has := message["content"]
 	if !has {
-		return "", bad
+		return "", "", bad
 	}
+	model, _ := top["model"].(string)
 	if content == nil {
-		return "", nil
+		return "", model, nil
 	}
 	text, ok := content.(string)
 	if !ok {
-		return "", bad
+		return "", "", bad
 	}
-	return text, nil
+	return text, model, nil
+}
+
+// judgeContent is the reply text of a chat completion; a body that is not one is an error.
+func judgeContent(raw []byte) (string, error) {
+	text, _, err := judgeBody(raw)
+	return text, err
 }
 
 // tooDeep is ruminate_judge._too_deep: a reply nested past what either judge will walk.
@@ -337,7 +473,12 @@ type judge struct {
 	maxTokens                      int
 	timeout                        time.Duration
 	client                         *http.Client
+	extra                          map[string]any
+	header                         string
 }
+
+// judgeAnswer is what the model said and the model that said it, when the reply named one.
+type judgeAnswer struct{ Text, Model string }
 
 // judgeKey is the key from the environment, else the first line of the file a setting names. It is never an argument.
 func judgeKey() (string, error) {
@@ -379,6 +520,14 @@ func makeJudge(mode string) (*judge, error) {
 	for _, h := range strings.Split(settingValue("RUMINATE_JUDGE_LOCAL_HOSTS"), ",") {
 		declared = declared || lowerASCII(pyStrip(h)) == host
 	}
+	extra, why := judgeExtra(settingValue("RUMINATE_JUDGE_BODY"))
+	if why != "" {
+		return nil, errors.New(judgeBodyWhy[why])
+	}
+	header, named := judgeHeaderName(settingValue("RUMINATE_JUDGE_MODEL_HEADER"))
+	if !named {
+		return nil, errors.New("MCM_RUMINATE_JUDGE_MODEL_HEADER must be the name of a header: letters, digits and hyphens, at most 64")
+	}
 	key, err := judgeKey()
 	if err != nil {
 		return nil, err
@@ -416,7 +565,7 @@ func makeJudge(mode string) (*judge, error) {
 		return errors.New("the judge answered with a redirect, which is not followed")
 	}}
 	return &judge{endpoint: endpoint, model: model, key: key, identity: identity, host: host, noted: noted, dialAt: dialAt,
-		maxTokens: tokens, timeout: timeout, client: client}, nil
+		maxTokens: tokens, timeout: timeout, client: client, extra: extra, header: header}, nil
 }
 
 type judgeMessage struct {
@@ -424,22 +573,70 @@ type judgeMessage struct {
 	Content string `json:"content"`
 }
 
-// ask sends one question as the server worded it and returns the model's words. An error never carries the key.
+// judgeRequest is the request body: model, temperature, max_tokens and messages in that order, then the fields of the
+// setting by name. A field of the setting replaces the temperature or max_tokens; it never replaces the model or messages.
+func judgeRequest(model string, maxTokens int, messages []judgeMessage, extra map[string]any) ([]byte, error) {
+	type field struct {
+		key   string
+		value any
+	}
+	fields := []field{{"model", model}, {"temperature", 0}, {"max_tokens", maxTokens}, {"messages", messages}}
+	names := make([]string, 0, len(extra))
+	for k := range extra {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+	for _, k := range names {
+		replaced := false
+		for i := range fields {
+			if fields[i].key == k && (k == "temperature" || k == "max_tokens") {
+				fields[i].value, replaced = extra[k], true
+			}
+		}
+		if !replaced {
+			fields = append(fields, field{k, extra[k]})
+		}
+	}
+	var out bytes.Buffer
+	out.WriteByte('{')
+	for i, f := range fields {
+		if i > 0 {
+			out.WriteByte(',')
+		}
+		key, err := json.Marshal(f.key)
+		if err != nil {
+			return nil, err
+		}
+		value, err := json.Marshal(f.value)
+		if err != nil {
+			return nil, err
+		}
+		out.Write(key)
+		out.WriteByte(':')
+		out.Write(value)
+	}
+	out.WriteByte('}')
+	return out.Bytes(), nil
+}
+
+// ask is exchange for a caller that wants the words only.
 func (j *judge) ask(ctx context.Context, system, user string) (string, error) {
-	body, err := json.Marshal(struct {
-		Model       string         `json:"model"`
-		Temperature int            `json:"temperature"`
-		MaxTokens   int            `json:"max_tokens"`
-		Messages    []judgeMessage `json:"messages"`
-	}{j.model, 0, j.maxTokens, []judgeMessage{{"system", system}, {"user", user}}})
+	said, err := j.exchange(ctx, system, user)
+	return said.Text, err
+}
+
+// exchange sends one question as the server worded it and returns the model's words and the model that gave them.
+// The body may replace the numbers of the request, never the model or the messages. An error never carries the key.
+func (j *judge) exchange(ctx context.Context, system, user string) (judgeAnswer, error) {
+	body, err := judgeRequest(j.model, j.maxTokens, []judgeMessage{{"system", system}, {"user", user}}, j.extra)
 	if err != nil {
-		return "", errors.New("the question could not be written")
+		return judgeAnswer{}, errors.New("the question could not be written")
 	}
 	ctx, cancel := context.WithTimeout(ctx, j.timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, j.endpoint, bytes.NewReader(body))
 	if err != nil {
-		return "", errors.New("the judge could not be reached")
+		return judgeAnswer{}, errors.New("the judge could not be reached")
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", "mcm-hook/"+version)
@@ -450,22 +647,30 @@ func (j *judge) ask(ctx context.Context, system, user string) (string, error) {
 	if err != nil {
 		var refused *judgeRefusal
 		if errors.As(err, &refused) {
-			return "", refused
+			return judgeAnswer{}, refused
 		}
 		if isTimeout(err) {
-			return "", fmt.Errorf("the judge did not answer within %s (MCM_RUMINATE_JUDGE_TIMEOUT)", j.timeout)
+			return judgeAnswer{}, fmt.Errorf("the judge did not answer within %s (MCM_RUMINATE_JUDGE_TIMEOUT)", j.timeout)
 		}
-		return "", errors.New("the judge could not be reached")
+		return judgeAnswer{}, errors.New("the judge could not be reached")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return "", fmt.Errorf("the judge answered %d", resp.StatusCode)
+		return judgeAnswer{}, fmt.Errorf("the judge answered %d", resp.StatusCode)
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, judgeReplyMax+1))
 	if err != nil || len(raw) > judgeReplyMax {
-		return "", errors.New("the judge could not be read")
+		return judgeAnswer{}, errors.New("the judge could not be read")
 	}
-	return judgeContent(raw)
+	text, said, err := judgeBody(raw)
+	if err != nil {
+		return judgeAnswer{}, err
+	}
+	var named []string
+	if j.header != "" {
+		named = resp.Header.Values(j.header)
+	}
+	return judgeAnswer{text, pickModel(said, named)}, nil
 }
 
 // debugJudge asks one question the way a run would and prints what came of it, for the test that holds it to Python.
@@ -480,10 +685,10 @@ func debugJudge(raw []byte) int {
 		out["refused"] = err.Error()
 	} else {
 		out["identity"] = j.identity
-		if reply, err := j.ask(context.Background(), in.System, in.User); err != nil {
+		if reply, err := j.exchange(context.Background(), in.System, in.User); err != nil {
 			out["verdict"], out["error"] = "failed", err.Error()
 		} else {
-			out["verdict"], out["reply"] = judgeVerdict(reply), reply
+			out["verdict"], out["reply"], out["model"] = judgeVerdict(reply.Text), reply.Text, reply.Model
 		}
 	}
 	enc, _ := json.Marshal(out)
@@ -500,6 +705,11 @@ func debugJudgeTable(raw []byte) int {
 			Resolves                   map[string][]string
 		}
 		Replies, Bodies, Numbers []string
+		Extras                   []string
+		Models                   []struct {
+			Body   string
+			Values []string
+		}
 	}
 	if json.Unmarshal(raw, &in) != nil {
 		return 2
@@ -517,7 +727,9 @@ func debugJudgeTable(raw []byte) int {
 		Replies  []string  `json:"replies"`
 		Bodies   []string  `json:"bodies"`
 		Numbers  []float64 `json:"numbers"`
-	}{Settings: []setting{}, Replies: []string{}, Bodies: []string{}, Numbers: []float64{}}
+		Extras   []any     `json:"extras"`
+		Models   []string  `json:"models"`
+	}{Settings: []setting{}, Replies: []string{}, Bodies: []string{}, Numbers: []float64{}, Extras: []any{}, Models: []string{}}
 	for _, row := range in.Settings {
 		key, plain := "", ""
 		if row.Key {
@@ -566,6 +778,24 @@ func debugJudgeTable(raw []byte) int {
 	}
 	for _, text := range in.Numbers {
 		out.Numbers = append(out.Numbers, judgeAmount(text, -1))
+	}
+	for _, text := range in.Extras {
+		fields, why := judgeExtra(text)
+		keys := make([]string, 0, len(fields))
+		for k := range fields {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		out.Extras = append(out.Extras, map[string]any{"why": why, "keys": keys})
+	}
+	for _, row := range in.Models {
+		said := ""
+		if raw, err := base64.StdEncoding.DecodeString(row.Body); err == nil && len(raw) <= judgeReplyMax {
+			if _, model, err := judgeBody(raw); err == nil {
+				said = pickModel(model, row.Values)
+			}
+		}
+		out.Models = append(out.Models, said)
 	}
 	enc, _ := json.Marshal(out)
 	os.Stdout.Write(append(enc, '\n'))

@@ -20,7 +20,7 @@ HOOK_MODIFIERS = {"prepared", "noscan", "plugin"}
 FLAG = re.compile(r"(?<![\w-])--[a-z][a-z0-9-]*")
 VERSION = re.compile(r"(?<![\d.])\d+\.\d+\.\d+(?!\.?\d)")
 # Identifiers in the README that look like tool names but are columns, events, options or plugin settings.
-NOT_TOOLS = {"kb_rules", "link_use", "recall_log"}
+NOT_TOOLS = {"kb_rules", "link_use", "recall_log", "response_format"}
 # Versions of other programs, not of this one.
 OTHER_PROGRAMS_VERSIONS = {"1.18.29"}
 BANNED = ("robust", "seamless", "leverage", "comprehensive", "powerful", "utilize", "delve", "holistic",

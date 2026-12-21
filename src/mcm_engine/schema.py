@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from .db import KnowledgeDB, log
 
-CORE_VERSION = 31
+CORE_VERSION = 32
 
 # Unified entries (issue #179, 4.0 program #176): additive expand-step tables
 # beside the four legacy tables. One row per (kind, id); facets_json carries
@@ -552,7 +552,8 @@ CREATE TABLE IF NOT EXISTS relation_origins (
     target_rev TEXT,
     created_at TEXT DEFAULT (datetime('now')),
     ended_reason TEXT,
-    ended_at TEXT
+    ended_at TEXT,
+    answered_by TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_relation_origins_run ON relation_origins (run_id);
 CREATE INDEX IF NOT EXISTS idx_relation_origins_link
@@ -572,6 +573,7 @@ CREATE TABLE IF NOT EXISTS ruminate_verdicts (
     target_rev TEXT NOT NULL,
     run_id TEXT,
     created_at TEXT DEFAULT (datetime('now')),
+    answered_by TEXT,
     UNIQUE(source_type, source_id, target_type, target_id, judge)
 );
 
@@ -1156,6 +1158,14 @@ def _migrate_v30_to_v31(db: KnowledgeDB) -> None:
         db.execute_write("ALTER TABLE clients ADD COLUMN admin INTEGER NOT NULL DEFAULT 0")
 
 
+def _migrate_v31_to_v32(db: KnowledgeDB) -> None:
+    """v31 -> v32: answered_by on relation_origins and ruminate_verdicts, the model that gave an answer (issue #491)."""
+    log("Migration v31->v32: answered_by")
+    for table in ("relation_origins", "ruminate_verdicts"):
+        if not _has_column(db, table, "answered_by"):
+            db.execute_write(f"ALTER TABLE {table} ADD COLUMN answered_by TEXT")
+
+
 def _migrate_v24_to_v25(db: KnowledgeDB) -> None:
     """v24 -> v25: the quarantine table (issue #275), applied via CORE_SCHEMA. The
     storage adapter moves any recalled rule into it and renews the triggers."""
@@ -1200,6 +1210,7 @@ _MIGRATIONS = [
     (28, 29, _migrate_v28_to_v29),
     (29, 30, _migrate_v29_to_v30),
     (30, 31, _migrate_v30_to_v31),
+    (31, 32, _migrate_v31_to_v32),
 ]
 
 
