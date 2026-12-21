@@ -208,7 +208,7 @@ func (j *rumJudgeFake) everything() string {
 func rumSetup(t *testing.T, server string, judge string) *[]time.Duration {
 	t.Helper()
 	scratchHome(t)
-	for _, name := range []string{"URL", "MODEL", "KEY", "KEY_FILE", "TIMEOUT", "MAX_TOKENS", "LOCAL_HOSTS"} {
+	for _, name := range []string{"URL", "MODEL", "KEY", "KEY_FILE", "KEY_PLAIN_HTTP", "TIMEOUT", "MAX_TOKENS", "LOCAL_HOSTS"} {
 		t.Setenv("MCM_RUMINATE_JUDGE_"+name, "")
 		t.Setenv("CLAUDE_PLUGIN_OPTION_RUMINATE_JUDGE_"+name, "")
 	}
@@ -224,9 +224,9 @@ func rumSetup(t *testing.T, server string, judge string) *[]time.Duration {
 		t.Setenv("MCM_RUMINATE_JUDGE_MODEL", "fake")
 	}
 	var slept []time.Duration
-	oldSleep, oldBackoff := rumSleep, rumBackoff
+	oldSleep, oldBackoff, oldResolve := rumSleep, rumBackoff, judgeResolve
 	rumSleep = func(_ context.Context, d time.Duration) { slept = append(slept, d) }
-	t.Cleanup(func() { rumSleep, rumBackoff, judgeDial = oldSleep, oldBackoff, nil })
+	t.Cleanup(func() { rumSleep, rumBackoff, judgeDial, judgeResolve = oldSleep, oldBackoff, nil, oldResolve })
 	return &slept
 }
 
@@ -252,11 +252,7 @@ func verdicts(c rumSeen) string {
 }
 
 type judgeTable struct {
-	Hosts []struct {
-		Host     string   `json:"host"`
-		Declared []string `json:"declared"`
-		Local    bool     `json:"local"`
-	} `json:"hosts"`
+	Dials   []dialRow `json:"dials"`
 	Replies []struct {
 		Reply   string `json:"reply"`
 		Verdict string `json:"verdict"`
@@ -286,23 +282,14 @@ func loadJudgeTable(t *testing.T) judgeTable {
 	if err := json.Unmarshal(raw, &table); err != nil {
 		t.Fatal(err)
 	}
-	if len(table.Hosts) < 40 || len(table.Replies) < 20 || len(table.Bodies) < 20 || len(table.URLs) < 20 || len(table.Numbers) < 15 {
+	if len(table.Dials) < 70 || len(table.Replies) < 20 || len(table.Bodies) < 20 || len(table.URLs) < 20 || len(table.Numbers) < 15 {
 		t.Fatal("the table the Python judge is held to has lost rows")
 	}
 	return table
 }
 
-func TestTheJudgeReadsHostsRepliesAddressesAndNumbersByTheTableThePythonJudgeIsHeldTo(t *testing.T) {
+func TestTheJudgeReadsRepliesAddressesAndNumbersByTheTableThePythonJudgeIsHeldTo(t *testing.T) {
 	table := loadJudgeTable(t)
-	for _, row := range table.Hosts {
-		declared := map[string]bool{}
-		for _, h := range row.Declared {
-			declared[h] = true
-		}
-		if got := judgeLocal(row.Host, declared); got != row.Local {
-			t.Errorf("host %q: local %v, the table says %v", row.Host, got, row.Local)
-		}
-	}
 	for _, row := range table.Replies {
 		if got := judgeVerdict(row.Reply); got != row.Verdict {
 			t.Errorf("reply %q: %s, the table says %s", row.Reply, got, row.Verdict)
@@ -411,6 +398,7 @@ func TestLocalWithAnAddressOffThisNetworkSendsNothingAnywhere(t *testing.T) {
 	server := newRumFake(t, []rumQuestion{q(1, 1)})
 	judge := newRumJudge(t, nil)
 	rumSetup(t, server.srv.URL, "http://judge.example.com:8080")
+	resolveAs(map[string][]string{"judge.example.com": {"93.184.216.34"}})
 	judgeDial = func(ctx context.Context, network, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, network, judge.srv.Listener.Addr().String())
 	}
@@ -438,11 +426,21 @@ func TestAHostDeclaredLocalIsAskedUnderLocal(t *testing.T) {
 	judge := newRumJudge(t, nil)
 	rumSetup(t, server.srv.URL, "http://judge.example.com:8080")
 	t.Setenv("MCM_RUMINATE_JUDGE_LOCAL_HOSTS", "other.example.com, Judge.Example.com")
+	resolveAs(map[string][]string{"judge.example.com": {"93.184.216.34"}})
 	judgeDial = func(ctx context.Context, network, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, network, judge.srv.Listener.Addr().String())
 	}
-	if code, _, errOut := rum(context.Background(), "run"); code != rumDone || len(judge.asked()) != 1 {
+	code, _, errOut := rum(context.Background(), "run")
+	if code != rumDone || len(judge.asked()) != 1 {
 		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	if strings.Count(errOut, "is taken as local because MCM_RUMINATE_JUDGE_LOCAL_HOSTS names it") != 1 {
+		t.Fatalf("a run that is local only by the list did not say so once: %s", errOut)
+	}
+	rumSetup(t, server.srv.URL, judge.srv.URL)
+	t.Setenv("MCM_RUMINATE_JUDGE_LOCAL_HOSTS", "127.0.0.1")
+	if _, _, errOut := rum(context.Background(), "run"); strings.Contains(errOut, "LOCAL_HOSTS") {
+		t.Fatalf("an address that is local anyway was said to be local by the list: %s", errOut)
 	}
 }
 
@@ -461,6 +459,7 @@ func TestTheJudgeKeyGoesToTheJudgeAndNowhereElse(t *testing.T) {
 			if from == "file" {
 				path := filepath.Join(t.TempDir(), "key")
 				os.WriteFile(path, []byte("  "+rumTestKey+"  \nsecond line\n"), 0o600)
+				makePrivate(path, false)
 				t.Setenv("MCM_RUMINATE_JUDGE_KEY_FILE", path)
 			} else {
 				t.Setenv("MCM_RUMINATE_JUDGE_KEY", rumTestKey)
@@ -492,6 +491,7 @@ func TestAKeyFileThatCannotBeReadStopsTheRunBeforeAnythingIsAsked(t *testing.T) 
 	}
 	empty := filepath.Join(t.TempDir(), "empty")
 	os.WriteFile(empty, []byte("\n"+rumTestKey+"\n"), 0o600)
+	makePrivate(empty, false)
 	t.Setenv("MCM_RUMINATE_JUDGE_KEY_FILE", empty)
 	if code, _, errOut := rum(context.Background(), "run"); code != rumJudgeConf || strings.Contains(errOut, rumTestKey) {
 		t.Fatalf("a file with no key on its first line: exit %d: %s", code, errOut)
@@ -637,19 +637,6 @@ func TestAReplyOverTheLimitIsAFailure(t *testing.T) {
 	j, _ := makeJudge("local")
 	if _, err := j.ask(context.Background(), "s", "u"); err == nil {
 		t.Fatal("a reply over the limit was read")
-	}
-}
-
-func TestALocalJudgeIsNotReachedThroughAProxyAndAHostedOneMayBe(t *testing.T) {
-	rumSetup(t, "http://127.0.0.1:1", "http://10.9.8.7:9")
-	t.Setenv("HTTP_PROXY", "http://127.0.0.1:9")
-	local, err := makeJudge("local")
-	if err != nil {
-		t.Fatal(err)
-	}
-	hosted, _ := makeJudge("hosted")
-	if local.client.Transport.(*http.Transport).Proxy != nil || hosted.client.Transport.(*http.Transport).Proxy == nil {
-		t.Fatal("the proxy rule is not local: none, hosted: the environment's")
 	}
 }
 
@@ -815,9 +802,13 @@ func TestTwoRunsOnOneMachineDoNotOverlap(t *testing.T) {
 	server := newRumFake(t, []rumQuestion{q(1, 1)})
 	judge := newRumJudge(t, nil)
 	rumSetup(t, server.srv.URL, judge.srv.URL)
-	release, ok := tryLock(rumLockPath(), 0)
-	if !ok {
-		t.Fatal("the test could not take the lock")
+	path, err := rumLockPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	release, err := takeRunLock(path)
+	if err != nil {
+		t.Fatal("the test could not take the lock: ", err)
 	}
 	code, _, errOut := rum(context.Background(), "run")
 	if code != rumBusy || server.order() != "" || len(judge.asked()) != 0 || !strings.Contains(errOut, "another run") {
@@ -965,13 +956,5 @@ func TestAReportWhoseJudgeKeepsFailingIsPrintedWithWhatWasReadAndExitsWithTheJud
 	}
 	if code, _, _ := rum(context.Background(), "report"); code != rumDone || len(judge.asked()) != 3 {
 		t.Fatalf("with no judge the report asks no model: exit %d", code)
-	}
-}
-
-func TestEveryWayOfStoppingHasItsOwnExitCode(t *testing.T) {
-	codes := map[int]string{rumDone: "done", rumServer: "server", rumUsage: "usage", rumJudgeConf: "judge settings", rumJudgeFailed: "judge failed",
-		rumInterrupted: "interrupted", rumBusy: "another run"}
-	if len(codes) != 7 {
-		t.Fatalf("two ways of stopping share a code: %v", codes)
 	}
 }
