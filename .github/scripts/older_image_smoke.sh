@@ -18,7 +18,7 @@ trap cleanup EXIT
 docker network create "$net" >/dev/null
 docker run -d --name "$tag-pg" --network "$net" -p 127.0.0.1::5432 \
   -e POSTGRES_USER=mcm -e POSTGRES_PASSWORD=mcm -e POSTGRES_DB=mcm postgres:16-alpine >/dev/null
-pg_port=$(docker port "$tag-pg" 5432/tcp | head -1 | sed 's/.*://')
+pg_port=$(docker port "$tag-pg" 5432/tcp | awk '!seen {sub(/.*:/, ""); print; seen=1}')
 for _ in $(seq 1 60); do
   docker exec "$tag-pg" pg_isready -U mcm -d mcm >/dev/null 2>&1 && break
   sleep 1
@@ -48,7 +48,7 @@ PY
 docker run -d --name "$tag-old" --network "$net" ${platform:+--platform "$platform"} -p 127.0.0.1::8080 \
   -e MCM_TRANSPORT=streamable-http -e MCM_ALLOWED_HOSTS=127.0.0.1 -e MCM_TLS_PORT=0 \
   -e MCM_BACKENDS_STORAGE=postgres -e MCM_POSTGRES_DSN="postgresql://mcm:mcm@$tag-pg:5432/mcm" "$image" >/dev/null
-port=$(docker port "$tag-old" 8080/tcp | head -1 | sed 's/.*://')
+port=$(docker port "$tag-old" 8080/tcp | awk '!seen {sub(/.*:/, ""); print; seen=1}')
 ready=""
 for _ in $(seq 1 90); do
   if [ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/readyz" || true)" = "200" ]; then
@@ -89,7 +89,7 @@ PY
 version=$(docker exec "$tag-pg" psql -U mcm -d mcm -Atc "SELECT version FROM _mcm_versions WHERE component = 'core'")
 kept=$(docker exec "$tag-pg" psql -U mcm -d mcm -Atc "SELECT count(*) FROM clients WHERE name = 'kept'")
 [ "$kept" = "1" ] || { echo "the client registry did not survive the older image: $kept rows" >&2; exit 1; }
-if docker logs "$tag-old" 2>&1 | grep -qi "traceback"; then
+if docker logs "$tag-old" 2>&1 | grep -ci "traceback" >/dev/null; then
   docker logs "$tag-old" >&2
   echo "$image logged a traceback on the migrated store" >&2
   exit 1
