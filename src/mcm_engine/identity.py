@@ -59,16 +59,24 @@ def pin_of_der(cert_der: bytes) -> str:
     return pin_of(x509.load_der_x509_certificate(cert_der).public_key())
 
 
-def _windows_sids(path: Path) -> tuple[str, list[str]]:
-    script = ("$ErrorActionPreference='Stop';"
-              "[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value;"
-              "(Get-Acl -LiteralPath $env:IDENTITY_ACL_PATH).Access | ForEach-Object {"
-              "$_.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value}")
+def _powershell(script: str, path: Path, what: str) -> list[str]:
     ran = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True,
                          text=True, timeout=60, env={**os.environ, "IDENTITY_ACL_PATH": str(path)})
     lines = [ln.strip() for ln in ran.stdout.splitlines() if ln.strip()]
     if ran.returncode != 0 or not lines:
-        raise IdentityError(f"who may read {path} could not be determined (powershell exit {ran.returncode})")
+        said = " ".join(ran.stderr.split())[:300]
+        raise IdentityError(f"{what} {path} could not be determined (powershell exit {ran.returncode}): {said}")
+    return lines
+
+
+def _windows_sids(path: Path) -> tuple[str, list[str]]:
+    """This user's SID, then the SID of every allow entry on the path, read as SIDs with no name lookup."""
+    lines = _powershell(
+        "$ErrorActionPreference='Stop';"
+        "[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value;"
+        "$acl = Get-Acl -LiteralPath $env:IDENTITY_ACL_PATH;"
+        "$acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]) | ForEach-Object {"
+        "if ($_.AccessControlType -eq 'Allow') { $_.IdentityReference.Value } }", path, "who may read")
     return lines[0], lines[1:]
 
 
@@ -88,12 +96,13 @@ def others_can_read(path: Path) -> list[str]:
 def private(path: Path) -> None:
     """Leave the file or directory open to this user alone."""
     if sys.platform == "win32":
-        me, _ = _windows_sids(path)
+        me, allowed = _windows_sids(path)
         grant = f"*{me}:(OI)(CI)F" if path.is_dir() else f"*{me}:F"
-        ran = subprocess.run(["icacls", str(path), "/inheritance:r", "/grant:r", grant], capture_output=True,
-                             text=True, timeout=60)
-        if ran.returncode != 0:
-            raise IdentityError(f"{path} could not be made private to its user (icacls exit {ran.returncode})")
+        steps = [["/inheritance:r", "/grant:r", grant], *(["/remove", f"*{sid}"] for sid in set(allowed) - {me})]
+        for step in steps:
+            ran = subprocess.run(["icacls", str(path), *step], capture_output=True, text=True, timeout=60)
+            if ran.returncode != 0:
+                raise IdentityError(f"{path} could not be made private to its user (icacls exit {ran.returncode})")
         return
     os.chmod(path, 0o700 if path.is_dir() else 0o600)
 
