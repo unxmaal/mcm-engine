@@ -41,10 +41,12 @@ var revisions = []string{"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"}
 
 var pinForm = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
-// serverConf is where the server is and, when it uses its own key, the pin of that key. No member is a secret.
+// serverConf is where the server is, the pin of its key, and the directory of this machine's own key when it is paired. No member is a secret.
 type serverConf struct {
-	URL string
-	Pin string
+	URL    string
+	Pin    string
+	Client string
+	Name   string
 }
 
 func serverFile() (string, bool, error) {
@@ -71,12 +73,20 @@ func serverSettings() (serverConf, error) {
 	if err != nil {
 		return serverConf{}, errors.New("no server is set: set MCM_SERVER_URL")
 	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
+	if _, err := os.Stat(path); err != nil {
 		if named {
 			return serverConf{}, fmt.Errorf("MCM_SERVER_FILE names %s, which cannot be read", path)
 		}
-		return serverConf{}, fmt.Errorf("no server is set: set MCM_SERVER_URL, or write the address as url in %s", path)
+		return serverConf{}, fmt.Errorf("no server is set: pair this machine with `mcm-hook pair`, or set MCM_SERVER_URL, or write the address as url in %s", path)
+	}
+	return readServerFile(path)
+}
+
+// readServerFile reads a settings file: url and pin, and client and name when `mcm-hook pair` wrote it.
+func readServerFile(path string) (serverConf, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return serverConf{}, fmt.Errorf("%s cannot be read", path)
 	}
 	var members map[string]json.RawMessage
 	if json.Unmarshal(raw, &members) != nil || members == nil {
@@ -86,14 +96,20 @@ func serverSettings() (serverConf, error) {
 	for key, val := range members {
 		var text string
 		switch {
-		case key != "url" && key != "pin":
+		case key != "url" && key != "pin" && key != "client" && key != "name":
 			return serverConf{}, fmt.Errorf("%s has a member this version does not know: %s", path, key)
 		case json.Unmarshal(val, &text) != nil:
 			return serverConf{}, fmt.Errorf("%s: %s must be text", path, key)
 		case key == "url":
 			conf.URL = strings.TrimSpace(text)
-		default:
+		case key == "pin":
 			conf.Pin = strings.TrimSpace(text)
+		case key == "name":
+			conf.Name = text
+		case !clientForm.MatchString(text):
+			return serverConf{}, fmt.Errorf("%s: client is not a name `mcm-hook pair` wrote", path)
+		default:
+			conf.Client = filepath.Join(filepath.Dir(path), "clients", text)
 		}
 	}
 	if conf.URL == "" {
@@ -156,6 +172,9 @@ func newUpstream(conf serverConf, timeout time.Duration) (*upstream, error) {
 		IdleConnTimeout:     90 * time.Second,
 	}
 	how := "this machine, plain http"
+	if conf.Client != "" && (u.Scheme != "https" || conf.Pin == "") {
+		return nil, errors.New("a pairing needs an https address and a pin; these settings have a client key without them. Pair again: `mcm-hook pair --replace`")
+	}
 	switch {
 	case u.Scheme == "http" && conf.Pin != "":
 		return nil, errors.New("a pin needs an https address; plain http has no key to check")
@@ -163,6 +182,14 @@ func newUpstream(conf serverConf, timeout time.Duration) (*upstream, error) {
 		return nil, errors.New("plain http is only for a server on this machine; give an https address for any other")
 	case u.Scheme == "https" && conf.Pin != "":
 		tr.TLSClientConfig, how = pinnedTLS(conf.Pin), "https, the server's own key pinned"
+		if conf.Client != "" {
+			mine, err := clientCert(conf.Client)
+			if err != nil {
+				return nil, err
+			}
+			tr.TLSClientConfig.GetClientCertificate = func(*tls.CertificateRequestInfo) (*tls.Certificate, error) { return &mine, nil }
+			how = "https, the server's own key pinned, this machine's key presented"
+		}
 	case u.Scheme == "https":
 		tr.TLSClientConfig, tr.Proxy, how = &tls.Config{MinVersion: tls.VersionTLS12}, http.ProxyFromEnvironment, "https, certificate checked against public authorities"
 	}
@@ -278,8 +305,18 @@ func (u *upstream) unexpected(status int, raw []byte) string {
 	if json.Unmarshal(raw, &e) == nil && e.Error != "" {
 		said = ": " + e.Error
 	}
-	if status == http.StatusUnauthorized {
+	switch {
+	case status == http.StatusUnauthorized && e.Error == "client_certificate_required":
+		return fmt.Sprintf("mcm-hook: the server at %s refused this client (HTTP 401%s). This machine is not paired with it: "+
+			"run `mcm-engine pair` on the server, then `mcm-hook pair` here.", u.base, said)
+	case status == http.StatusUnauthorized:
 		return fmt.Sprintf("mcm-hook: the server at %s refused this client (HTTP 401%s).", u.base, said)
+	case status == http.StatusForbidden && e.Error == "revoked":
+		return fmt.Sprintf("mcm-hook: this client was revoked on the server at %s (HTTP 403%s). To use it again, pair again: "+
+			"`mcm-engine pair` on the server, then `mcm-hook pair --replace` here.", u.base, said)
+	case status == http.StatusForbidden && e.Error == "unknown_client":
+		return fmt.Sprintf("mcm-hook: the server at %s does not know this client's key (HTTP 403%s). Pair again: "+
+			"`mcm-engine pair` on the server, then `mcm-hook pair --replace` here.", u.base, said)
 	}
 	return fmt.Sprintf("mcm-hook: unexpected reply from the server at %s (HTTP %d%s). It may be older than this client.", u.base, status, said)
 }
@@ -410,33 +447,34 @@ func detailText(raw json.RawMessage) string {
 	return string(raw)
 }
 
-// call relays one tool call and shows the reply as the server's own MCP endpoint would.
-func (a *adapter) call(ctx context.Context, name string, arguments json.RawMessage) toolResult {
-	if a.broken != nil {
-		return failed("mcm-hook: " + a.broken.Error())
-	}
-	wrap, err := a.wraps(ctx, name)
-	if err != nil {
-		return failed(err.Error())
-	}
-	ctx, cancel := context.WithTimeout(ctx, a.up.timeout)
+type callFault int
+
+const (
+	served callFault = iota
+	noSuchTool
+	linkFailed
+)
+
+// call relays one call to the API; the result reads as the server's own MCP endpoint would give it.
+func (u *upstream) call(ctx context.Context, name string, arguments json.RawMessage) (toolResult, callFault, error) {
+	ctx, cancel := context.WithTimeout(ctx, u.timeout)
 	defer cancel()
-	status, header, raw, err := a.up.do(ctx, http.MethodPost, "/api/v1/call/"+url.PathEscape(name), arguments)
+	status, header, raw, err := u.do(ctx, http.MethodPost, "/api/v1/call/"+url.PathEscape(name), arguments)
 	if err != nil {
-		return failed(a.up.why(err))
+		return failed(u.why(err)), linkFailed, err
 	}
 	if status != http.StatusOK {
 		var e apiError
 		known := json.Unmarshal(raw, &e) == nil && e.Error != ""
 		switch {
 		case status == http.StatusNotFound && known:
-			return failed("Unknown tool: " + name)
+			return failed("Unknown tool: " + name), noSuchTool, nil
 		case known && (e.Error == "refused" || e.Error == "failed" || e.Error == "bad_arguments"):
-			return failed("Error executing tool " + name + ": " + detailText(e.Detail))
+			return failed("Error executing tool " + name + ": " + detailText(e.Detail)), served, nil
 		case known && e.Error == "too_large":
-			return failed("Error executing tool " + name + ": the arguments are over the server's limit of " + e.Limit.String() + " bytes")
+			return failed("Error executing tool " + name + ": the arguments are over the server's limit of " + e.Limit.String() + " bytes"), served, nil
 		}
-		return failed(a.up.unexpected(status, raw))
+		return failed(u.unexpected(status, raw)), linkFailed, errMCP
 	}
 	var text string
 	switch header.Get(resultHeader) {
@@ -446,7 +484,7 @@ func (a *adapter) call(ctx context.Context, name string, arguments json.RawMessa
 			Nudge string `json:"nudge"`
 		}
 		if json.Unmarshal(raw, &body) != nil {
-			return failed(a.up.unexpected(status, nil))
+			return failed(u.unexpected(status, nil)), linkFailed, errMCP
 		}
 		text = body.Text
 		if body.Nudge != "" {
@@ -456,10 +494,22 @@ func (a *adapter) call(ctx context.Context, name string, arguments json.RawMessa
 		text = string(bytes.TrimSpace(raw))
 	default:
 		return failed(fmt.Sprintf("mcm-hook: the server at %s did not say whether its reply is text or an object (no %s header). "+
-			"It may be older than this client.", a.up.base, resultHeader))
+			"It may be older than this client.", u.base, resultHeader)), linkFailed, errMCP
 	}
-	out := toolResult{Content: []textBlock{{"text", text}}}
-	if wrap {
+	return toolResult{Content: []textBlock{{"text", text}}}, served, nil
+}
+
+func (a *adapter) call(ctx context.Context, name string, arguments json.RawMessage) toolResult {
+	if a.broken != nil {
+		return failed("mcm-hook: " + a.broken.Error())
+	}
+	wrap, err := a.wraps(ctx, name)
+	if err != nil {
+		return failed(err.Error())
+	}
+	out, _, _ := a.up.call(ctx, name, arguments)
+	if wrap && !out.IsError {
+		text := out.Content[0].Text
 		out.Structured = &map[string]string{"result": text}
 	}
 	return out

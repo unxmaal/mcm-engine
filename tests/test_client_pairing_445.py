@@ -23,6 +23,11 @@ WORD = "frobnicate_widget"
 FAILED = {"tool_name": "Bash", "error": f"Exit code 1\nbash: {WORD}: command not found"}
 
 
+def _served(tmp: Path) -> Served:
+    (tmp / "srv").mkdir(parents=True, exist_ok=True)
+    return Served(tmp / "srv")
+
+
 def _run(binary: Path, home: Path, *argv: str, stdin: str = "", env: dict | None = None) -> subprocess.CompletedProcess:
     home.mkdir(parents=True, exist_ok=True)
     return subprocess.run([str(binary), *argv], input=stdin.encode("utf-8"), capture_output=True, cwd=str(home),
@@ -101,7 +106,7 @@ class Counting:
 
 def test_the_whole_path_with_the_real_programs_and_then_a_revoked_client_is_refused_everywhere(binary, tmp_path):
     home = tmp_path / "host"
-    with Served(tmp_path / "srv") as up:
+    with _served(tmp_path) as up:
         text = _string(up)
         secret = json.loads(base64.urlsafe_b64decode(text.strip().split(".", 1)[1] + "=="))["token"].split(".")[1]
         assert _run(binary, home, "status").returncode == 1, "a machine that was never paired does not pass"
@@ -167,7 +172,7 @@ def test_the_whole_path_with_the_real_programs_and_then_a_revoked_client_is_refu
 
 def test_a_pairing_string_given_as_an_argument_is_refused_and_not_spent(binary, tmp_path):
     home = tmp_path / "host"
-    with Served(tmp_path / "srv") as up:
+    with _served(tmp_path) as up:
         text = _string(up).strip()
         for argv in (("pair", text), ("pair", "--replace", text), (text,), ("pair", "anything-else")):
             ran = _run(binary, home, *argv)
@@ -181,7 +186,7 @@ def test_a_pairing_string_given_as_an_argument_is_refused_and_not_spent(binary, 
 
 def test_a_string_that_is_spent_out_of_time_or_not_one_changes_nothing(binary, tmp_path):
     home = tmp_path / "host"
-    with Served(tmp_path / "srv") as up:
+    with _served(tmp_path) as up:
         used = _string(up)
         assert _run(binary, home, "pair", stdin=used).returncode == 0
         before = _kept(home)
@@ -212,7 +217,7 @@ def test_a_string_that_is_spent_out_of_time_or_not_one_changes_nothing(binary, t
 
 def test_a_reply_that_was_lost_is_mended_by_a_fresh_string(binary, tmp_path):
     home = tmp_path / "host"
-    with Served(tmp_path / "srv") as up:
+    with _served(tmp_path) as up:
         lost = identity_support.Client(up, "laptop", into=tmp_path)
         ran = _run(binary, home, "pair", stdin=lost.pairing)
         assert ran.returncode == 1 and "already used" in _said(ran), _said(ran)
@@ -228,7 +233,7 @@ def test_a_server_with_another_key_is_never_sent_the_token_and_a_changed_key_sto
 
     home = tmp_path / "host"
     other = identity.ensure(tmp_path / "other").pin
-    with Served(tmp_path / "srv") as up:
+    with _served(tmp_path) as up:
         text = _string(up)
         doc = json.loads(base64.urlsafe_b64decode(text.strip().split(".", 1)[1] + "=="))
         forged = "mcm-pair-v1." + base64.urlsafe_b64encode(
@@ -264,7 +269,7 @@ def test_an_event_with_a_pairing_never_calls_the_mcp_address_and_without_one_sti
         assert old.conns >= 1, "control: with no pairing the event still goes to the MCP address"
         seen = old.conns
         home = tmp_path / "host"
-        with Served(tmp_path / "srv") as up:
+        with _served(tmp_path) as up:
             assert _pair(binary, up, home).returncode == 0
             ran = _event(binary, home, "post-tool-use-failure", FAILED, env=env)
             assert ran.returncode == 0
@@ -296,7 +301,7 @@ def test_the_prepared_hook_makes_no_call_on_the_path_that_blocks_a_tool(binary, 
 
 def test_a_key_file_opened_to_others_is_closed_again_at_the_next_start(binary, tmp_path):
     home = tmp_path / "host"
-    with Served(tmp_path / "srv") as up:
+    with _served(tmp_path) as up:
         assert _pair(binary, up, home).returncode == 0
         key = next(p for p in _settings_dir(home).rglob("client.key"))
         for path in (key, key.parent):
@@ -313,7 +318,7 @@ def test_a_key_file_opened_to_others_is_closed_again_at_the_next_start(binary, t
 
 def test_two_pairings_started_together_leave_one_whole_pairing(binary, tmp_path):
     home = tmp_path / "host"
-    with Served(tmp_path / "srv") as up:
+    with _served(tmp_path) as up:
         texts = [_string(up, f"racer{n}") for n in range(4)]
         _scratch_env(home)
         procs = [subprocess.Popen([str(binary), "pair", "--replace"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -337,7 +342,7 @@ def test_two_pairings_started_together_leave_one_whole_pairing(binary, tmp_path)
 
 def test_unpair_removes_the_key_the_certificate_and_the_settings_and_names_the_server_side_step(binary, tmp_path):
     home = tmp_path / "host"
-    with Served(tmp_path / "srv") as up:
+    with _served(tmp_path) as up:
         assert _pair(binary, up, home).returncode == 0
         ran = _run(binary, home, "unpair")
         assert ran.returncode == 0 and "mcm-engine clients revoke" in _said(ran) and "laptop" in _said(ran), _said(ran)
@@ -380,7 +385,7 @@ def test_at_a_terminal_pairing_over_a_pairing_asks_first(binary, tmp_path):
         _, status = os.waitpid(pid, 0)
         return os.waitstatus_to_exitcode(status), seen.decode("utf-8", "replace")
 
-    with Served(tmp_path / "srv") as up:
+    with _served(tmp_path) as up:
         assert _pair(binary, up, home).returncode == 0
         before = _kept(home)
         code, seen = at_terminal(_string(up, "second"), "n")

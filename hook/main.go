@@ -4,6 +4,7 @@ package main
 import (
 	"io"
 	"os"
+	"strings"
 )
 
 var commands = map[string]func([]byte) int{
@@ -47,16 +48,34 @@ func main() {
 	os.Exit(run(os.Args[1:]))
 }
 
-// run never reports a fault: a hook that cannot do its job allows the call and says nothing.
+// run never reports a fault from a hook event: a hook that cannot do its job allows the call and says nothing.
 func run(args []string) (code int) {
+	asked := false
 	defer func() {
 		if recover() != nil {
 			code = 0
+			if asked {
+				code = 1
+			}
 		}
 	}()
 	if len(args) == 0 {
 		return 0
 	}
+	for _, a := range args {
+		if strings.HasPrefix(strings.TrimSpace(a), "mcm-pair-") {
+			return runPair([]string{"a pairing string"})
+		}
+	}
+	switch asked = true; args[0] {
+	case "pair":
+		return runPair(args[1:])
+	case "status":
+		return runStatus()
+	case "unpair":
+		return runUnpair()
+	}
+	asked = false
 	for _, a := range args[:len(args)-1] {
 		preparedArg = preparedArg || a == "prepared"
 		noscanArg = noscanArg || a == "noscan"

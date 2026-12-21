@@ -259,7 +259,7 @@ func TestPairingWritesWhatTheRestOfTheBinaryReads(t *testing.T) {
 	}
 	files := kept(t, home)
 	if len(files) != 3 {
-		t.Fatalf("files kept: %v", keysOf(files))
+		t.Fatalf("files kept: %v", namesOf(files))
 	}
 	for name, body := range files {
 		if strings.Contains(body, goodSecret) || strings.Contains(body, tokens[0]) {
@@ -278,7 +278,7 @@ func TestPairingWritesWhatTheRestOfTheBinaryReads(t *testing.T) {
 	}
 }
 
-func keysOf(m map[string]string) []string {
+func namesOf(m map[string]string) []string {
 	var out []string
 	for k := range m {
 		out = append(out, k)
@@ -331,7 +331,7 @@ func TestPairingSendsNoTokenToAnotherKey(t *testing.T) {
 		t.Fatalf("%d connections, %d bytes after the handshake; wanted 1 and 0", conns.Load(), got.Load())
 	}
 	if files := kept(t, home); len(files) != 0 {
-		t.Fatalf("a refused pairing left files: %v", keysOf(files))
+		t.Fatalf("a refused pairing left files: %v", namesOf(files))
 	}
 	p.Pin = pinOf(theirs.Leaf)
 	doPair(pairingText(p), always())
@@ -422,7 +422,7 @@ func TestPairingDoesNotFollowARedirect(t *testing.T) {
 		t.Fatalf("the server the redirect named was sent %d tokens and %d calls", len(tokens), calls)
 	}
 	if files := kept(t, home); len(files) != 0 {
-		t.Fatalf("a refused pairing left files: %v", keysOf(files))
+		t.Fatalf("a refused pairing left files: %v", namesOf(files))
 	}
 }
 
@@ -459,7 +459,7 @@ func TestARefusedOrSpentStringChangesNothing(t *testing.T) {
 		t.Fatalf("a string was spent before the user agreed to replace the pairing")
 	}
 	if after := kept(t, home); !same(before, after) {
-		t.Fatalf("the old pairing was touched: %v became %v", keysOf(before), keysOf(after))
+		t.Fatalf("the old pairing was touched: %v became %v", namesOf(before), namesOf(after))
 	}
 	if _, ok := works(t); !ok {
 		t.Fatalf("the old pairing stopped working")
@@ -469,7 +469,7 @@ func TestARefusedOrSpentStringChangesNothing(t *testing.T) {
 		t.Fatalf("pairing after the answer yes: %v, asked %v", err, asked)
 	}
 	if after := kept(t, home); len(after) != 3 || same(before, after) {
-		t.Fatalf("after a second pairing: %v", keysOf(after))
+		t.Fatalf("after a second pairing: %v", namesOf(after))
 	}
 }
 
@@ -509,7 +509,7 @@ func TestAReplyThatNeverArrivesLeavesNothingAndAFreshStringWorks(t *testing.T) {
 		t.Fatalf("pairing reported success with no reply")
 	}
 	if files := kept(t, home); len(files) != 0 {
-		t.Fatalf("a pairing with no reply left files: %v", keysOf(files))
+		t.Fatalf("a pairing with no reply left files: %v", namesOf(files))
 	}
 	f.mu.Lock()
 	f.drop = false
@@ -522,7 +522,7 @@ func TestAReplyThatNeverArrivesLeavesNothingAndAFreshStringWorks(t *testing.T) {
 		t.Fatalf("the key from the lost pairing was used again")
 	}
 	if _, ok := works(t); !ok || len(kept(t, home)) != 3 {
-		t.Fatalf("after a lost reply and a fresh string there is not one usable pairing: %v", keysOf(kept(t, home)))
+		t.Fatalf("after a lost reply and a fresh string there is not one usable pairing: %v", namesOf(kept(t, home)))
 	}
 }
 
@@ -575,7 +575,7 @@ func TestADeathAtAnyStepLeavesTheOldPairingOrTheNewAndNeverAMix(t *testing.T) {
 				t.Fatal(err)
 			}
 			if files := kept(t, home); len(files) != 3 {
-				t.Fatalf("what earlier deaths left was not cleared: %v", keysOf(files))
+				t.Fatalf("what earlier deaths left was not cleared: %v", namesOf(files))
 			}
 		})
 	}
