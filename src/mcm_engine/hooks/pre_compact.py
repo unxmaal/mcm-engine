@@ -72,10 +72,10 @@ def _write_local(cwd: Path, args: dict[str, Any]) -> None:
     session, mirroring the save_snapshot tool's own local logic."""
     from ..backends import SnapshotRow
     from ..config import load_config
-    from ..wiring import build_verified_context
+    from ..wiring import open_store
 
-    config = load_config(project_root=_find_project_root(cwd))
-    ctx = build_verified_context(config)
+    root = _find_project_root(cwd)
+    ctx = open_store(load_config(project_root=root), root, must_exist=True)
     last = ctx.storage.get_last_session(principal=None)
     session_id = last.id if last else None
     seq = ctx.storage.next_snapshot_seq(session_id)

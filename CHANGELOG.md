@@ -204,6 +204,13 @@ versioning.
   On a shared runner two stalled runs out of 40 failed CI with a median of 5.9 ms.
   `hook-bench --budget-ms` now fails when a command's p50 is over the budget; the
   table still reports p95 and max.
+- **`mcm-engine admin` on SQLite reads the store, not an empty database** (#474). It built
+  its storage without the configured path, so the embedded adapter fell back to
+  `:memory:` and the UI showed nothing over a real store. The hooks' local paths
+  (session-end metrics, the pre-compaction snapshot, ambient recall) did the same.
+  Every command now opens its store through `wiring.open_store`. `admin` refuses to
+  start when the store file is absent or cannot be read, and its start line names the
+  store it opened; a hook no longer makes a store where none exists.
 - **A server started before Postgres answers becomes ready by itself** (#459).
   The store's start (its tables) was tried once: when no connection came within
   the pool's 30 seconds the failure went to the log file and the server served
