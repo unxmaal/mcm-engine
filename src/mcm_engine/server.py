@@ -8,9 +8,9 @@ from pathlib import Path
 from mcp.server.fastmcp import FastMCP
 
 from .api import current_session
+from . import dbwait
 from .config import MCMConfig
 from .db import KnowledgeDB, log, set_log_path
-from .entries import EntriesBackfillError
 from .offload import offloading
 from .plugin import MCMPlugin, SearchScope
 from .registry import AdapterRegistry
@@ -117,14 +117,10 @@ class MCMServer:
         # legacy path runs migrate_core(self.db) above; non-embedded
         # adapters carry their own ensure_schema(). Idempotent — every
         # statement is gated by IF NOT EXISTS / DO-block guards.
-        ensure_schema = getattr(self.ctx.storage, "ensure_schema", None)
-        if callable(ensure_schema):
-            try:
-                ensure_schema()
-            except EntriesBackfillError:
-                raise  # #236: never serve on entries that do not reproduce the legacy rows
-            except Exception as e:
-                log(f"ensure_schema failed: {type(e).__name__}: {e}")
+        # A database that does not answer yet is tried again until it does (#459).
+        self.db_said: list = [log]
+        self.db_start = dbwait.Start(self.ctx.storage, lambda said: [tell(said) for tell in self.db_said])
+        self.db_start.begin()
 
         # Tracker — per-session, keyed on the FastMCP session (issue #83). The
         # provider reads the current request's session object; it is only called

@@ -62,6 +62,10 @@ def _make_readyz(server: Any):
     def readyz(_request: Request) -> JSONResponse:
         checks: dict[str, str] = {}
         overall_ok = True
+        start = getattr(server, "db_start", None)
+        if start is not None and start.state == "waiting":
+            # Said at once: each check below would wait its turn for a connection that is not there.
+            return JSONResponse({"status": "degraded", "checks": {"storage": start.why()}}, status_code=503)
 
         # Storage — a count is the cheapest read every backend
         # supports.
@@ -69,6 +73,8 @@ def _make_readyz(server: Any):
             server.ctx.storage.count_relations()
             checks["storage"] = "ok"
         except Exception as e:
+            if start is not None and start.lost(e, server.ctx.storage.count_relations):
+                return JSONResponse({"status": "degraded", "checks": {"storage": start.why()}}, status_code=503)
             checks["storage"] = f"error: {type(e).__name__}"
             overall_ok = False
 
@@ -90,6 +96,8 @@ def _make_readyz(server: Any):
             checks["search"] = f"error: {type(e).__name__}"
             overall_ok = False
 
+        if not overall_ok and start is not None and start.why():
+            checks["start"] = start.why()
         status = 200 if overall_ok else 503
         return JSONResponse(
             {"status": "ok" if overall_ok else "degraded", "checks": checks},
@@ -563,6 +571,10 @@ def serve(
     )
     app = build_asgi_app(server, transport=transport)
     log = logging.getLogger("uvicorn.error")
+    if getattr(server, "db_start", None) is not None:
+        server.db_said.append(log.warning)
+        if server.db_start.why():
+            log.warning(server.db_start.why())
     storage = getattr(getattr(server, "ctx", None), "storage", None)
     counts = _Capability.LINK_USE in getattr(storage, "capabilities", ())
     tally = _oldpath.Tally(storage) if counts else None
