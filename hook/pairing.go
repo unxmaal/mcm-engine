@@ -449,55 +449,7 @@ func runPair(args []string) int {
 	return 0
 }
 
-// runStatus says in plain words where the server is, whether its key is the pinned one, and whether this client is accepted.
-func runStatus(args []string) int {
-	file, _, ok := commandArgs(args, false)
-	if !ok {
-		fmt.Fprintln(os.Stderr, "mcm-hook status: the only argument is --file PATH.")
-		return 2
-	}
-	conf, err := serverSettings()
-	if file != "" {
-		if conf, err = readServerFile(file); err == nil && conf.Client == "" {
-			err = fmt.Errorf("%s holds no pairing", file)
-		}
-	}
-	if err != nil {
-		fmt.Fprintln(os.Stdout, "not set up: "+strings.TrimSuffix(err.Error(), ".")+". To pair this machine run `mcm-engine pair` on the server, then `mcm-hook pair` here.")
-		return 1
-	}
-	fmt.Fprintln(os.Stdout, "server: "+shown(conf.URL))
-	if note := ignoredNote(conf); note != "" {
-		fmt.Fprintln(os.Stdout, "settings: "+note)
-	}
-	up, err := newUpstream(conf, pairTimeout)
-	if err != nil {
-		fmt.Fprintln(os.Stdout, "settings: "+err.Error())
-		return 1
-	}
-	defer up.client.CloseIdleConnections()
-	ctx, cancel := context.WithTimeout(context.Background(), pairTimeout)
-	defer cancel()
-	status, _, raw, err := up.doMax(ctx, http.MethodGet, "/api/v1/capabilities", nil, listMax)
-	if err != nil {
-		fmt.Fprintln(os.Stdout, "link: "+withoutName(up.why(err)))
-		return 1
-	}
-	if conf.Pin != "" {
-		fmt.Fprintln(os.Stdout, "server key: matches the pin")
-	}
-	if status != http.StatusOK {
-		fmt.Fprintln(os.Stdout, "this client: "+withoutName(up.unexpected(status, raw)))
-		return 1
-	}
-	switch {
-	case conf.Client != "":
-		fmt.Fprintf(os.Stdout, "this client: paired as \"%s\" and accepted by the server\n", shown(conf.Name))
-	default:
-		fmt.Fprintln(os.Stdout, "this client: not paired; the server answers without a client key ("+up.how+")")
-	}
-	return 0
-}
+func runStatus(args []string) int { return statusTo(os.Stdout, args) }
 
 // runUnpair removes a pairing this program wrote, and only that: a file it cannot read as one is left alone.
 func runUnpair(args []string) int {
