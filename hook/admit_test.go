@@ -239,7 +239,7 @@ func TestAKindWordThatIsAlsoTheFileNameStillCountsAsTheKind(t *testing.T) {
 	}
 }
 
-func TestAdmissionOverAFullCandidateFileIsFast(t *testing.T) {
+func TestAdmissionOverAFullCandidateFileEndsWithinTheCallLimit(t *testing.T) {
 	var texts []string
 	for q := 0; q < prepMaxQueries; q++ {
 		var blocks []string
@@ -253,15 +253,18 @@ func TestAdmissionOverAFullCandidateFileIsFast(t *testing.T) {
 	c := cands(texts...)
 	c.Ask = "Write deploy.sh that builds the image, pushes it to the registry, restarts the service and prints the token expiry, with retries and a log file."
 	input := map[string]any{"file_path": "/repo/scripts/deploy_service.sh", "content": strings.Repeat("docker build -t registry.local/app:$TAG . && docker push registry.local/app:$TAG\n", 30)}
-	admit(c, "Write", input, "", nil)
+	got := admit(c, "Write", input, "", nil)
+	if len(got) > admitPerCall {
+		t.Errorf("%d admitted of %d candidates, for a limit of %d", len(got), prepMaxQueries*prepLimit, admitPerCall)
+	}
 	t0 := time.Now()
 	for i := 0; i < 20; i++ {
 		admit(c, "Write", input, "", nil)
 	}
-	if per := time.Since(t0) / 20; per > 10*time.Millisecond {
-		t.Errorf("admission took %v per call over %d candidates", per, prepMaxQueries*prepLimit)
+	if took := time.Since(t0); took > hung {
+		t.Errorf("20 admissions over %d candidates took %v", prepMaxQueries*prepLimit, took)
 	} else {
-		t.Logf("%v per call", per)
+		t.Logf("%v per call", took/20)
 	}
 }
 

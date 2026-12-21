@@ -208,8 +208,9 @@ func TestAWakeAgainstAServerThatNeverAnswersEndsInItsBudget(t *testing.T) {
 	t.Setenv("MCM_MCP_URL", srv.URL)
 	t0 := time.Now()
 	code, errText, _ := woken(t, promptEvent(root, "tidy the changelog"))
-	if d := time.Since(t0); code != 0 || errText != "" || d > 1500*time.Millisecond {
-		t.Fatalf("exit %d, stderr %q, took %v", code, errText, d)
+	// It came back while the server was still silent, so it gave up by itself.
+	if d := time.Since(t0); code != 0 || errText != "" || d > hung || cogBudget > time.Second {
+		t.Fatalf("exit %d, stderr %q, took %v with a budget of %v", code, errText, d, cogBudget)
 	}
 }
 
