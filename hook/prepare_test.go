@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -41,7 +42,8 @@ func fakeKB(t *testing.T, answer func(query string) string) *fakeStore {
 			json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": msg["id"],
 				"result": map[string]any{"protocolVersion": "2025-03-26", "capabilities": map[string]any{}}})
 		case "tools/call":
-			args, _ := msg["params"].(map[string]any)["arguments"].(map[string]any)
+			params, _ := msg["params"].(map[string]any)
+			args, _ := params["arguments"].(map[string]any)
 			q, _ := args["query"].(string)
 			f.mu.Lock()
 			f.queries = append(f.queries, q)
@@ -351,24 +353,77 @@ func TestWithoutTheSwitchPreToolUseStillAsksTheServer(t *testing.T) {
 	}
 }
 
-func TestAPreparedPreToolUseIsFast(t *testing.T) {
-	root := project(t)
-	t.Setenv("MCM_PREPARED", "1")
-	t.Setenv("MCM_MCP_URL", "http://127.0.0.1:1/mcp")
-	var texts []string
-	for i := 0; i < prepMaxQueries; i++ {
-		texts = append(texts, strings.Repeat(dockerRule+"\n\n", prepLimit))
+// listening counts the connections made to an address the hook is told is its server.
+func listening(t *testing.T) (string, *int32) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
 	}
-	writeCandidates(t, root, float64(nowEpoch()), texts...)
-	raw := preTool(root, "Write", map[string]any{"file_path": filepath.Join(root, "Dockerfile"), "content": "FROM x\n"})
-	t0 := time.Now()
-	captured(t, func() {
-		for i := 0; i < 20; i++ {
-			runPreToolUse(raw)
+	t.Cleanup(func() { ln.Close() })
+	var conns int32
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			atomic.AddInt32(&conns, 1)
+			c.Close()
 		}
-	})
-	if per := time.Since(t0) / 20; per > 25*time.Millisecond {
-		t.Errorf("%v per call with a full candidates file", per)
+	}()
+	return "http://" + ln.Addr().String() + "/mcp", &conns
+}
+
+func TestAPreparedPreToolUseOpensNoConnectionAndReadsItsCandidatesOnce(t *testing.T) {
+	url, conns := listening(t)
+	t.Setenv("MCM_MCP_URL", url)
+	var reads int32
+	read := candRead
+	candRead = func(path string) ([]byte, error) {
+		atomic.AddInt32(&reads, 1)
+		return read(path)
+	}
+	t.Cleanup(func() { candRead = read })
+	call := func(root string, times int) string {
+		var texts []string
+		for i := 0; i < prepMaxQueries; i++ {
+			texts = append(texts, strings.Repeat(dockerRule+"\n\n", prepLimit))
+		}
+		writeCandidates(t, root, float64(nowEpoch()), texts...)
+		raw := preTool(root, "Write", map[string]any{"file_path": filepath.Join(root, "Dockerfile"), "content": "FROM x\n"})
+		done := make(chan string, 1)
+		go func() {
+			done <- captured(t, func() {
+				for i := 0; i < times; i++ {
+					runPreToolUse(raw)
+				}
+			})
+		}()
+		select {
+		case out := <-done:
+			return out
+		case <-time.After(hung):
+			t.Fatalf("%d calls had not ended after %v", times, hung)
+			return ""
+		}
+	}
+	call(project(t), 1)
+	if atomic.LoadInt32(conns) == 0 {
+		t.Fatal("control: without the switch the call reaches for the server, and the listener did not see it")
+	}
+	t.Setenv("MCM_PREPARED", "1")
+	atomic.StoreInt32(conns, 0)
+	atomic.StoreInt32(&reads, 0)
+	out := call(project(t), 20)
+	if n := atomic.LoadInt32(conns); n != 0 {
+		t.Errorf("%d connections opened by 20 prepared calls", n)
+	}
+	if n := atomic.LoadInt32(&reads); n != 20 {
+		t.Errorf("the candidates file was read %d times by 20 calls", n)
+	}
+	if !strings.Contains(out, "RULE #7") {
+		t.Errorf("the full candidates file was read and not used: %q", out)
 	}
 }
 
@@ -454,12 +509,21 @@ func TestManyWordsAlsoGoAsOneLooseQueryToTheLessonScopes(t *testing.T) {
 		case "initialize":
 			json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": msg["id"], "result": map[string]any{}})
 		case "tools/call":
-			args, _ := msg["params"].(map[string]any)["arguments"].(map[string]any)
+			params, _ := msg["params"].(map[string]any)
+			args, _ := params["arguments"].(map[string]any)
+			query, hasQuery := args["query"].(string)
+			scope, hasScope := args["scope"].(string)
+			if params["name"] != "search" || !hasQuery || !hasScope {
+				seen, _ := json.Marshal(msg["params"])
+				t.Errorf("a call this test did not expect: %s", seen)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
 			mu.Lock()
-			scopes[args["query"].(string)] = append(scopes[args["query"].(string)], args["scope"].(string))
+			scopes[query] = append(scopes[query], scope)
 			mu.Unlock()
 			text := miss
-			if args["scope"] == "rules" {
+			if scope == "rules" {
 				text = dockerRule
 			}
 			json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": msg["id"],
@@ -471,6 +535,8 @@ func TestManyWordsAlsoGoAsOneLooseQueryToTheLessonScopes(t *testing.T) {
 	defer srv.Close()
 	f.url = srv.URL
 	t.Setenv("MCM_MCP_URL", srv.URL)
+	// prepare also refreshes the KB rules with list_triggers; that call is triggers_test's subject.
+	t.Setenv("MCM_KB_RULES", "0")
 	prepareOnce(root, "Write csv2json.py: it reads the uploader ledger and prints refunds as json")
 	got := scopes[loose]
 	sort.Strings(got)

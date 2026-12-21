@@ -314,7 +314,7 @@ def test_no_key_material_reaches_a_log_line_or_a_reply(tmp_path):
         logged = up.stop()
     assert leaks("\n".join(said) + logged, secrets) == []
     assert leaks("x " + secrets[0] + " y", secrets) == [secrets[0]], "the scan sees a planted line"
-    assert leaks("a\n".join([secrets[2][:10], secrets[2][10:]]), secrets) == [], "control: a split by other text is not a hit"
+    assert leaks("a\n".join([secrets[1][:10], secrets[1][10:]]), secrets) == [], "control: a split by other text is not a hit"
     assert len(secrets[0]) >= 32
 
 
