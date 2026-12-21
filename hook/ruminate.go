@@ -133,8 +133,12 @@ type rumFault struct {
 }
 
 type rumServerLink struct {
-	up *upstream
+	up  *upstream
+	say func(string, ...any)
 }
+
+// rumPieces is how many times one call is sent while the server says it is still working on it (#440).
+var rumPieces = 5000
 
 func rumLink(e rumIO) (*rumServerLink, *rumFault) {
 	timeout, err := callTimeout()
@@ -153,12 +157,40 @@ func rumLink(e rumIO) (*rumServerLink, *rumFault) {
 	if note := ignoredNote(conf); note != "" {
 		fmt.Fprintln(e.err, "mcm-hook: "+note)
 	}
-	return &rumServerLink{up}, nil
+	return &rumServerLink{up, e.say}, nil
 }
 
-// call makes one call with the server's deadline, again after a pause when the link failed, and reads the reply as
-// an object. A refusal by name and a reply that is not an object both end the command.
+// call carries one call to its end: a server out of time for it says it is still working, and the same call sent
+// again goes on from there, under the run the first reply named.
 func (l *rumServerLink) call(ctx context.Context, name string, args any, into any) (json.RawMessage, *rumFault) {
+	for piece := 1; piece <= rumPieces; piece++ {
+		raw, fault := l.once(ctx, name, args)
+		if fault != nil {
+			return nil, fault
+		}
+		var part struct {
+			Working json.RawMessage `json:"working"`
+			RunID   string          `json:"run_id"`
+		}
+		if json.Unmarshal(raw, &part) != nil || len(part.Working) == 0 || string(part.Working) == "null" {
+			if into != nil && json.Unmarshal(raw, into) != nil {
+				return nil, &rumFault{rumServer, "the server's reply to " + name + " is not the object this client reads; it may be older than this client"}
+			}
+			return raw, nil
+		}
+		if piece == 1 {
+			l.say("the server is still working on %s; asking again until it is done", name)
+		}
+		if named, ok := args.(map[string]any); ok && named["run_id"] == "" && part.RunID != "" {
+			named["run_id"] = part.RunID
+		}
+	}
+	return nil, &rumFault{rumServer, fmt.Sprintf("the server was still working on %s after %d calls", name, rumPieces)}
+}
+
+// once makes one call with the server's deadline, again after a pause when the link failed, and reads the reply as
+// an object. A refusal by name and a reply that is not an object both end the command.
+func (l *rumServerLink) once(ctx context.Context, name string, args any) (json.RawMessage, *rumFault) {
 	body, err := json.Marshal(args)
 	if err != nil {
 		return nil, &rumFault{rumServer, "the call could not be written"}
@@ -200,9 +232,6 @@ func (l *rumServerLink) call(ctx context.Context, name string, args any, into an
 		}
 		if refusal.Error != "" {
 			return nil, &rumFault{rumServer, "the server refused " + name + " (" + refusal.Error + "): " + refusal.Detail}
-		}
-		if into != nil && json.Unmarshal(raw, into) != nil {
-			return nil, &rumFault{rumServer, "the server's reply to " + name + " is not the object this client reads; it may be older than this client"}
 		}
 		return raw, nil
 	}

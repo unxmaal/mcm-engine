@@ -401,8 +401,8 @@ def test_the_kept_shortlists_follow_every_change_to_the_entries(ctx, tools, monk
     s = ctx.storage
     _, later = pair(s, 0)
     built = []
-    real = ruminate.shortlists
-    monkeypatch.setattr(ruminate, "shortlists", lambda entries, **kw: built.append(1) or real(entries, **kw))
+    real = ruminate.shortlisting
+    monkeypatch.setattr(ruminate, "shortlisting", lambda entries, **kw: built.append(1) or real(entries, **kw))
     steps._KEPT.clear()
     assert len(call(tools, "ruminate_questions", judge=ME)["questions"]) == 1
     assert len(call(tools, "ruminate_questions", judge=ME)["questions"]) == 1

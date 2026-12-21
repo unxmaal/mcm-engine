@@ -46,12 +46,15 @@ class _Same:
 
     def __init__(self, ask: Optional[Callable[[dict], str]], limit: Optional[int] = None, sigs: Optional[dict] = None):
         self.ask, self.limit, self.sigs = ask, limit, {} if sigs is None else sigs
+        self.pace: Optional[ruminate.Slice] = None
         self.asked = self.unclear = self.failed = self.streak = 0
         self.stopped = ""
 
     def _sig(self, text: str) -> tuple:
         key = hashlib.sha256(text.encode("utf-8")).digest()
         if key not in self.sigs:
+            if self.pace is not None and self.pace.over():
+                raise ruminate.Later("signatures")
             self.sigs[key] = dedup.minhash_signature(text)
         return self.sigs[key]
 
@@ -184,15 +187,22 @@ def fetched_refs(path) -> set:
 def report(source, ask: Optional[Callable[[dict], str]], identity: str, *, project: str = "",
            limit: Optional[int] = None, days: Optional[int] = None, now: Optional[datetime] = None,
            fetched: Optional[Iterable[tuple]] = None, asker: Optional[_Same] = None,
-           shortlists: Optional[Callable] = None, sigs: Optional[dict] = None) -> dict:
+           shortlists: Optional[Callable] = None, sigs: Optional[dict] = None,
+           pace: Optional[ruminate.Slice] = None) -> dict:
     """Propose duplicates and dead weight for someone to act on. limit bounds the questions to the model.
-    asker stands in for the model: Posted. sigs keeps each text's signature for the next call."""
+    asker stands in for the model: Posted. sigs keeps each text's signature for the next call. With a pace the
+    signatures are worked out a slice at a time: Later says how many pairs were read."""
     now = now or datetime.now(timezone.utc)
     entries = ruminate.corpus(source, project=project)
     by_ref = {(e.kind, e.id): e for e in entries}
     cands, asker, pairs, read = candidates(entries, shortlists), asker or _Same(ask, limit, sigs), [], 0
-    for (a, b), tie in cands:
-        why = asker.same(by_ref[a], by_ref[b], tie)
+    asker.pace = pace
+    for i, ((a, b), tie) in enumerate(cands):
+        try:
+            why = asker.same(by_ref[a], by_ref[b], tie)
+        except ruminate.Later as later:
+            later.done, later.of = i, len(cands)
+            raise
         if why is None:
             continue
         read += 1
