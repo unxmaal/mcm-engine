@@ -83,6 +83,7 @@ func parsePairing(text string) (pairing, error) {
 }
 
 type pairOpts struct {
+	file    string
 	replace bool
 	ask     func(old serverConf) bool
 }
@@ -105,7 +106,7 @@ func enroll(p pairing, key *ecdsa.PrivateKey) (certPEM []byte, name string, stat
 	defer up.client.CloseIdleConnections()
 	ctx, cancel := context.WithTimeout(context.Background(), pairTimeout)
 	defer cancel()
-	status, _, raw, err := up.do(ctx, http.MethodPost, "/api/v1/enroll", body)
+	status, _, raw, err := up.doMax(ctx, http.MethodPost, "/api/v1/enroll", body, enrollMax)
 	if err != nil {
 		return nil, "", 0, "", errors.New(withoutName(up.why(err)))
 	}
@@ -116,8 +117,9 @@ func enroll(p pairing, key *ecdsa.PrivateKey) (certPEM []byte, name string, stat
 		} `json:"client"`
 		Certificate string `json:"certificate"`
 	}
-	if json.Unmarshal(raw, &reply) != nil {
-		return nil, "", status, "", nil
+	shaped := json.Unmarshal(raw, &reply) == nil
+	if status == http.StatusOK && !shaped {
+		return nil, "", status, "", errors.New("the server answered the pairing request with something this version does not read. Nothing was changed here")
 	}
 	if status != http.StatusOK {
 		return nil, "", status, reply.Error, nil
@@ -172,6 +174,11 @@ func keepClient(dir string, key *ecdsa.PrivateKey, certPEM []byte) error {
 	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
 		return err
 	}
+	for _, above := range []string{filepath.Dir(filepath.Dir(dir)), filepath.Dir(dir)} {
+		if err := keptPrivate(above, true); err != nil {
+			return err
+		}
+	}
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		return err
 	}
@@ -192,24 +199,33 @@ func keepClient(dir string, key *ecdsa.PrivateKey, certPEM []byte) error {
 	return nil
 }
 
-// clientCert loads the pair a pairing kept; a file others can open is closed to them first, or the pair is not used.
-func clientCert(dir string) (tls.Certificate, error) {
-	again := "Pair again: `mcm-hook pair --replace`"
-	for _, path := range []string{dir, filepath.Join(dir, keyName)} {
-		open, err := othersCanRead(path)
-		if err == nil && open {
-			if err = makePrivate(path, path == dir); err == nil {
-				open, err = othersCanRead(path)
-			}
-		}
-		if err != nil {
-			return tls.Certificate{}, fmt.Errorf("this machine's key at %s cannot be read or checked. %s", path, again)
-		}
-		if open {
-			return tls.Certificate{}, fmt.Errorf("this machine's key at %s can be read by other users and could not be made private; it is not used. %s", path, again)
+// keptPrivate closes a path this user owns to everyone else, or says it could not.
+func keptPrivate(path string, dir bool) error {
+	open, err := othersCanRead(path)
+	if err == nil && open {
+		if err = makePrivate(path, dir); err == nil {
+			open, err = othersCanRead(path)
 		}
 	}
-	pair, err := tls.LoadX509KeyPair(filepath.Join(dir, certName), filepath.Join(dir, keyName))
+	if err != nil {
+		return fmt.Errorf("%s cannot be checked or made private to this user", path)
+	}
+	if open {
+		return fmt.Errorf("%s can be read by other users and could not be made private", path)
+	}
+	return nil
+}
+
+// clientCert loads the pair a pairing kept. Every directory from the settings home down to the key is closed to others first, or the pair is not used.
+func clientCert(dir string) (tls.Certificate, error) {
+	again := "Pair again: `mcm-hook pair --replace`"
+	key := filepath.Join(dir, keyName)
+	for _, path := range []string{filepath.Dir(filepath.Dir(dir)), filepath.Dir(dir), dir, key} {
+		if err := keptPrivate(path, path != key); err != nil {
+			return tls.Certificate{}, fmt.Errorf("this machine's key is not used: %s. %s", err, again)
+		}
+	}
+	pair, err := tls.LoadX509KeyPair(filepath.Join(dir, certName), key)
 	if err != nil {
 		return tls.Certificate{}, fmt.Errorf("this machine's key and certificate in %s do not load. %s", dir, again)
 	}
@@ -225,7 +241,7 @@ func proves(conf serverConf) error {
 	defer up.client.CloseIdleConnections()
 	ctx, cancel := context.WithTimeout(context.Background(), pairTimeout)
 	defer cancel()
-	status, _, raw, err := up.do(ctx, http.MethodGet, "/api/v1/capabilities", nil)
+	status, _, raw, err := up.doMax(ctx, http.MethodGet, "/api/v1/capabilities", nil, listMax)
 	if err != nil {
 		return errors.New(withoutName(up.why(err)))
 	}
@@ -235,20 +251,37 @@ func proves(conf serverConf) error {
 	return nil
 }
 
-// sweep removes every client directory but the one in use, and settings files a dead run left half made.
-func sweep(home, keep string) {
+// removeClient removes a client directory only if its name is one pairing makes and it holds nothing but what pairing writes.
+func removeClient(dir string) {
+	entries, err := os.ReadDir(dir)
+	if err != nil || !clientForm.MatchString(filepath.Base(dir)) {
+		return
+	}
+	for _, e := range entries {
+		if e.IsDir() || (e.Name() != keyName && e.Name() != certName) {
+			return
+		}
+	}
+	for _, e := range entries {
+		os.Remove(filepath.Join(dir, e.Name()))
+	}
+	os.Remove(dir)
+}
+
+// sweep removes the client directories pairing made, but for the one in use, and the settings files a dead run left half made. Nothing else beside them is touched.
+func sweep(file, keep string) {
+	home := filepath.Dir(file)
 	entries, _ := os.ReadDir(filepath.Join(home, "clients"))
 	for _, e := range entries {
 		if e.Name() != keep {
-			os.RemoveAll(filepath.Join(home, "clients", e.Name()))
+			removeClient(filepath.Join(home, "clients", e.Name()))
 		}
 	}
-	if keep == "" {
-		os.Remove(filepath.Join(home, "clients"))
-	}
+	os.Remove(filepath.Join(home, "clients"))
+	half := filepath.Base(file) + ".new-"
 	entries, _ = os.ReadDir(home)
 	for _, e := range entries {
-		if strings.Contains(e.Name(), ".new-") {
+		if strings.HasPrefix(e.Name(), half) && clientForm.MatchString(strings.TrimPrefix(e.Name(), half)) && !e.IsDir() {
 			os.Remove(filepath.Join(home, e.Name()))
 		}
 	}
@@ -267,9 +300,11 @@ func doPair(text string, o pairOpts) (serverConf, error) {
 	if time.Now().Unix() >= p.Expires {
 		return none, errors.New("this pairing string has run out. Nothing was sent. " + makeAnother)
 	}
-	file, _, err := serverFile()
-	if err != nil {
-		return none, errors.New("there is no place to keep the pairing: this user's config directory is not known. Nothing was sent")
+	file := o.file
+	if file == "" {
+		if file, err = defaultServerFile(); err != nil {
+			return none, errors.New("there is no place to keep the pairing: this user's config directory is not known. Nothing was sent")
+		}
 	}
 	home := filepath.Dir(file)
 	if err := os.MkdirAll(home, 0o700); err != nil {
@@ -303,6 +338,9 @@ func doPair(text string, o pairOpts) (serverConf, error) {
 		var status int
 		var said string
 		if certPEM, name, status, said, err = enroll(p, key); err != nil {
+			if !strings.Contains(err.Error(), "Nothing was") {
+				err = errors.New(strings.TrimSuffix(err.Error(), ".") + ". Nothing was changed here")
+			}
 			return none, err
 		}
 		if status == http.StatusOK {
@@ -322,12 +360,12 @@ func doPair(text string, o pairOpts) (serverConf, error) {
 	dir := filepath.Join(home, "clients", id)
 	conf := serverConf{URL: p.URL, Pin: p.Pin, Client: dir, Name: name}
 	if err := keepClient(dir, key, certPEM); err != nil {
-		os.RemoveAll(dir)
-		return none, fmt.Errorf("the key could not be kept under %s. The old pairing, if any, is unchanged", home)
+		removeClient(dir)
+		return none, fmt.Errorf("the key could not be kept under %s (%s). The old pairing, if any, is unchanged", home, err)
 	}
 	pairStep("written")
 	if err := proves(conf); err != nil {
-		os.RemoveAll(dir)
+		removeClient(dir)
 		return none, fmt.Errorf("the server enrolled this machine but the first call over the new pairing failed, so the old pairing, if any, is kept: %s", err)
 	}
 	pairStep("verified")
@@ -339,12 +377,12 @@ func doPair(text string, o pairOpts) (serverConf, error) {
 	}
 	if err != nil {
 		os.Remove(fresh)
-		os.RemoveAll(dir)
+		removeClient(dir)
 		return none, fmt.Errorf("%s could not be written. The old pairing, if any, is unchanged", file)
 	}
 	syncDir(home)
 	pairStep("switched")
-	sweep(home, id)
+	sweep(file, id)
 	return conf, nil
 }
 
@@ -361,15 +399,29 @@ func atTerminal(f *os.File) bool {
 	return err == nil && info.Mode()&os.ModeCharDevice != 0
 }
 
-func runPair(args []string) int {
-	opts := pairOpts{}
-	for _, a := range args {
-		if a != "--replace" {
-			fmt.Fprintln(os.Stderr, "mcm-hook pair: the pairing string is read from input, never from an argument, where every program on this machine could read it. Run `mcm-hook pair` and paste it, or pipe it in. Nothing was sent.")
-			return 2
+// commandArgs reads --replace and --file PATH; anything else is not an argument these commands take.
+func commandArgs(args []string, replace bool) (file string, replaced bool, ok bool) {
+	for i := 0; i < len(args); i++ {
+		switch {
+		case args[i] == "--replace" && replace:
+			replaced = true
+		case args[i] == "--file" && i+1 < len(args) && args[i+1] != "":
+			file = args[i+1]
+			i++
+		default:
+			return "", false, false
 		}
-		opts.replace = true
 	}
+	return file, replaced, true
+}
+
+func runPair(args []string) int {
+	file, replace, ok := commandArgs(args, true)
+	if !ok {
+		fmt.Fprintln(os.Stderr, "mcm-hook pair: the pairing string is read from input, never from an argument, where every program on this machine could read it. Run `mcm-hook pair` and paste it, or pipe it in; the arguments are --replace and --file PATH. Nothing was sent.")
+		return 2
+	}
+	opts := pairOpts{file: file, replace: replace}
 	var text string
 	if atTerminal(os.Stdin) {
 		rd := bufio.NewReader(os.Stdin)
@@ -390,21 +442,34 @@ func runPair(args []string) int {
 		fmt.Fprintln(os.Stderr, "mcm-hook pair: "+strings.TrimSuffix(err.Error(), ".")+".")
 		return 1
 	}
-	if strings.TrimSpace(settingValue("SERVER_URL")) != "" {
-		fmt.Fprintln(os.Stderr, "mcm-hook pair: MCM_SERVER_URL is set and is used before this pairing; unset it to use the pairing.")
+	if note := ignoredNote(conf); note != "" {
+		fmt.Fprintln(os.Stderr, "mcm-hook pair: "+note)
 	}
 	fmt.Fprintf(os.Stdout, "mcm-hook: paired with %s as \"%s\". One call over the new link was answered.\n", conf.URL, shown(conf.Name))
 	return 0
 }
 
 // runStatus says in plain words where the server is, whether its key is the pinned one, and whether this client is accepted.
-func runStatus() int {
+func runStatus(args []string) int {
+	file, _, ok := commandArgs(args, false)
+	if !ok {
+		fmt.Fprintln(os.Stderr, "mcm-hook status: the only argument is --file PATH.")
+		return 2
+	}
 	conf, err := serverSettings()
+	if file != "" {
+		if conf, err = readServerFile(file); err == nil && conf.Client == "" {
+			err = fmt.Errorf("%s holds no pairing", file)
+		}
+	}
 	if err != nil {
-		fmt.Fprintln(os.Stdout, "not set up: "+err.Error()+". To pair this machine run `mcm-engine pair` on the server, then `mcm-hook pair` here.")
+		fmt.Fprintln(os.Stdout, "not set up: "+strings.TrimSuffix(err.Error(), ".")+". To pair this machine run `mcm-engine pair` on the server, then `mcm-hook pair` here.")
 		return 1
 	}
 	fmt.Fprintln(os.Stdout, "server: "+shown(conf.URL))
+	if note := ignoredNote(conf); note != "" {
+		fmt.Fprintln(os.Stdout, "settings: "+note)
+	}
 	up, err := newUpstream(conf, pairTimeout)
 	if err != nil {
 		fmt.Fprintln(os.Stdout, "settings: "+err.Error())
@@ -413,7 +478,7 @@ func runStatus() int {
 	defer up.client.CloseIdleConnections()
 	ctx, cancel := context.WithTimeout(context.Background(), pairTimeout)
 	defer cancel()
-	status, _, raw, err := up.do(ctx, http.MethodGet, "/api/v1/capabilities", nil)
+	status, _, raw, err := up.doMax(ctx, http.MethodGet, "/api/v1/capabilities", nil, listMax)
 	if err != nil {
 		fmt.Fprintln(os.Stdout, "link: "+withoutName(up.why(err)))
 		return 1
@@ -434,19 +499,30 @@ func runStatus() int {
 	return 0
 }
 
-func runUnpair() int {
-	file, _, err := serverFile()
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "mcm-hook unpair: this user's config directory is not known.")
-		return 1
+// runUnpair removes a pairing this program wrote, and only that: a file it cannot read as one is left alone.
+func runUnpair(args []string) int {
+	file, _, ok := commandArgs(args, false)
+	if !ok {
+		fmt.Fprintln(os.Stderr, "mcm-hook unpair: the only argument is --file PATH.")
+		return 2
 	}
-	home := filepath.Dir(file)
-	conf, err := readServerFile(file)
-	if _, serr := os.Stat(file); serr != nil || (err == nil && conf.Client == "") {
+	if file == "" {
+		var err error
+		if file, err = defaultServerFile(); err != nil {
+			fmt.Fprintln(os.Stderr, "mcm-hook unpair: this user's config directory is not known; nothing was removed.")
+			return 1
+		}
+	}
+	if _, err := os.Stat(file); err != nil {
 		fmt.Fprintln(os.Stderr, "mcm-hook unpair: this machine is not paired; nothing was removed.")
 		return 1
 	}
-	unlock, ok := tryLock(filepath.Join(home, "pair.lock"), 0)
+	conf, err := readServerFile(file)
+	if err != nil || conf.Client == "" {
+		fmt.Fprintf(os.Stderr, "mcm-hook unpair: %s is not a pairing `mcm-hook pair` wrote; nothing was removed.\n", file)
+		return 1
+	}
+	unlock, ok := tryLock(filepath.Join(filepath.Dir(file), "pair.lock"), 0)
 	if !ok {
 		fmt.Fprintln(os.Stderr, "mcm-hook unpair: `mcm-hook pair` is running here; nothing was removed.")
 		return 1
@@ -456,7 +532,7 @@ func runUnpair() int {
 		fmt.Fprintf(os.Stderr, "mcm-hook unpair: %s could not be removed; nothing was changed.\n", file)
 		return 1
 	}
-	sweep(home, "")
+	sweep(file, "")
 	who := "NAME (see `mcm-engine clients list`)"
 	if conf.Name != "" {
 		who = "\"" + shown(conf.Name) + "\""

@@ -32,6 +32,9 @@ const (
 	resultHeader   = "Mcm-Result"
 	nudgeDivider   = "\n\n---\n"
 	replyMax       = 256 << 20
+	listMax        = 8 << 20
+	eventMax       = 16 << 20
+	enrollMax      = 64 << 10
 	defaultTimeout = 300 * time.Second
 	listTimeout    = 30 * time.Second
 )
@@ -49,19 +52,38 @@ type serverConf struct {
 	Name   string
 }
 
-func serverFile() (string, bool, error) {
-	if named := strings.TrimSpace(settingValue("SERVER_FILE")); named != "" {
-		return named, true, nil
-	}
+// defaultServerFile is this user's settings file, the one place a pairing counts without being named.
+func defaultServerFile() (string, error) {
 	dir, err := os.UserConfigDir()
-	if err != nil {
-		return "", false, err
+	if err != nil || dir == "" {
+		return "", errors.New("this user's config directory is not known")
 	}
-	return filepath.Join(dir, "mcm-hook", "server.json"), false, nil
+	return filepath.Join(dir, "mcm-hook", "server.json"), nil
 }
 
-// serverSettings reads MCM_SERVER_URL and MCM_SERVER_PIN, else the settings file.
+// overrideNames are the settings a pairing replaces, as their environment names without the prefix.
+var overrideNames = []string{"SERVER_URL", "SERVER_PIN", "SERVER_FILE", "MCP_URL", "MCP_TOKEN"}
+
+// serverSettings is this user's pairing when there is one, and then nothing else is read. With no pairing:
+// MCM_SERVER_URL and MCM_SERVER_PIN, else the file MCM_SERVER_FILE names, else this user's settings file.
 func serverSettings() (serverConf, error) {
+	def, err := defaultServerFile()
+	if err != nil {
+		return serverConf{}, errors.New("this user's config directory is not known, so whether this machine is paired cannot be told. No server is called")
+	}
+	_, missing := os.Stat(def)
+	switch {
+	case missing == nil:
+		conf, err := readServerFile(def)
+		if err != nil {
+			return serverConf{}, fmt.Errorf("%s. No server is called until that file is mended, or removed and this machine paired again", err)
+		}
+		if conf.Client != "" {
+			return conf, nil
+		}
+	case !os.IsNotExist(missing):
+		return serverConf{}, fmt.Errorf("%s cannot be looked at, so whether this machine is paired cannot be told. No server is called", def)
+	}
 	addr, pin := strings.TrimSpace(settingValue("SERVER_URL")), strings.TrimSpace(settingValue("SERVER_PIN"))
 	if addr != "" {
 		return serverConf{URL: addr, Pin: pin}, nil
@@ -69,17 +91,37 @@ func serverSettings() (serverConf, error) {
 	if pin != "" {
 		return serverConf{}, errors.New("MCM_SERVER_PIN is set and MCM_SERVER_URL is not")
 	}
-	path, named, err := serverFile()
-	if err != nil {
-		return serverConf{}, errors.New("no server is set: set MCM_SERVER_URL")
-	}
-	if _, err := os.Stat(path); err != nil {
-		if named {
-			return serverConf{}, fmt.Errorf("MCM_SERVER_FILE names %s, which cannot be read", path)
+	if named := strings.TrimSpace(settingValue("SERVER_FILE")); named != "" {
+		if _, err := os.Stat(named); err != nil {
+			return serverConf{}, fmt.Errorf("MCM_SERVER_FILE names %s, which cannot be read", named)
 		}
-		return serverConf{}, fmt.Errorf("no server is set: pair this machine with `mcm-hook pair`, or set MCM_SERVER_URL, or write the address as url in %s", path)
+		return readServerFile(named)
 	}
-	return readServerFile(path)
+	if missing != nil {
+		return serverConf{}, fmt.Errorf("no server is set: pair this machine with `mcm-hook pair`, or set MCM_SERVER_URL, or write the address as url in %s", def)
+	}
+	return readServerFile(def)
+}
+
+// ignoredNote names what is set and not used because this user is paired; it never repeats a value.
+func ignoredNote(conf serverConf) string {
+	def, err := defaultServerFile()
+	if err != nil || conf.Client == "" || filepath.Dir(conf.Client) != filepath.Join(filepath.Dir(def), "clients") {
+		return ""
+	}
+	same := map[string]string{"SERVER_URL": conf.URL, "SERVER_PIN": conf.Pin, "SERVER_FILE": def}
+	var names []string
+	for _, base := range overrideNames {
+		for _, source := range settingSources(base) {
+			if v := strings.TrimSpace(source[1]); v != "" && v != same[base] {
+				names = append(names, source[0])
+			}
+		}
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("this machine is paired with %s, and the pairing is its only source for the server and its credentials. Set and not used: %s.", conf.URL, strings.Join(names, ", "))
 }
 
 // readServerFile reads a settings file: url and pin, and client and name when `mcm-hook pair` wrote it.
@@ -139,6 +181,7 @@ func onThisMachine(host string) bool {
 }
 
 type upstream struct {
+	max     int
 	base    string
 	how     string
 	client  *http.Client
@@ -200,11 +243,20 @@ func newUpstream(conf serverConf, timeout time.Duration) (*upstream, error) {
 	client := &http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error {
 		return errors.New("the server answered with a redirect, which is not followed")
 	}}
-	return &upstream{base: u.Scheme + "://" + u.Host, how: how, client: client, session: "mcp-" + hex.EncodeToString(id),
-		token: pyStrip(settingValue("MCP_TOKEN")), timeout: timeout}, nil
+	token := ""
+	if conf.Client == "" {
+		token = pyStrip(settingValue("MCP_TOKEN"))
+	}
+	return &upstream{max: replyMax, base: u.Scheme + "://" + u.Host, how: how, client: client, session: "mcp-" + hex.EncodeToString(id),
+		token: token, timeout: timeout}, nil
 }
 
 func (u *upstream) do(ctx context.Context, method, path string, body []byte) (int, http.Header, []byte, error) {
+	return u.doMax(ctx, method, path, body, u.max)
+}
+
+// doMax is do for a reply that has no reason to be larger than max bytes.
+func (u *upstream) doMax(ctx context.Context, method, path string, body []byte, max int) (int, http.Header, []byte, error) {
 	var rd io.Reader
 	if body != nil {
 		rd = bytes.NewReader(body)
@@ -227,12 +279,12 @@ func (u *upstream) do(ctx context.Context, method, path string, body []byte) (in
 		return 0, nil, nil, err
 	}
 	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, replyMax+1))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, int64(max)+1))
 	if err != nil {
 		return 0, nil, nil, err
 	}
-	if len(raw) > replyMax {
-		return 0, nil, nil, fmt.Errorf("the reply is over %d bytes", replyMax)
+	if len(raw) > max {
+		return 0, nil, nil, fmt.Errorf("the reply is over %d bytes", max)
 	}
 	return resp.StatusCode, resp.Header, raw, nil
 }
@@ -282,7 +334,7 @@ func (u *upstream) describe(ctx context.Context) (*described, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	status, _, raw, err := u.do(ctx, http.MethodGet, "/api/v1/capabilities", nil)
+	status, _, raw, err := u.doMax(ctx, http.MethodGet, "/api/v1/capabilities", nil, listMax)
 	if err != nil {
 		return nil, errors.New(u.why(err))
 	}
@@ -676,6 +728,9 @@ func runMCP() int {
 		fmt.Fprintln(os.Stderr, "mcm-hook mcp:", broken)
 	} else {
 		fmt.Fprintf(os.Stderr, "mcm-hook mcp: relaying to %s (%s)\n", up.base, up.how)
+		if note := ignoredNote(conf); note != "" {
+			fmt.Fprintln(os.Stderr, "mcm-hook mcp: "+note)
+		}
 		defer up.client.CloseIdleConnections()
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

@@ -1,6 +1,7 @@
 """Shared fixtures for mcm-engine tests."""
 import os
 import sqlite3
+import sys
 import tempfile
 from pathlib import Path
 
@@ -22,10 +23,41 @@ def _scratch_identity(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("MCM_IDENTITY_DIR", str(tmp_path_factory.getbasetemp() / "identity"))
 
 
-@pytest.fixture(autouse=True)
-def _no_pairing_of_this_machine(tmp_path_factory, monkeypatch):
-    """A hook started by a test never finds the pairing of the machine the tests run on (#445)."""
-    monkeypatch.setenv("MCM_SERVER_FILE", str(tmp_path_factory.getbasetemp() / "no-pairing" / "server.json"))
+def _tool_homes() -> dict:
+    """Where the tools the suite runs keep their caches and settings, fixed before HOME moves."""
+    import shutil
+    import subprocess
+
+    kept = {}
+    if shutil.which("go"):
+        for name in ("GOCACHE", "GOPATH", "GOMODCACHE"):
+            kept[name] = subprocess.run(["go", "env", name], capture_output=True, text=True).stdout.strip()
+    if shutil.which("uv"):
+        kept["UV_CACHE_DIR"] = subprocess.run(["uv", "cache", "dir"], capture_output=True, text=True).stdout.strip()
+    home = os.path.expanduser("~")
+    for name, path in (("DOCKER_CONFIG", os.path.join(home, ".docker")), ("GIT_CONFIG_GLOBAL", os.path.join(home, ".gitconfig"))):
+        if os.path.exists(path):
+            kept[name] = path
+    return {k: v for k, v in kept.items() if v and k not in os.environ}
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _no_pairing_of_this_machine(tmp_path_factory):
+    """A hook started by a test belongs to a user with no pairing: the config directory is the run's own (#445).
+    Once a user is paired nothing in the environment moves the hook off that pairing, so the user itself is replaced."""
+    user = tmp_path_factory.getbasetemp() / "user"
+    moved = {"XDG_CONFIG_HOME": str(user / "config"), "APPDATA": str(user / "appdata")}
+    if sys.platform == "darwin":
+        moved = {**_tool_homes(), **moved, "HOME": str(user)}
+    user.mkdir(parents=True, exist_ok=True)
+    before = {name: os.environ.get(name) for name in moved}
+    os.environ.update(moved)
+    yield
+    for name, value in before.items():
+        if value is None:
+            os.environ.pop(name, None)
+        else:
+            os.environ[name] = value
 
 
 @pytest.fixture

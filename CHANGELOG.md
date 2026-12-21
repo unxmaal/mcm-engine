@@ -19,7 +19,12 @@ versioning.
   whether this client is accepted, and exits 0 only then; `mcm-hook unpair`
   removes the local files. `mcm-hook mcp` presents the client's certificate, so
   a paired machine needs no address and no token in an agent's config.
-  `mcm-engine hook-bench --link` times an event over both links.
+  `mcm-engine hook-bench --link` times an event over both links. Once a user is
+  paired, that pairing is the only source of the server and its credentials:
+  `MCM_SERVER_URL`, `MCM_SERVER_PIN`, `MCM_SERVER_FILE`, `MCM_MCP_URL`, the
+  plugin option forms, `.mcp.json` and `MCM_MCP_TOKEN` are not used and are
+  named when set; when it cannot be told whether the user is paired, no server
+  is called. `pair`, `status` and `unpair` take `--file PATH`.
 
 - **Clients pair once and are known by their own key** (#438, step 4 of #422).
   `mcm-engine pair [--name] [--ttl] [--url]` prints one line, `mcm-pair-v1.` and

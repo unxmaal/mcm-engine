@@ -20,17 +20,24 @@ var native struct {
 	said bool
 }
 
-// serverNamed says whether this machine has server settings: MCM_SERVER_URL or MCM_SERVER_PIN, or a settings file that exists.
+// serverNamed says whether an event's calls go to the API: this user has a settings file, or whether they have
+// cannot be told (the call is then refused there, not sent elsewhere), or the environment names a server.
 func serverNamed() bool {
+	def, err := defaultServerFile()
+	if err != nil {
+		return true
+	}
+	if _, err := os.Stat(def); err == nil || !os.IsNotExist(err) {
+		return true
+	}
 	if strings.TrimSpace(settingValue("SERVER_URL")) != "" || strings.TrimSpace(settingValue("SERVER_PIN")) != "" {
 		return true
 	}
-	path, _, err := serverFile()
-	if err != nil {
-		return false
+	if named := strings.TrimSpace(settingValue("SERVER_FILE")); named != "" {
+		_, err := os.Stat(named)
+		return err == nil
 	}
-	_, err = os.Stat(path)
-	return err == nil
+	return false
 }
 
 func forgetNative() {
@@ -50,6 +57,12 @@ func nativeUpstream() (*upstream, error) {
 		conf, err := serverSettings()
 		if err == nil {
 			native.up, err = newUpstream(conf, defaultTimeout)
+		}
+		if err == nil {
+			native.up.max = eventMax
+			if note := ignoredNote(conf); note != "" {
+				fmt.Fprintln(os.Stderr, "mcm-hook: "+note)
+			}
 		}
 		native.err = err
 	}

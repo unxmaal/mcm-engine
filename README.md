@@ -303,8 +303,9 @@ Some things worth knowing afterwards:
   `server.json` (the server's address, its key pin, and which key is this machine's; no
   secret) and `clients/ID/client.key` and `client.crt`. The key is made on this machine,
   never leaves it and is never shown. Only your user can open it: mode 0600 in a 0700
-  directory on Linux and macOS, an access list with your user alone on Windows. A key file
-  found open to others is closed to them before it is used, or not used.
+  directory on Linux and macOS, an access list with your user alone on Windows. Before the
+  key is used, it and every directory above it up to `mcm-hook/` are checked: one found
+  open to others is closed to them, and if that cannot be done the key is not used.
 - **Pairing again.** `mcm-hook pair` on a machine that is already paired asks first; when
   the line is piped in it wants `mcm-hook pair --replace`. The old pairing stays in use
   until one call over the new one has been answered, and one rename of `server.json` makes
@@ -314,8 +315,10 @@ Some things worth knowing afterwards:
   one sentence saying so, and nothing on the machine changes. If the reply was lost on the
   way, make a new line on the server and pair again; `mcm-engine clients revoke` removes
   the entry that never reached the client.
-- **`mcm-hook unpair`** removes this machine's key, certificate and settings. The server
-  still lists the client: remove it there with `mcm-engine clients revoke NAME`.
+- **`mcm-hook unpair`** removes this machine's key, certificate and settings, and nothing
+  else: only files `mcm-hook pair` wrote, by the names it gave them. A settings file it
+  cannot read as a pairing is left alone. The server still lists the client: remove it
+  there with `mcm-engine clients revoke NAME`.
 - **A server whose key changed** stops everything: `pair`, `status`, `mcp` and the hook's
   calls all refuse it with one message, nothing is sent to it, and there is no switch to
   go on anyway. If you replaced the key on purpose, pair again.
@@ -371,14 +374,27 @@ ends when the host closes its input or stops it. In `.mcp.json`:
 }
 ```
 
-- **Where the server is.** In this order: `MCM_SERVER_URL` and `MCM_SERVER_PIN`, as above
-  (these carry no client key, so they suit a server on this machine or one behind public
-  HTTPS, not the encrypted port); else the file `MCM_SERVER_FILE` names; else
-  `mcm-hook/server.json` under the user's configuration directory, which `mcm-hook pair`
-  writes. On a paired machine the `env` block above is left out. A file written by hand
-  holds `{"url": "...", "pin": "sha256:..."}`. The file holds no secret. A member this
-  version does not know is refused, not skipped. Where the server asks for a bearer token,
-  `MCM_MCP_TOKEN` is sent, after the key is checked; a paired client needs none.
+- **Where the server is.** Once this user is paired (`mcm-hook/server.json` under the
+  user's configuration directory, written by `mcm-hook pair`), that pairing is the only
+  source of the server's address, its pin and this machine's credentials, for `mcm-hook
+  mcp` and for the hook's own calls. `MCM_SERVER_URL`, `MCM_SERVER_PIN`,
+  `MCM_SERVER_FILE`, `MCM_MCP_URL`, their plugin option forms, any `url` in `.mcp.json`
+  and `MCM_MCP_TOKEN` are then not used; one that is set is named once on stderr and by
+  `mcm-hook status`, never with its value. A paired client is never sent a bearer token.
+  On a paired machine the `env` block above is left out.
+  With no pairing, in this order: `MCM_SERVER_URL` and `MCM_SERVER_PIN`, as above; else
+  the file `MCM_SERVER_FILE` names; else `mcm-hook/server.json` written by hand as
+  `{"url": "...", "pin": "sha256:..."}`. `MCM_MCP_TOKEN` is sent as a bearer token where
+  the server asks for one, after the key is checked. A member of the file this version
+  does not know is refused, not skipped.
+  If it cannot be told whether this user is paired (no home or configuration directory in
+  the environment, or a `server.json` there that cannot be read as one), no server is
+  called at all and the reason is given.
+- **A pairing kept somewhere else.** `mcm-hook pair --file PATH`, `status --file PATH` and
+  `unpair --file PATH` keep, check and remove a pairing in a file you name, with its key
+  beside it. The commands take the path as an argument and do not read `MCM_SERVER_FILE`.
+  Such a pairing is used by `mcm-hook mcp` and the hook only when `MCM_SERVER_FILE` names
+  it and this user has no pairing of their own.
 - **What is checked.** `https://` with a pin: the server must hold the pinned key, and
   nothing else about its certificate is looked at. `https://` with no pin: the certificate
   is checked against public authorities in the usual way. `http://` is accepted for
@@ -405,13 +421,14 @@ and may stay in `.mcp.json` beside or in place of the command form.
 **The hook's own calls** (made when a session starts, a tool fails or a prompt arrives) go
 to one place, chosen in this order and never mixed:
 
-1. the server's API, over the same client `mcm-hook mcp` uses, when this machine has
-   server settings: `MCM_SERVER_URL`, or a settings file that exists (a pairing is one);
-2. else `MCM_MCP_URL`;
-3. else the first `url` in the project's `.mcp.json`.
+1. this user's pairing, and then nothing below is looked at;
+2. else the server's API, over the same client `mcm-hook mcp` uses, when the machine has
+   other server settings: `MCM_SERVER_URL`, or a settings file that exists;
+3. else `MCM_MCP_URL`;
+4. else the first `url` in the project's `.mcp.json`.
 
 Settings that exist and cannot be used (a changed server key, a revoked client, a broken
-file) stop the hook's calls; they are never retried over 2 or 3. The reason is written once
+file) stop the hook's calls; they are never retried lower down the list. The reason is written once
 to stderr and the tool call goes ahead. Over the API an event is one request where the MCP
 address took four; `mcm-engine hook-bench --link` starts a server, pairs with it and times
 both.

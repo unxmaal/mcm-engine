@@ -71,9 +71,9 @@ func run(args []string) (code int) {
 	case "pair":
 		return runPair(args[1:])
 	case "status":
-		return runStatus()
+		return runStatus(args[1:])
 	case "unpair":
-		return runUnpair()
+		return runUnpair(args[1:])
 	}
 	asked = false
 	for _, a := range args[:len(args)-1] {

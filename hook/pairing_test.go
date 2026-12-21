@@ -141,7 +141,7 @@ func (f *fakeServer) seen() (tokens, keys []string, calls int) {
 	return append([]string(nil), f.tokens...), append([]string(nil), f.keys...), f.calls
 }
 
-var overrideNames = []string{"MCM_SERVER_FILE", "MCM_SERVER_URL", "MCM_SERVER_PIN", "MCM_MCP_TOKEN", "MCM_MCP_URL",
+var overrideEnv = []string{"MCM_SERVER_FILE", "MCM_SERVER_URL", "MCM_SERVER_PIN", "MCM_MCP_TOKEN", "MCM_MCP_URL",
 	"CLAUDE_PLUGIN_OPTION_SERVER_FILE", "CLAUDE_PLUGIN_OPTION_SERVER_URL", "CLAUDE_PLUGIN_OPTION_SERVER_PIN",
 	"CLAUDE_PLUGIN_OPTION_MCP_TOKEN", "CLAUDE_PLUGIN_OPTION_MCP_URL"}
 
@@ -152,7 +152,7 @@ func scratchHome(t *testing.T) string {
 	t.Setenv("HOME", root)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(root, ".config"))
 	t.Setenv("APPDATA", filepath.Join(root, "AppData"))
-	for _, name := range overrideNames {
+	for _, name := range overrideEnv {
 		t.Setenv(name, "")
 	}
 	dir, err := os.UserConfigDir()

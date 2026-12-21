@@ -82,14 +82,18 @@ class Counting:
         self.sock = socket.socket()
         self.sock.bind(("127.0.0.1", 0))
         self.sock.listen(16)
+        self.sock.settimeout(0.2)
         self.port = self.sock.getsockname()[1]
-        self.conns, self.bytes = 0, 0
-        threading.Thread(target=self._accept, daemon=True).start()
+        self.conns, self.bytes, self.done = 0, 0, False
+        self.thread = threading.Thread(target=self._accept, daemon=True)
+        self.thread.start()
 
     def _accept(self) -> None:
-        while True:
+        while not self.done:
             try:
                 conn, _ = self.sock.accept()
+            except TimeoutError:
+                continue
             except OSError:
                 return
             self.conns += 1
@@ -101,6 +105,9 @@ class Counting:
             conn.close()
 
     def close(self) -> None:
+        # The thread is ended before the socket is closed: a thread left in accept() takes the next socket to get this number.
+        self.done = True
+        self.thread.join(timeout=10)
         self.sock.close()
 
 

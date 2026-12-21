@@ -65,7 +65,7 @@ func TestAPairedClientShowsAnImpostorNoCertificateAndSendsItNothing(t *testing.T
 	var certs, reqs, shakes atomic.Int64
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { reqs.Add(1) }))
 	srv.TLS = &tls.Config{Certificates: []tls.Certificate{selfSigned(t)}, MinVersion: tls.VersionTLS13, ClientAuth: tls.RequestClientCert,
-		GetConfigForClient: func(*tls.ClientHelloInfo) (*tls.Config, error) { shakes.Add(1); return nil, nil },
+		GetConfigForClient:    func(*tls.ClientHelloInfo) (*tls.Config, error) { shakes.Add(1); return nil, nil },
 		VerifyPeerCertificate: func(raw [][]byte, _ [][]*x509.Certificate) error { certs.Add(int64(len(raw))); return nil }}
 	srv.StartTLS()
 	defer srv.Close()
@@ -237,7 +237,8 @@ func TestPairingAndUnpairingRemoveOnlyWhatPairingMade(t *testing.T) {
 	f := newFake(t)
 	lookalike := filepath.Join(home, "clients", strings.Repeat("ab", 16))
 	foreign := []string{filepath.Join(home, "clients", "acme-corp", "contract.txt"), filepath.Join(home, "report.new-draft.txt"),
-		filepath.Join(home, "server.json.new-notes"), filepath.Join(lookalike, "client.key"), filepath.Join(lookalike, "ledger.txt")}
+		filepath.Join(home, "server.json.new-notes"), filepath.Join(lookalike, "client.key"), filepath.Join(lookalike, "ledger.txt"),
+		filepath.Join(home, "clients", "acme-keys", "client.key")}
 	for _, path := range foreign {
 		os.MkdirAll(filepath.Dir(path), 0o700)
 		os.WriteFile(path, []byte("x"), 0o600)
