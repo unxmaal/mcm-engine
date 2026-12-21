@@ -89,7 +89,7 @@ def test_install_hook_on_an_unpaired_machine_says_how_to_pair_and_wires_nothing(
     ran = _install(home, dist)
     assert ran.returncode == 0, ran.stderr
     assert json.loads(ran.stdout[ran.stdout.index("{"):])["hooks"], "stdout is still the hooks block and nothing after"
-    exe = str(home / "bin" / ("mcm-hook.exe" if os.name == "nt" else "mcm-hook"))
+    exe = (home / "bin" / ("mcm-hook.exe" if os.name == "nt" else "mcm-hook")).as_posix()  # as printed, on Windows too
     assert "not paired" in ran.stderr and "mcm-engine pair" in ran.stderr and f"{exe} pair" in ran.stderr
     assert '"args": ["mcp"]' not in ran.stderr and "mcpServers" not in ran.stderr
     assert not [f for f in _files(home) if f.endswith((".mcp.json", "settings.json", "settings.local.json"))]
