@@ -455,9 +455,9 @@ def test_a_server_with_another_key_is_refused_before_anything_is_sent(binary, tm
     with Served(tmp_path / "a") as up:
         url, pin = f"https://127.0.0.1:{up.tls_port}", identity.pin(up.identity)
         right = Adapter(binary, tmp_path / "right", {"MCM_SERVER_URL": url, "MCM_SERVER_PIN": pin})
-        assert "result" in right.start(), right.stderr()
-        assert len(right.ask("tools/list")["result"]["tools"]) > 40
-        assert not right.tool("list_rules", {}).get("isError")
+        first = right.start()
+        # #438: the pin gets the adapter to the server; it is not a paired client yet, and is told so.
+        assert "refused this client (HTTP 401: client_certificate_required)" in first["error"]["message"], first
         right.close()
         for name, env in (("wrong", {"MCM_SERVER_URL": url, "MCM_SERVER_PIN": other}), ("nopin", {"MCM_SERVER_URL": url})):
             adapter = Adapter(binary, tmp_path / name, env)
@@ -471,7 +471,7 @@ def test_a_server_with_another_key_is_refused_before_anything_is_sent(binary, tm
             adapter.close()
         log = up.stop()
     assert log.count("GET /api/v1/capabilities") >= 1, "the request under the right pin arrived"
-    assert "wrong-pin-probe" not in log and log.count("POST /api/v1/call/list_rules") == 1
+    assert "wrong-pin-probe" not in log and "POST /api/v1/call" not in log
     assert log.count("GET /api/v1/capabilities") == log.count("/api/v1/capabilities"), "nothing arrived in another form"
 
 

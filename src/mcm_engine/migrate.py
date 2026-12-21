@@ -183,6 +183,11 @@ def migrate(
     if all(Capability.RUMINATE_VERDICTS in getattr(s, "capabilities", ()) for s in (source, dest)):
         dest.record_verdicts(source.list_verdicts())
 
+    # Enrolled clients (#438), ids and revocations kept; pairing tokens are not carried.
+    if all(Capability.CLIENT_REGISTRY in getattr(s, "capabilities", ()) for s in (source, dest)):
+        for client in source.list_clients():
+            dest.copy_client(client)
+
     # Advance every IDENTITY past MAX(id) so future inserts don't collide.
     dest.bump_sequences()
     return report

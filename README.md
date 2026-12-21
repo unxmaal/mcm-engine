@@ -250,8 +250,9 @@ Point a client at it:
 #### The encrypted port
 
 `serve` also listens with encryption, on port 8443 unless `--tls-port` or `MCM_TLS_PORT`
-says otherwise (`0` turns it off). It serves the same `/api` and `/mcp`. There is nothing
-to set up and no certificate to buy, make or renew:
+says otherwise (`0` turns it off). It serves the same `/api` and `/mcp`, to clients that
+have been paired with it (below) and to no one else. There is nothing to set up and no
+certificate to buy, make or renew:
 
 - On its first start the server makes its own key and keeps it in the identity directory:
   `MCM_IDENTITY_DIR`, or `--identity-dir`, or `~/.mcm-engine/identity`. Only the server's
@@ -273,9 +274,60 @@ health check. Bound beyond this machine it still serves in this release, with a 
 at start: from 6.0.0 plain HTTP is served on loopback only.
 
 ```bash
-mcm-engine identity pin        # sha256:9f2c...  give this to a client
-curl -sk https://127.0.0.1:8443/healthz
+mcm-engine identity pin        # sha256:9f2c...
+curl -sk https://127.0.0.1:8443/healthz   # {"error": "client_certificate_required"}: it answers, and serves paired clients only
 ```
+
+#### Pairing a client
+
+A client is let onto the encrypted port by pairing it once. You never handle a key or a
+certificate.
+
+1. **On the server**, run `mcm-engine pair --name laptop`. It prints one line that starts
+   `mcm-pair-v1.`. That line works once, for ten minutes (`--ttl MINUTES` changes that),
+   and it is a password until it is used.
+2. **On the client**, run `mcm-hook pair` and paste the line when it asks. Never put the
+   line on a command line: other programs on the machine can read those.
+3. **Back on the server**, `mcm-engine clients list` shows the client by the name you gave.
+
+That is all. Some things worth knowing afterwards:
+
+- `mcm-hook pair` is the client half and arrives with the next step of #422. This release
+  has the server half: the pairing string, enrollment, and the check on every request.
+  Until then `mcm-hook mcp` (below) is turned away by the encrypted port with `401
+  client_certificate_required`, and is used with a server on the same machine over
+  `http://127.0.0.1:8080`.
+- `pair` puts the server's address in the line. It uses `MCM_PUBLIC_URL` if set, else
+  `--url https://host:port`, else a guess from this machine's network, and says which on
+  the screen. In a container the guess is wrong: set `MCM_PUBLIC_URL`, and run it as
+  `docker exec CONTAINER mcm-engine pair --name laptop`.
+- Each client has its own identity. `mcm-engine clients revoke NAME` turns one away from
+  its next request on, with no restart, and leaves the others alone. `clients rename OLD
+  NEW` changes what one is called. To let a revoked machine back in, pair it again.
+  Both take a client's name or its id. A name cannot be all digits, so the two never
+  collide; `--id` says the word is an id and nothing else, and a word that could mean two
+  clients changes nothing and says so.
+- A client that moves to another network or address is still the same client. A server
+  that restarts, or remakes its certificate, keeps every client.
+- What the client writes is recorded under its name (`client:3:laptop`).
+- With `MCM_AUTH_REQUIRED` set, a paired client on the encrypted port needs no bearer
+  token; plain HTTP still does.
+
+What happens underneath, for those who want it: the line holds the server's address, its
+key pin, a random token and the token's end time. The client checks the server's key
+against the pin before it sends anything, makes its own key, and sends the token with a
+request signed by that key to `POST /api/v1/enroll`. The server stores only a hash of the
+token and uses it up in one statement, so two tries with one token give one client. The
+token is looked at before anything else: without a live one the answer is `403
+pairing_refused` whatever else was sent, and no key is read or used. It
+signs a certificate for the client's key with a signing key of its own (`clients.key` in
+the identity directory, separate from the server's key) and records the client's key pin.
+From then on every request must come with that certificate, and the server looks the key
+up in its registry each time: unknown and revoked keys get a JSON refusal (`401
+client_certificate_required`, `403 unknown_client`, `403 revoked`). A client certificate
+lasts `MCM_CLIENT_CERT_DAYS` (3650); the registry decides who is served, so the
+certificate only has to outlive the machine. A revocation does not cut off a reply that
+is already streaming; it ends with that reply.
 
 ### Connecting an agent through `mcm-hook mcp`
 
@@ -474,6 +526,8 @@ find_duplicate_rules / find_conflicting_rules   →   review   →   supersede_r
 | `mcm-engine migrate --from DSN --to DSN` | Copy every row between backends, IDs preserved. |
 | `mcm-engine ingest SOURCE` | Import from an external corpus (e.g. a Markdown vault). |
 | `mcm-engine ingest SOURCE --remote` | Sift a **local** codebase against a **remote** KB over MCP — spans (not files) go to `sift_candidates`; no direct DB access. Add `--remote-loose` to also surface descriptive facts (architecture, "X does Y") that carry no normative marker. |
+| `mcm-engine pair [--name NAME] [--ttl MINUTES] [--url URL]` | Print a single-use pairing string for one new client of the encrypted port (#438). It is a password until used; only its hash is stored |
+| `mcm-engine clients list [--json]` / `clients revoke [--id] CLIENT` / `clients rename [--id] CLIENT NAME` | The paired clients by id, name, state, last seen and key pin; refuse one from its next request on; change what one is called (#438) |
 | `mcm-engine identity pin [--dir DIR]` / `identity replace --yes [--dir DIR]` | Print the pin of the server's key, which a client trusts the server by (#433); or put a new key in place, after which every client must be given the new pin. `pin` never makes a key: with none there it exits 1. |
 | `mcm-engine consolidate --from DSN [--max-age-days N]` | Print the KB-hygiene report (cron-friendly). |
 | `mcm-engine mint-token --principal NAME` | Mint a bearer token (Postgres storage; HTTP auth). |
@@ -817,6 +871,7 @@ re-indexes on every query (O(N)), so it is not suitable for production query loa
 | `MCM_SEARCH_LINKED_CAP` | 3 | `search` and `report_error` follow relations one hop from each hit and append the linked entries, of any kind, after the hits. A link made by hand shows as `[answers ERROR #n]` or `[related]`; one the ruminator inferred shows as `[may answer ERROR #n]` or `[may be related]`. This is the most inferred links one kind's hits bring along, answers first; 0 shows none. Links made by hand are bounded by the search's own limit (#404) |
 | `MCM_REPORT_ERROR_BUDGET` | byte budget for the matches `report_error` returns (default 3500, `0` = no budget) |
 | `MCM_TLS_PORT` / `MCM_IDENTITY_DIR` | the encrypted port `serve` listens on (8443; `0` = off) and the directory that holds the server's key (`~/.mcm-engine/identity`; `/home/mcm/identity` in the image) |
+| `MCM_PUBLIC_URL` / `MCM_CLIENT_CERT_DAYS` | the address `mcm-engine pair` puts in a pairing string when `--url` is not given (`https://host:port`; default a guess from this machine's network), and how long a paired client's certificate lasts (3650 days; the client registry, not the certificate, decides who is served) |
 | `MCM_TLS_CERT_DAYS` / `MCM_TLS_RENEW_DAYS` / `MCM_TLS_RENEW_CHECK` | how long a certificate the server makes for itself lasts (90 days), how long before its end it is remade (30 days), and how often a running server looks (3600 seconds) |
 | `MCM_API_SESSIONS` / `MCM_API_BODY_MAX` | the native API: how many named sessions the server remembers (1024), and the largest request body in bytes (8388608) |
 | `MCM_SIFT_MAX_SPANS` / `MCM_EXPORT_PAGE_MAX` / `MCM_SCROLL_PAGE_MAX` | per-call caps for `sift_candidates` (25), `export_rules` (200), `scroll_entries` (100) |

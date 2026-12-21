@@ -29,7 +29,7 @@ jobs:
   embedded:
     name: Embedded conformance (SQLite + InMemorySession)
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
 
@@ -83,7 +83,7 @@ jobs:
         run: uv sync --extra dev
 
       - name: Build the hook and run it against the contract cases
-        run: uv run python -m pytest tests/test_go_hook_294.py tests/test_hook_binary_294.py tests/test_identity_seam_433.py tests/test_mcp_adapter_439.py -v
+        run: uv run python -m pytest tests/test_go_hook_294.py tests/test_hook_binary_294.py tests/test_identity_seam_433.py tests/test_enrollment_seam_438.py tests/test_mcp_adapter_439.py -v
 
       - name: Time the hook
         shell: bash
@@ -154,7 +154,7 @@ jobs:
     # #214: gauntlet needs 3.12, so tests/test_gauntlet.py only runs here.
     name: Embedded conformance (Python 3.12, gauntlet ratchets)
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
       UV_PYTHON: "3.12"
     steps:
@@ -224,7 +224,8 @@ jobs:
   cross-adapter:
     name: Cross-adapter conformance (postgres + redis + opensearch)
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # The suite alone took 18:47 here on 2026-12-21 and a 20 minute limit cancelled a green run; twice that.
+    timeout-minutes: 40
     # Always on push to main + nightly + tags; on PRs only when the adapter /
     # schema / backend / conformance surface changed (issue #130). PRs that
     # don't touch it stay on the fast embedded suite above.
@@ -300,6 +301,9 @@ jobs:
           MCM_TEST_REDIS_URL: redis://127.0.0.1:56379/0
           MCM_TEST_OPENSEARCH_URL: http://127.0.0.1:59200
         run: uv run python -m pytest -v
+
+      - name: The last release's image still serves a store this checkout migrated
+        run: bash .github/scripts/older_image_smoke.sh ghcr.io/unxmaal/mcm-engine:5.4.0
 
   tofu-test:
     name: OpenTofu unit tests (terraform/aws/)

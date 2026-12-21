@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from .identity_support import REPO, RefusedPin, Served, digest, free_port, get, leaks, pinned, secrets_of, serial
+from .identity_support import REPO, Client, RefusedPin, Served, digest, free_port, get, leaks, pinned, secrets_of, serial
 
 T0 = datetime(2027, 1, 1, tzinfo=timezone.utc)
 PIN = re.compile(r"sha256:[0-9a-f]{64}")
@@ -247,7 +247,9 @@ def test_the_real_server_keeps_its_identity_and_serves_both_listeners(tmp_path):
     with Served(tmp_path) as up:
         pin = identity.pin(up.identity)
         assert f"key pin {pin}" in up.text()
-        tls = pinned(up.tls_port, pin)
+        assert get(pinned(up.tls_port, pin), "/healthz")[0] == 401, "#438: the TLS listener serves paired clients"
+        me = Client(up, "kept")
+        tls = me.open()
         assert get(tls, "/healthz")[0] == 200
         status, body = get(tls, "/api")
         assert status == 200 and b"v1" in body
@@ -258,7 +260,7 @@ def test_the_real_server_keeps_its_identity_and_serves_both_listeners(tmp_path):
     assert "will not survive" not in first and identity.PLAIN_OFF_RELEASE not in first
     with Served(tmp_path) as again:
         assert identity.pin(again.identity) == pin
-        assert get(pinned(again.tls_port, pin), "/healthz")[0] == 200
+        assert get(pinned(again.tls_port, pin, cert=(me.cert, me.key)), "/healthz")[0] == 200
 
 
 INITIALIZE = {"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {
@@ -270,14 +272,14 @@ def test_mcp_is_served_over_tls_by_both_transports(tmp_path):
 
     (tmp_path / "a").mkdir(), (tmp_path / "b").mkdir()
     with Served(tmp_path / "a") as up:
-        conn = pinned(up.tls_port, identity.pin(up.identity))
+        conn = Client(up).open()
         conn.request("POST", "/mcp", body=json.dumps(INITIALIZE), headers={
             "content-type": "application/json", "accept": "application/json, text/event-stream"})
         reply = conn.getresponse()
         body = reply.read().decode("utf-8")
         assert reply.status == 200 and "serverInfo" in body, body[:200]
     with Served(tmp_path / "b", transport="sse") as up:
-        conn = pinned(up.tls_port, identity.pin(up.identity))
+        conn = Client(up).open()
         conn.request("GET", "/sse", headers={"accept": "text/event-stream"})
         reply = conn.getresponse()
         assert reply.status == 200 and reply.getheader("content-type", "").startswith("text/event-stream")
@@ -290,7 +292,7 @@ def test_a_stop_signal_ends_both_listeners_cleanly(tmp_path):
     from mcm_engine import identity
 
     with Served(tmp_path) as up:
-        assert get(pinned(up.tls_port, identity.pin(up.identity)), "/healthz")[0] == 200
+        assert get(pinned(up.tls_port, identity.pin(up.identity)), "/healthz")[0] == 401
         up.proc.terminate()
         assert up.proc.wait(timeout=30) == 0
         said = up.text()
@@ -305,7 +307,7 @@ def test_no_key_material_reaches_a_log_line_or_a_reply(tmp_path):
         from mcm_engine import identity
 
         secrets = secrets_of(up.identity / identity.KEY)
-        conn = pinned(up.tls_port, identity.pin(up.identity))
+        conn = Client(up).open()
         said = [get(conn, path)[1].decode("utf-8", "replace")
                 for path in ("/api", "/api/v1/capabilities", "/api/v9/x", "/healthz", "/readyz", "/api/v1/nope")]
         conn.close()

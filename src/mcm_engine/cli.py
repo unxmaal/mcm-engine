@@ -133,6 +133,105 @@ def cmd_identity(args):
         sys.exit(1)
 
 
+def _registry(args, what: str):
+    """The store the server uses, for a command run beside it."""
+    from .backends import Capability
+    from .config import load_config
+    from .server import MCMServer
+
+    project_root = Path(args.project_root) if args.project_root else None
+    config = load_config(config_path=Path(args.config) if args.config else None, project_root=project_root)
+    storage = MCMServer(config, project_root=project_root or Path.cwd()).ctx.storage
+    if Capability.CLIENT_REGISTRY not in getattr(storage, "capabilities", ()):
+        print(f"mcm-engine {what}: this store keeps no client registry", file=sys.stderr)
+        sys.exit(1)
+    return storage
+
+
+def _public_url() -> tuple[str, bool]:
+    """Where clients reach the TLS listener: MCM_PUBLIC_URL, else this machine's first address (a guess)."""
+    import os
+
+    from .transport import _local_ipv4s
+    from .tunables import env_int
+
+    named = os.environ.get("MCM_PUBLIC_URL", "").strip()
+    if named:
+        return named, False
+    return f"https://{(_local_ipv4s() or ['127.0.0.1'])[0]}:{env_int('MCM_TLS_PORT', 8443)}", True
+
+
+def cmd_pair(args):
+    """Print a pairing string for one new client (#438). It is a password until used; it works once."""
+    from . import clients, identity
+
+    home = Path(args.dir) if args.dir else identity.directory()
+    url, guessed = (args.url, False) if args.url else _public_url()
+    if not url.startswith("https://"):
+        print("mcm-engine pair: a client pairs over https only; give --url https://host:port", file=sys.stderr)
+        sys.exit(2)
+    try:
+        identity.pin(home)
+        text = clients.new_pairing(_registry(args, "pair"), home, url=url, name=args.name, ttl=args.ttl)
+    except clients.ClientError as e:
+        print(f"mcm-engine pair: {e}", file=sys.stderr)
+        sys.exit(2)
+    except identity.IdentityError as e:
+        print(f"mcm-engine pair: {e}", file=sys.stderr)
+        sys.exit(1)
+    print(text)
+    said = (f"That line is the pairing string{' for ' + repr(args.name) if args.name else ''}. It works once and for "
+            f"{args.ttl} minutes, and it is a password until then: give it to `mcm-hook pair` on the client, which "
+            f"asks for it, and nowhere else.\nThe client will connect to {url}.")
+    if guessed:
+        said += (" That address is a guess from this machine's network; if clients reach the server another way, "
+                 "run pair again with --url https://host:port, or set MCM_PUBLIC_URL.")
+    print(said, file=sys.stderr)
+
+
+def _when(seconds) -> str:
+    from datetime import datetime, timezone
+
+    return "-" if seconds is None else datetime.fromtimestamp(seconds, timezone.utc).strftime("%Y-%m-%d %H:%M")
+
+
+def cmd_clients(args):
+    """List the enrolled clients, revoke one, or rename one (#438)."""
+    import json
+    import time
+    from dataclasses import asdict
+
+    from . import clients
+
+    storage = _registry(args, "clients")
+    try:
+        if args.clients_command == "list":
+            rows = storage.list_clients()
+            if args.json:
+                print(json.dumps([asdict(r) for r in rows], indent=2))
+                return
+            print(f"{'ID':>4}  {'NAME':<24} {'STATE':<8} {'ENROLLED (UTC)':<17} {'LAST SEEN (UTC)':<17} KEY PIN")
+            for r in rows:
+                state = "active" if r.revoked_at is None else "revoked"
+                print(f"{r.id:>4}  {r.name:<24} {state:<8} {_when(r.enrolled_at):<17} {_when(r.last_seen_at):<17} {r.spki}")
+            if not rows:
+                print("No clients yet. `mcm-engine pair` prints a pairing string for one.", file=sys.stderr)
+            return
+        row = clients.find(storage, args.client, by_id=args.by_id)
+        if args.clients_command == "revoke":
+            if not storage.revoke_client(row.id, int(time.time())):
+                print(f"mcm-engine clients: client {row.id} ({row.name}) was already revoked", file=sys.stderr)
+                sys.exit(1)
+            print(f"Revoked client {row.id} ({row.name}). Its next request is refused; no restart is needed.")
+            return
+        name = clients.checked_name(args.name)
+        storage.rename_client(row.id, name)
+        print(f"Client {row.id} is now named {name}.")
+    except clients.ClientError as e:
+        print(f"mcm-engine clients: {e}", file=sys.stderr)
+        sys.exit(1)
+
+
 def cmd_admin(args):
     """Run the KB admin tuning UI (issue #64, Phase 3).
 
@@ -2017,6 +2116,30 @@ def main():
     for sub in (pin_parser, replace_parser):
         sub.add_argument("--dir", default="", help="the identity directory (default: as serve)")
     identity_parser.set_defaults(func=cmd_identity)
+
+    pair_parser = subparsers.add_parser(
+        "pair", help="print a single-use pairing string for one new client",
+    )
+    pair_parser.add_argument("--name", default="", help="what to call the client in `clients list`")
+    pair_parser.add_argument("--ttl", type=int, default=10, metavar="MINUTES", help="how long it works (default 10)")
+    pair_parser.add_argument("--url", default="", help="where clients reach the TLS listener, https://host:port")
+    pair_parser.add_argument("--dir", default="", help="the identity directory (default: as serve)")
+    pair_parser.set_defaults(func=cmd_pair)
+
+    clients_parser = subparsers.add_parser("clients", help="the enrolled clients: list, revoke, rename")
+    clients_sub = clients_parser.add_subparsers(dest="clients_command", required=True)
+    list_parser = clients_sub.add_parser("list", help="every client, revoked ones included")
+    list_parser.add_argument("--json", action="store_true", help="as JSON")
+    revoke_parser = clients_sub.add_parser("revoke", help="refuse a client from its next request on")
+    rename_parser = clients_sub.add_parser("rename", help="change what a client is called")
+    for sub in (revoke_parser, rename_parser):
+        sub.add_argument("client", help="its id or its name")
+        sub.add_argument("--id", dest="by_id", action="store_true", help="CLIENT is an id, never a name")
+    rename_parser.add_argument("name", help="the new name")
+    clients_parser.set_defaults(func=cmd_clients)
+    for sub in (pair_parser, list_parser, revoke_parser, rename_parser):
+        sub.add_argument("--config", help="Path to mcm-engine.yaml (default: as serve)")
+        sub.add_argument("--project-root", help="Project root directory (default: as serve)")
 
     # admin (KB hierarchy tuning UI — issue #64)
     admin_parser = subparsers.add_parser(
