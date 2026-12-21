@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from typing import Iterator
 
+from ...db import atomic as _atomic
 from ...entries import EntriesBackfillError
 from ...legacy import OLD_TABLE as TABLES
 from ...schema import OLD_SHAPE_VIEWS
@@ -42,10 +43,12 @@ class OldTables:
         for r in self._db.execute(f"SELECT * FROM {TABLES[kind]} ORDER BY id").fetchall():
             yield dict(r)
 
+    @_atomic
     def drop(self) -> None:
         for name in (*_FTS, *TABLES.values()):
             self._db.execute_write(f"DROP TABLE IF EXISTS {name}")
 
+    @_atomic
     def settle(self) -> None:
         """Leave the views in place and clear what a refused 4.x start left."""
         for name in _FTS:

@@ -43,11 +43,11 @@ docker volume create "$vol" >/dev/null
 docker run -d --name "$tag-a" -v "$vol:/home/mcm/identity" -p 127.0.0.1:18443:8443 "$image" >/dev/null
 first=$(pin_of "$tag-a")
 serving_tls "$tag-a" 18443
-if docker logs "$tag-a" 2>&1 | grep -q "will not survive"; then
+if docker logs "$tag-a" 2>&1 | grep -c "will not survive" >/dev/null; then
   echo "a container with a volume was told its key will not survive" >&2
   exit 1
 fi
-docker logs "$tag-a" 2>&1 | grep -q "key pin $first"
+docker logs "$tag-a" 2>&1 | grep -c "key pin $first" >/dev/null
 docker rm -fv "$tag-a" >/dev/null
 
 docker run -d --name "$tag-b" -v "$vol:/home/mcm/identity" -p 127.0.0.1:18443:8443 "$image" >/dev/null
@@ -75,7 +75,7 @@ docker rm -fv "$tag-b" >/dev/null
 
 docker run -d --name "$tag-c" -p 127.0.0.1:18443:8443 "$image" >/dev/null
 third=$(pin_of "$tag-c")
-docker logs "$tag-c" 2>&1 | grep -q "will not survive" || {
+docker logs "$tag-c" 2>&1 | grep -c "will not survive" >/dev/null || {
   docker logs "$tag-c" >&2
   echo "a container with no volume did not say its key will not survive" >&2
   exit 1
