@@ -2780,7 +2780,7 @@ def main():
                            help="command that takes the hook subcommand as its last argument")
     hn_parser.add_argument("--dist", default="", help="directory written by hook-build; times this machine's binary")
     hn_parser.add_argument("--runs", type=int, default=40)
-    hn_parser.add_argument("--budget-ms", type=float, default=None, help="p95 limit per command")
+    hn_parser.add_argument("--budget-ms", type=float, default=None, help="p50 limit per command")
     hn_parser.add_argument("--json", action="store_true")
     hn_parser.add_argument("--cognition", action="store_true",
                            help="also time the prepared prompt hook with MCM_COGNITION off and live (Go hook, #301)")

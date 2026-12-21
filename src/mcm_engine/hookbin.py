@@ -531,7 +531,7 @@ def start_ms(hook_cmd: Sequence[str], *, runs: int = 40) -> float:
 
 
 def over_budget(rep: dict[str, dict], budget_ms: float) -> list[str]:
-    return [name for name, r in rep.items() if r["p95_ms"] > budget_ms]
+    return [name for name, r in rep.items() if r["p50_ms"] > budget_ms]
 
 
 def format_bench(rep: dict[str, dict], budget_ms: Optional[float] = None,
@@ -540,10 +540,10 @@ def format_bench(rep: dict[str, dict], budget_ms: Optional[float] = None,
     if start is not None:
         lines.append(f"{'(start only)':<24}{start:>9.1f}")
     for name, r in rep.items():
-        mark = "  over" if budget_ms is not None and r["p95_ms"] > budget_ms else ""
+        mark = "  over" if budget_ms is not None and r["p50_ms"] > budget_ms else ""
         lines.append(f"{name:<24}{r['p50_ms']:>9.1f}{r['p95_ms']:>9.1f}{r['max_ms']:>9.1f}{mark}")
     if budget_ms is not None:
-        lines.append(f"budget: p95 under {budget_ms:g} ms per command")
+        lines.append(f"budget: p50 under {budget_ms:g} ms per command (p95 and max are reported, not gated)")
     return "\n".join(lines)
 
 
@@ -643,7 +643,7 @@ def bench_link(hook_cmd: Sequence[str], *, runs: int = 40, warmup: int = 5) -> d
 def format_link(rep: dict[str, dict], budget_ms: Optional[float] = None) -> str:
     lines = [f"{'event and link':<30}{'p50 ms':>9}{'p95 ms':>9}{'max ms':>9}{'requests':>10}"]
     for name, r in rep.items():
-        mark = "  over" if budget_ms is not None and r["p95_ms"] > budget_ms else ""
+        mark = "  over" if budget_ms is not None and r["p50_ms"] > budget_ms else ""
         lines.append(f"{name:<30}{r['p50_ms']:>9.1f}{r['p95_ms']:>9.1f}{r['max_ms']:>9.1f}{r['requests']:>10.2f}{mark}")
     lines.append("each run is a new process; requests is what the server logged per event")
     return "\n".join(lines)

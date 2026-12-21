@@ -200,6 +200,10 @@ versioning.
   dead weight that a real session opened, from a `click-labels` file.
 
 ### Fixed
+- **The hook timing gate is a command's median, not its p95** (#485).
+  On a shared runner two stalled runs out of 40 failed CI with a median of 5.9 ms.
+  `hook-bench --budget-ms` now fails when a command's p50 is over the budget; the
+  table still reports p95 and max.
 - **A server started before Postgres answers becomes ready by itself** (#459).
   The store's start (its tables) was tried once: when no connection came within
   the pool's 30 seconds the failure went to the log file and the server served
