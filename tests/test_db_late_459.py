@@ -130,7 +130,10 @@ def test_a_started_store_whose_database_goes_away_waits_for_it_again():
     assert "the database answered" in said[-1]
 
 
+@pytest.mark.gauntlet("a-wait-with-no-deadline-owner-or-end-state", site="src/mcm_engine/dbwait.py:Start._wait")
 def test_stopping_ends_the_wait():
+    """The wait has no deadline on purpose: the server stays alive and says why, and a restart would wait the same.
+    It has an owner that can end it, and it ends by itself when the database answers or refuses (tests above)."""
     store = Late(*[ConnectionRefusedError("refused")] * 10_000)
     start = _dbwait().Start(store, lambda s: None, every=0.01)
     start.begin()
