@@ -11,6 +11,8 @@ from .entries import EntriesBackfillError
 RETRY_S = 2.0
 # How long the pool keeps doubling its wait after a failed connection before it starts over.
 RECONNECT_S = 10.0
+# The longest a look at whether the database can be reached may take.
+PING_S = 3.0
 # Once the database answers, the server is ready within this many seconds.
 RECOVERS_WITHIN_S = 20.0
 # The wait is logged again no more often than this.
@@ -99,7 +101,20 @@ class Start:
                 self._say(f"{self.why()}; trying again every {self._every:g} s")
             if self._stop.wait(self._every):
                 return
-            self._try()
+            if self._reachable():
+                self._try()
+
+    def _reachable(self) -> bool:
+        """Asked before the pool is: a try through the pool waits its whole limit for a connection."""
+        ping = getattr(self._storage, "ping", None)
+        if not callable(ping):
+            return True
+        try:
+            ping()
+        except Exception as e:
+            self._reason = type(e).__name__
+            return False
+        return True
 
     def why(self) -> str:
         """Why the store has not started, in a line; empty when it has."""
