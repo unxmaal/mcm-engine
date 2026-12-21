@@ -128,15 +128,25 @@ class Served:
 
 
 def secrets_of(key_path: Path) -> list[str]:
-    """Forms a private key could leak in: its PEM body lines, its DER in base64 and hex, its scalar in hex."""
+    """Forms a private key could leak in: the PEM body lines that hold private bytes, its DER in base64 and hex,
+    its scalar in hex and decimal. A line of public-key bytes alone is in the certificate too, so it is not one (#468)."""
     from cryptography.hazmat.primitives import serialization
 
     pem = key_path.read_bytes()
     key = serialization.load_pem_private_key(pem, None)
     der = key.private_bytes(serialization.Encoding.DER, serialization.PrivateFormat.PKCS8,
                             serialization.NoEncryption())
-    scalar = key.private_numbers().private_value
-    lines = [ln for ln in pem.decode("ascii").splitlines() if ln and not ln.startswith("-----")]
+    public = key.public_key().public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+    numbers = key.private_numbers()
+    scalar = numbers.private_value if hasattr(numbers, "private_value") else numbers.d
+    body = [ln for ln in pem.decode("ascii").splitlines() if ln and not ln.startswith("-----")]
+    lines, at = [], 0
+    for ln in body:
+        raw = der[at:at + len(ln) * 3 // 4]
+        at += len(raw)
+        # A few characters would match by chance; the whole key in base64 and hex is listed below anyway.
+        if raw not in public and len(ln) >= 24:
+            lines.append(ln)
     return lines + [base64.b64encode(der).decode("ascii"), der.hex(), f"{scalar:064x}", f"{scalar:x}", str(scalar)]
 
 
