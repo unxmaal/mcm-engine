@@ -27,6 +27,7 @@ def _wait(store, every=0.02):
     return said
 
 
+@pytest.mark.gauntlet("a-wait-with-no-deadline-owner-or-end-state", site="src/mcm_engine/admin/app.py:wait_readable")
 def test_tables_the_server_has_not_made_yet_are_waited_for():
     errors = pytest.importorskip("psycopg.errors")
     store = Store(errors.UndefinedTable("relation does not exist"), errors.UndefinedTable("relation does not exist"))
@@ -47,6 +48,7 @@ def test_a_store_that_answers_at_once_is_not_waited_for():
     assert store.calls == 1
 
 
+@pytest.mark.gauntlet("a-wait-with-no-deadline-owner-or-end-state", site="src/mcm_engine/admin/app.py:wait_readable")
 def test_any_other_failure_still_refuses_the_start():
     with pytest.raises(WrongStoreError, match="ValueError"):
         _wait(Store(ValueError("no")))
