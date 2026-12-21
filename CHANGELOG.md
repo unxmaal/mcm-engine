@@ -7,6 +7,20 @@ versioning.
 ## [Unreleased]
 
 ### Added
+- **`mcm-hook pair`: a machine pairs once and every part of the hook uses it**
+  (#445, step 5b of #422; covers #441). `mcm-hook pair` reads the line
+  `mcm-engine pair` printed, from a prompt or a pipe and never from an argument,
+  checks the server's key against the pin before it sends anything, makes a
+  P-256 key of its own, enrolls it, proves the new link with one call and only
+  then switches to it with one rename of `server.json`. The key and certificate
+  live under `mcm-hook/clients/` in the user's configuration directory, open to
+  that user alone (mode bits on Linux and macOS, the access list on Windows).
+  `mcm-hook status` says where the server is, whether its key matches and
+  whether this client is accepted, and exits 0 only then; `mcm-hook unpair`
+  removes the local files. `mcm-hook mcp` presents the client's certificate, so
+  a paired machine needs no address and no token in an agent's config.
+  `mcm-engine hook-bench --link` times an event over both links.
+
 - **Clients pair once and are known by their own key** (#438, step 4 of #422).
   `mcm-engine pair [--name] [--ttl] [--url]` prints one line, `mcm-pair-v1.` and
   the server's address, key pin and a token that works once, for ten minutes
@@ -104,6 +118,12 @@ versioning.
   cap is now passed to the search as an argument.
 
 ### Changed
+- **The hook's own calls go to the server's API when the machine has server
+  settings** (#441): `MCM_SERVER_URL`, or a settings file that exists, a pairing
+  included. `MCM_MCP_URL` and the `url` in `.mcp.json` are used only when there
+  are none, and are never a fallback for settings that fail. One request an
+  event in place of four.
+
 - **The encrypted port serves paired clients only** (#438). Every request on
   the TLS listener except `POST /api/v1/enroll` needs a certificate whose key
   is an active client in the registry, `/healthz` and `/readyz` included; the

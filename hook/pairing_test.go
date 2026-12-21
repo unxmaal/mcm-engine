@@ -187,7 +187,7 @@ func works(t *testing.T) (serverConf, bool) {
 	return conf, err == nil
 }
 
-func TestAPairingStringIsReadStrictlyAndARefusalNeverRepeatsIt(t *testing.T) {
+func TestEnrollReadsAPairingStringAndRefusesAnythingElse(t *testing.T) {
 	want := pairing{URL: "https://kb.example:8443", Pin: "sha256:" + strings.Repeat("ab", 32), Token: "0011223344556677." + goodSecret, Expires: 1800000000}
 	if got, err := parsePairing("  " + pairingText(want) + "==\r\n"); err != nil || got != want {
 		t.Fatalf("got %+v, %v", got, err)
@@ -210,7 +210,7 @@ func TestAPairingStringIsReadStrictlyAndARefusalNeverRepeatsIt(t *testing.T) {
 		"two objects":            pairPrefix + base64.RawURLEncoding.EncodeToString(append(raw, raw...)),
 		"an array":               pairPrefix + base64.RawURLEncoding.EncodeToString([]byte("[1]")),
 		"a member not known":     pairPrefix + base64.RawURLEncoding.EncodeToString([]byte(extra)),
-		"oversize":               pairingText(want) + strings.Repeat("A", pairMax),
+		"oversize":               pairPrefix + base64.RawURLEncoding.EncodeToString(append([]byte(strings.Repeat(" ", pairMax)), raw...)),
 		"plain http":             with(func(p *pairing) { p.URL = "http://kb.example:8080" }),
 		"plain http, loopback":   with(func(p *pairing) { p.URL = "http://127.0.0.1:8080" }),
 		"a path":                 with(func(p *pairing) { p.URL = "https://kb.example:8443/x" }),
@@ -681,5 +681,25 @@ func TestTheKeyIsAP256KeyOfItsOwnEachTime(t *testing.T) {
 	}
 	if seen[0] == seen[1] || seen[1] == seen[2] || seen[0] == seen[2] {
 		t.Fatalf("a key was used for two pairings")
+	}
+}
+
+func TestAPairingWhoseFirstCallIsRefusedIsNotSwitchedTo(t *testing.T) {
+	home := scratchHome(t)
+	f := newFake(t)
+	if _, err := doPair(f.text(1), pairOpts{}); err != nil {
+		t.Fatal(err)
+	}
+	before := kept(t, home)
+	g := newFake(t)
+	g.revoked = true
+	if _, err := doPair(g.text(1), always()); err == nil || !strings.Contains(err.Error(), "old pairing") {
+		t.Fatalf("a pairing that could not make its first call: %v", err)
+	}
+	if !same(before, kept(t, home)) {
+		t.Fatalf("the old pairing was replaced by one that does not work")
+	}
+	if conf, ok := works(t); !ok || conf.URL != f.srv.URL {
+		t.Fatalf("the old pairing is no longer the one in use")
 	}
 }

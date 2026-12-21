@@ -22,6 +22,12 @@ def _scratch_identity(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("MCM_IDENTITY_DIR", str(tmp_path_factory.getbasetemp() / "identity"))
 
 
+@pytest.fixture(autouse=True)
+def _no_pairing_of_this_machine(tmp_path_factory, monkeypatch):
+    """A hook started by a test never finds the pairing of the machine the tests run on (#445)."""
+    monkeypatch.setenv("MCM_SERVER_FILE", str(tmp_path_factory.getbasetemp() / "no-pairing" / "server.json"))
+
+
 @pytest.fixture
 def tmp_dir(tmp_path):
     """A temporary directory for test files."""

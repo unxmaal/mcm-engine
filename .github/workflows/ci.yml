@@ -83,7 +83,7 @@ jobs:
         run: uv sync --extra dev
 
       - name: Build the hook and run it against the contract cases
-        run: uv run python -m pytest tests/test_go_hook_294.py tests/test_hook_binary_294.py tests/test_identity_seam_433.py tests/test_enrollment_seam_438.py tests/test_mcp_adapter_439.py -v
+        run: uv run python -m pytest tests/test_go_hook_294.py tests/test_hook_binary_294.py tests/test_identity_seam_433.py tests/test_enrollment_seam_438.py tests/test_mcp_adapter_439.py tests/test_client_pairing_445.py -v
 
       - name: Time the hook
         shell: bash
