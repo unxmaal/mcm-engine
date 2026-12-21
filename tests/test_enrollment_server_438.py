@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from .identity_support import Client, Served, cli, get, leaks, new_key, pinned, secrets_of, send
+from .identity_support import Client, Served, cli, csr_for, get, leaks, new_key, pinned, secrets_of, send
 
 REFUSED = (ssl.SSLError, OSError, http.client.HTTPException)
 INITIALIZE = {"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {
@@ -158,13 +158,16 @@ def test_a_revoked_client_cannot_use_its_certificate_to_enroll_but_a_fresh_token
         a = Client(up, "a")
         assert cli(tmp_path, "clients", "revoke", "a").returncode == 0
         held = a.open()
-        key, csr = new_key(tmp_path, "second")
-        assert send(held, "POST", "/api/v1/enroll", {"token": a.token, "csr": csr}) == (403, {"error": "pairing_refused"})
         ran = cli(tmp_path, "pair", "--name", "a2", "--url", f"https://127.0.0.1:{up.tls_port}")
         token = clients.parse_pairing(ran.stdout.strip()).token
-        _, same_key_csr = new_key(tmp_path, "unused")
+        # A token that would enroll anyone: the only thing wrong is the key, which is the revoked one.
+        assert send(held, "POST", "/api/v1/enroll", {"token": token, "csr": csr_for(a.key)}) == (409, {"error": "key_known"})
+        assert send(held, "GET", "/api") == (403, {"error": "revoked"}), "presenting the certificate there changed nothing"
+        listed = json.loads(cli(tmp_path, "clients", "list", "--json").stdout)
+        assert [(r["name"], r["revoked_at"] is None) for r in listed] == [("a", False)], "no second client, a still revoked"
+        _, csr = new_key(tmp_path, "second")
         status, said = send(held, "POST", "/api/v1/enroll", {"token": token, "csr": csr})
-        assert status == 200 and said["client"]["name"] == "a2"
+        assert status == 200 and said["client"]["name"] == "a2", "control: the same token was good, with another key"
         assert send(a.open(), "GET", "/api")[0] == 403, "the revoked key is still revoked"
 
 
@@ -285,6 +288,10 @@ def test_pair_prints_only_the_string_on_stdout_and_says_how_long_it_lasts(tmp_pa
 def test_clients_can_be_renamed_and_listed_as_json(tmp_path):
     with Served(tmp_path) as up:
         me = Client(up, "old")
+        number = cli(tmp_path, "clients", "rename", "old", "7")
+        assert number.returncode == 1 and "digits" in number.stderr, "a name that reads as an id is refused"
+        named = cli(tmp_path, "pair", "--name", "42", "--url", f"https://127.0.0.1:{up.tls_port}")
+        assert named.returncode == 2 and named.stdout == "" and "digits" in named.stderr
         assert cli(tmp_path, "clients", "rename", "old", "new").returncode == 0
         rows = json.loads(cli(tmp_path, "clients", "list", "--json").stdout)
         assert [(r["id"], r["name"], r["revoked_at"]) for r in rows] == [(me.id, "new", None)]

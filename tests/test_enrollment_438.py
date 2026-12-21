@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import collections
 import dataclasses
 import inspect
 import json
@@ -211,6 +212,142 @@ def test_the_store_itself_keeps_the_token_when_the_key_turns_out_to_be_known(ctx
     assert made.name == "laptop"
     assert ctx.storage.get_pairing(tid).used_at == at and ctx.storage.get_pairing(tid).client_id == made.id
     assert ctx.storage.enroll_client(tid, digest, at, "", "sha256:" + "2" * 64) is None, "used"
+
+
+def _counting(monkeypatch):
+    """Count everything costly or key-related an enrollment can reach."""
+    import subprocess
+
+    clients, identity = _mods()
+    seen = collections.Counter()
+
+    def count(owner, name):
+        real = getattr(owner, name)
+
+        def wrapped(*a, **k):
+            seen[name] += 1
+            return real(*a, **k)
+
+        monkeypatch.setattr(owner, name, wrapped)
+
+    for name in ("sign_client", "read_request", "ensure_signer", "others_can_read", "private", "_load"):
+        count(identity, name)
+    for name in ("run", "Popen"):
+        count(subprocess, name)
+    return seen
+
+
+def test_a_caller_with_no_valid_token_costs_no_signature_no_key_work_and_no_process(ctx, monkeypatch):
+    clients, identity = _mods()
+    identity.ensure_signer(ctx.home, now=T0)
+    used, expired, live = pair(ctx), pair(ctx, ttl=1), pair(ctx)
+    join(ctx, used, key="first")
+    tid, secret = clients.parse_pairing(live).token.split(".")
+    _, csr = new_key(ctx.tmp, "asker")
+    asked = []
+    real = ctx.storage.get_client
+    monkeypatch.setattr(ctx.storage, "get_client", lambda spki: asked.append(spki) or real(spki))
+    seen = _counting(monkeypatch)
+    late = T0 + timedelta(minutes=5)
+    for token in ("0" * 16 + "." + secret, tid + "." + "A" * 43, clients.parse_pairing(used).token,
+                  clients.parse_pairing(expired).token, "nonsense", ""):
+        for _ in range(20):
+            assert refused(lambda t=token: join(ctx, live, csr=csr, token=t, now=late)) == ("pairing_refused", 403)
+    assert dict(seen) == {} and asked == [], "120 refusals: nothing signed, no key read, no process, no registry lookup"
+    join(ctx, live, csr=csr, now=late)
+    assert seen["sign_client"] == 1, "control: the counter sees the one enrollment that had a token"
+
+
+def test_enrolling_does_not_recheck_who_can_read_the_signing_key(ctx, monkeypatch):
+    """That check starts a process on Windows; it belongs to the server's start, once."""
+    _, identity = _mods()
+    identity.ensure_signer(ctx.home, now=T0)
+    seen = _counting(monkeypatch)
+    for i in range(3):
+        join(ctx, pair(ctx), key=f"k{i}")
+    assert seen["sign_client"] == 3
+    assert not {"ensure_signer", "others_can_read", "private", "run", "Popen"} & set(seen), dict(seen)
+    identity.ensure_signer(ctx.home, now=T0)
+    assert seen["others_can_read"] >= 1, "control: the start does check, and the counter sees it"
+
+
+def test_a_made_up_token_never_learns_whether_a_key_is_registered(ctx):
+    _, csr = new_key(ctx.tmp, "known")
+    join(ctx, pair(ctx), csr=csr)
+    _, fresh = new_key(ctx.tmp, "fresh")
+    live = pair(ctx)
+    for token in ("0" * 16 + "." + "A" * 43, "nonsense", ""):
+        answers = {refused(lambda c=c: join(ctx, live, csr=c, token=token)) for c in (csr, fresh, "not a request")}
+        assert answers == {("pairing_refused", 403)}, "one answer whatever came with it"
+    assert refused(lambda: join(ctx, live, csr=csr)) == ("key_known", 409), "only a real token is told the key is known"
+
+
+ODD_TOKENS = ["\ud800.x", "a.\ud800", "", ".", ".x", "x.", "%.%", "a\x00b.c", "\u00e9.\u00fc", "a" * 5000, "a." * 2000,
+              " ", "0" * 16 + "." + "A" * 43 + "\n", 5, 1.5, None, True, [], ["a.b"], {}, {"a": "b"}]
+
+
+@pytest.mark.parametrize("odd", ODD_TOKENS, ids=[repr(o)[:24] for o in ODD_TOKENS])
+def test_a_token_of_any_wrong_shape_is_the_same_refusal_as_a_wrong_token(ctx, odd):
+    clients, _ = _mods()
+    seen = []
+    gate = clients.Gate(_inner(seen), ctx.storage, ctx.home)
+    body = json.dumps({"token": odd, "csr": new_key(ctx.tmp, "odd")[1]}).encode()
+    status, raw = _ask(gate, "/api/v1/enroll", method="POST", body=body,
+                       headers=(("content-type", "application/json"),))
+    assert (status, json.loads(raw)) == (403, {"error": "pairing_refused"})
+    assert ctx.storage.list_clients() == [] and seen == []
+
+
+def test_two_tokens_racing_with_one_key_give_one_client_and_leave_the_other_token_unused(ctx):
+    clients, _ = _mods()
+    for round_ in range(5):
+        tokens = [clients.parse_pairing(pair(ctx, name=f"t{round_}-{i}")).token for i in range(2)]
+        _, csr = new_key(ctx.tmp, f"shared-{round_}")
+        start, won, lost, other = threading.Barrier(2), [], [], []
+
+        def go(token):
+            start.wait()
+            try:
+                won.append((token, join(ctx, "", csr=csr, token=token)))
+            except clients.Refused as e:
+                lost.append((token, e.code))
+            except Exception as e:  # noqa: BLE001
+                other.append(repr(e))
+
+        threads = [threading.Thread(target=go, args=(t,)) for t in tokens]
+        [t.start() for t in threads]
+        [t.join(60) for t in threads]
+        assert other == [] and len(won) == 1 and [code for _, code in lost] == ["key_known"]
+        loser = lost[0][0]
+        assert ctx.storage.get_pairing(loser.split(".")[0]).used_at is None, "the token that lost is still good"
+        join(ctx, "", key=f"other-{round_}", token=loser)
+    assert len(ctx.storage.list_clients()) == 10
+
+
+def test_a_name_that_reads_as_an_id_is_refused_and_a_target_is_never_guessed(ctx):
+    clients, _ = _mods()
+    from mcm_engine.backends import ClientRow
+
+    for name in ("2", "007", " 42 "):
+        with pytest.raises(clients.ClientError, match="digits"):
+            pair(ctx, name=name)
+        with pytest.raises(clients.ClientError, match="digits"):
+            clients.checked_name(name)
+    assert clients.checked_name(" laptop-2 ") == "laptop-2"
+    with pytest.raises(clients.ClientError, match="empty"):
+        clients.checked_name("  ")
+    join(ctx, pair(ctx, name="laptop"), key="a"), join(ctx, pair(ctx, name="server"), key="b")
+    # a store written before the rule, or by hand: a third client whose name is another client's id
+    ctx.storage.copy_client(ClientRow(id=3, name="2", spki="sha256:" + "3" * 64, enrolled_at=1))
+    with pytest.raises(clients.ClientError, match="both") as e:
+        clients.find(ctx.storage, "2")
+    assert "server" in str(e.value) and "--id" in str(e.value)
+    assert clients.find(ctx.storage, "2", by_id=True).name == "server"
+    assert clients.find(ctx.storage, "3").name == "2" and clients.find(ctx.storage, "server").id == 2
+    with pytest.raises(clients.ClientError, match="no client"):
+        clients.find(ctx.storage, "9", by_id=True)
+    with pytest.raises(clients.ClientError, match="no client"):
+        clients.find(ctx.storage, "server", by_id=True)
 
 
 def test_a_request_not_signed_by_its_own_key_or_of_another_kind_is_refused_and_keeps_the_token(ctx):
@@ -466,7 +603,7 @@ def test_enrollment_through_the_gate_needs_no_certificate_and_ignores_one(ctx):
     assert _ask(gate, "/api", peer=der_of(old["certificate"]))[0] == 403, "the revoked key stays revoked"
     assert _ask(gate, "/api", peer=der_of(said["certificate"]))[0] == 200
     again = _ask(gate, "/api/v1/enroll", method="POST", body=body, headers=json_type)
-    assert (again[0], json.loads(again[1])) == (409, {"error": "key_known"}), "the same request again"
+    assert (again[0], json.loads(again[1])) == (403, {"error": "pairing_refused"}), "the same request again"
     body = json.dumps({"token": token, "csr": new_key(ctx.tmp, "thief")[1]}).encode()
     again = _ask(gate, "/api/v1/enroll", method="POST", body=body, headers=json_type)
     assert (again[0], json.loads(again[1])) == (403, {"error": "pairing_refused"}), "the token again, another key"
@@ -477,7 +614,7 @@ def test_enrollment_through_the_gate_needs_no_certificate_and_ignores_one(ctx):
     ("POST", (("content-type", "text/plain"),), b"{}", (415, "bad_content_type")),
     ("POST", (("content-type", "application/json"),), b"{", (400, "bad_json")),
     ("POST", (("content-type", "application/json"),), b"[]", (400, "bad_request")),
-    ("POST", (("content-type", "application/json"),), b'{"token": 5, "csr": "x"}', (400, "bad_request")),
+    ("POST", (("content-type", "application/json"),), b'{"token": "a.b", "csr": 5}', (400, "bad_request")),
     ("POST", (("content-type", "application/json"),), b'{"token": "a.b"}', (400, "bad_request")),
     ("POST", (("content-type", "application/json"),), b'{"token": "a.b", "csr": "x", "name": "mine"}', (400, "bad_request")),
     ("POST", (("content-type", "application/json"),), b'{"token":"a.b","csr":"' + b"x" * 70000 + b'"}', (413, "too_large")),

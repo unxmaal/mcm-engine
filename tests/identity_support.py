@@ -149,6 +149,16 @@ def new_key(tmp: Path, name: str = "client", *, kind: str = "p256"):
     return path, csr.public_bytes(serialization.Encoding.PEM).decode("ascii")
 
 
+def csr_for(key_path: Path) -> str:
+    """A certificate request signed by a key already on disk."""
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+
+    key = serialization.load_pem_private_key(Path(key_path).read_bytes(), None)
+    csr = x509.CertificateSigningRequestBuilder().subject_name(x509.Name([])).sign(key, hashes.SHA256())
+    return csr.public_bytes(serialization.Encoding.PEM).decode("ascii")
+
+
 def cli(tmp: Path, *args: str, identity: Path | None = None, stdin: str | None = None,
         env: dict | None = None) -> subprocess.CompletedProcess:
     """One mcm-engine command against the scratch store a Served server uses."""
