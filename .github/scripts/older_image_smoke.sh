@@ -92,6 +92,7 @@ assert "older-image-smoke" in call(2, "search", {"query": "older-image-smoke"})
 print("the older image wrote a finding and found it again")
 PY
 
+docker exec "$tag-pg" psql -U mcm -d mcm -v ON_ERROR_STOP=1 -Atc "SELECT setval(pg_get_serial_sequence('relation_origins', 'id'), (SELECT max(id) FROM relation_origins))" >/dev/null
 # What the older image's own INSERTs look like: the column list it knows, no answered_by.
 docker exec "$tag-pg" psql -U mcm -d mcm -v ON_ERROR_STOP=1 -c "INSERT INTO ruminate_verdicts (source_type, source_id, target_type, target_id, judge, verdict, source_rev, target_rev, run_id) VALUES ('rule', 2, 'error', 2, 'x', 'no', 'a', 'b', 'r')" \
   -c "INSERT INTO relation_origins (source_type, source_id, target_type, target_id, relation, origin, run_id, source_rev, target_rev) VALUES ('rule', 2, 'error', 2, 'fixes', 'ruminator:x', 'r', 'a', 'b')" >/dev/null \
