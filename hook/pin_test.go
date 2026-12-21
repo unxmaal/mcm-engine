@@ -4,12 +4,9 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
-	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
-	"encoding/hex"
-	"errors"
 	"io"
 	"math/big"
 	"net/http"
@@ -21,26 +18,9 @@ import (
 	"time"
 )
 
-var errPin = errors.New("server key changed or unknown")
-
-func pinOf(cert *x509.Certificate) string {
-	sum := sha256.Sum256(cert.RawSubjectPublicKeyInfo)
-	return "sha256:" + hex.EncodeToString(sum[:])
-}
-
 // pinnedClient trusts one key and nothing else; the check runs before any request is written.
 func pinnedClient(pin string) *http.Client {
-	conf := &tls.Config{
-		MinVersion:         tls.VersionTLS13,
-		InsecureSkipVerify: true,
-		VerifyConnection: func(cs tls.ConnectionState) error {
-			if len(cs.PeerCertificates) == 0 || pinOf(cs.PeerCertificates[0]) != pin {
-				return errPin
-			}
-			return nil
-		},
-	}
-	return &http.Client{Timeout: 20 * time.Second, Transport: &http.Transport{TLSClientConfig: conf}}
+	return &http.Client{Timeout: 20 * time.Second, Transport: &http.Transport{TLSClientConfig: pinnedTLS(pin)}}
 }
 
 func selfSigned(t *testing.T) tls.Certificate {

@@ -63,6 +63,9 @@ func run(args []string) (code int) {
 		pluginMode = pluginMode || a == "plugin"
 	}
 	name := args[len(args)-1]
+	if name == "mcp" {
+		return runMCP()
+	}
 	cmd, ok := commands[name]
 	if !ok {
 		return 0

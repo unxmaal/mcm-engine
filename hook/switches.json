@@ -21,5 +21,5 @@
     {"name": "MCP_URL", "title": "Knowledge base URL", "description": "The mcm-engine server address. Leave empty to use the project's .mcp.json."},
     {"name": "MCP_TOKEN", "title": "Knowledge base token", "description": "Bearer token for the server, when it asks for one.", "sensitive": true}
   ],
-  "settings": ["AMBIENT_RECALL", "COGNITION_PROJECT", "COVERAGE_GATE", "FIXATION_THRESHOLD", "INJECT_MAX_BYTES", "LESSONS", "LESSONS_BUDGET_S", "RULES_FILE"]
+  "settings": ["AMBIENT_RECALL", "COGNITION_PROJECT", "COVERAGE_GATE", "FIXATION_THRESHOLD", "INJECT_MAX_BYTES", "LESSONS", "LESSONS_BUDGET_S", "RULES_FILE", "SERVER_FILE", "SERVER_PIN", "SERVER_TIMEOUT_S", "SERVER_URL"]
 }

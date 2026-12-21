@@ -22,6 +22,23 @@ versioning.
   adapters; `mcm-engine migrate` carries the clients and not the tokens.
   `MCM_PUBLIC_URL`, `MCM_CLIENT_CERT_DAYS`.
 
+- **`mcm-hook mcp`, the MCP adapter over stdio** (#439, step 5a of #422). An MCP
+  host starts it as a command (`"command": "mcm-hook", "args": ["mcp"]`); it
+  lists the server's tools and relays every call to `/api/v1`, as one session,
+  so results, errors, nudges and the consultation block match the server's own
+  `/mcp`. The server's address and key pin come from `MCM_SERVER_URL` and
+  `MCM_SERVER_PIN`, or from `mcm-hook/server.json` under the user's
+  configuration directory (`MCM_SERVER_FILE` names another). `https://` with a
+  pin trusts that key alone and sends nothing to any other; `https://` with no
+  pin uses ordinary certificate checks; `http://` is for this machine only.
+  Every call has a deadline (`MCM_SERVER_TIMEOUT_S`, 300). A server that is
+  away is an error per call, and is used again when it returns. The process
+  ends when its input closes or on SIGTERM, and leaves nothing behind. The URL
+  form in `.mcp.json` still works in this release, and the hook's own calls are
+  unchanged.
+- `GET /api/v1/capabilities` also gives the server's `instructions`, its
+  `server.name`, and each capability's `result` schema; a call's reply carries
+  `Mcm-Result: text` or `object` (#439).
 - **The server has its own key and an encrypted port** (#433, step 3 of #422).
   `serve` listens with TLS 1.3 on port 8443 (`--tls-port`, `MCM_TLS_PORT`, `0` =
   off) beside plain HTTP, serving the same `/api` and `/mcp`. On first start it

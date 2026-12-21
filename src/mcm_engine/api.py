@@ -23,6 +23,7 @@ VERSION = "v1"
 VERSIONS = (VERSION,)
 PATH = "/api{rest:path}"
 SESSION_HEADER = "mcm-session"
+RESULT_HEADER = "mcm-result"
 SESSION_ID = re.compile(r"[A-Za-z0-9._:-]{1,128}")
 SESSIONS = env_int("MCM_API_SESSIONS", 1024)
 BODY_MAX = env_int("MCM_API_BODY_MAX", 8 * 1024 * 1024)
@@ -66,14 +67,19 @@ def current_session() -> Optional[Session]:
 
 def capabilities(mcp) -> list[dict]:
     """Every registered tool, as the API names it: the same objects MCP lists."""
-    return [{"name": t.name, "description": t.description or "", "arguments": t.parameters}
+    return [{"name": t.name, "description": t.description or "", "arguments": t.parameters, "result": t.output_schema}
             for t in mcp._tool_manager.list_tools()]
 
 
 def result_of(value: Any) -> dict:
-    """The one rule for a reply: a JSON object stays an object, anything else is text, with a nudge kept apart."""
+    return shaped(value)[0]
+
+
+def shaped(value: Any) -> tuple[dict, str]:
+    """The one rule for a reply: a JSON object stays an object, anything else is text, with a nudge kept apart.
+    The second value says which, since an object may itself hold a text member."""
     if isinstance(value, dict):
-        return value
+        return value, "object"
     text = "" if value is None else value if isinstance(value, str) else json.dumps(value)
     if text.lstrip().startswith("{"):
         try:
@@ -81,11 +87,11 @@ def result_of(value: Any) -> dict:
         except ValueError:
             parsed = None
         if isinstance(parsed, dict):
-            return parsed
+            return parsed, "object"
     answer = strip_nudge(text)
     if answer == text:
-        return {"text": text}
-    return {"text": answer, "nudge": text[len(answer) + len(NUDGE_DIVIDER):]}
+        return {"text": text}, "text"
+    return {"text": answer, "nudge": text[len(answer) + len(NUDGE_DIVIDER):]}, "text"
 
 
 def _error(status: int, error: str, **more) -> JSONResponse:
@@ -151,7 +157,8 @@ async def _call(server, sessions: Sessions, request: Request, name: str) -> JSON
     finally:
         _session.reset(token)
     try:
-        return JSONResponse(result_of(result))
+        body, shape = shaped(result)
+        return JSONResponse(body, headers={RESULT_HEADER: shape})
     except (TypeError, ValueError):
         return _error(500, "failed", detail="the capability returned a value that is not JSON")
 
@@ -182,7 +189,8 @@ def routes(server) -> list[Route]:
         if parts[1:] == ["capabilities"]:
             if request.method != "GET":
                 return _error(405, "method_not_allowed", allow=["GET"])
-            return JSONResponse({"api": VERSION, "capabilities": capabilities(server.mcp)})
+            return JSONResponse({"api": VERSION, "instructions": server.mcp.instructions or "",
+                                 "server": {"name": server.mcp.name}, "capabilities": capabilities(server.mcp)})
         if len(parts) == 3 and parts[1] == "call":
             if request.method != "POST":
                 return _error(405, "method_not_allowed", allow=["POST"])
