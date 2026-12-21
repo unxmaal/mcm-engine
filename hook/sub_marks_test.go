@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -105,6 +106,9 @@ func TestSessionMarksFindTheSameEntryTheMainThreadWrites(t *testing.T) {
 func TestTheHouseIssueReminderIsNotShownToASubagentOfASessionThatHasItsIssue(t *testing.T) {
 	quietHook(t)
 	root := houseProject(t)
+	if _, err := os.Stat(houseRulesFile); err != nil {
+		t.Fatalf("the house rules this test runs under are not beside hook/: %v", err)
+	}
 	t.Setenv("MCM_RULES_FILE", houseRulesFile)
 	src := filepath.Join(root, "src", "a.py")
 	edit := map[string]any{"file_path": src, "old_string": "a", "new_string": "b"}
