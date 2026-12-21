@@ -229,11 +229,11 @@ async def _http(server, probe: Probe, queries: list[str], repeat: int, limit: in
     import uvicorn
 
     from ..hooks.mcp_http import call_tools
-    from ..transport import build_asgi_app
+    from ..transport import build_asgi_app, quiet_server
 
     port = _free_port()
-    uv = uvicorn.Server(uvicorn.Config(build_asgi_app(server, transport="streamable-http"),
-                                       host="127.0.0.1", port=port, log_level="error"))
+    uv = quiet_server(uvicorn.Config(build_asgi_app(server, transport="streamable-http"),
+                                     host="127.0.0.1", port=port, log_level="error"))
     serving = asyncio.create_task(uv.serve())
     url = f"http://127.0.0.1:{port}/mcp"
     args = lambda q: ("search", {"query": q, "scope": "all", "limit": limit, "detail": "summary"})

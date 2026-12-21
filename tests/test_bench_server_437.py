@@ -82,3 +82,23 @@ def test_many_bench_runs_leave_later_sse_replies_alone(tmp_path, exit_flag, eage
     assert flipped == 0, f"{flipped} of {RUNS} bench runs left the process-wide exit flag set"
     sb.run(_server(tmp_path, "last"), ["widget"], n=2, repeat=1)
     assert _initialize(tmp_path) == 200
+
+
+def test_a_test_that_leaves_the_flag_set_is_the_one_that_fails(tmp_path):
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    (tmp_path / "test_probe.py").write_text(
+        "from sse_starlette import sse\n"
+        "def test_leaves_it():\n    sse.AppStatus.should_exit = True\n"
+        "def test_after():\n    assert sse.AppStatus.should_exit is False\n"
+        "def test_innocent():\n    pass\n", encoding="utf-8")
+    here = Path(__file__).parent
+    done = subprocess.run(
+        [sys.executable, "-m", "pytest", "-p", "conftest", "-p", "no:cacheprovider", "-q", "-rA", str(tmp_path)],
+        cwd=str(tmp_path), env={**os.environ, "PYTHONPATH": str(here)}, capture_output=True, text=True, timeout=120)
+    assert "ERROR test_probe.py::test_leaves_it" in done.stdout, done.stdout + done.stderr
+    assert "PASSED test_probe.py::test_after" in done.stdout and "PASSED test_probe.py::test_innocent" in done.stdout
+    assert "3 passed, 1 error" in done.stdout, done.stdout
