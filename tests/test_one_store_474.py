@@ -7,6 +7,8 @@ import json
 import os
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -108,15 +110,29 @@ def test_admin_refuses_a_file_that_is_not_a_store(tmp_path):
     assert "admin UI on" not in ran.stdout
 
 
-def test_admin_refuses_a_database_it_cannot_reach(tmp_path):
+def test_admin_waits_for_a_database_it_cannot_reach_and_says_so(tmp_path):
     pytest.importorskip("psycopg_pool")
     _project(tmp_path)
     env = {name: "postgres" for name in PG}
     env["MCM_POSTGRES_DSN"] = f"postgresql://nobody:nothing@127.0.0.1:{free_port()}/absent?connect_timeout=2"
-    ran = _admin_once(tmp_path, env)
-    assert ran.returncode == 2, ran.stdout + ran.stderr
-    assert "cannot read" in ran.stderr and "nothing" not in ran.stderr
-    assert "admin UI on" not in ran.stdout
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "mcm_engine.cli", "admin", "--config", str(tmp_path / "mcm-engine.yaml"),
+         "--project-root", str(tmp_path), "--host", "127.0.0.1", "--port", str(free_port())],
+        cwd=str(tmp_path), env={**os.environ, **env}, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    seen: list[str] = []
+    reader = threading.Thread(target=lambda: [seen.append(line) for line in proc.stderr], daemon=True)
+    reader.start()
+    try:
+        deadline = time.monotonic() + 90
+        while time.monotonic() < deadline and not any("waiting for the database" in line for line in seen):
+            assert proc.poll() is None, "it waits; it does not give up: " + "".join(seen)
+            time.sleep(0.2)
+    finally:
+        proc.terminate()
+        proc.wait(timeout=30)
+    err = "".join(seen)
+    assert "waiting for the database" in err and "nothing" not in err
+    assert "admin UI on" not in proc.stdout.read()
 
 
 def test_open_store_opens_the_configured_file(tmp_path):

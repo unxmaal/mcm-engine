@@ -147,9 +147,32 @@ def make_server(storage, *, host: str = "127.0.0.1", port: int = 8090) -> Thread
     return ThreadingHTTPServer((host, port), make_handler(storage))
 
 
+def wait_readable(storage, say, *, every: float | None = None) -> None:
+    """Return once the store can be read. A database that does not answer, or tables the server has not made yet,
+    are waited for as the server waits (#459); any other failure refuses the start (``WrongStoreError``)."""
+    import time
+
+    from .. import dbwait
+    from ..authority import WrongStoreError
+
+    try:
+        from psycopg.errors import UndefinedTable
+        absent: tuple[type, ...] = (UndefinedTable,)
+    except ImportError:
+        absent = ()
+    start = dbwait.Start(storage, say, every=dbwait.RETRY_S if every is None else every,
+                         probe=lambda: storage.list_rules(limit=1), also=absent)
+    start.begin()
+    while start.state == dbwait.WAITING:
+        time.sleep(0.01)
+    if start.state != dbwait.READY:
+        raise WrongStoreError(
+            f"cannot read the store {getattr(storage, 'identity', '')}: {start.why()}; "
+            f"`mcm-engine status` opens it and brings its tables up to date")
+
+
 def serve(config=None, *, host: str = "0.0.0.0", port: int = 8090, project_root=None) -> None:
     """Serve the admin UI over the configured store, or refuse to start (``WrongStoreError``)."""
-    from ..authority import WrongStoreError
     from ..config import load_config
     from ..wiring import open_store
 
@@ -161,12 +184,7 @@ def serve(config=None, *, host: str = "0.0.0.0", port: int = 8090, project_root=
     if config is None:
         config = load_config(project_root=project_root)
     ctx = open_store(config, project_root, must_exist=True)
-    try:
-        ctx.storage.list_rules(limit=1)
-    except Exception as e:
-        raise WrongStoreError(
-            f"cannot read the store {getattr(ctx.storage, 'identity', '')} ({type(e).__name__}); "
-            f"`mcm-engine status` opens it and brings its tables up to date") from e
+    wait_readable(ctx.storage, lambda line: print(f"mcm-engine admin: {line}", file=sys.stderr, flush=True))
     httpd = make_server(ctx.storage, host=host, port=port)
     identity = getattr(ctx.storage, "identity", "")
     print(f"mcm-engine admin UI on http://{host}:{port}  (store: {identity})", flush=True)

@@ -35,14 +35,16 @@ class Start:
     """Runs storage.ensure_schema once, and again from a thread of its own until the database answers; after
     lost() it asks a probe the same way. A wait ends ready, refused or failed, or when stop() is called."""
 
-    def __init__(self, storage: Any, say: Callable[[str], None], *, every: float = RETRY_S):
-        self._storage, self._say, self._every = storage, say, every
+    def __init__(self, storage: Any, say: Callable[[str], None], *, every: float = RETRY_S,
+                 probe: Callable[[], Any] | None = None, also: tuple[type, ...] = ()):
+        self._storage, self._say, self._every, self._also = storage, say, every, also
         self.state, self._reason, self._since = READY, "", 0.0
         self._stop, self._thread, self._lock = threading.Event(), None, threading.Lock()
-        self._probe: Callable[[], Any] = getattr(storage, "ensure_schema", None) or (lambda: None)
+        self._own = probe
+        self._probe: Callable[[], Any] = probe or getattr(storage, "ensure_schema", None) or (lambda: None)
 
     def begin(self) -> None:
-        if not callable(getattr(self._storage, "ensure_schema", None)):
+        if self._own is None and not callable(getattr(self._storage, "ensure_schema", None)):
             return
         self._since = time.monotonic()
         if self._try(first=True) == WAITING:
@@ -79,7 +81,7 @@ class Start:
             self.state, self._reason = REFUSED, f"the store refused to start: {e}"
             self._say(self._reason)
         except Exception as e:
-            if away(e):
+            if away(e) or isinstance(e, self._also):
                 self.state, self._reason = WAITING, type(e).__name__
             else:
                 self.state, self._reason = FAILED, f"ensure_schema failed: {type(e).__name__}: {e}"
