@@ -15,6 +15,8 @@ from mcm_engine.tracker import SessionTracker
 
 # A hook started by a test must not find the project of the session running the tests (#349).
 os.environ.pop("CLAUDE_PROJECT_DIR", None)
+# A test's call is whole unless the test sets a slice: a slow machine must not cut it into pieces (#440).
+os.environ.setdefault("MCM_RUMINATE_SLICE_MS", "0")
 
 
 @pytest.fixture(autouse=True)

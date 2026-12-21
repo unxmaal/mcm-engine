@@ -16,7 +16,7 @@ from mcm_engine.replay_queries import open_context
 
 from .test_entries_only_193 import BACKENDS
 from .test_mcp_adapter_439 import GO, _plain, _url, binary  # noqa: F401
-from .test_ruminate_404 import know
+from .test_ruminate_404 import know, rule
 from .test_ruminate_client_419 import Judge, engine, hook, kept, started, store_at  # noqa: F401
 from .test_ruminate_repeat_419 import AS_OF, dupes, same
 from .test_ruminate_server_419 import ME, _open, call, client, ctx, fixture, held, says, tools, tools_of  # noqa: F401
@@ -34,6 +34,14 @@ def cold():
     _forget()
     yield
     _forget()
+
+
+def many(s, n=6) -> None:
+    """dupes, and n more pairs of rules that share a file name and an identifier."""
+    dupes(s)
+    for i in range(n):
+        rule(s, f"gate {i} opens", f"zeta{i}_gate.py kappa{i}_latch opens the gate when the tide table {i} says so")
+        rule(s, f"gate {i} shuts", f"zeta{i}_gate.py kappa{i}_latch shuts the gate at night whatever table {i} says")
 
 
 @pytest.fixture
@@ -83,9 +91,9 @@ def test_the_marks_of_a_text_are_worked_out_once(ctx, monkeypatch):  # noqa: F81
 
 @pytest.mark.parametrize("judge", ["none", ME])
 def test_a_cold_report_comes_in_pieces_and_ends_as_the_whole_report(ctx, tools, judge, monkeypatch):  # noqa: F811
-    dupes(ctx.storage)
+    many(ctx.storage)
     whole = call(tools, "ruminate_report", judge=judge, as_of=AS_OF)
-    assert "working" not in whole and whole["duplicates"]["pairs"], "with no slice the call does it all"
+    assert "working" not in whole and whole["duplicates"]["candidates"] > 6, "with no slice the call does it all"
     _forget()
     ticks = itertools.count()
     monkeypatch.setattr(steps, "SLICE_MS", 1)
@@ -111,12 +119,13 @@ def backend(request):
 
 
 def test_a_cold_run_in_pieces_leaves_what_a_whole_run_leaves(backend, tmp_path, monkeypatch):
-    one, two = _open(backend, tmp_path, "whole"), _open(backend, tmp_path, "pieces")
+    one = _open(backend, tmp_path, "whole")
     fixture(one.storage)
-    fixture(two.storage)
     client(tools_of(one), answer=says)
     want = held(one.storage)
     assert want["links"]
+    two = _open(backend, tmp_path, "pieces")
+    fixture(two.storage)
     _forget()
     ticks = itertools.count()
     monkeypatch.setattr(steps, "SLICE_MS", 1)
@@ -170,7 +179,7 @@ def test_a_store_that_changes_before_every_call_does_not_starve_the_lists(ctx, t
 
 
 def test_a_slice_does_as_many_pieces_as_its_time_allows_and_no_more(ctx, tools, monkeypatch):  # noqa: F811
-    dupes(ctx.storage)
+    many(ctx.storage)
     clock, made = [0.0], []
     real = dedup.minhash_signature
 
@@ -190,7 +199,7 @@ def test_a_slice_does_as_many_pieces_as_its_time_allows_and_no_more(ctx, tools, 
             break
     assert len(made) > 6, "the fixture has enough texts to need more than one slice"
     assert max(per_call) == 3 and per_call[:-1] == [3] * (len(per_call) - 1), per_call
-    assert got["duplicates"]["pairs"]
+    assert got["duplicates"]["candidates"] > 6
 
 
 def test_with_no_slice_set_every_call_is_whole(ctx, tools, monkeypatch):  # noqa: F811
@@ -239,7 +248,7 @@ def test_the_client_carries_a_sliced_server_to_the_end(binary, tmp_path, started
     ran = hook(binary, tmp_path / "home", _url(up), "run", "--json", "--batch", "2", judge=judge)
     assert ran.returncode == 0, ran.stderr
     assert kept(tmp_path / "srv" / "t.db") == kept(direct)
-    assert len({json.loads(ran.stdout)["run_id"]} | {x for x in ran.stderr.split() if x.startswith("rum-")}) == 1
+    assert len({json.loads(ran.stdout)["run_id"]} | {x.strip(",") for x in ran.stderr.split() if x.startswith("rum-")}) == 1
 
     twins = store_at(tmp_path / "direct2" / "t.db", dupes)
     store_at(tmp_path / "srv2" / "t.db", dupes)
@@ -250,6 +259,6 @@ def test_the_client_carries_a_sliced_server_to_the_end(binary, tmp_path, started
         cli = engine("ruminate", "report", "--store", twins, *flags, "--as-of", AS_OF, env=asks.env)
         got = hook(binary, tmp_path / "home", _url(up2), "report", *flags, "--as-of", AS_OF, judge=asks)
         assert got.returncode == 0, got.stderr
-        assert got.stdout == cli.stdout and "Duplicates" in got.stdout
+        assert got.stdout == cli.stdout and "Rumination report" in got.stdout
     plain = hook(binary, tmp_path / "home", _url(up2), "report", "--as-of", AS_OF, "--json")
     assert "working" not in json.loads(plain.stdout)

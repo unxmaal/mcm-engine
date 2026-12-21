@@ -6,6 +6,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 from mcm_engine.eval import ruminate_wait as rw
 from mcm_engine.replay_queries import open_context
 
@@ -57,6 +59,7 @@ def test_a_server_that_is_not_there_is_an_error_with_no_trace(tmp_path):
     assert ran.returncode == 2 and "Traceback" not in ran.stderr and "ruminate wait:" in ran.stderr
 
 
+@pytest.mark.gauntlet("a-wait-with-no-deadline-owner-or-end-state", site="src/mcm_engine/eval/ruminate_wait.py:crowd.run")
 def test_the_first_call_can_be_the_questions_and_agents_can_search_beside_a_run(tmp_path):
     (tmp_path / "srv").mkdir()
     store = tmp_path / "srv" / "t.db"

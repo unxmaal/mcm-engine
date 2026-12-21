@@ -1,6 +1,7 @@
 """Rumination, the model-free part (#404): what is untied, and which entries may be tied to which."""
 from __future__ import annotations
 
+import hashlib
 import math
 import re
 from collections import Counter, defaultdict
@@ -96,18 +97,57 @@ def _admit(reasons: list) -> bool:
                 or classes["word"] >= MIN_WORDS)
 
 
-def shortlists(entries: Iterable[Entry], *, per_anchor: Optional[int] = None) -> dict:
-    """Per entry, the entries it shares rare marks with, strongest first. No pair is read that shares none,
-    and the store's own field and tool names are not marks."""
+class Later(Exception):
+    """This call is out of time for slow work; what it did is kept, and the same call sent again goes on."""
+
+    def __init__(self, stage: str, done: int = 0, of: int = 0):
+        super().__init__(stage)
+        self.stage, self.done, self.of = stage, done, of
+
+
+class Slice:
+    """How long one call may go on starting slow pieces of work (#440). No time at all means no limit."""
+
+    def __init__(self, ms: int, now: Callable[[], float]):
+        self.seconds, self.now, self.started = ms / 1000, now, None
+
+    def over(self) -> bool:
+        """Asked before each piece; never true before the first, so every call gets something done."""
+        if self.seconds <= 0:
+            return False
+        if self.started is None:
+            self.started = self.now()
+            return False
+        return self.now() - self.started >= self.seconds
+
+
+EVERY = 64
+
+
+def shortlisting(entries: Iterable[Entry], *, per_anchor: Optional[int] = None, kept: Optional[dict] = None):
+    """shortlists, a piece at a time: gives (stage, done, of) after each piece and returns the lists. kept holds
+    the marks of each text it has seen."""
     cap = PER_ANCHOR if per_anchor is None else per_anchor
-    marks = {(e.kind, e.id): signals(text_of(e)) for e in entries}
+    entries, marks = list(entries), {}
+    for i, e in enumerate(entries):
+        text = text_of(e)
+        key = hashlib.sha256(text.encode("utf-8")).digest()
+        found = None if kept is None else kept.get(key)
+        if found is None:
+            found = signals(text)
+            if kept is not None:
+                kept[key] = found
+            yield "marks", i + 1, len(entries)
+        marks[(e.kind, e.id)] = found
     n, posting = len(marks), defaultdict(list)
     for ref in sorted(marks):
         for mark in marks[ref]:
             if mark[1] not in OWN_WORDS:
                 posting[mark].append(ref)
     shared: dict = defaultdict(lambda: defaultdict(list))
-    for mark, refs in posting.items():
+    for i, (mark, refs) in enumerate(posting.items()):
+        if i % (EVERY * 16) == 0:
+            yield "shared marks", i, len(posting)
         if len(refs) < 2 or not _rare(len(refs), n, mark[0]):
             continue
         for a in refs:
@@ -115,7 +155,9 @@ def shortlists(entries: Iterable[Entry], *, per_anchor: Optional[int] = None) ->
                 if a != b:
                     shared[a][b].append(mark)
     out = {}
-    for a in sorted(shared):
+    for i, a in enumerate(sorted(shared)):
+        if i % EVERY == 0:
+            yield "ties", i, len(shared)
         ties = []
         for b, reasons in shared[a].items():
             if _admit(reasons):
@@ -125,6 +167,17 @@ def shortlists(entries: Iterable[Entry], *, per_anchor: Optional[int] = None) ->
         if ties:
             out[a] = ties[:cap]
     return out
+
+
+def shortlists(entries: Iterable[Entry], *, per_anchor: Optional[int] = None, kept: Optional[dict] = None) -> dict:
+    """Per entry, the entries it shares rare marks with, strongest first. No pair is read that shares none,
+    and the store's own field and tool names are not marks."""
+    work = shortlisting(entries, per_anchor=per_anchor, kept=kept)
+    while True:
+        try:
+            next(work)
+        except StopIteration as end:
+            return end.value
 
 
 def _stamp(e: Entry) -> Any:
