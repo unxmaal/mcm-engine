@@ -284,6 +284,73 @@ def test_an_agent_is_told_the_same_through_the_adapter_as_by_the_server(binary, 
         direct.close()
 
 
+def test_the_revisions_served_are_the_ones_the_servers_own_mcp_serves():
+    import re
+
+    from mcp.shared.version import SUPPORTED_PROTOCOL_VERSIONS
+
+    source = (HOOK / "adapter.go").read_text(encoding="utf-8")
+    listed = re.search(r"var revisions = \[\]string\{([^}]*)\}", source).group(1)
+    assert re.findall(r'"([^"]+)"', listed) == sorted(SUPPORTED_PROTOCOL_VERSIONS) == REVISIONS
+
+
+def _slow_api(wait: float):
+    """An API whose calls answer after `wait` seconds, for what the adapter does while it waits."""
+    import http.server
+
+    arrived = threading.Event()
+
+    class Slow(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def _send(self, body: bytes, shape: str = ""):
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            if shape:
+                self.send_header("Mcm-Result", shape)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            self._send(json.dumps({"api": "v1", "capabilities": [], "instructions": "", "server": {"name": "slow"}}).encode())
+
+        def do_POST(self):
+            self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            arrived.set()
+            time.sleep(wait)
+            self._send(b'{"text": "late"}', "text")
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Slow)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, arrived
+
+
+def test_the_time_a_call_may_wait_is_the_setting_and_a_bad_one_is_refused(binary, tmp_path):
+    server, _ = _slow_api(3)
+    url = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        short = Adapter(binary, tmp_path / "short", {"MCM_SERVER_URL": url, "MCM_SERVER_TIMEOUT_S": "0.5"})
+        short.start()
+        late = short.tool("search", {})
+        assert late["isError"] and "MCM_SERVER_TIMEOUT_S" in late["content"][0]["text"]
+        short.close()
+        patient = Adapter(binary, tmp_path / "long", {"MCM_SERVER_URL": url, "MCM_SERVER_TIMEOUT_S": "60"})
+        patient.start()
+        assert patient.tool("search", {})["content"][0]["text"] == "late", "the same call under a longer limit is answered"
+        patient.close()
+        for bad in ("soon", "0", "-1"):
+            adapter = Adapter(binary, tmp_path / f"bad{bad}", {"MCM_SERVER_URL": url, "MCM_SERVER_TIMEOUT_S": bad})
+            first = adapter.start()
+            assert "error" in first and "MCM_SERVER_TIMEOUT_S" in first["error"]["message"], (bad, first)
+            adapter.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
 def test_a_call_the_server_would_not_run_is_an_error_the_agent_can_read(binary, tmp_path):
     with _plain(tmp_path / "a") as up:
         direct, adapter = Direct(_url(up)), Adapter(binary, tmp_path / "host", {"MCM_SERVER_URL": _url(up)})
@@ -366,34 +433,12 @@ def test_the_adapter_ends_when_its_input_closes_and_leaves_nothing_behind(binary
 @pytest.mark.skipif(os.name == "nt", reason="Windows has no SIGTERM to deliver; the host ends the adapter by closing "
                                             "its input, which the test above covers there")
 def test_the_adapter_ends_on_sigterm_with_a_call_still_out(binary, tmp_path):
-    import http.server
-
-    held = threading.Event()
-
-    class Slow(http.server.BaseHTTPRequestHandler):
-        def log_message(self, *a):
-            pass
-
-        def do_GET(self):
-            body = json.dumps({"api": "v1", "capabilities": [], "instructions": "", "server": {"name": "slow"}}).encode()
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-
-        def do_POST(self):
-            held.set()
-            time.sleep(600)
-
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Slow)
-    server.daemon_threads = True
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    server, arrived = _slow_api(600)
     try:
         adapter = Adapter(binary, tmp_path / "host", {"MCM_SERVER_URL": f"http://127.0.0.1:{server.server_address[1]}"})
         adapter.start()
         adapter.send({"jsonrpc": "2.0", "id": 50, "method": "tools/call", "params": {"name": "search", "arguments": {}}})
-        assert held.wait(20), "the call reached the server"
+        assert arrived.wait(20), "the call reached the server"
         adapter.proc.send_signal(signal.SIGTERM)
         adapter.proc.wait(timeout=20)
         assert _children(adapter.proc.pid) == [] and _files(adapter.home) == set()
@@ -488,7 +533,8 @@ def test_the_server_is_named_by_a_settings_file_or_by_the_environment(binary, tm
             adapter.close()
         adapter = Adapter(binary, home, {"MCM_SERVER_FILE": str(tmp_path / "absent.json")})
         first = adapter.start()
-        assert "error" in first and "absent.json" in first["error"]["message"], "a file that was named and is not there"
+        said = first["error"]["message"]
+        assert "absent.json" in said and "MCM_SERVER_FILE" in said, "a file that was named and is not there"
         adapter.close()
 
 

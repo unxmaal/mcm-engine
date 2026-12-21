@@ -375,17 +375,17 @@ func (a *adapter) describe(ctx context.Context) (*described, error) {
 
 func (a *adapter) wraps(ctx context.Context, name string) (bool, error) {
 	a.mu.Lock()
-	shapes := a.shapes
+	wrap, known := a.shapes[name]
 	a.mu.Unlock()
-	if shapes == nil {
-		if _, err := a.describe(ctx); err != nil {
-			return false, err
-		}
-		a.mu.Lock()
-		shapes = a.shapes
-		a.mu.Unlock()
+	if known {
+		return wrap, nil
 	}
-	return shapes[name], nil
+	if _, err := a.describe(ctx); err != nil {
+		return false, err
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.shapes[name], nil
 }
 
 func detailText(raw json.RawMessage) string {

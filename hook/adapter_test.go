@@ -504,3 +504,27 @@ func TestARedirectIsNotFollowedToAnotherPlace(t *testing.T) {
 		t.Fatal("the call was sent on to another server")
 	}
 }
+
+func TestAToolTheServerGainedSinceTheLastListIsShownInItsOwnShape(t *testing.T) {
+	var grown atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			caps := ``
+			if grown.Load() {
+				caps = `{"name":"late","description":"","arguments":{"type":"object"},"result":{"properties":{"result":{"type":"string"}},"type":"object"}}`
+			}
+			io.WriteString(w, `{"api":"v1","instructions":"","server":{"name":"fake"},"capabilities":[`+caps+`]}`)
+			return
+		}
+		replyText(w, "ok")
+	}))
+	defer srv.Close()
+	h := startHost(t, plainUpstream(t, srv.URL, time.Minute), nil)
+	h.init()
+	grown.Store(true)
+	h.send(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"late","arguments":{}}}`)
+	res := h.read()["result"].(map[string]any)
+	if res["structuredContent"] == nil {
+		t.Fatalf("a tool added after the session began lost its declared shape: %v", res)
+	}
+}
