@@ -220,6 +220,20 @@ def test_no_finding_can_change_or_retire_an_entry():
     assert rj.RELATIONS < VALID_RELATIONS and "supersedes" not in rj.RELATIONS
 
 
+NAMES = {"localhost": ["127.0.0.1"], "studio.local": ["192.168.1.9"], "studio": ["10.0.0.9"], "api.example.com": ["93.184.216.34"],
+         "gateway.example.net": ["203.0.113.5"], "studio.tail1234.ts.net": ["100.64.0.5"], "moved.local": ["93.184.216.34"]}
+
+
+@pytest.fixture(autouse=True)
+def no_network_names(monkeypatch):
+    """local is decided by the address a name has (#463); these names have the addresses given here and no test asks DNS."""
+    def resolve(host, port):
+        if host not in NAMES:
+            raise OSError("no such host")
+        return NAMES[host]
+    monkeypatch.setattr(rj, "_resolve", resolve)
+
+
 @pytest.mark.parametrize("url", ["http://127.0.0.1:4000/v1", "http://localhost:8080/v1", "http://studio.local/v1",
                                  "http://10.0.0.7:4000/v1", "http://studio:4000/v1", "http://[::1]:4000/v1"])
 def test_local_takes_an_address_on_this_machine_or_network(url):
@@ -227,7 +241,8 @@ def test_local_takes_an_address_on_this_machine_or_network(url):
     assert callable(judge) and identity == "local:m1"
 
 
-@pytest.mark.parametrize("url", ["https://api.example.com/v1", "http://8.8.8.8/v1", "https://gateway.example.net/v1"])
+@pytest.mark.parametrize("url", ["https://api.example.com/v1", "http://8.8.8.8/v1", "https://gateway.example.net/v1",
+                                 "http://moved.local/v1", "http://unknown.lan/v1"])
 def test_local_refuses_an_address_off_the_network_and_names_hosted(url):
     with pytest.raises(rj.JudgeError, match="hosted"):
         rj.make_judge("local", {"MCM_RUMINATE_JUDGE_URL": url, "MCM_RUMINATE_JUDGE_MODEL": "m1"})
