@@ -6,6 +6,8 @@ versioning.
 
 ## [Unreleased]
 
+## [5.5.0] — 2026-12-21
+
 ### Security
 - **The stdlib admin UI beyond loopback, its actor, its numbers and its body** (#475, review
   of #484). Beyond loopback it needs `MCM_ALLOWED_HOSTS` or `MCM_PUBLIC_URL`, refuses any
@@ -316,6 +318,9 @@ versioning.
   cap is now passed to the search as an argument.
 
 ### Changed
+- **The gauntlet pin is v0.3.9** (#487). The backlog is `tests/gauntlet/backlog.txt`, compared
+  with its merge base, so the jobs that run it check out the whole history. A shallow
+  checkout fails with a line naming the fix.
 - **The hook's own calls go to the server's API when the machine has server
   settings** (#441): `MCM_SERVER_URL`, or a settings file that exists, a pairing
   included. `MCM_MCP_URL` and the `url` in `.mcp.json` are used only when there
