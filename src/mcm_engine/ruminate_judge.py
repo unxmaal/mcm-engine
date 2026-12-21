@@ -190,6 +190,10 @@ class _Asker:
         key, revs = _pair(problem, note)
         return self.remembered.get(key) == ("no", *revs)
 
+    def asks(self, problem, note) -> bool:
+        """The pair would be put to the model, were there room."""
+        return self.ask is not None and askable(problem, note) and not self.knows(problem, note)
+
     def answers(self, problem, note, tie) -> Optional[bool]:
         """True for a yes, False when the no-model rule may decide the pair, None while it waits for the model."""
         if self.ask is None or not askable(problem, note):
@@ -299,12 +303,14 @@ def run(source, ask: Optional[Callable[[dict], str]], identity: str, *, project:
         ref = (anchor.kind, anchor.id)
         ties, room = [], PACKET_CANDIDATES
         for t in lists[ref]:
-            if (ref, t.ref) in tied:
+            other = by_ref[t.ref]
+            # A pair the model is still to answer is decided on the problem's turn, never from the note's side.
+            if (ref, t.ref) in tied or asker.asks(other, anchor):
                 continue
-            # A pair already answered no costs the model nothing, so it does not use up the packet (#421).
-            if not asker.knows(anchor, by_ref[t.ref]):
+            # Only a question to the model uses up the packet (#421); the rest of the shortlist is still read (#426).
+            if asker.asks(anchor, other):
                 if not room:
-                    break
+                    continue
                 room -= 1
             ties.append(t)
         if not ties:
