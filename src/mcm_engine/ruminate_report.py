@@ -58,7 +58,7 @@ class _Same:
     def same(self, a, b, tie) -> Optional[str]:
         """Why the pair is proposed, "" when it is not, None when it could not be read."""
         ta, tb = ruminate.text_of(a), ruminate.text_of(b)
-        alike = dedup.pair_similarity(ta, tb, signature=self._sig)
+        alike = dedup.pair_similarity(ta, tb, signature=self._sig, kept=self.sigs)
         if alike is not None and alike >= dedup.NEAR_DUPLICATE:
             return f"dedup {alike:.2f}"
         if self.ask is None:
