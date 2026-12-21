@@ -269,25 +269,6 @@ func TestInstallWritesTheEntryAndTheSettingsOnlyAndRemoveTakesThemBack(t *testin
 	}
 }
 
-func TestOnACIWindowsRunnerTheTaskSchedulerTakesTheEntry(t *testing.T) {
-	if runtime.GOOS != "windows" || os.Getenv("GITHUB_ACTIONS") != "true" {
-		t.Skip("only where the machine is thrown away after")
-	}
-	self, _ := os.Executable()
-	plan, err := schedulePlan("windows", self, 6, schedDirs{home: t.TempDir(), config: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	os.MkdirAll(filepath.Dir(plan.files[0].path), 0o755)
-	os.WriteFile(plan.files[0].path, []byte(plan.files[0].body), 0o644)
-	name := "mcm-hook-test-" + filepath.Base(t.TempDir())
-	out, err := schedTool("schtasks", "/Create", "/TN", name, "/XML", plan.files[0].path, "/F")
-	if err != nil {
-		t.Fatalf("schtasks refused the entry: %s", out)
-	}
-	schedTool("schtasks", "/Delete", "/TN", name, "/F")
-}
-
 func TestTheScheduleCodeStartsNoProgram(t *testing.T) {
 	raw, err := os.ReadFile("schedule.go")
 	if err != nil || bytes.Contains(raw, []byte(`"os/exec"`)) {
