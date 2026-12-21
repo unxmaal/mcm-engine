@@ -1054,3 +1054,14 @@ reads `entries` and consults it for visibility, rank terms and the hit text.
   that sets a path back to nothing.
 - `schema.py`: unchanged in count. Schema 30 adds the `link_use` table to the
   `CORE_SCHEMA` text, so the v29→v30 migration has no statement of its own.
+
+## Addendum: the admin mark (issue #475)
+
+- `schema.py`: 80 → 81. Schema 31 adds `clients.admin` (0 unless set): the
+  column is in the `CORE_SCHEMA` text for a new store, and the v30→v31
+  migration is one ALTER for an older one.
+- `adapters/sqlite/storage.py` and `adapters/postgres/storage.py`: unchanged
+  in count. `set_client_admin` runs its UPDATE through the helper the other
+  client writes share, and `copy_client` carries the column in the INSERT it
+  already had. Postgres adds the column with `ADD COLUMN IF NOT EXISTS` in
+  its DDL list.

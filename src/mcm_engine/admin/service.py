@@ -11,6 +11,55 @@ from typing import Any, Optional
 
 from .. import hierarchy
 from ..backends import EntityType, RuleRow
+from ..identity import LOCAL_NAMES
+
+
+#: The header a write must carry. A page on another site cannot add it without a preflight, which is never answered.
+MARK = "x-mcm-admin"
+PAGE_HEADERS = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY",
+                "Content-Security-Policy": "frame-ancestors 'none'", "Referrer-Policy": "no-referrer"}
+
+
+def truthy(v: str) -> bool:
+    return v.strip().lower() in ("1", "true", "yes", "on")
+
+
+def importance_of(body: dict) -> Any:
+    """A numeric string from a form field becomes a number; anything else is left for the storage layer to refuse."""
+    importance = body.get("importance")
+    if isinstance(importance, str) and importance.strip():
+        try:
+            return int(importance)
+        except ValueError:
+            pass
+    return importance
+
+
+def host_name(host: str) -> str:
+    """The name in a Host header, without its port and without the brackets of an IPv6 address."""
+    host = (host or "").strip().lower()
+    if host.startswith("["):
+        return host[1:].split("]", 1)[0]
+    return host.rsplit(":", 1)[0] if host.count(":") == 1 else host
+
+
+def host_refusal(headers: Any) -> str:
+    """Why a request to an admin UI on this machine is refused: its Host is not a name of this machine (DNS rebinding)."""
+    if host_name(headers.get("host", "")) in LOCAL_NAMES:
+        return ""
+    return "this admin UI is served on this machine only; open it as http://127.0.0.1:PORT/"
+
+
+def write_refusal(headers: Any) -> str:
+    """Why a state-changing request is refused, or nothing (#482). ``headers`` has lower-case names."""
+    if headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
+        return "a change is sent as application/json"
+    if headers.get(MARK) != "1":
+        return "a change carries the X-Mcm-Admin header, which the admin page sets"
+    origin, host = headers.get("origin"), headers.get("host", "")
+    if origin is not None and (not host or origin.lower() not in (f"http://{host.lower()}", f"https://{host.lower()}")):
+        return "a change comes from the admin page itself, not from another site"
+    return ""
 
 
 def _vocab() -> dict:

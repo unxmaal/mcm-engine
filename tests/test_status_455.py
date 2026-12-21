@@ -127,7 +127,7 @@ def test_no_address_and_no_name_of_a_client_machine_is_in_the_report(tmp_path):
     said = json.loads(ran.stdout)
     assert set(said["paths"]) == {"paired", "plain_remote", "plain_local"}
     assert all(set(v) == {"requests", "last_seen_at", "since"} for v in said["paths"].values())
-    assert set(said["clients"]) == {"registry", "paired", "revoked", "last_seen_at"}
+    assert set(said["clients"]) == {"registry", "paired", "revoked", "admin", "last_seen_at"}
 
 
 def test_status_of_a_running_server_and_of_one_that_is_stopped(tmp_path):

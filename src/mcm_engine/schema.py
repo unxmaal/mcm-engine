@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from .db import KnowledgeDB, log
 
-CORE_VERSION = 30
+CORE_VERSION = 31
 
 # Unified entries (issue #179, 4.0 program #176): additive expand-step tables
 # beside the four legacy tables. One row per (kind, id); facets_json carries
@@ -583,7 +583,8 @@ CREATE TABLE IF NOT EXISTS clients (
     spki TEXT NOT NULL UNIQUE,
     enrolled_at INTEGER NOT NULL,
     last_seen_at INTEGER,
-    revoked_at INTEGER
+    revoked_at INTEGER,
+    admin INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS pairing_tokens (
@@ -1148,6 +1149,13 @@ def _migrate_v29_to_v30(db: KnowledgeDB) -> None:
     log("Migration v29->v30: link_use table (applied via CORE_SCHEMA)")
 
 
+def _migrate_v30_to_v31(db: KnowledgeDB) -> None:
+    """v30 -> v31: clients.admin, who may be shown the admin pages (issue #475)."""
+    log("Migration v30->v31: clients.admin")
+    if not _has_column(db, "clients", "admin"):
+        db.execute_write("ALTER TABLE clients ADD COLUMN admin INTEGER NOT NULL DEFAULT 0")
+
+
 def _migrate_v24_to_v25(db: KnowledgeDB) -> None:
     """v24 -> v25: the quarantine table (issue #275), applied via CORE_SCHEMA. The
     storage adapter moves any recalled rule into it and renews the triggers."""
@@ -1191,6 +1199,7 @@ _MIGRATIONS = [
     (27, 28, _migrate_v27_to_v28),
     (28, 29, _migrate_v28_to_v29),
     (29, 30, _migrate_v29_to_v30),
+    (30, 31, _migrate_v30_to_v31),
 ]
 
 

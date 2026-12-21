@@ -594,6 +594,25 @@ settings as `mcm-hook mcp` (the pairing first) and never opens the database.
 | 6 | another run of yours holds the lock |
 | 7 | the lock could not be taken: no config directory, or its file could not be opened |
 
+### The admin pages from a client: `mcm-hook admin`
+
+The admin pages (the rules grid and the graph) are served on the encrypted port to a paired
+client that the server has marked for them. Pairing alone does not show them.
+
+```sh
+mcm-engine clients admin laptop        # on the server; --off takes it back, `clients list` shows it
+mcm-hook admin                         # on that client; prints http://127.0.0.1:PORT/ and serves until stopped
+```
+
+`mcm-hook admin` listens on this machine's loopback only (`--port N` fixes the port, the
+default lets the system choose) and passes the admin pages, and nothing else of the server,
+over the paired link. The browser talks to 127.0.0.1; it holds no key, token or cookie. A
+request that names another host, comes from another site, or changes a rule without the
+page's own header is refused before anything is sent. Clearing the mark or revoking the
+client ends access at its next request; stopping the command closes the address. Any
+program of any user on the client machine can reach that address while the command runs,
+as with `ssh -L`. A change made this way is logged under the client's name.
+
 ### As a container
 
 ```bash
@@ -745,6 +764,7 @@ find_duplicate_rules / find_conflicting_rules   →   review   →   supersede_r
 | `mcm-engine run` | Run the MCP server over **stdio** (the spawn flow). |
 | `mcm-engine serve` | Run the **HTTP/SSE** daemon (`--host/--port/--transport/--allowed-host`). |
 | `mcm-engine admin` | Serve the **admin tuning UI** — editable rules grid + structure graph (`--host/--port`). |
+| `mcm-engine clients admin NAME` | Let a paired client see the admin pages through `mcm-hook admin` (`--off` clears it). |
 | `mcm-engine init --project NAME` | Scaffold `mcm-engine.yaml` and `.claude/knowledge.db`. |
 | `mcm-engine hook` | The PreToolUse enforcement hook (reads one event on stdin). |
 | `mcm-engine session-start` | The SessionStart hook (prints resume context as `additionalContext`). |
@@ -1224,7 +1244,8 @@ Plain HTTP now stays inside the container, for its health check. `status` ends w
 with plain HTTP open beyond the container, and makes `mcm-hook` refuse an `http://` address
 on another machine. It covers every listener: with it on, the admin UI's container does not
 start either, because inside a container it has to listen beyond loopback to be published at
-all, and it has no login. So this step leaves that container out:
+all, and it has no login. So this step leaves that container out; the admin pages are then
+reached from a paired client with [`mcm-hook admin`](#the-admin-pages-from-a-client-mcm-hook-admin):
 
 <!-- steps: upgrade-try-6 -->
 ```sh

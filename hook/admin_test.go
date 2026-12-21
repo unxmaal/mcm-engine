@@ -182,7 +182,7 @@ func TestAdminForwardsTheAdminPagesAndNothingElse(t *testing.T) {
 	for _, path := range []string{"/api/v1/capabilities", "/api/v1/call/search", "/mcp", "/admin/", "/admin/api/rules", "/healthz",
 		"/api/rules/../../api/v1/capabilities", "/api/rules/..%2f..%2fmcp", "/%2e%2e/mcp", "//api/rules", "/api/rules/",
 		"/api/rules/7/metadata/x", "/api/rules/x/metadata", "/api/graph/../../mcp", "/?next=/mcp", "/graph?x=1",
-		"http://127.0.0.1:1/api/rules", "/api/rules;x", "/API/RULES", "/api/rules%00"} {
+		"http://127.0.0.1:1/api/rules", "/api/rules;x", "/API/RULES", "/api/rules%00", "/api/%72ules", "/%67raph"} {
 		for _, method := range []string{"GET", "POST"} {
 			head := map[string]string{}
 			if method == "POST" {

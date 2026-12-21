@@ -421,10 +421,12 @@ class ClientRow:
     enrolled_at: int
     last_seen_at: Optional[int] = None
     revoked_at: Optional[int] = None
+    #: May be shown the admin pages over the paired link (#475); off until set.
+    admin: bool = False
 
     @classmethod
     def of(cls, row: Any) -> "ClientRow":
-        return cls(**{f.name: row[f.name] for f in fields(cls)})
+        return cls(**{**{f.name: row[f.name] for f in fields(cls)}, "admin": bool(row["admin"])})
 
 
 #: The paths a request is counted under (#455): the paired link, plain HTTP from another machine, plain HTTP from this one.
@@ -817,6 +819,11 @@ class StorageBackend(Protocol):
         ...
 
     def rename_client(self, client_id: int, name: str) -> bool: ...
+
+    def set_client_admin(self, client_id: int, on: bool) -> bool:
+        """True when this call changed the mark; False when it was already so or the client is unknown."""
+        ...
+
     def touch_client(self, client_id: int, now: int) -> None: ...
 
     def copy_client(self, row: ClientRow) -> None:

@@ -54,7 +54,9 @@ def admin_refusal(host: str, on: Optional[bool] = None) -> str:
     if not on or host in identity.LOCAL_NAMES:
         return ""
     return (f"the admin UI is plain HTTP with no login, and it is not served beyond this machine ({SWITCH} is on, "
-            f"the default from {identity.PLAIN_OFF_RELEASE}); --host {host} would open it there. Start it with "
+            f"the default from {identity.PLAIN_OFF_RELEASE}); --host {host} would open it there. The admin pages are "
+            "served over the paired link in its place: `mcm-engine clients admin NAME` marks a paired client, and "
+            "`mcm-hook admin` on that client opens them at an address of its own machine. Or start this one with "
             "--host 127.0.0.1 (or MCM_ADMIN_HOST=127.0.0.1) and reach it from another machine through a connection "
             "that is already encrypted: `ssh -L 8090:127.0.0.1:8090 SERVER`, or in Kubernetes "
             "`kubectl port-forward POD 8090`, then open http://127.0.0.1:8090.")
@@ -66,7 +68,9 @@ def admin_warning(host: str) -> str:
         return ""
     return (f"the admin UI is listening on {host}, beyond this machine, as plain HTTP with no login: anyone who can "
             f"reach the port can read and change the rules. From {identity.PLAIN_OFF_RELEASE} it is refused there. "
-            "Start it with --host 127.0.0.1 and reach it through `ssh -L` or `kubectl port-forward`.")
+            "A web page open in a browser that can reach it can do the same by pointing a name at it. Use "
+            "`mcm-hook admin` on a paired client (`mcm-engine clients admin NAME` first), or start it with "
+            "--host 127.0.0.1 and reach it through `ssh -L` or `kubectl port-forward`.")
 
 
 def _local(host: Any) -> bool:

@@ -121,6 +121,7 @@ def gather(storage: Any, home: Path, *, port: int, tls_port: int, version: str, 
         "clients": {"registry": Capability.CLIENT_REGISTRY in capabilities,
                     "paired": sum(1 for r in rows if r.revoked_at is None),
                     "revoked": sum(1 for r in rows if r.revoked_at is not None),
+                    "admin": sum(1 for r in rows if r.revoked_at is None and r.admin),
                     "last_seen_at": max(seen) if seen else None},
         "paths": paths, "now": at,
     }
@@ -176,9 +177,10 @@ def next_step(said: dict) -> Step:
     admin = said["listeners"].get("admin", {})
     if admin.get("up") and admin.get("beyond_this_machine"):
         return Step(f"the admin UI on port {admin['port']} is open beyond this machine as plain HTTP with no login. "
-                    "Stop it, and start it with --host 127.0.0.1 (or MCM_ADMIN_HOST=127.0.0.1); reach it from "
-                    f"another machine with `ssh -L` or `kubectl port-forward`. {release} refuses to start it "
-                    "anywhere else.")
+                    "Stop it, and reach the admin pages over the paired link: `mcm-engine clients admin NAME` here, "
+                    "then `mcm-hook admin` on that client. Or start it with --host 127.0.0.1 (or "
+                    "MCM_ADMIN_HOST=127.0.0.1) and reach it with `ssh -L` or `kubectl port-forward`. "
+                    f"{release} refuses to start it anywhere else.")
     return Step(f"nothing. Every client that connects is paired, and this installation is ready for {release}.", True)
 
 
@@ -204,6 +206,16 @@ def _span(gap: int) -> str:
 
 def _ago(now: int, then: Optional[int]) -> str:
     return f"{_span(max(0, now - then))} ago" if then else "never"
+
+
+def admin_line(said: dict) -> str:
+    """How the admin pages are reached over the paired link, and by how many clients (#475)."""
+    marked = said["clients"].get("admin", 0)
+    if marked:
+        return (f"Admin pages: shown to {marked} paired client{'' if marked == 1 else 's'}, each with `mcm-hook admin` "
+                "on its own machine. `mcm-engine clients list` says which.")
+    return ("Admin pages: shown to no client. `mcm-engine clients admin NAME` lets a paired client see them; "
+            "on that machine `mcm-hook admin` opens them.")
 
 
 def render(said: dict) -> str:
@@ -235,6 +247,8 @@ def render(said: dict) -> str:
                      "it is served on this machine only.")
     elif admin.get("up"):
         lines.append(f"Admin UI port {admin['port']}: up, on this machine only")
+    if clients.get("registry", True) and clients.get("paired"):
+        lines.append(admin_line(said))
     if not ident["pin"]:
         lines.append(f"Server key: none yet in {ident['dir']}; the server makes it on its first start")
     elif ident["survives_restart"]:

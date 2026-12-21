@@ -40,9 +40,10 @@ identity.ensure(home)
 text = clients.new_pairing(storage, home, url="https://kb.example:8443", name="kept")
 key = ec.generate_private_key(ec.SECP256R1())
 csr = x509.CertificateSigningRequestBuilder().subject_name(x509.Name([])).sign(key, hashes.SHA256())
-clients.enroll(storage, home, token=clients.parse_pairing(text).token,
-               csr=csr.public_bytes(serialization.Encoding.PEM).decode("ascii"))
-print(f"store at schema {CORE_VERSION}, one client paired")
+said = clients.enroll(storage, home, token=clients.parse_pairing(text).token,
+                      csr=csr.public_bytes(serialization.Encoding.PEM).decode("ascii"))
+storage.set_client_admin(said["client"]["id"], True)
+print(f"store at schema {CORE_VERSION}, one client paired and marked for the admin pages")
 PY
 
 docker run -d --name "$tag-old" --network "$net" ${platform:+--platform "$platform"} -p 127.0.0.1::8080 \
@@ -89,9 +90,11 @@ PY
 version=$(docker exec "$tag-pg" psql -U mcm -d mcm -Atc "SELECT version FROM _mcm_versions WHERE component = 'core'")
 kept=$(docker exec "$tag-pg" psql -U mcm -d mcm -Atc "SELECT count(*) FROM clients WHERE name = 'kept'")
 [ "$kept" = "1" ] || { echo "the client registry did not survive the older image: $kept rows" >&2; exit 1; }
+marked=$(docker exec "$tag-pg" psql -U mcm -d mcm -Atc "SELECT admin FROM clients WHERE name = 'kept'")
+[ "$marked" = "1" ] || { echo "the client's admin mark did not survive the older image: $marked" >&2; exit 1; }
 if docker logs "$tag-old" 2>&1 | grep -ci "traceback" >/dev/null; then
   docker logs "$tag-old" >&2
   echo "$image logged a traceback on the migrated store" >&2
   exit 1
 fi
-echo "older image ok: $image serves a store at schema $version; the client registry is intact"
+echo "older image ok: $image serves a store at schema $version; the client registry and its admin mark are intact"

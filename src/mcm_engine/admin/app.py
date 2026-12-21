@@ -33,13 +33,13 @@ def _load_index() -> str:
     return _load_static("index.html")
 
 
-def _truthy(v: str) -> bool:
-    return v.strip().lower() in ("1", "true", "yes", "on")
+_truthy = service.truthy
 
 
-def make_handler(storage, *, index_html: str | None = None, graph_html: str | None = None):
+def make_handler(storage, *, index_html: str | None = None, graph_html: str | None = None, local: bool = False):
     """Build a request handler class bound to ``storage``. The static pages are
-    read once at construction (override in tests)."""
+    read once at construction (override in tests). ``local``: served on this
+    machine only, so a Host that names another is refused (#482)."""
     html = index_html if index_html is not None else _load_index()
     graph = graph_html if graph_html is not None else _load_static("graph.html")
 
@@ -53,6 +53,8 @@ def make_handler(storage, *, index_html: str | None = None, graph_html: str | No
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Mcm-Listener", "admin")  # `mcm-engine status` tells this port from another program's
+            for name, value in service.PAGE_HEADERS.items():
+                self.send_header(name, value)
             self.end_headers()
             if self.command != "HEAD":
                 self.wfile.write(body)
@@ -60,10 +62,21 @@ def make_handler(storage, *, index_html: str | None = None, graph_html: str | No
         def _json(self, status: int, obj: dict) -> None:
             self._send(status, json.dumps(obj).encode("utf-8"), "application/json")
 
+        def _refused(self, *checks) -> bool:
+            headers = {k.lower(): v for k, v in self.headers.items()}
+            for check in checks:
+                why = check(headers) if check else ""
+                if why:
+                    self._json(403, {"error": why})
+                    return True
+            return False
+
         def do_GET(self) -> None:
             parsed = urlparse(self.path)
             if parsed.path in ("/healthz", "/readyz"):
                 self._json(200, {"status": "ok"})
+                return
+            if self._refused(service.host_refusal if local else None):
                 return
             if parsed.path in ("/", "/index.html"):
                 self._send(200, html.encode("utf-8"), "text/html; charset=utf-8")
@@ -111,28 +124,23 @@ def make_handler(storage, *, index_html: str | None = None, graph_html: str | No
             if not m:
                 self._json(404, {"error": "not found"})
                 return
+            if self._refused(service.host_refusal if local else None, service.write_refusal):
+                return
             rule_id = int(m.group(1))
             length = int(self.headers.get("Content-Length") or 0)
             raw = self.rfile.read(length) if length else b"{}"
             try:
                 body = json.loads(raw or b"{}")
             except json.JSONDecodeError:
+                body = None
+            if not isinstance(body, dict):
                 self._json(400, {"error": "invalid JSON body"})
                 return
-
-            importance = body.get("importance")
-            # Tolerate a numeric string from a form field; leave validation to
-            # the storage layer for anything it can't cleanly coerce.
-            if isinstance(importance, str) and importance.strip():
-                try:
-                    importance = int(importance)
-                except ValueError:
-                    pass
 
             status, resp = service.apply_metadata(
                 storage,
                 rule_id,
-                importance=importance,
+                importance=service.importance_of(body),
                 scope=body.get("scope"),
                 kind=body.get("kind"),
                 category=body.get("category"),
@@ -143,8 +151,9 @@ def make_handler(storage, *, index_html: str | None = None, graph_html: str | No
     return Handler
 
 
-def make_server(storage, *, host: str = "127.0.0.1", port: int = 8090) -> ThreadingHTTPServer:
-    return ThreadingHTTPServer((host, port), make_handler(storage))
+def make_server(storage, *, host: str = "127.0.0.1", port: int = 8090, local: bool | None = None) -> ThreadingHTTPServer:
+    local = host in service.LOCAL_NAMES if local is None else local
+    return ThreadingHTTPServer((host, port), make_handler(storage, local=local))
 
 
 def serve(config=None, *, host: str = "0.0.0.0", port: int = 8090) -> None:
