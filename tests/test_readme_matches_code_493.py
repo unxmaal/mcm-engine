@@ -370,7 +370,7 @@ def _releases() -> set:
 
 
 def _top_level() -> set:
-    return {p.name for p in REPO.iterdir() if not p.name.startswith(".git")}
+    return {p.name for p in REPO.iterdir() if not p.name.startswith(".") and p.name != "tmp"}
 
 
 def _schema() -> int:
