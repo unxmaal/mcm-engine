@@ -1223,12 +1223,17 @@ def cmd_hook_bench(args):
             cmd = [str(Path(args.dist) / hookbin.asset_name(*hookbin.host_target()))]
         else:
             cmd = shlex.split(args.hook_cmd) if args.hook_cmd else [sys.executable, "-m", "mcm_engine.cli"]
-        rep = hookbin.bench(cmd, runs=args.runs, cognition=args.cognition)
+        rep = (hookbin.bench_link(cmd, runs=args.runs) if args.link
+               else hookbin.bench(cmd, runs=args.runs, cognition=args.cognition))
     except hookbin.HookBinaryError as e:
         print(f"hook-bench: {e}", file=sys.stderr)
         sys.exit(2)
-    print(json.dumps(rep) if args.json
-          else hookbin.format_bench(rep, args.budget_ms, hookbin.start_ms(cmd, runs=args.runs)))
+    if args.json:
+        print(json.dumps(rep))
+    elif args.link:
+        print(hookbin.format_link(rep, args.budget_ms))
+    else:
+        print(hookbin.format_bench(rep, args.budget_ms, hookbin.start_ms(cmd, runs=args.runs)))
     sys.exit(1 if args.budget_ms is not None and hookbin.over_budget(rep, args.budget_ms) else 0)
 
 
@@ -2669,6 +2674,8 @@ def main():
     hn_parser.add_argument("--json", action="store_true")
     hn_parser.add_argument("--cognition", action="store_true",
                            help="also time the prepared prompt hook with MCM_COGNITION off and live (Go hook, #301)")
+    hn_parser.add_argument("--link", action="store_true",
+                           help="time one event that asks a server it starts: over the MCP address and over a pairing (#445)")
     hn_parser.set_defaults(func=cmd_hook_bench)
 
     ih_parser = subparsers.add_parser(

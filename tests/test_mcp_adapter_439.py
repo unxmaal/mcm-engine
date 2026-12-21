@@ -531,6 +531,12 @@ def test_the_server_is_named_by_a_settings_file_or_by_the_environment(binary, tm
             first = adapter.start()
             assert "error" in first and says in first["error"]["message"], (body, first)
             adapter.close()
+        # #445: while this user's own file cannot be read as settings, nothing else is tried.
+        adapter = Adapter(binary, home, {"MCM_SERVER_URL": _url(up)})
+        first = adapter.start()
+        assert "error" in first and "No server is called" in first["error"]["message"], first
+        adapter.close()
+        (where / "server.json").unlink()
         adapter = Adapter(binary, home, {"MCM_SERVER_FILE": str(tmp_path / "absent.json")})
         first = adapter.start()
         said = first["error"]["message"]

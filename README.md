@@ -286,17 +286,42 @@ certificate.
 1. **On the server**, run `mcm-engine pair --name laptop`. It prints one line that starts
    `mcm-pair-v1.`. That line works once, for ten minutes (`--ttl MINUTES` changes that),
    and it is a password until it is used.
-2. **On the client**, run `mcm-hook pair` and paste the line when it asks. Never put the
-   line on a command line: other programs on the machine can read those.
-3. **Back on the server**, `mcm-engine clients list` shows the client by the name you gave.
+2. **On the client**, run `mcm-hook pair` and paste the line when it asks (or pipe it in:
+   `ssh server mcm-engine pair --name laptop | mcm-hook pair`). It ends with one line that
+   says the link works. Never put the line on a command line: other programs on the
+   machine can read those, and `mcm-hook` refuses it there.
+3. **Check it**, any time: `mcm-hook status` says where the server is, whether its key is
+   the one you paired with, and whether this machine is accepted. It exits 0 only when all
+   three hold.
 
-That is all. Some things worth knowing afterwards:
+That is all. The agent's `.mcp.json` then needs no address and no token, only the command
+(`"command": "mcm-hook", "args": ["mcp"]`), and the hook's own calls use the same pairing.
+Some things worth knowing afterwards:
 
-- `mcm-hook pair` is the client half and arrives with the next step of #422. This release
-  has the server half: the pairing string, enrollment, and the check on every request.
-  Until then `mcm-hook mcp` (below) is turned away by the encrypted port with `401
-  client_certificate_required`, and is used with a server on the same machine over
-  `http://127.0.0.1:8080`.
+- **What is kept on the client.** Under `mcm-hook/` in the user's configuration directory
+  (`~/.config` on Linux, `~/Library/Application Support` on macOS, `%AppData%` on Windows):
+  `server.json` (the server's address, its key pin, and which key is this machine's; no
+  secret) and `clients/ID/client.key` and `client.crt`. The key is made on this machine,
+  never leaves it and is never shown. Only your user can open it: mode 0600 in a 0700
+  directory on Linux and macOS, an access list with your user alone on Windows. Before the
+  key is used, it and every directory above it up to `mcm-hook/` are checked: one found
+  open to others is closed to them, and if that cannot be done the key is not used.
+- **Pairing again.** `mcm-hook pair` on a machine that is already paired asks first; when
+  the line is piped in it wants `mcm-hook pair --replace`. The old pairing stays in use
+  until one call over the new one has been answered, and one rename of `server.json` makes
+  the change, so a crash or a power cut at any point leaves the old pairing or the new
+  one, never half of each. Each pairing makes a new key.
+- **When pairing fails.** A line that was used, has run out, or is not a pairing line gets
+  one sentence saying so, and nothing on the machine changes. If the reply was lost on the
+  way, make a new line on the server and pair again; `mcm-engine clients revoke` removes
+  the entry that never reached the client.
+- **`mcm-hook unpair`** removes this machine's key, certificate and settings, and nothing
+  else: only files `mcm-hook pair` wrote, by the names it gave them. A settings file it
+  cannot read as a pairing is left alone. The server still lists the client: remove it
+  there with `mcm-engine clients revoke NAME`.
+- **A server whose key changed** stops everything: `pair`, `status`, `mcp` and the hook's
+  calls all refuse it with one message, nothing is sent to it, and there is no switch to
+  go on anyway. If you replaced the key on purpose, pair again.
 - `pair` puts the server's address in the line. It uses `MCM_PUBLIC_URL` if set, else
   `--url https://host:port`, else a guess from this machine's network, and says which on
   the screen. In a container the guess is wrong: set `MCM_PUBLIC_URL`, and run it as
@@ -349,12 +374,27 @@ ends when the host closes its input or stops it. In `.mcp.json`:
 }
 ```
 
-- **Where the server is.** `MCM_SERVER_URL` and `MCM_SERVER_PIN`, as above, or one file for
-  every project: `mcm-hook/server.json` under the user's configuration directory
-  (`~/.config` on Linux, `~/Library/Application Support` on macOS, `%AppData%` on Windows),
-  holding `{"url": "...", "pin": "sha256:..."}`. `MCM_SERVER_FILE` names another file. The
-  file holds no secret. A member this version does not know is refused, not skipped. Where
-  the server asks for a bearer token, `MCM_MCP_TOKEN` is sent, after the key is checked.
+- **Where the server is.** Once this user is paired (`mcm-hook/server.json` under the
+  user's configuration directory, written by `mcm-hook pair`), that pairing is the only
+  source of the server's address, its pin and this machine's credentials, for `mcm-hook
+  mcp` and for the hook's own calls. `MCM_SERVER_URL`, `MCM_SERVER_PIN`,
+  `MCM_SERVER_FILE`, `MCM_MCP_URL`, their plugin option forms, any `url` in `.mcp.json`
+  and `MCM_MCP_TOKEN` are then not used; one that is set is named once on stderr and by
+  `mcm-hook status`, never with its value. A paired client is never sent a bearer token.
+  On a paired machine the `env` block above is left out.
+  With no pairing, in this order: `MCM_SERVER_URL` and `MCM_SERVER_PIN`, as above; else
+  the file `MCM_SERVER_FILE` names; else `mcm-hook/server.json` written by hand as
+  `{"url": "...", "pin": "sha256:..."}`. `MCM_MCP_TOKEN` is sent as a bearer token where
+  the server asks for one, after the key is checked. A member of the file this version
+  does not know is refused, not skipped.
+  If it cannot be told whether this user is paired (no home or configuration directory in
+  the environment, or a `server.json` there that cannot be read as one), no server is
+  called at all and the reason is given.
+- **A pairing kept somewhere else.** `mcm-hook pair --file PATH`, `status --file PATH` and
+  `unpair --file PATH` keep, check and remove a pairing in a file you name, with its key
+  beside it. The commands take the path as an argument and do not read `MCM_SERVER_FILE`.
+  Such a pairing is used by `mcm-hook mcp` and the hook only when `MCM_SERVER_FILE` names
+  it and this user has no pairing of their own.
 - **What is checked.** `https://` with a pin: the server must hold the pinned key, and
   nothing else about its certificate is looked at. `https://` with no pin: the certificate
   is checked against public authorities in the usual way. `http://` is accepted for
@@ -376,10 +416,22 @@ ends when the host closes its input or stops it. In `.mcp.json`:
   what an agent sent.
 
 The URL form (`"type": "http", "url": "http://host:8080/mcp"`) still works in this release
-and may stay in `.mcp.json` beside or in place of the command form. The hook's own calls,
-made when a session starts or a tool fails, still go to `MCM_MCP_URL` or to the `url` in
-`.mcp.json`. A project that keeps only the command form must set `MCM_MCP_URL` for them
-(#441).
+and may stay in `.mcp.json` beside or in place of the command form.
+
+**The hook's own calls** (made when a session starts, a tool fails or a prompt arrives) go
+to one place, chosen in this order and never mixed:
+
+1. this user's pairing, and then nothing below is looked at;
+2. else the server's API, over the same client `mcm-hook mcp` uses, when the machine has
+   other server settings: `MCM_SERVER_URL`, or a settings file that exists;
+3. else `MCM_MCP_URL`;
+4. else the first `url` in the project's `.mcp.json`.
+
+Settings that exist and cannot be used (a changed server key, a revoked client, a broken
+file) stop the hook's calls; they are never retried lower down the list. The reason is written once
+to stderr and the tool call goes ahead. Over the API an event is one request where the MCP
+address took four; `mcm-engine hook-bench --link` starts a server, pairs with it and times
+both.
 
 ### As a container
 
@@ -545,7 +597,7 @@ find_duplicate_rules / find_conflicting_rules   →   review   →   supersede_r
 | `mcm-engine cognition status \| report \| feedback \| clean` | Operator tools for unprompted observations (#301), all local. `status [--cwd DIR]` says whether the project is wired, the mode, the project name a scan sends, the KB host, the last scan and notice, the budget left and the latest reason for silence; it prints no secret and writes nothing. `report [--since 7d] [--producer P] [--json]` reads the hook's events: prompts seen, eligible and skipped by reason, scans by status, notices per 100 prompts and per session, scan time, bytes emitted, feedback; a rate over nothing prints "unavailable". `feedback NOTICE_ID helpful\|irrelevant\|disruptive\|wrong\|stale\|dismissed` records a label; `dismissed` also stops the hook repeating that fact. `clean [--yes]` previews, then removes the local cognition files and events. `hook-outcomes` labels each observation `opened`, `not_opened` or `unknown` by whether its entries were fetched in the next five calls. |
 | `mcm-engine hook-fixes TRANSCRIPT... --hook-cmd BIN` | Replays real transcripts through the Go hook and lists the fixes it sees (#299): a check that failed, a change, then the same check passing. Prints how many were stored within reach and how many had the error reported first. `--sample N --windows M --out FILE` writes detections and plain stretches of transcript for a reader to label; `--labels FILE` scores the hook against those labels, and `--min-recall` / `--max-false` exit 1 when it falls short. |
 | `mcm-engine hook-build [--out DIR] [--host-only]` | Cross-compile the Go hook in `hook/` to `mcm-hook-<os>-<arch>` for Linux, macOS and Windows on amd64 and arm64, and write `SHA256SUMS`. Needs Go. CI runs it on every push and attaches the files to the release on a `v*` tag. |
-| `mcm-engine hook-bench [--hook-cmd CMD \| --dist DIR]` | Time all six hook commands with no server, with a start-only line for comparison. `--budget-ms N` exits 1 when a command's p95 is over N. With neither option it times this install's Python hook. |
+| `mcm-engine hook-bench [--hook-cmd CMD \| --dist DIR]` | Time all six hook commands with no server, with a start-only line for comparison. `--link` instead starts a server, pairs the hook with it and times one event that asks the server, over the MCP address and over the pairing, a new process each run, with the requests each took (#445). `--budget-ms N` exits 1 when a command's p95 is over N. With neither option it times this install's Python hook. |
 | `mcm-engine ruminate survey --store STORE [--project P] [--json]` | Counts, and nothing from an entry's text (#404): live entries with no relation, and problems (errors, negatives) with no answer of their own and no `fixes` relation, and how many of those have a later entry on their shortlist. Reads only, and changes no hit counter |
 | `mcm-engine ruminate shortlist KIND#ID --store STORE [--json]` | The entries one entry may be tied to, strongest first, with the marks they share: file names, identifiers, issue numbers and rare words. No model. A mark found in too many entries ties nothing, and an issue number alone ties nothing |
 | `mcm-engine ruminate run --store STORE --judge none\|local\|hosted [--limit N] [--write] [--json]` | Reads each entry with its shortlist, open problems first, and prints the ties found, each with the judge's name and a digest of both entries' text. Writes no relation unless `--write` is given (#404). For an open problem and a note, the model is asked one question, as data and with no tools: does the note record the cause or the fix of this exact problem, YES or NO. A yes is a `fixes` finding; any other answer is counted as unclear and ties nothing. A pair the model gave no YES or NO on, or failed on, is left as it was and asked again by the next run; the shared-marks rule does not decide it (#419). An unclear answer is recorded as such. A pair that shares two file names or identifiers is `related`, with no model. `local` (the default) and `hosted` ask a model through `MCM_RUMINATE_JUDGE_*`; `none` asks nothing. Exit 1 when the judge kept failing, 2 on a setting it cannot use With `--write` each tie is stored as a relation with a record of who made it (`ruminator:marks` or `ruminator:local:MODEL`), a run id, and the digests; the run id is printed. A pair the ruminator linked before is not read again, so a link someone removed stays removed. Needs a store at schema 27. A writing run also records what the judge answered. A later run takes a no from that record and does not ask again, unless either entry's text, the judge or the wording of the question changed; a yes, an unclear answer and a failure are always asked afresh. `--limit` counts the entries that had something new to judge or find, so repeated limited runs move through the store |
@@ -852,7 +904,7 @@ re-indexes on every query (O(N)), so it is not suitable for production query loa
 | `MCM_ADMIN_HOST` / `MCM_ADMIN_PORT` | bind of `mcm-engine admin` (default `127.0.0.1:8090`) |
 | `MCM_MCP_URL` / `MCM_MCP_TOKEN` | MCP endpoint and bearer token the hooks, `ingest --remote` and the scripts call |
 | `MCM_SERVER_URL` / `MCM_SERVER_PIN` | `mcm-hook mcp`: the server's address (`https://host:8443`, or `http://127.0.0.1:8080` for a server on this machine) and the pin of its key. Read before the settings file |
-| `MCM_SERVER_FILE` | `mcm-hook mcp`: the settings file to read in place of `mcm-hook/server.json` under the user's configuration directory |
+| `MCM_SERVER_FILE` | `mcm-hook` (`mcp`, `pair`, `status`, `unpair` and the hook's own calls): the settings file to read and write in place of `mcm-hook/server.json` under the user's configuration directory |
 | `MCM_SERVER_TIMEOUT_S` | `mcm-hook mcp`: seconds one call may wait for the server (300) |
 | `MCM_RULES_DIR` | rules tree `scripts/import_rules.py` reads (default `~/projects/rules`) |
 | `MCM_COVERAGE_GATE` | `0` turns off the hook's look-first gate on consequential operations |

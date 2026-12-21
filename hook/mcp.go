@@ -68,9 +68,12 @@ func member(obj []kv, key string) (json.RawMessage, bool) {
 	return found, ok
 }
 
-// mcpEndpoint is the server URL and headers: MCM_MCP_URL, else the first http
-// server in .mcp.json; MCM_MCP_TOKEN adds a bearer token when no auth header is set.
+// mcpEndpoint is where an event's calls go: the server's API when a pairing or server settings exist, else
+// MCM_MCP_URL, else the first http server in .mcp.json; MCM_MCP_TOKEN adds a bearer token when no auth header is set.
 func mcpEndpoint(cwd string) (string, map[string]string) {
+	if serverNamed() {
+		return nativeURL, map[string]string{}
+	}
 	envURL := pyStrip(settingValue("MCP_URL"))
 	url := envURL
 	headers := map[string]string{}
@@ -312,6 +315,9 @@ func callResults(url string, headers map[string]string, calls []toolCall, timeou
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, timeout)
 		defer cancel()
+	}
+	if url == nativeURL {
+		return nativeResults(ctx, calls)
 	}
 	zero := 0
 	init, respHeaders, err := mcpPost(ctx, url, headers, map[string]any{

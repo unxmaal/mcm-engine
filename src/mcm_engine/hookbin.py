@@ -7,6 +7,7 @@ import os
 import platform
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.error
@@ -502,4 +503,106 @@ def format_bench(rep: dict[str, dict], budget_ms: Optional[float] = None,
         lines.append(f"{name:<24}{r['p50_ms']:>9.1f}{r['p95_ms']:>9.1f}{r['max_ms']:>9.1f}{mark}")
     if budget_ms is not None:
         lines.append(f"budget: p95 under {budget_ms:g} ms per command")
+    return "\n".join(lines)
+
+
+LINK_BENCH = ("failure lookup, mcp address", "failure lookup, paired link")
+
+
+def _free_port() -> int:
+    import socket
+
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def _requests(log: Path) -> int:
+    """Requests the server has logged, read once the count stops moving."""
+    seen = -1
+    for _ in range(50):
+        now = log.read_text(encoding="utf-8", errors="replace").count(' HTTP/1.1" ')
+        if now == seen:
+            break
+        seen = now
+        time.sleep(0.1)
+    return seen
+
+
+def bench_link(hook_cmd: Sequence[str], *, runs: int = 40, warmup: int = 5) -> dict[str, dict]:
+    """Wall time of one hook event that asks a real server, over the MCP address and over a pairing.
+    Each run is a new process, so each pays for its own connection and, when paired, its own TLS handshake."""
+    import socket
+
+    rep = {}
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve()
+        port, tls_port, log = _free_port(), _free_port(), root / "serve.log"
+        (root / "mcm-engine.yaml").write_text("project_name: bench\ndb_path: bench.db\n", encoding="utf-8")
+        base = [sys.executable, "-m", "mcm_engine.cli"]
+        where = ["--config", str(root / "mcm-engine.yaml"), "--project-root", str(root)]
+        served = {**os.environ, "MCM_IDENTITY_DIR": str(root / "identity"), "PYTHONUNBUFFERED": "1"}
+        with log.open("w", encoding="utf-8") as out:
+            server = subprocess.Popen([*base, "serve", *where, "--host", "127.0.0.1", "--port", str(port), "--tls-port",
+                                       str(tls_port), "--transport", "streamable-http"], cwd=str(root), env=served,
+                                      stdout=out, stderr=subprocess.STDOUT)
+            try:
+                deadline = time.monotonic() + 60
+                while True:
+                    try:
+                        for p in (port, tls_port):
+                            socket.create_connection(("127.0.0.1", p), timeout=1).close()
+                        break
+                    except OSError:
+                        if server.poll() is not None or time.monotonic() > deadline:
+                            raise HookBinaryError("the bench server did not start") from None
+                        time.sleep(0.1)
+                made = subprocess.run([*base, "pair", "--name", "bench", "--url", f"https://127.0.0.1:{tls_port}", *where],
+                                      cwd=str(root), env=served, capture_output=True)
+                keep = {k: v for k, v in os.environ.items() if not k.startswith(("MCM_", "CLAUDE"))}
+                for name in LINK_BENCH:
+                    home = root / ("paired" if name == LINK_BENCH[1] else "plain")
+                    work = home / "work"
+                    (work / ".git").mkdir(parents=True)
+                    env = {**keep, "HOME": str(home), "USERPROFILE": str(home), "XDG_CONFIG_HOME": str(home / "config"),
+                           "APPDATA": str(home / "appdata")}
+                    if name == LINK_BENCH[1]:
+                        paired = subprocess.run([*hook_cmd, "pair"], input=made.stdout, capture_output=True, env=env)
+                        if made.returncode != 0 or paired.returncode != 0 or not paired.stdout.startswith(b"mcm-hook: paired"):
+                            raise HookBinaryError("the hook did not pair with the bench server (the Go hook is needed)")
+                    else:
+                        env["MCM_MCP_URL"] = f"http://127.0.0.1:{port}/mcp"
+                    events, times, before = work / ".claude" / "mcp-enforcement-events.jsonl", [], _requests(log)
+                    for i in range(warmup + runs):
+                        raw = json.dumps({"session_id": "bench", "cwd": str(work), "tool_name": "Bash",
+                                          "error": f"Exit code 1\nbash: benchword{i}tool: command not found"}).encode("utf-8")
+                        t0 = time.perf_counter()
+                        p = subprocess.run([*hook_cmd, "post-tool-use-failure"], input=raw, capture_output=True, env=env)
+                        elapsed = (time.perf_counter() - t0) * 1000.0
+                        asked = events.read_text(encoding="utf-8").count('"failure_lookup"') if events.exists() else 0
+                        if p.returncode != 0 or asked != i + 1:
+                            raise HookBinaryError(f"{name}: the hook did not do its work (exit {p.returncode})")
+                        if i >= warmup:
+                            times.append(elapsed)
+                    times.sort()
+                    rep[name] = {"runs": runs, "p50_ms": round(times[len(times) // 2], 3),
+                                 "p95_ms": round(times[min(len(times) - 1, int(len(times) * 0.95))], 3),
+                                 "max_ms": round(times[-1], 3),
+                                 "requests": round((_requests(log) - before) / (warmup + runs), 2)}
+            finally:
+                server.terminate()
+                try:
+                    server.wait(timeout=30)
+                except subprocess.TimeoutExpired:
+                    server.kill()
+                    server.wait(timeout=30)
+    return rep
+
+
+def format_link(rep: dict[str, dict], budget_ms: Optional[float] = None) -> str:
+    lines = [f"{'event and link':<30}{'p50 ms':>9}{'p95 ms':>9}{'max ms':>9}{'requests':>10}"]
+    for name, r in rep.items():
+        mark = "  over" if budget_ms is not None and r["p95_ms"] > budget_ms else ""
+        lines.append(f"{name:<30}{r['p50_ms']:>9.1f}{r['p95_ms']:>9.1f}{r['max_ms']:>9.1f}{r['requests']:>10.2f}{mark}")
+    lines.append("each run is a new process; requests is what the server logged per event")
     return "\n".join(lines)
