@@ -1,6 +1,7 @@
 {
   "programs": {
-    "git": {"value_flags": ["-C", "-c", "--git-dir", "--work-tree", "--namespace"], "dir_flag": "-C"}
+    "git": {"value_flags": ["-C", "-c", "--git-dir", "--work-tree", "--namespace"], "dir_flag": "-C"},
+    "gh": {"value_flags": ["-R", "--repo", "--hostname"]}
   },
   "define": {},
   "rules": []

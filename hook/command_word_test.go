@@ -17,6 +17,8 @@ var commandWordCases = []struct{ name, cmd, want string }{
 	{"then branch", "if true; then gh pr merge 5; fi", gh},
 	{"else branch", "if false; then echo no; else gh pr merge 5; fi", gh},
 	{"elif branch", "if false; then echo a; elif true; then gh pr merge 5; fi", gh},
+	{"elif condition", "if false; then echo a; elif gh pr merge 5; then echo b; fi", gh},
+	{"until condition", "until git add -A; do sleep 1; done", add},
 	{"while body", "while true; do gh pr merge 5; done", gh},
 	{"until body", "until false; do git add -A; done", add},
 	{"while condition", "while gh pr merge 5; do sleep 1; done", gh},
