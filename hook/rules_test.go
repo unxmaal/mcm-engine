@@ -112,7 +112,7 @@ func TestTheBinaryShipsNoRowsAndAnyCommandIsAllowedOnAFreshInstall(t *testing.T)
 			t.Errorf("%q denied by %q with no row stored", cmd, got)
 		}
 	}
-	if tableFor("Bash", t.TempDir()) != nil {
+	if docsName([][]byte{productionRules}, "Bash") {
 		t.Error("a fresh install builds a table for a Bash call")
 	}
 }

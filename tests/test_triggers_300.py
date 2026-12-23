@@ -228,7 +228,7 @@ def test_a_rule_stored_today_denies_the_call_after_the_next_fetch_and_stops_when
     said = _decision(binary, root, "sudo frobnicate --now")
     assert said["permissionDecision"] == "deny"
     assert f"RULE #{rule_id}" in said["permissionDecisionReason"] and "use widget" in said["permissionDecisionReason"]
-    assert _decision(binary, root, "git add -A")["permissionDecision"] == "deny"
+    assert _decision(binary, root, "git add -A") == {}, "nothing is built in"
     assert _decision(binary, root, "echo frobnicate") == {}
     assert _decision(binary, root, "frobnicate x", args=("hook",))["permissionDecision"] == "deny", "plain mode reads the cache too"
     off = _run(binary, ["prepared", "hook"], {"session_id": "s", "cwd": str(root), "tool_name": "Bash",

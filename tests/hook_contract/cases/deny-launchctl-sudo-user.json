@@ -1,5 +1,6 @@
 {
  "name": "deny-launchctl-sudo-user",
+ "stored_rules": "examples/hook-rules/stored-house-rules.json",
  "env": {
   "MCM_LESSONS": "0"
  },
@@ -12,7 +13,7 @@
     "cwd": "<cwd>",
     "tool_name": "Bash",
     "tool_input": {
-     "command": "sudo -u root launchctl bootout gui/501/com.unxmaal.localharness.gateway"
+     "command": "sudo -u root launchctl bootout gui/501/com.example.myservice.gateway"
     }
    },
    "expect": {
@@ -21,10 +22,10 @@
      "hookSpecificOutput": {
       "hookEventName": "PreToolUse",
       "permissionDecision": "deny",
-      "permissionDecisionReason": "[mcm-engine] DENIED (launchctl-localharness, NEGATIVE #51): `launchctl disable/unload/bootout` of a com.unxmaal.localharness unit takes the harness down behind its own back. Instead: use the harness hold/pause verbs."
+      "permissionDecisionReason": "[mcm-engine] DENIED (launchctl-unmanaged-stop, RULE #4): `launchctl disable/unload/bootout` of the com.example.myservice unit stops it behind the back of the program that manages it. Instead: use the manager's own stop or pause command."
      }
     },
-    "stderr": "[mcm-engine] DENIED (launchctl-localharness, NEGATIVE #51): `launchctl disable/unload/bootout` of a com.unxmaal.localharness unit takes the harness down behind its own back. Instead: use the harness hold/pause verbs.\n"
+    "stderr": "[mcm-engine] DENIED (launchctl-unmanaged-stop, RULE #4): `launchctl disable/unload/bootout` of the com.example.myservice unit stops it behind the back of the program that manages it. Instead: use the manager's own stop or pause command.\n"
    }
   }
  ],
@@ -32,11 +33,11 @@
   "state": null,
   "events": [
    {
-    "ts": "<now>",
+    "action": "deny",
+    "pattern": "launchctl-unmanaged-stop",
     "session_id": "s1",
     "tool": "Bash",
-    "action": "deny",
-    "pattern": "launchctl-localharness"
+    "ts": "<now>"
    }
   ],
   "files": {}

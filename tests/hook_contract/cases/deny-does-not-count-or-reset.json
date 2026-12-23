@@ -1,5 +1,6 @@
 {
  "name": "deny-does-not-count-or-reset",
+ "stored_rules": "examples/hook-rules/stored-house-rules.json",
  "env": {
   "MCM_COUNT_NAG": "1"
  },
@@ -140,10 +141,10 @@
      "hookSpecificOutput": {
       "hookEventName": "PreToolUse",
       "permissionDecision": "deny",
-      "permissionDecisionReason": "[mcm-engine] DENIED (git-add-all, NEGATIVE #7, #31, #40): `git add -A` / `git add .` / `git add --all` sweeps in untracked files. Instead: stage the named files: `git add path/one path/two`."
+      "permissionDecisionReason": "[mcm-engine] DENIED (git-add-all, RULE #2): `git add -A` / `git add .` / `git add --all` sweeps in untracked files. Instead: stage the named files: `git add path/one path/two`."
      }
     },
-    "stderr": "[mcm-engine] DENIED (git-add-all, NEGATIVE #7, #31, #40): `git add -A` / `git add .` / `git add --all` sweeps in untracked files. Instead: stage the named files: `git add path/one path/two`.\n"
+    "stderr": "[mcm-engine] DENIED (git-add-all, RULE #2): `git add -A` / `git add .` / `git add --all` sweeps in untracked files. Instead: stage the named files: `git add path/one path/two`.\n"
    }
   },
   {
@@ -161,8 +162,8 @@
     "exit": 0,
     "stdout": {
      "hookSpecificOutput": {
-      "hookEventName": "PreToolUse",
-      "additionalContext": "[mcm-engine] STOP. Project contract requires a knowledge-base search before further work.\nYou have made 8 built-in tool calls (0 edits) this session with no look-first MCP read. This is not a runway counter — it is a directive. The next action should be the MCP knowledge `search` tool with a query matching the topic at hand, NOT another Edit/Write/Bash. If the search returns nothing relevant, say so explicitly in your reply and then continue. Confidently asserting project-specific facts from pretrained memory is the failure mode this hook exists to catch.\n\nAt 20 edits this asks Eric to approve instead. Reset tools: get_resume_context, read_rule, report_error, search, session_start, sync_rules."
+      "additionalContext": "[mcm-engine] STOP. Project contract requires a knowledge-base search before further work.\nYou have made 8 built-in tool calls (0 edits) this session with no look-first MCP read. This is not a runway counter — it is a directive. The next action should be the MCP knowledge `search` tool with a query matching the topic at hand, NOT another Edit/Write/Bash. If the search returns nothing relevant, say so explicitly in your reply and then continue. Confidently asserting project-specific facts from pretrained memory is the failure mode this hook exists to catch.\n\nAt 20 edits this asks Eric to approve instead. Reset tools: get_resume_context, read_rule, report_error, search, session_start, sync_rules.",
+      "hookEventName": "PreToolUse"
      }
     },
     "stderr": "[mcm-engine] STOP. Project contract requires a knowledge-base search before further work.\nYou have made 8 built-in tool calls (0 edits) this session with no look-first MCP read. This is not a runway counter — it is a directive. The next action should be the MCP knowledge `search` tool with a query matching the topic at hand, NOT another Edit/Write/Bash. If the search returns nothing relevant, say so explicitly in your reply and then continue. Confidently asserting project-specific facts from pretrained memory is the failure mode this hook exists to catch.\n\nAt 20 edits this asks Eric to approve instead. Reset tools: get_resume_context, read_rule, report_error, search, session_start, sync_rules.\n"
@@ -173,34 +174,34 @@
   "state": {
    "s1": {
     "builtin_calls": 8,
-    "last_reset_at": "<now>",
     "first_seen_at": "<iso>",
-    "warn_emitted": true,
-    "interval_only_warns": 1
+    "interval_only_warns": 1,
+    "last_reset_at": "<now>",
+    "warn_emitted": true
    }
   },
   "events": [
    {
-    "ts": "<now>",
+    "action": "deny",
+    "pattern": "git-add-all",
     "session_id": "s1",
     "tool": "Bash",
-    "action": "deny",
-    "pattern": "git-add-all"
+    "ts": "<now>"
    },
    {
-    "ts": "<now>",
-    "session_id": "s1",
-    "tool": "Bash",
     "action": "warn",
     "builtin_calls": 8,
-    "mutator_calls": 0
-   },
-   {
-    "ts": "<now>",
+    "mutator_calls": 0,
     "session_id": "s1",
     "tool": "Bash",
+    "ts": "<now>"
+   },
+   {
     "action": "interval_only_warn",
-    "count": 1
+    "count": 1,
+    "session_id": "s1",
+    "tool": "Bash",
+    "ts": "<now>"
    }
   ],
   "files": {}

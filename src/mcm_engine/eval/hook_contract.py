@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Optional
+from .. import triggers
 from ..jsonl import lines as jsonl_lines
 
 STATE_FILE = ".claude/mcp-enforcement-state.json"
@@ -67,6 +68,20 @@ def save_case(path: Path, case: dict) -> None:
     out = {k: v for k, v in case.items() if not k.startswith("_")}
     Path(path).write_text(json.dumps(out, indent=1, sort_keys=False, ensure_ascii=False) + "\n",
                           encoding="utf-8", newline="\n")
+
+
+def stored_rules_document(path: Path) -> dict:
+    """The rows file a store holding the rules in the JSON list at path would hand the hook."""
+    rules = json.loads(Path(path).read_text(encoding="utf-8"))
+    doc = triggers.document([(n, r["content"]) for n, r in enumerate(rules, 1)])
+    return {"programs": doc["programs"], "define": doc["define"], "rules": doc["rows"]}
+
+
+def _repo_file(case: dict, rel: str) -> Path:
+    for parent in Path(case["_path"]).resolve().parents:
+        if (parent / rel).is_file():
+            return parent / rel
+    raise FileNotFoundError(f"{rel}: no directory above {case['_path']} holds it")
 
 
 def _iso(ts: float) -> str:
@@ -325,6 +340,12 @@ def _observe(case: dict, hook_cmd: list[str], step_timeout: float) -> tuple[dict
         if case.get("git") is not None:
             _git_repo(cwd, _fill(case["git"], ctx))
         env = _base_env(home)
+        if case.get("stored_rules"):
+            rows = home / "stored-rows.json"
+            text = json.dumps(stored_rules_document(_repo_file(case, case["stored_rules"])))
+            rows.write_text(text, encoding="utf-8", newline="\n")
+            seeded["home/stored-rows.json"] = rows.read_bytes()
+            env["MCM_RULES_FILE"] = str(rows)
         if url and case.get("kb_env", True):
             env["MCM_MCP_URL"] = url
         env.update({k: str(_fill(v, ctx)) for k, v in (case.get("env") or {}).items()})

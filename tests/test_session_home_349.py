@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from mcm_engine.eval.hook_contract import _FakeKB
+from mcm_engine.eval.hook_contract import _FakeKB, stored_rules_document
 
 REPO = Path(__file__).resolve().parents[1]
 GO, GIT = shutil.which("go"), shutil.which("git")
@@ -77,6 +77,9 @@ def dirs(tmp_path):
 
 def listing(root: Path) -> list[str]:
     return sorted(p.relative_to(root).as_posix() for p in root.rglob("*"))
+
+
+STORED = Path(__file__).resolve().parents[1] / "examples" / "hook-rules" / "stored-house-rules.json"
 
 
 class Session:
@@ -177,6 +180,9 @@ def test_a_visited_repos_own_rules_apply_to_calls_made_there_and_nothing_is_writ
 def test_git_checks_read_the_repo_the_call_is_in(binary, dirs, tmp_path):
     home, visited = dirs
     s = Session(binary, tmp_path, home)
+    rows = tmp_path / "stored-rows.json"
+    rows.write_text(json.dumps(stored_rules_document(STORED)), encoding="utf-8", newline="\n")
+    s.env["MCM_RULES_FILE"] = str(rows)
     before = listing(visited)
     for cwd in (home, visited):
         assert s.call(cwd, "Bash", command="git add -A").get("permissionDecision") == "deny"
