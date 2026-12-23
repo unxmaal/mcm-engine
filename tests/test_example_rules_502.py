@@ -17,7 +17,7 @@ from .test_hook_prepared_297 import _project, _run, binary, needs_go, store  # n
 REPO = Path(__file__).resolve().parents[1]
 EXAMPLES = REPO / "examples" / "hook-rules" / "stored-house-rules.json"
 IMPORTER = REPO / "scripts" / "import_rules.py"
-IDS = ["pgrep-wait-loop", "git-add-all", "piped-test-then-commit", "launchctl-localharness",
+IDS = ["pgrep-wait-loop", "git-add-all", "piped-test-then-commit", "launchctl-unmanaged-stop",
        "pytest-n-auto", "discard-unowned-changes"]
 CACHE = ".claude/mcm-rules.cache.json"
 
@@ -95,7 +95,7 @@ COMMANDS = {
     "pgrep-wait-loop": "while pgrep -f myproc; do sleep 1; done",
     "git-add-all": "git add -A",
     "piped-test-then-commit": "pytest -q | tail -3 && git commit -m x",
-    "launchctl-localharness": "launchctl bootout gui/501/com.example.myservice",
+    "launchctl-unmanaged-stop": "launchctl bootout gui/501/com.example.myservice",
     "pytest-n-auto": "uv run pytest -n auto",
     "discard-unowned-changes": "git checkout -- a.txt",
 }

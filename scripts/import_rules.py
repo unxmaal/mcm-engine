@@ -20,6 +20,8 @@ Examples:
   scripts/import_rules.py                      # dry run against default pod
   scripts/import_rules.py --send               # import
   scripts/import_rules.py --url http://host:8080/mcp --rules-dir ~/projects/rules --send
+  scripts/import_rules.py --json examples/hook-rules/stored-house-rules.json --url http://host:8080/mcp --send
+  (--json imports a JSON list of rules, each carrying its hook row, instead of reading a rules tree.)
 """
 from __future__ import annotations
 
@@ -70,6 +72,21 @@ def parse_rules(rules_dir: pathlib.Path) -> list[dict]:
     return rules
 
 
+def load_rules_json(path: pathlib.Path) -> list[dict]:
+    """A JSON list of rules in the import_rules payload form: title, keywords, content, category?."""
+    try:
+        rules = json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
+    except ValueError as e:
+        raise ValueError(f"{path} is not JSON: {e}") from e
+    if not isinstance(rules, list) or not rules:
+        raise ValueError(f"{path} must hold a non-empty JSON list of rules")
+    for i, r in enumerate(rules):
+        if not isinstance(r, dict) or not all(isinstance(r.get(k), str) and r[k].strip()
+                                              for k in ("title", "keywords", "content")):
+            raise ValueError(f"rule {i} in {path} needs a title, keywords and content")
+    return rules
+
+
 def _parse_sse_or_json(body: bytes):
     text = body.decode("utf-8", "replace")
     for line in text.splitlines():
@@ -110,29 +127,40 @@ def main() -> int:
     ap.add_argument("--url", default=default_url(), help=f"MCP endpoint (default {default_url()})")
     ap.add_argument("--rules-dir", default=default_rules_dir(),
                     help=f"on-disk rules tree (default {default_rules_dir()})")
+    ap.add_argument("--json", metavar="FILE", help="import this JSON list of rules instead of a rules tree")
     ap.add_argument("--actor", default=os.environ.get("MCM_ACTOR", "importer"))
     ap.add_argument("--source-repo", default="local:~/projects/rules")
     ap.add_argument("--on-duplicate", default="update", choices=["update", "skip", "error"])
     ap.add_argument("--send", action="store_true", help="actually POST (default: dry run)")
     args = ap.parse_args()
 
-    rules_dir = pathlib.Path(os.path.expanduser(args.rules_dir))
-    if not rules_dir.is_dir():
-        print(f"error: rules dir not found: {rules_dir}", file=sys.stderr)
-        return 2
-
-    rules = parse_rules(rules_dir)
-    if not rules:
-        print(f"no *.md rules under {rules_dir}", file=sys.stderr)
-        return 1
+    if args.json:
+        try:
+            rules = load_rules_json(pathlib.Path(os.path.expanduser(args.json)))
+        except (OSError, ValueError) as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 2
+        rules_dir = args.json
+        args.source_repo = args.source_repo if args.source_repo != "local:~/projects/rules" else "local:json"
+    else:
+        rules_dir = pathlib.Path(os.path.expanduser(args.rules_dir))
+        if not rules_dir.is_dir():
+            print(f"error: rules dir not found: {rules_dir}", file=sys.stderr)
+            return 2
+        rules = parse_rules(rules_dir)
+        if not rules:
+            print(f"no *.md rules under {rules_dir}", file=sys.stderr)
+            return 1
 
     cats: dict[str, int] = {}
     for r in rules:
+        r.setdefault("category", "general")
+        r.setdefault("file_path", "")
         cats[r["category"]] = cats.get(r["category"], 0) + 1
     payload_kib = len(json.dumps(rules)) / 1024
     print(f"parsed {len(rules)} rules from {rules_dir} ({payload_kib:.1f} KiB)")
     print("by category: " + ", ".join(f"{k}={v}" for k, v in sorted(cats.items())))
-    bad = [r["file_path"] for r in rules if not r["keywords"].strip() or not r["content"].strip()]
+    bad = [r.get("file_path") or r["title"] for r in rules if not r["keywords"].strip() or not r["content"].strip()]
     if bad:
         print(f"WARNING empty keyword/content: {bad}", file=sys.stderr)
 
