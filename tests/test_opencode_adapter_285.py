@@ -19,6 +19,8 @@ from mcm_engine.hooks.clients import normalize_event
 from mcm_engine.hooks.lessons import action_terms
 from mcm_engine.hooks.mcp_enforcement import _consequential_op, _normalize_builtin_tool
 
+from .test_hook_prepared_297 import _run, binary, needs_go  # noqa: F401
+
 ADAPTER = Path(__file__).resolve().parents[1] / "examples" / "opencode" / "mcp-enforcement.js"
 
 # Shapes recorded from opencode 2.2.5 with a probe plugin.
@@ -75,12 +77,24 @@ def test_a_v2_shell_command_is_classified(tmp_path):
     assert action_terms(ev["tool_name"], ev["tool_input"]).query
 
 
-def test_the_deny_list_stops_an_opencode_shell_command(tmp_path, monkeypatch):
+def test_the_python_hook_ships_no_deny_and_lets_an_opencode_shell_command_through(tmp_path, monkeypatch):
     monkeypatch.setenv("MCM_COVERAGE_GATE", "0")
     rc, out, _ = _run_main(_event(tmp_path, V2_SHELL))
-    assert rc == 0
-    hso = json.loads(out)["hookSpecificOutput"]
-    assert hso["permissionDecision"] == "deny"
+    assert (rc, out) == (0, "")
+
+
+@needs_go
+def test_a_stored_deny_row_stops_an_opencode_shell_command_in_the_go_hook(binary, tmp_path):
+    from mcm_engine.eval.hook_contract import stored_rules_document
+
+    rows = tmp_path / "rows.json"
+    rows.write_text(json.dumps(stored_rules_document(ADAPTER.parents[1] / "hook-rules" / "stored-house-rules.json")),
+                    encoding="utf-8")
+    p = _run(binary, ["hook"], _event(tmp_path, V2_SHELL), {"MCM_RULES_FILE": str(rows), "MCM_COVERAGE_GATE": "0",
+                                                           "MCM_LESSONS": "0"})
+    assert p.returncode == 0
+    hso = json.loads(p.stdout)["hookSpecificOutput"]
+    assert hso["permissionDecision"] == "deny" and "git-add-all" in hso["permissionDecisionReason"]
 
 
 # --- the adapter itself, under node ---------------------------------------
