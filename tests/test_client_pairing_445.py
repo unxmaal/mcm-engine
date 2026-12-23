@@ -66,7 +66,7 @@ def _events(home: Path) -> list[dict]:
 def _kept(home: Path) -> dict:
     where = _settings_dir(home)
     return {str(p.relative_to(where)).replace("\\", "/"): p.read_bytes()
-            for p in sorted(where.rglob("*")) if p.is_file() and p.name != "pair.lock"}
+            for p in sorted(where.rglob("*")) if p.is_file() and p.name not in ("pair.lock", "denies-removed-noted")}
 
 
 def _clients(up: Served) -> list[dict]:

@@ -1,0 +1,38 @@
+[
+  {
+    "title": "House rule: do not wait in a loop on pgrep -f",
+    "keywords": "pgrep, wait loop, process, sentinel file, hook row, mcm-trigger",
+    "category": "house-rules",
+    "content": "A loop that waits on `pgrep -f` matches its own command line, so it never sees the process go away and never exits. Wait on a sentinel file or a captured PID instead.\n\n```mcm-trigger\n{\"id\": \"pgrep-wait-loop\", \"tool\": \"Bash\", \"action\": \"deny\", \"reason\": \"a loop waiting on `pgrep -f` matches its own command line and never exits\", \"instead\": \"wait on a sentinel file, a captured PID (`kill -0 $pid`), or use run_in_background\", \"when\": {\"any\": [{\"tokens\": [{\"in\": [\"pgrep\"], \"loop\": true}, {\"match\": \"^-[A-Za-z]*f[A-Za-z]*$\"}]}, {\"tokens\": [{\"match\": \"\\\\bpgrep\\\\s+(?:-[A-Za-z]+\\\\s+|--\\\\S+\\\\s+)*-[A-Za-z]*f\", \"loop\": true}]}]}}\n```\n"
+  },
+  {
+    "title": "House rule: stage named files, never git add -A or git add .",
+    "keywords": "git add, stage, untracked files, hook row, mcm-trigger",
+    "category": "house-rules",
+    "content": "`git add -A`, `git add .` and `git add --all` sweep in untracked files nobody meant to commit. Stage the files by name.\n\n```mcm-trigger\n{\"id\": \"git-add-all\", \"tool\": \"Bash\", \"action\": \"deny\", \"reason\": \"`git add -A` / `git add .` / `git add --all` sweeps in untracked files\", \"instead\": \"stage the named files: `git add path/one path/two`\", \"when\": {\"program\": [\"git\"], \"sub\": [[\"add\"]], \"args\": [{\"in\": [\".\", \"./\", \"--all\", \"-A\", \":/\", \":/.\"], \"match\": \"^-[a-zA-Z]*A[a-zA-Z]*$\"}]}}\n```\n"
+  },
+  {
+    "title": "House rule: do not pipe tests into a command and then commit",
+    "keywords": "tests, pipe, exit status, pipefail, commit, hook row, mcm-trigger",
+    "category": "house-rules",
+    "content": "A pipeline reports the exit status of its last command, so `pytest | tail && git commit` commits when the tests failed. Use `set -o pipefail`, or check the status before committing. The named condition `test-runner` below says what counts as a test command.\n\n```mcm-trigger\n{\"id\": \"piped-test-then-commit\", \"tool\": \"Bash\", \"action\": \"deny\", \"reason\": \"piping tests into another command hides their exit status, so `&& git commit` commits on red\", \"instead\": \"`set -o pipefail` first, or run the tests, check the exit code, then commit\", \"when\": {\"ref\": \"test-runner\", \"op\": [\"|\"], \"pipeline_end\": [\"&&\"], \"later\": {\"program\": [\"git\"], \"sub\": [[\"commit\"]]}, \"not\": {\"earlier\": {\"program\": [\"set\"], \"args\": [{\"in\": [\"pipefail\"]}]}}}}\n```\n\n```mcm-trigger\n{\"define\": {\"test-runner\": {\"any\": [{\"words\": [{\"in\": [\"pytest\", \"py.test\"], \"base\": true}]}, {\"program\": [\"make\", \"gmake\"], \"args\": [{\"in\": [\"test\", \"tests\", \"check\", \"ci\"]}]}, {\"program\": [\"tox\", \"nox\"]}, {\"program\": [\"npm\", \"yarn\", \"pnpm\", \"go\", \"cargo\"], \"sub\": [[\"test\"]]}]}}}\n```\n"
+  },
+  {
+    "title": "House rule: do not unload a service behind its manager's back",
+    "keywords": "launchctl, unload, bootout, disable, service, manager, hook row, mcm-trigger",
+    "category": "house-rules",
+    "content": "Stopping a launchd unit with `launchctl disable`, `unload` or `bootout` takes it down behind the back of the program that manages it. Edit the label `com.example.myservice` in the row below to the unit you want guarded, then use the manager's own stop or pause command.\n\n```mcm-trigger\n{\"id\": \"launchctl-unmanaged-stop\", \"tool\": \"Bash\", \"action\": \"deny\", \"reason\": \"`launchctl disable/unload/bootout` of the com.example.myservice unit stops it behind the back of the program that manages it\", \"instead\": \"use the manager's own stop or pause command\", \"when\": {\"program\": [\"launchctl\"], \"sub\": [[\"disable\", \"unload\", \"bootout\"]], \"args\": [{\"match\": \"com\\\\.example\\\\.myservice\"}]}}\n```\n"
+  },
+  {
+    "title": "House rule: give pytest an explicit worker count, never -n auto",
+    "keywords": "pytest, xdist, -n auto, workers, cores, hook row, mcm-trigger",
+    "category": "house-rules",
+    "content": "`-n auto` starts one pytest worker per core and can starve the machine. Name the count. The named condition `test-runner` below says what counts as a test command.\n\n```mcm-trigger\n{\"id\": \"pytest-n-auto\", \"tool\": \"Bash\", \"action\": \"deny\", \"reason\": \"`-n auto` starts one worker per core and can starve the machine\", \"instead\": \"give an explicit worker count, for example `-n 4`\", \"when\": {\"any\": [{\"tokens\": [{\"match\": \"^PYTEST_ADDOPTS=(?s:(?:.*\\\\s)?(?:-n\\\\s*auto|--numprocesses[=\\\\s]auto)\\\\b)\"}]}, {\"ref\": \"test-runner\", \"any\": [{\"words\": [{\"in\": [\"-n\", \"--numprocesses\"]}, {\"in\": [\"auto\"], \"adjacent\": true}]}, {\"words\": [{\"in\": [\"-nauto\", \"--numprocesses=auto\"], \"match\": \"^(?:[^=]*\\\\s)?(?:-n\\\\s*auto|--numprocesses\\\\sauto)\\\\b[^=]*$|^[^=]*=(?s:(?:.*\\\\s)?(?:-n\\\\s*auto|--numprocesses[=\\\\s]auto)\\\\b)\"}]}]}]}}\n```\n\n```mcm-trigger\n{\"define\": {\"test-runner\": {\"any\": [{\"words\": [{\"in\": [\"pytest\", \"py.test\"], \"base\": true}]}, {\"program\": [\"make\", \"gmake\"], \"args\": [{\"in\": [\"test\", \"tests\", \"check\", \"ci\"]}]}, {\"program\": [\"tox\", \"nox\"]}, {\"program\": [\"npm\", \"yarn\", \"pnpm\", \"go\", \"cargo\"], \"sub\": [[\"test\"]]}]}}}\n```\n"
+  },
+  {
+    "title": "House rule: do not discard changes this agent did not make",
+    "keywords": "git checkout, git restore, uncommitted changes, discard, stash, hook row, mcm-trigger",
+    "category": "house-rules",
+    "content": "`git checkout -- <file>` and `git restore <file>` throw away uncommitted work. When the file has changes this session did not make, save them first.\n\n```mcm-trigger\n{\"id\": \"discard-unowned-changes\", \"tool\": \"Bash\", \"action\": \"deny\", \"reason\": \"`git checkout -- <file>` / `git restore <file>` would discard uncommitted changes this agent did not make\", \"instead\": \"save them first: `git stash push -m <tag> -- <file>` or `git diff -- <file> > patch`\", \"when\": {\"any\": [{\"program\": [\"git\"], \"sub\": [[\"checkout\"]], \"unowned_dirty\": {\"after\": \"--\", \"in\": [\".\", \"./\"]}}, {\"program\": [\"git\"], \"sub\": [[\"restore\"]], \"unowned_dirty\": {\"value_flags\": [\"-s\", \"--source\"]}, \"any\": [{\"not\": {\"program\": [\"git\"], \"sub\": [[\"restore\"]], \"args\": [{\"in\": [\"--staged\", \"-S\"]}]}}, {\"program\": [\"git\"], \"sub\": [[\"restore\"]], \"args\": [{\"in\": [\"--worktree\", \"-W\"]}]}]}]}}\n```\n"
+  }
+]

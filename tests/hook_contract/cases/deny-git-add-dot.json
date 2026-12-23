@@ -1,5 +1,6 @@
 {
  "name": "deny-git-add-dot",
+ "stored_rules": "examples/hook-rules/stored-house-rules.json",
  "env": {
   "MCM_LESSONS": "0"
  },
@@ -21,10 +22,10 @@
      "hookSpecificOutput": {
       "hookEventName": "PreToolUse",
       "permissionDecision": "deny",
-      "permissionDecisionReason": "[mcm-engine] DENIED (git-add-all, NEGATIVE #7, #31, #40): `git add -A` / `git add .` / `git add --all` sweeps in untracked files. Instead: stage the named files: `git add path/one path/two`."
+      "permissionDecisionReason": "[mcm-engine] DENIED (git-add-all, RULE #2): `git add -A` / `git add .` / `git add --all` sweeps in untracked files. Instead: stage the named files: `git add path/one path/two`."
      }
     },
-    "stderr": "[mcm-engine] DENIED (git-add-all, NEGATIVE #7, #31, #40): `git add -A` / `git add .` / `git add --all` sweeps in untracked files. Instead: stage the named files: `git add path/one path/two`.\n"
+    "stderr": "[mcm-engine] DENIED (git-add-all, RULE #2): `git add -A` / `git add .` / `git add --all` sweeps in untracked files. Instead: stage the named files: `git add path/one path/two`.\n"
    }
   }
  ],
@@ -32,11 +33,11 @@
   "state": null,
   "events": [
    {
-    "ts": "<now>",
+    "action": "deny",
+    "pattern": "git-add-all",
     "session_id": "s1",
     "tool": "Bash",
-    "action": "deny",
-    "pattern": "git-add-all"
+    "ts": "<now>"
    }
   ],
   "files": {}

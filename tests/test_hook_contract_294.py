@@ -324,7 +324,7 @@ HOOKS_SRC = REPO / "src" / "mcm_engine" / "hooks"
 # Line coverage each hook module must get from the corpus alone. What is left out
 # is report code, the embedded-store fallbacks and last-resort except blocks.
 COVERAGE_FLOOR = {
-    "clients.py": 100, "coverage.py": 90, "deny_table.py": 97, "lessons.py": 85,
+    "clients.py": 100, "coverage.py": 90, "lessons.py": 85,
     "mcp_enforcement.py": 88, "mcp_http.py": 88, "post_tool_use_failure.py": 92,
     "pre_compact.py": 70, "session_end.py": 85, "session_start.py": 78, "terms.py": 72,
     "user_prompt_submit.py": 88,
@@ -339,7 +339,8 @@ def corpus_run(tmp_path_factory):
     old = os.environ.get("COVERAGE_FILE")
     os.environ["COVERAGE_FILE"] = str(cov / ".coverage")
     try:
-        results = hc.run(CASES, [sys.executable, "-m", "coverage", "run", "-p", "--branch",
+        python_cases = [c["name"] for c in hc.load_cases(CASES) if not c.get("stored_rules")]
+        results = hc.run(CASES, only=python_cases, hook_cmd=[sys.executable, "-m", "coverage", "run", "-p", "--branch",
                                  f"--source={HOOKS_SRC}", "-m", "mcm_engine.cli"])
         for args in (["combine", "-q", str(cov)], ["json", "-q", "-o", str(cov / "cov.json")]):
             subprocess.run([sys.executable, "-m", "coverage", *args], check=True,

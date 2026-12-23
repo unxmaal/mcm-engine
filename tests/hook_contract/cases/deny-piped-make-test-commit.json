@@ -1,5 +1,6 @@
 {
  "name": "deny-piped-make-test-commit",
+ "stored_rules": "examples/hook-rules/stored-house-rules.json",
  "env": {
   "MCM_LESSONS": "0"
  },
@@ -21,10 +22,10 @@
      "hookSpecificOutput": {
       "hookEventName": "PreToolUse",
       "permissionDecision": "deny",
-      "permissionDecisionReason": "[mcm-engine] DENIED (piped-test-then-commit, NEGATIVE #41): piping tests into another command hides their exit status, so `&& git commit` commits on red. Instead: `set -o pipefail` first, or run the tests, check the exit code, then commit."
+      "permissionDecisionReason": "[mcm-engine] DENIED (piped-test-then-commit, RULE #3): piping tests into another command hides their exit status, so `&& git commit` commits on red. Instead: `set -o pipefail` first, or run the tests, check the exit code, then commit."
      }
     },
-    "stderr": "[mcm-engine] DENIED (piped-test-then-commit, NEGATIVE #41): piping tests into another command hides their exit status, so `&& git commit` commits on red. Instead: `set -o pipefail` first, or run the tests, check the exit code, then commit.\n"
+    "stderr": "[mcm-engine] DENIED (piped-test-then-commit, RULE #3): piping tests into another command hides their exit status, so `&& git commit` commits on red. Instead: `set -o pipefail` first, or run the tests, check the exit code, then commit.\n"
    }
   }
  ],
@@ -32,11 +33,11 @@
   "state": null,
   "events": [
    {
-    "ts": "<now>",
+    "action": "deny",
+    "pattern": "piped-test-then-commit",
     "session_id": "s1",
     "tool": "Bash",
-    "action": "deny",
-    "pattern": "piped-test-then-commit"
+    "ts": "<now>"
    }
   ],
   "files": {}

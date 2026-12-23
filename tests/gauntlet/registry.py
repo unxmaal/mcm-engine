@@ -218,7 +218,6 @@ WAIVERS = {
         'src/mcm_engine/cli.py:cmd_ingest:chooser': _ONE_CHOOSER,
         'src/mcm_engine/cli.py:cmd_migrate:chooser': _ONE_CHOOSER,
         'src/mcm_engine/adapters/postgres/storage.py:PostgresStorage.insert_relation:except': "None is the documented 'link already exists' answer on UniqueViolation",
-        'src/mcm_engine/hooks/deny_table.py:_dirty_files:except': _FAIL_OPEN,
         'src/mcm_engine/hooks/mcp_enforcement.py:_read_state:except': _FAIL_OPEN,
         'src/mcm_engine/hooks/mcp_enforcement.py:main:except': _FAIL_OPEN,
         'src/mcm_engine/hooks/post_tool_use_failure.py:main:except': _FAIL_OPEN,

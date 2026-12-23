@@ -12,8 +12,13 @@ allow-echo-git-add
 allow-echo-git-add-unquoted
 allow-empty-command
 allow-fd-dup
+allow-gh-pr-merge
 allow-gh-pr-merge-auto
 allow-gh-pr-merge-disable-auto
+allow-gh-pr-merge-env
+allow-gh-pr-merge-path
+allow-gh-pr-merge-sudo-user
+allow-gh-pr-merge-uv-run
 allow-gh-pr-view
 allow-git-add-four-deep
 allow-git-add-in-heredoc
@@ -69,11 +74,6 @@ compact-stdin-not-json
 deny-checkout-dot-with-dirty-tree
 deny-discard-unowned-dirty-file
 deny-does-not-count-or-reset
-deny-gh-pr-merge
-deny-gh-pr-merge-env
-deny-gh-pr-merge-path
-deny-gh-pr-merge-sudo-user
-deny-gh-pr-merge-uv-run
 deny-git-add-after-cd
 deny-git-add-all-long
 deny-git-add-bash-lc

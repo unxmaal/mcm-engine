@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 from mcm_engine import hookbin
+from mcm_engine.eval.hook_contract import stored_rules_document
 
 from .test_hook_prepared_297 import GO, REPO, _project, _run, binary, needs_go, store  # noqa: F401
 
@@ -84,6 +85,7 @@ def _files(root: Path) -> list[str]:
     return sorted(p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file())
 
 
+STORED = REPO / "examples" / "hook-rules" / "stored-house-rules.json"
 _TIMES = re.compile(r'\d{9,}\.\d+|\d{4}-\d\d-\d\dT[0-9:.]+(?:\+00:00|Z)?')
 
 
@@ -124,8 +126,10 @@ def _play(hook: Path, root: Path, extra_env: dict) -> dict:
 @needs_go
 @pytest.mark.parametrize("mode", [{"MCM_COGNITION": ""}, {"MCM_COGNITION": "off"}])
 def test_every_spelling_of_off_does_the_same_and_leaves_no_cognition_behind(binary, tmp_path, mode):
-    was = _play(binary, (tmp_path / "a" / "proj").resolve(), {})
-    now = _play(binary, (tmp_path / "b" / "proj").resolve(), mode)
+    rows = tmp_path / "rows.json"
+    rows.write_text(json.dumps(stored_rules_document(STORED)), encoding="utf-8")
+    was = _play(binary, (tmp_path / "a" / "proj").resolve(), {"MCM_RULES_FILE": str(rows)})
+    now = _play(binary, (tmp_path / "b" / "proj").resolve(), {**mode, "MCM_RULES_FILE": str(rows)})
     strip = lambda text: text.replace("/b/proj", "/a/proj").replace("\\\\b\\\\proj", "\\\\a\\\\proj") if text else text
     asks = [o for _, _, o, _ in now["out"] if '"permissionDecision":"ask"' in o]
     denies = [o for _, _, o, _ in now["out"] if '"permissionDecision":"deny"' in o]

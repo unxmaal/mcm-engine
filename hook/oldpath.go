@@ -54,6 +54,7 @@ type clientStatus struct {
 	From       string    `json:"paired_only_from"`
 	Next       string    `json:"next"`
 	Ruminate   *rumState `json:"ruminate,omitempty"`
+	Notice     string    `json:"notice,omitempty"`
 	lines      []string
 	code       int
 }
@@ -167,6 +168,10 @@ func statusTo(out io.Writer, args []string) int {
 	var scheduled []string
 	s.Ruminate, scheduled = rumStateLines()
 	s.lines = append(s.lines, scheduled...)
+	cwd, _ := os.Getwd()
+	if s.Notice = deniesRemovedNotice(cwd); s.Notice != "" {
+		s.say(s.Notice)
+	}
 	if asJSON {
 		raw, _ := json.MarshalIndent(s, "", "  ")
 		fmt.Fprintln(out, string(raw))

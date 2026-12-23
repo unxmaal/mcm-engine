@@ -1,5 +1,6 @@
 {
  "name": "deny-restore-unowned-dirty-file",
+ "stored_rules": "examples/hook-rules/stored-house-rules.json",
  "files": {
   "a.py": "one\n",
   "b.py": "two\n",
@@ -28,10 +29,10 @@
      "hookSpecificOutput": {
       "hookEventName": "PreToolUse",
       "permissionDecision": "deny",
-      "permissionDecisionReason": "[mcm-engine] DENIED (discard-unowned-changes, NEGATIVE #33, #46, #47): `git checkout -- <file>` / `git restore <file>` would discard uncommitted changes this agent did not make. Instead: save them first: `git stash push -m <tag> -- <file>` or `git diff -- <file> > patch`."
+      "permissionDecisionReason": "[mcm-engine] DENIED (discard-unowned-changes, RULE #6): `git checkout -- <file>` / `git restore <file>` would discard uncommitted changes this agent did not make. Instead: save them first: `git stash push -m <tag> -- <file>` or `git diff -- <file> > patch`."
      }
     },
-    "stderr": "[mcm-engine] DENIED (discard-unowned-changes, NEGATIVE #33, #46, #47): `git checkout -- <file>` / `git restore <file>` would discard uncommitted changes this agent did not make. Instead: save them first: `git stash push -m <tag> -- <file>` or `git diff -- <file> > patch`.\n"
+    "stderr": "[mcm-engine] DENIED (discard-unowned-changes, RULE #6): `git checkout -- <file>` / `git restore <file>` would discard uncommitted changes this agent did not make. Instead: save them first: `git stash push -m <tag> -- <file>` or `git diff -- <file> > patch`.\n"
    }
   }
  ],
@@ -39,11 +40,11 @@
   "state": null,
   "events": [
    {
-    "ts": "<now>",
+    "action": "deny",
+    "pattern": "discard-unowned-changes",
     "session_id": "s1",
     "tool": "Bash",
-    "action": "deny",
-    "pattern": "discard-unowned-changes"
+    "ts": "<now>"
    }
   ],
   "files": {

@@ -6,6 +6,25 @@ versioning.
 
 ## [Unreleased]
 
+### Changed
+- **The product ships no house rules** (#502, #501). The seven deny rows built into the hook
+  are gone from both hooks, and the Python `deny_table` module with them. A fresh install
+  allows `gh pr merge`, `git add -A` and the rest. `gh-pr-merge` was never a rule for every
+  user and is removed outright. The other six (`pgrep-wait-loop`, `git-add-all`,
+  `piped-test-then-commit`, the launchd unload row, `pytest-n-auto`,
+  `discard-unowned-changes`) are an example, stored-rule form, in
+  `examples/hook-rules/stored-house-rules.json`. To keep them after upgrading, import the
+  file: `uv run python scripts/import_rules.py --json examples/hook-rules/stored-house-rules.json --url http://HOST:PORT/mcp --send`
+  (`--json` is new; without `--send` it reports and sends nothing). `mcm-hook status` says
+  once that the built-in denies were removed, and says nothing once a stored deny row exists.
+
+### Fixed
+- **A deny row now sees the command word behind shell keywords and global flags** (#501). `for n
+  in 4 5; do gh pr merge $n; done`, `{ ...; }`, `if ...; then`, `else`, `elif`, `while ...; do`,
+  `until`, `f() { ...; }` and `gh -R o/r pr merge 5` are matched like the bare command. A word
+  such as `do` or `{` as an argument or inside quotes matches nothing. Not covered: a command
+  in backticks or inside `"$(...)"`, an `eval` string, and a command named by a variable.
+
 ## [5.5.0] — 2026-12-21
 
 ### Security

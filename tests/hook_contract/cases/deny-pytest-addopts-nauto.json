@@ -1,5 +1,6 @@
 {
  "name": "deny-pytest-addopts-nauto",
+ "stored_rules": "examples/hook-rules/stored-house-rules.json",
  "env": {
   "MCM_LESSONS": "0"
  },
@@ -21,10 +22,10 @@
      "hookSpecificOutput": {
       "hookEventName": "PreToolUse",
       "permissionDecision": "deny",
-      "permissionDecisionReason": "[mcm-engine] DENIED (pytest-n-auto, NEGATIVE #53): `-n auto` starts one worker per core and starves the machine. Instead: use `-n 6`."
+      "permissionDecisionReason": "[mcm-engine] DENIED (pytest-n-auto, RULE #5): `-n auto` starts one worker per core and can starve the machine. Instead: give an explicit worker count, for example `-n 4`."
      }
     },
-    "stderr": "[mcm-engine] DENIED (pytest-n-auto, NEGATIVE #53): `-n auto` starts one worker per core and starves the machine. Instead: use `-n 6`.\n"
+    "stderr": "[mcm-engine] DENIED (pytest-n-auto, RULE #5): `-n auto` starts one worker per core and can starve the machine. Instead: give an explicit worker count, for example `-n 4`.\n"
    }
   }
  ],
@@ -32,11 +33,11 @@
   "state": null,
   "events": [
    {
-    "ts": "<now>",
+    "action": "deny",
+    "pattern": "pytest-n-auto",
     "session_id": "s1",
     "tool": "Bash",
-    "action": "deny",
-    "pattern": "pytest-n-auto"
+    "ts": "<now>"
    }
   ],
   "files": {}

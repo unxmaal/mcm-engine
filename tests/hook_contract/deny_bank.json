@@ -1,0 +1,806 @@
+[
+ {
+  "cmd": "",
+  "deny": ""
+ },
+ {
+  "cmd": " ",
+  "deny": ""
+ },
+ {
+  "cmd": " && git checkout -- a.py",
+  "deny": ""
+ },
+ {
+  "cmd": "! git add -A",
+  "deny": "git-add-all"
+ },
+ {
+  "cmd": "#306: a wrapper or runner in front of a denied command does not hide it.",
+  "deny": ""
+ },
+ {
+  "cmd": "&&",
+  "deny": ""
+ },
+ {
+  "cmd": "(gh pr merge 2)",
+  "deny": ""
+ },
+ {
+  "cmd": "/usr/bin/git add -A",
+  "deny": "git-add-all"
+ },
+ {
+  "cmd": ";",
+  "deny": ""
+ },
+ {
+  "cmd": "ADDOPTS='-n auto' make test",
+  "deny": ""
+ },
+ {
+  "cmd": "FOO=1 BAR=2 git add .",
+  "deny": "git-add-all"
+ },
+ {
+  "cmd": "Issue #208: the PreToolUse hook denies a table of known-bad Bash commands.",
+  "deny": ""
+ },
+ {
+  "cmd": "PYTEST_ADDOPTS=\"-q -n auto\" uv run pytest tests",
+  "deny": "pytest-n-auto"
+ },
+ {
+  "cmd": "PYTEST_ADDOPTS='-n 6' make test",
+  "deny": ""
+ },
+ {
+  "cmd": "PYTEST_ADDOPTS='-n auto' make test",
+  "deny": "pytest-n-auto"
+ },
+ {
+  "cmd": "PYTEST_ADDOPTS=-nauto pytest",
+  "deny": "pytest-n-auto"
+ },
+ {
+  "cmd": "PYTEST_ADDOPTS=-q pytest",
+  "deny": ""
+ },
+ {
+  "cmd": "a\\\ngit add -A",
+  "deny": ""
+ },
+ {
+  "cmd": "arch -arm64 git add -A",
+  "deny": "git-add-all"
+ },
+ {
+  "cmd": "bash -c \"sh -c \\\"zsh -c 'dash -c \\\\\\\"git add -A\\\\\\\"'\\\"\"",
+  "deny": ""
+ },
+ {
+  "cmd": "bash -c 'echo hi'",
+  "deny": ""
+ },
+ {
+  "cmd": "bash -c 'git add -A'",
+  "deny": "git-add-all"
+ },
+ {
+  "cmd": "bug in the table",
+  "deny": ""
+ },
+ {
+  "cmd": "caffeinate -t 60 git add -A",
+  "deny": "git-add-all"
+ },
+ {
+  "cmd": "cargo test |& tail && git commit -m x",
+  "deny": ""
+ },
+ {
+  "cmd": "cat <<'EOF'\ngit add -A\nEOF\ngit add .",
+  "deny": "git-add-all"
+ },
+ {
+  "cmd": "cat <<-EOF\n\tgit add -A\n\tEOF\nls",
+  "deny": ""
+ },
+ {
+  "cmd": "cat <<EOF\ngit add -A\nEOF",
+  "deny": ""
+ },
+ {
+  "cmd": "cat <<EOF > notes\nwhile pgrep -f x; do sleep 1; done\nEOF",
+  "deny": ""
+ },
+ {
+  "cmd": "cd repo && /usr/bin/git -C sub add -A",
+  "deny": "git-add-all"
+ },
+ {
+  "cmd": "cd sub && git checkout -- x",
+  "deny": ""
+ },
+ {
+  "cmd": "command git add -A",
+  "deny": "git-add-all"
+ },
+ {
+  "cmd": "doas git add -A",
+  "deny": "git-add-all"
+ },
+ {
+  "cmd": "doas ls",
+  "deny": ""
+ },
+ {
+  "cmd": "echo \"PYTEST_ADDOPTS='-n auto'\"",
+  "deny": ""
+ },
+ {
+  "cmd": "echo \"git add -A\"",
+  "deny": ""
+ },
+ {
+  "cmd": "echo \"unterminated ; git add .",
+  "deny": "git-add-all"
+ },
+ {
+  "cmd": "echo 'git add -A'",
+  "deny": ""
+ },
+ {
+  "cmd": "echo 'git add .'",
+  "deny": ""
+ },
+ {
+  "cmd": "echo 'unterminated && git add -A",
+  "deny": "git-add-all"
+ },
+ {
+  "cmd": "echo -n auto",
+  "deny": ""
+ },
+ {
+  "cmd": "echo git add -A",
+  "deny": ""
+ },
+ {
+  "cmd": "echo git add .",
+  "deny": ""
+ },
+ {
+  "cmd": "env -u FOO git add -A",
+  "deny": "git-add-all"
+ },
+ {
+  "cmd": "env -u FOO ls",
+  "deny": ""
+ },
+ {
+  "cmd": "env GH_TOKEN=x gh pr merge 9",
+  "deny": ""
+ },
+ {
+  "cmd": "env PYTEST_ADDOPTS='--numprocesses=auto' pytest",
+  "deny": "pytest-n-auto"
+ },
+ {
+  "cmd": "exec -a name git add -A",
+  "deny": "git-add-all"
+ },
+ {
+  "cmd": "exec git add .",
+  "deny": "git-add-all"
+ },
+ {
+  "cmd": "export PYTEST_ADDOPTS='-n auto'; pytest",
+  "deny": "pytest-n-auto"
+ },
+ {
+  "cmd": "for i in $(seq 60); do pgrep -fl build || break; sleep 5; done",
+  "deny": "pgrep-wait-loop"
+ },
+ {
+  "cmd": "for i in 1 2; do pgrep -lf foo; done",
+  "deny": "pgrep-wait-loop"
+ },
+ {
+  "cmd": "gh issue create --body \"never git add -A\"",
+  "deny": ""
+ },
+ {
+  "cmd": "gh pr comment 12 --body \"do not gh pr merge\"",
+  "deny": ""
+ },
+ {
+  "cmd": "gh pr list",
+  "deny": ""
+ },
+ {
+  "cmd": "gh pr merge --admin 12",
+  "deny": ""
+ },
+ {
+  "cmd": "gh pr merge --disable-auto 3",
+  "deny": ""
+ },
+ {
+  "cmd": "gh pr merge 12 --auto --squash",
+  "deny": ""
+ },
+ {
+  "cmd": "gh pr merge 12 --disable-auto",
+  "deny": ""
+ },
+ {
+  "cmd": "gh pr merge 12 --squash",
+  "deny": ""
+ },
+ {
+  "cmd": "gh pr merge 3",
+  "deny": ""
+ },
+ {
+  "cmd": "gh pr merge 3 --auto --squash",
+  "deny": ""
+ },
+ {
+  "cmd": "gh pr merge 3 --squash",
+  "deny": ""
+ },
+ {
+  "cmd": "gh pr view 12",
+  "deny": ""
+ },
+ {
+  "cmd": "gh pr view 3",
+  "deny": ""
+ },
+ {
+  "cmd": "git",
+  "deny": ""
+ },
+ {
+  "cmd": "git -C /x add .",
+  "deny": "git-add-all"
+ },
+ {
+  "cmd": "git add",
+  "deny": ""
+ },
+ {
+  "cmd": "git add -- .",
+  "deny": "git-add-all"
+ },
+ {
+  "cmd": "git add --all",
+  "deny": "git-add-all"
+ },
+ {
+  "cmd": "git add --all && git commit -m wip",
+  "deny": "git-add-all"
+ },
+ {
+  "cmd": "git add -A",
+  "deny": "git-add-all"
+ },
+ {
+  "cmd": "git add -A 2>&1",
+  "deny": "git-add-all"
+ },
+ {
+  "cmd": "git add -A >&2",
+  "deny": "git-add-all"
+ },
+ {
+  "cmd": "git add -uA",
+  "deny": "git-add-all"
+ },
+ {
+  "cmd": "git add .",
+  "deny": "git-add-all"
+ },
+ {
+  "cmd": "git add . &> log",
+  "deny": "git-add-all"
+ },
+ {
+  "cmd": "git add ./src/foo.py",
+  "deny": ""
+ },
+ {
+  "cmd": "git add path/-A-file",
+  "deny": ""
+ },
+ {
+  "cmd": "git add src/a.py",
+  "deny": ""
+ },
+ {
+  "cmd": "git add src/foo.py",
+  "deny": ""
+ },
+ {
+  "cmd": "git add src/foo.py tests/test_foo.py",
+  "deny": ""
+ },
+ {
+  "cmd": "git checkout -- a.py",
+  "deny": ""
+ },
+ {
+  "cmd": "git checkout -- b.py",
+  "deny": ""
+ },
+ {
+  "cmd": "git checkout .",
+  "deny": ""
+ },
+ {
+  "cmd": "git checkout main",
+  "deny": ""
+ },
+ {
+  "cmd": "git commit -m \"replace while pgrep -f loops\"",
+  "deny": ""
+ },
+ {
+  "cmd": "git commit -m 'git add -A'",
+  "deny": ""
+ },
+ {
+  "cmd": "git log | head && git commit -m x",
+  "deny": ""
+ },
+ {
+  "cmd": "git restore --staged a.py",
+  "deny": ""
+ },
+ {
+  "cmd": "git restore --worktree --staged a.py",
+  "deny": ""
+ },
+ {
+  "cmd": "git restore a.py",
+  "deny": ""
+ },
+ {
+  "cmd": "git restore new.py",
+  "deny": ""
+ },
+ {
+  "cmd": "go test ./... | tail && git commit",
+  "deny": "piped-test-then-commit"
+ },
+ {
+  "cmd": "grep -n auto pytest.ini",
+  "deny": ""
+ },
+ {
+  "cmd": "ionice -c 3 git add -A",
+  "deny": "git-add-all"
+ },
+ {
+  "cmd": "launchctl bootout gui/501/com.example.myservice.worker",
+  "deny": "launchctl-unmanaged-stop"
+ },
+ {
+  "cmd": "launchctl disable gui/501/com.example.myservice.runner",
+  "deny": "launchctl-unmanaged-stop"
+ },
+ {
+  "cmd": "launchctl disable system/com.other",
+  "deny": ""
+ },
+ {
+  "cmd": "launchctl kickstart com.example.myservice.x",
+  "deny": ""
+ },
+ {
+  "cmd": "launchctl list",
+  "deny": ""
+ },
+ {
+  "cmd": "launchctl list | grep localharness",
+  "deny": ""
+ },
+ {
+  "cmd": "launchctl print gui/501/com.example.myservice.runner",
+  "deny": ""
+ },
+ {
+  "cmd": "launchctl unload ~/Library/LaunchAgents/com.other.agent.plist",
+  "deny": ""
+ },
+ {
+  "cmd": "launchctl unload ~/Library/LaunchAgents/com.example.myservice.web.plist",
+  "deny": "launchctl-unmanaged-stop"
+ },
+ {
+  "cmd": "ls&&git add .",
+  "deny": "git-add-all"
+ },
+ {
+  "cmd": "ls;git add -A",
+  "deny": "git-add-all"
+ },
+ {
+  "cmd": "ls|git add -A",
+  "deny": "git-add-all"
+ },
+ {
+  "cmd": "make build | tee log && git commit -am x",
+  "deny": ""
+ },
+ {
+  "cmd": "make check",
+  "deny": ""
+ },
+ {
+  "cmd": "make check PYTEST_ARGS=\"-n auto\"",
+  "deny": "pytest-n-auto"
+ },
+ {
+  "cmd": "make check | tee log && git commit -am x",
+  "deny": "piped-test-then-commit"
+ },
+ {
+  "cmd": "make test 2>&1 | grep -v warn | tail -3 && git commit -m Green",
+  "deny": "piped-test-then-commit"
+ },
+ {
+  "cmd": "make test ARGS='-n auto'",
+  "deny": "pytest-n-auto"
+ },
+ {
+  "cmd": "make test | tee log && git commit -am x",
+  "deny": "piped-test-then-commit"
+ },
+ {
+  "cmd": "man git add",
+  "deny": ""
+ },
+ {
+  "cmd": "nice -n 5 git add -A",
+  "deny": "git-add-all"
+ },
+ {
+  "cmd": "nice -n 5 make build",
+  "deny": ""
+ },
+ {
+  "cmd": "nohup git add -A &",
+  "deny": "git-add-all"
+ },
+ {
+  "cmd": "npm test | cat && git commit -m x",
+  "deny": "piped-test-then-commit"
+ },
+ {
+  "cmd": "pgrep -f foo",
+  "deny": ""
+ },
+ {
+  "cmd": "pgrep -f x",
+  "deny": ""
+ },
+ {
+  "cmd": "pgrep -f x; for f in *.py; do echo $f; done",
+  "deny": ""
+ },
+ {
+  "cmd": "pytest --numprocesses auto",
+  "deny": "pytest-n-auto"
+ },
+ {
+  "cmd": "pytest --numprocesses=auto",
+  "deny": "pytest-n-auto"
+ },
+ {
+  "cmd": "pytest -k auto",
+  "deny": ""
+ },
+ {
+  "cmd": "pytest -n 6",
+  "deny": ""
+ },
+ {
+  "cmd": "pytest -n auto",
+  "deny": "pytest-n-auto"
+ },
+ {
+  "cmd": "pytest -n auto tests/",
+  "deny": "pytest-n-auto"
+ },
+ {
+  "cmd": "pytest -nauto",
+  "deny": "pytest-n-auto"
+ },
+ {
+  "cmd": "pytest -q && git commit -m x",
+  "deny": ""
+ },
+ {
+  "cmd": "pytest -q 2>&1 | tail && git commit -m x",
+  "deny": "piped-test-then-commit"
+ },
+ {
+  "cmd": "pytest -q | tail -3 && sudo -u root git commit -m x",
+  "deny": "piped-test-then-commit"
+ },
+ {
+  "cmd": "pytest -q | tail -5 && git commit -m x",
+  "deny": "piped-test-then-commit"
+ },
+ {
+  "cmd": "pytest tests/ | tail -5 && git commit -m x",
+  "deny": "piped-test-then-commit"
+ },
+ {
+  "cmd": "pytest | tail",
+  "deny": ""
+ },
+ {
+  "cmd": "pytest | tail || git commit -m x",
+  "deny": ""
+ },
+ {
+  "cmd": "pytest | tail; echo ok",
+  "deny": ""
+ },
+ {
+  "cmd": "pytest | tail; git commit -m x",
+  "deny": ""
+ },
+ {
+  "cmd": "rtk gh pr merge 1",
+  "deny": ""
+ },
+ {
+  "cmd": "rtk git add -Av",
+  "deny": "git-add-all"
+ },
+ {
+  "cmd": "set -o pipefail; pytest -q | tail && git commit -m x",
+  "deny": ""
+ },
+ {
+  "cmd": "set -o pipefail; pytest | tail -5 && git commit -m x",
+  "deny": ""
+ },
+ {
+  "cmd": "sh -c \"bash -c 'git add .'\"",
+  "deny": "git-add-all"
+ },
+ {
+  "cmd": "stage the named files",
+  "deny": ""
+ },
+ {
+  "cmd": "stdbuf -oL git add -A",
+  "deny": "git-add-all"
+ },
+ {
+  "cmd": "stdbuf -oL git add .",
+  "deny": "git-add-all"
+ },
+ {
+  "cmd": "stdbuf -oL make build",
+  "deny": ""
+ },
+ {
+  "cmd": "sudo -u ci pytest -n auto",
+  "deny": "pytest-n-auto"
+ },
+ {
+  "cmd": "sudo -u git ls -la",
+  "deny": ""
+ },
+ {
+  "cmd": "sudo -u root -E git add -A",
+  "deny": "git-add-all"
+ },
+ {
+  "cmd": "sudo -u root /usr/bin/git -C repo add --all",
+  "deny": "git-add-all"
+ },
+ {
+  "cmd": "sudo -u root env X=1 nice -n 5 git add -A",
+  "deny": "git-add-all"
+ },
+ {
+  "cmd": "sudo -u root gh pr merge 3",
+  "deny": ""
+ },
+ {
+  "cmd": "sudo -u root gh pr view 3",
+  "deny": ""
+ },
+ {
+  "cmd": "sudo -u root git add -A",
+  "deny": "git-add-all"
+ },
+ {
+  "cmd": "sudo -u root git add src/a.py",
+  "deny": ""
+ },
+ {
+  "cmd": "sudo -u root launchctl bootout gui/501/com.example.myservice.gateway",
+  "deny": "launchctl-unmanaged-stop"
+ },
+ {
+  "cmd": "sudo -u root ls .",
+  "deny": ""
+ },
+ {
+  "cmd": "sudo launchctl bootout gui/501/com.example.myservice.queue",
+  "deny": "launchctl-unmanaged-stop"
+ },
+ {
+  "cmd": "sudo launchctl unload ~/Library/LaunchAgents/com.example.myservice.plist",
+  "deny": "launchctl-unmanaged-stop"
+ },
+ {
+  "cmd": "time git add -A",
+  "deny": "git-add-all"
+ },
+ {
+  "cmd": "timeout --kill-after=5 10 git add .",
+  "deny": "git-add-all"
+ },
+ {
+  "cmd": "timeout --signal TERM 10 git add -A",
+  "deny": "git-add-all"
+ },
+ {
+  "cmd": "timeout -k 5 10 git add .",
+  "deny": "git-add-all"
+ },
+ {
+  "cmd": "timeout -k 5 10 git status",
+  "deny": ""
+ },
+ {
+  "cmd": "timeout -k 5 600 pytest -q | tail -3 && git commit -m x",
+  "deny": "piped-test-then-commit"
+ },
+ {
+  "cmd": "timeout -s INT 30 gh pr merge 3 --squash",
+  "deny": ""
+ },
+ {
+  "cmd": "timeout -s KILL 10 git add -A",
+  "deny": "git-add-all"
+ },
+ {
+  "cmd": "timeout 30 gh pr merge 5 --squash",
+  "deny": ""
+ },
+ {
+  "cmd": "timeout 5 ls -A",
+  "deny": ""
+ },
+ {
+  "cmd": "timeout 600 bash -c 'while pgrep -f x; do sleep 1; done'",
+  "deny": "pgrep-wait-loop"
+ },
+ {
+  "cmd": "tox -- -n auto",
+  "deny": "pytest-n-auto"
+ },
+ {
+  "cmd": "true 2>&1 | tail && git add .",
+  "deny": "git-add-all"
+ },
+ {
+  "cmd": "until ! pgrep -f myjob; do sleep 1; done; echo done",
+  "deny": "pgrep-wait-loop"
+ },
+ {
+  "cmd": "until ! pgrep -f x; do sleep 1; done",
+  "deny": "pgrep-wait-loop"
+ },
+ {
+  "cmd": "uv add gitpython",
+  "deny": ""
+ },
+ {
+  "cmd": "uv run",
+  "deny": ""
+ },
+ {
+  "cmd": "uv run -q --extra dev git add .",
+  "deny": "git-add-all"
+ },
+ {
+  "cmd": "uv run gh pr merge 3",
+  "deny": ""
+ },
+ {
+  "cmd": "uv run gh pr merge 3 --auto --squash",
+  "deny": ""
+ },
+ {
+  "cmd": "uv run git add -A",
+  "deny": "git-add-all"
+ },
+ {
+  "cmd": "uv run pytest tests -n auto -q",
+  "deny": "pytest-n-auto"
+ },
+ {
+  "cmd": "uv run pytest | tail -3 && git add a && git commit -m x",
+  "deny": "piped-test-then-commit"
+ },
+ {
+  "cmd": "uv run python -c 'print(1)'",
+  "deny": ""
+ },
+ {
+  "cmd": "uv run python -m pytest -nauto",
+  "deny": "pytest-n-auto"
+ },
+ {
+  "cmd": "uv run python -m pytest -q 2>&1 | tail -20 && git add a.py && git commit -m x",
+  "deny": "piped-test-then-commit"
+ },
+ {
+  "cmd": "while [ -n \"$(pgrep -f worker)\" ]; do sleep 2; done",
+  "deny": "pgrep-wait-loop"
+ },
+ {
+  "cmd": "while kill -0 $pid; do sleep 5; done",
+  "deny": ""
+ },
+ {
+  "cmd": "while pgrep -af x; do :; done",
+  "deny": "pgrep-wait-loop"
+ },
+ {
+  "cmd": "while pgrep -f 'pytest tests' >/dev/null; do sleep 5; done",
+  "deny": "pgrep-wait-loop"
+ },
+ {
+  "cmd": "while pgrep -f 'soh run' >/dev/null; do sleep 5; done",
+  "deny": "pgrep-wait-loop"
+ },
+ {
+  "cmd": "while pgrep x; do sleep 1; done",
+  "deny": ""
+ },
+ {
+  "cmd": "while sudo -u root pgrep -f worker; do sleep 1; done",
+  "deny": "pgrep-wait-loop"
+ },
+ {
+  "cmd": "while true; do sleep 1; done; pgrep -f x",
+  "deny": ""
+ },
+ {
+  "cmd": "x = 1\n",
+  "deny": ""
+ },
+ {
+  "cmd": "x = 2\n",
+  "deny": ""
+ },
+ {
+  "cmd": "xargs -n 1 echo git",
+  "deny": ""
+ },
+ {
+  "cmd": "xargs -n 1 git add -A",
+  "deny": "git-add-all"
+ },
+ {
+  "cmd": "zsh -lc 'git add --all'",
+  "deny": "git-add-all"
+ },
+ {
+  "cmd": "é ü 'git add -A'",
+  "deny": ""
+ }
+]

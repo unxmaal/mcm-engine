@@ -32,11 +32,13 @@ func set(words ...string) map[string]bool {
 }
 
 var (
-	shellOps = set(";", "&&", "||", "|", "|&", "&", "(", ")", "((", "))", ";;")
+	shellOps = set(";", "&&", "||", "|", "|&", "&", "(", ")", "()", "((", "))", ";;")
 	wrappers = set("sudo", "env", "rtk", "time", "nohup", "command", "exec", "nice", "builtin", "caffeinate", "xargs", "!")
 	runners  = set("timeout", "uv", "uvx", "poetry", "hatch", "pipenv", "pdm", "stdbuf", "ionice", "doas", "arch", "chrt", "setsid", "unbuffer")
 	shells   = set("bash", "sh", "zsh", "dash", "ksh")
 	loopOpen = set("while", "until", "for", "select")
+	// A segment may open with one of these before its command word; the word after it is the command.
+	keywords = set("do", "then", "else", "elif", "if", "while", "until", "{")
 	// A wrapper cannot run a builtin, so head never looks for one behind it.
 	shellBuiltins = set("set", "cd", "export", "unset", "source", ".", "eval", "alias", "shopt", "trap", "ulimit", "umask")
 
@@ -133,6 +135,8 @@ loop:
 		t := seg[i]
 		base := cmdBase(t)
 		switch {
+		case wrapped < 0 && keywords[t]:
+			i++
 		case assignRE.MatchString(t):
 			i++
 		case wrappers[base] || base == "timeout":

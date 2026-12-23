@@ -1,0 +1,37 @@
+{
+ "name": "allow-gh-pr-merge",
+ "stored_rules": "examples/hook-rules/stored-house-rules.json",
+ "env": {
+  "MCM_LESSONS": "0"
+ },
+ "steps": [
+  {
+   "command": "hook",
+   "event": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "cwd": "<cwd>",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "gh pr merge 12 --squash"
+    }
+   },
+   "expect": {
+    "exit": 0,
+    "stdout": null,
+    "stderr": ""
+   }
+  }
+ ],
+ "expect": {
+  "state": {
+   "s1": {
+    "builtin_calls": 1,
+    "first_seen_at": "<iso>",
+    "last_reset_at": "<now>"
+   }
+  },
+  "events": [],
+  "files": {}
+ }
+}
