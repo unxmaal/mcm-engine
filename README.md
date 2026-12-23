@@ -62,7 +62,8 @@ set up once by pairing. Any agent that speaks MCP can use it.
 
 **The hook helps at the moment of the action**
 - Before an edit or a shell command it shows the stored lessons that match the action.
-  It denies a short list of known-bad commands and names the replacement. Before a
+  It denies a command that a stored rule says no to and names the replacement; no
+  deny ships built in. Before a
   risky change on a topic nobody has looked up this session, it searches first.
 - When a tool fails it shows the stored fix for that error. When a prompt refers to
   earlier work it searches and adds the result.
@@ -530,7 +531,7 @@ program takes the same names: `mcm-hook hook`, `mcm-hook session-start` and so o
 
 | Command | When the host runs it |
 |---|---|
-| `mcm-hook hook` | before a tool call: lessons, the deny table, the look-first gate |
+| `mcm-hook hook` | before a tool call: lessons, the stored rows, the look-first gate |
 | `mcm-hook session-start` | at the start of a session, and again after a compaction |
 | `mcm-hook session-end` | at the end of a session: records its efficiency numbers |
 | `mcm-hook pre-compact` | before a compaction: saves a checkpoint |
@@ -577,7 +578,7 @@ Add to `~/.claude/settings.json` or a project's `.claude/settings.local.json`:
 - At `BLOCK_THRESHOLD` file-mutating calls it records a `consultation_gap` event to
   `<project>/.claude/mcp-enforcement-events.jsonl` and allows the edit (fail-open, exit 0).
   This check never blocks, so it cannot dead-lock the agent when the KB backend is down.
-  The deny table below is the one thing that does block.
+  Stored deny rows, below, are the one thing that does block.
 - **Lessons for the pending action** (#210, on by default with an HTTP server). On Bash,
   Edit and Write the hook builds a query from the action itself (program, subcommand,
   flags, path stems, module names), runs the server's OR-ranked natural search over rules
@@ -598,7 +599,7 @@ Add to `~/.claude/settings.json` or a project's `.claude/settings.local.json`:
   caches, ledger) under the project the session started in, which Claude Code gives as
   `CLAUDE_PROJECT_DIR`, so a `cd` into a worktree or another repository neither splits
   them nor leaves files there (#349). Local rule rows (`.claude/mcm-rules.json`) and the
-  deny table's git checks still follow the directory of the call. Without that variable
+  git checks of a row still follow the directory of the call. Without that variable
   files follow the event's `cwd`.
 - **Risk-based coverage gate** (the trigger): before a
   *consequential* op (a file mutation, or a deploy or destructive shell command) whose topic
@@ -608,20 +609,30 @@ Add to `~/.claude/settings.json` or a project's `.claude/settings.local.json`:
   reset at a compaction boundary. Deterministic classifier only (no LLM). Set
   `MCM_COVERAGE_GATE=0` to disable. With `MCM_COUNT_NAG=1` the count nag records an
   `interval_only_warn` event whenever it fires on a non-consequential op.
-- **Deny table** (#208), the one exception to never-block: a Bash command matching a pattern in
-  `src/mcm_engine/hooks/deny_table.py` (pgrep wait loops, `git add -A`, piped tests chained into
-  `git commit`, `-n auto`, `gh pr merge` without `--auto`, ...) gets `permissionDecision: "deny"`
-  with the reason and the replacement, and a `deny` event naming the pattern. There is no
-  override; edit the table. An error inside the check allows the call. In the Go hook the same
-  rows are data (#300): `hook/rules.json`, embedded in the binary and read by one condition
-  engine, so a new row needs no new code. A row that does not parse is skipped. Rows also serve
-  Write and Edit (conditions on the file path and on what is written), can `ask` or `inject` a
-  line instead of denying, and can `mark` a session flag that a later row reads, so "branch
-  without a fetch first" is two rows. Your own rows go in `<project>/.claude/mcm-rules.json` or
-  the file named by `MCM_RULES_FILE`: a row with a built-in id replaces it, `"off": true` removes
-  it. `examples/hook-rules/house-rules.json` holds one set: no working files in `/tmp`, nothing
-  under `rules/`, ask before a new `.md` file, ask before branching with no fetch, and a note on
-  the first code edit with no issue touched.
+- **Stored deny rows** (#208, #300), the one exception to never-block: a Bash command that matches
+  a deny row gets `permissionDecision: "deny"` with the row's reason and replacement, and a `deny`
+  event naming the row. **No row ships built in** (#502): the binary holds only parser data (how
+  `git -C dir` and `gh -R owner/repo` are read), so a fresh install denies nothing. An error inside
+  the check allows the call. The Go hook reads rows as data with one condition engine, so a new row
+  needs no new code. A row that does not parse is skipped. Rows also serve Write and Edit
+  (conditions on the file path and on what is written), can `ask` or `inject` a line instead of
+  denying, and can `mark` a session flag that a later row reads, so "branch without a fetch first"
+  is two rows. The command word is found behind `do`, `then`, `else`, `elif`, `if`, `while`,
+  `until`, `{`, `!`, `time`, wrappers, and a program's global flags with values. Your own rows go
+  in `<project>/.claude/mcm-rules.json` or the file named by `MCM_RULES_FILE`: a row with a known
+  id replaces it, `"off": true` removes it. The Python hook reads no rows.
+  `examples/hook-rules/house-rules.json` holds one set: no working files in `/tmp`, nothing under
+  `rules/`, ask before a new `.md` file, ask before branching with no fetch, and a note on the
+  first code edit with no issue touched.
+
+  Six deny rows that earlier versions built in are an example, as stored rules, in
+  `examples/hook-rules/stored-house-rules.json`: no `pgrep -f` wait loop, no `git add -A`, no
+  tests piped into a commit, no unload of a launchd service (edit the placeholder label
+  `com.example.myservice`), no `-n auto`, and no discarding changes the agent did not make.
+  Import them with `uv run python scripts/import_rules.py --json
+  examples/hook-rules/stored-house-rules.json --url http://HOST:PORT/mcp --send` (without
+  `--send` it only reports). `mcm-hook status` says once, on the first run with no stored deny row,
+  that the built-in denies are gone, and says nothing after that.
 
   A stored rule can carry a row (#300), so a lesson stored today is enforced in the next session
   with no release. Put a fenced block in the rule's `content`:
@@ -1366,7 +1377,7 @@ The hooks also exist as one Go binary, `mcm-hook`, which starts about ten times 
 needs no Python: `mcm-engine install-hook` fetches it and prints the settings to use. It
 takes the same subcommands (`mcm-hook hook`, `mcm-hook session-start` and so on). For
 opencode, set `MCM_HOOK_BIN` to its path. It talks to the server over HTTP only; with an
-embedded store and no HTTP server, keep the Python hook.
+embedded store and no HTTP server, keep the Python hook, which reads no stored rows.
 
 The hook also ships as a Claude Code plugin (#304), one per platform, because a plugin cannot
 choose a binary by operating system. A tagged release attaches six zips
