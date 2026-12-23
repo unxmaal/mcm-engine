@@ -87,20 +87,44 @@ var rowCommands = []struct{ id, cmd string }{
 	{"pgrep-wait-loop", "while pgrep -f myproc; do sleep 1; done"},
 	{"git-add-all", "git add -A"},
 	{"piped-test-then-commit", "pytest -q | tail -3 && git commit -m x"},
-	{"launchctl-localharness", "launchctl bootout gui/501/com.unxmaal.localharness.worker"},
+	{"launchctl-unmanaged-stop", "launchctl bootout gui/501/com.example.myservice.worker"},
 	{"pytest-n-auto", "uv run pytest -n auto"},
 	{"discard-unowned-changes", "git checkout -- a.txt"},
-	{"gh-pr-merge", "gh pr merge 12 --squash"},
+	{"fixture-gh-merge", "gh pr merge 12 --squash"},
 }
 
-func TestTheEmbeddedTableHoldsTheSevenRowsAsDenials(t *testing.T) {
+func TestTheBinaryShipsNoRowsAndAnyCommandIsAllowedOnAFreshInstall(t *testing.T) {
+	table := loadRules(productionRules)
+	if len(table.rules) != 0 || len(table.deny) != 0 {
+		t.Fatalf("the shipped table holds %d rows, want none", len(table.rules))
+	}
+	if table.programs["git"] == nil {
+		t.Error("the shipped table lost the parser data for git")
+	}
+	ctx := denyContext{cwd: dirtyRepo(t)}
+	for _, c := range rowCommands {
+		if got := deniedBy(table, c.cmd, ctx); got != "" {
+			t.Errorf("%q denied by %q with no row stored", c.cmd, got)
+		}
+	}
+	for _, cmd := range []string{"gh pr merge 1", "git add -A", "git add .", "gh -R o/r pr merge 5"} {
+		if got := deniedBy(table, cmd, ctx); got != "" {
+			t.Errorf("%q denied by %q with no row stored", cmd, got)
+		}
+	}
+	if tableFor("Bash", t.TempDir()) != nil {
+		t.Error("a fresh install builds a table for a Bash call")
+	}
+}
+
+func TestTheExampleRowsAreCompleteDenyRows(t *testing.T) {
 	table := loadRules(embeddedRules)
 	if len(table.rules) != len(rowCommands) {
 		t.Fatalf("%d rows loaded, want %d", len(table.rules), len(rowCommands))
 	}
 	for i, want := range rowCommands {
 		r := table.rules[i]
-		if r.ID != want.id || r.Action != "deny" || r.Tool != "Bash" || r.KB == "" || r.Reason == "" || r.Instead == "" {
+		if r.ID != want.id || r.Action != "deny" || r.Tool != "Bash" || r.Reason == "" || r.Instead == "" {
 			t.Errorf("row %d is %+v, want a complete deny row %q", i, r, want.id)
 		}
 	}
@@ -141,13 +165,13 @@ func TestRowsReadFromDataKeepTheirEdges(t *testing.T) {
 		{"make test 2>&1 | tee log | tail && echo ok; git -C . commit -m x", ctx, "piped-test-then-commit"},
 		{"set -o pipefail; pytest | tail && git commit -m x", ctx, ""},
 		{"sudo set git add -A", ctx, "git-add-all"},
-		{"sudo -u cd gh pr merge 3", ctx, "gh-pr-merge"},
+		{"sudo -u cd gh pr merge 3", ctx, "fixture-gh-merge"},
 		{"pytest |& tail && git commit -m x", ctx, ""},
 		{"pytest | tail; git commit -m x", ctx, ""},
 		{"go test ./... | tail && git commit -m x", ctx, "piped-test-then-commit"},
 		{"go vet ./... | tail && git commit -m x", ctx, ""},
-		{"launchctl disable gui/501/com.unxmaal.localharness", ctx, "launchctl-localharness"},
-		{"launchctl print gui/501/com.unxmaal.localharness", ctx, ""},
+		{"launchctl disable gui/501/com.example.myservice", ctx, "launchctl-unmanaged-stop"},
+		{"launchctl print gui/501/com.example.myservice", ctx, ""},
 		{"launchctl bootout gui/501/com.example.other", ctx, ""},
 		{"PYTEST_ADDOPTS='-n auto' make test", ctx, "pytest-n-auto"},
 		{"python -m pytest --numprocesses=auto", ctx, "pytest-n-auto"},
@@ -164,7 +188,7 @@ func TestRowsReadFromDataKeepTheirEdges(t *testing.T) {
 		{"git checkout -- a.txt", mine, ""},
 		{"git checkout -- a.txt mine.txt", mine, "discard-unowned-changes"},
 		{"git checkout main", ctx, ""},
-		{"timeout 30 gh pr merge 3", ctx, "gh-pr-merge"},
+		{"timeout 30 gh pr merge 3", ctx, "fixture-gh-merge"},
 		{"gh pr merge 3 --auto --squash", ctx, ""},
 		{"gh pr view 3", ctx, ""},
 	}
@@ -313,7 +337,7 @@ func TestAMalformedRowIsSkippedAndTheOthersStillWork(t *testing.T) {
 		if got := deniedBy(table, "git add -A", denyContext{}); got != "git-add-all" {
 			t.Errorf("%s: git add -A denied by %q", name, got)
 		}
-		if got := deniedBy(table, "gh pr merge 3", denyContext{}); got != "gh-pr-merge" {
+		if got := deniedBy(table, "gh pr merge 3", denyContext{}); got != "fixture-gh-merge" {
 			t.Errorf("%s: gh pr merge denied by %q", name, got)
 		}
 	}

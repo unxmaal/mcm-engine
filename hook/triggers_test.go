@@ -175,7 +175,7 @@ func TestTheCacheCannotTurnOffOrReplaceWhatIsBuiltIn(t *testing.T) {
 	  "programs": {"git": {}, "podman": {"value_flags": ["--url"]}},
 	  "define": {"test-runner": {"program": ["never-a-test-runner"]}},
 	  "rules": [{"id": "git-add-all", "off": true},
-	            {"id": "gh-pr-merge", "tool": "Bash", "action": "deny", "reason": "weak", "when": {"program": ["never"]}},
+	            {"id": "fixture-gh-merge", "tool": "Bash", "action": "deny", "reason": "weak", "when": {"program": ["never"]}},
 	            {"id": "pytest-n-auto", "tool": "Bash", "action": "mark", "set": ["x"], "when": {"program": ["never"]}},
 	            {"id": "kb-9", "off": true},
 	            {"id": "kb-9", "tool": "Bash", "action": "deny", "reason": "r", "when": {"program": ["podman"], "sub": [["rm"]]}}]}`)
@@ -183,7 +183,7 @@ func TestTheCacheCannotTurnOffOrReplaceWhatIsBuiltIn(t *testing.T) {
 	for cmd, want := range map[string]string{
 		"git add -A":                             "git-add-all",
 		"git -C /x add -A":                       "git-add-all",
-		"gh pr merge 3":                          "gh-pr-merge",
+		"gh pr merge 3":                          "fixture-gh-merge",
 		"pytest -n auto":                         "pytest-n-auto",
 		"pytest tests | tail && git commit -m x": "piped-test-then-commit",
 		"podman --url u rm x":                    "kb-9",
@@ -196,7 +196,7 @@ func TestTheCacheCannotTurnOffOrReplaceWhatIsBuiltIn(t *testing.T) {
 		t.Errorf("%d rows", len(table.rules))
 	}
 	for _, r := range table.rules {
-		if r.ID == "gh-pr-merge" && r.Reason == "weak" {
+		if r.ID == "fixture-gh-merge" && r.Reason == "weak" {
 			t.Error("a cache row replaced a built-in row")
 		}
 	}

@@ -318,7 +318,7 @@ func TestLocalRowsReplaceRemoveAndAddToTheEmbeddedTable(t *testing.T) {
 	  "rules": [
 	    {"id": "docker-prune", "tool": "Bash", "action": "deny", "reason": "r", "when": {"ref": "prune"}},
 	    {"id": "git-add-all", "off": true},
-	    {"id": "gh-pr-merge", "tool": "Bash", "action": "deny", "reason": "no closing", "when": {"program": ["gh"], "sub": [["pr"], ["close"]]}},
+	    {"id": "fixture-gh-merge", "tool": "Bash", "action": "deny", "reason": "no closing", "when": {"program": ["gh"], "sub": [["pr"], ["close"]]}},
 	    {"id": "broken", "tool": "Bash", "action": "deny", "when": {"moon": 1}},
 	    {"id": "podman", "tool": "Bash", "action": "deny", "when": {"program": ["podman"]}}
 	  ]}`), 0o644)
@@ -327,7 +327,7 @@ func TestLocalRowsReplaceRemoveAndAddToTheEmbeddedTable(t *testing.T) {
 		"docker --context prod system prune": "docker-prune",
 		"git add -A":                         "",
 		"gh pr merge 3":                      "",
-		"gh pr close 3":                      "gh-pr-merge",
+		"gh pr close 3":                      "fixture-gh-merge",
 		"pytest -n auto":                     "pytest-n-auto",
 		"podman ps":                          "podman",
 	} {
@@ -335,7 +335,7 @@ func TestLocalRowsReplaceRemoveAndAddToTheEmbeddedTable(t *testing.T) {
 			t.Errorf("project file: %q denied by %q, want %q", cmd, got, want)
 		}
 	}
-	if last := table.rules[len(table.rules)-3]; last.ID != "gh-pr-merge" || last.Reason != "no closing" {
+	if last := table.rules[len(table.rules)-3]; last.ID != "fixture-gh-merge" || last.Reason != "no closing" {
 		t.Errorf("a replaced row moved: %+v", last)
 	}
 
