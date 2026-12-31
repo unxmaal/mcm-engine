@@ -36,6 +36,8 @@ func TestNoArgumentIsSilentUnlessAPersonIsAtTheTerminal(t *testing.T) {
 	old := os.Stdin
 	os.Stdin = r
 	defer func() { os.Stdin = old }()
+	mode := preparedArg
+	defer func() { preparedArg = mode }()
 	for _, args := range [][]string{{}, {"no-such-event"}, {"prepared", "no-such-event"}} {
 		if said := captured(t, func() { run(args) }); said != "" {
 			t.Errorf("%v from a host said %q", args, said)
