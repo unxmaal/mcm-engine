@@ -20,6 +20,8 @@ import hashlib
 import math
 import re
 from collections import Counter
+from functools import lru_cache
+from itertools import combinations
 from typing import Iterable, Optional
 
 from .tunables import env_float
@@ -228,6 +230,7 @@ def find_conflicts(
     topic_threshold: float = TOPIC_THRESHOLD,
     body_threshold: float = BODY_THRESHOLD,
     min_entropy: float = MIN_ENTROPY,
+    only=None,
 ) -> list[tuple]:
     """Surface CONFLICT candidates: pairs that are topically similar but whose
     bodies diverge ("same subject, opposite story").
@@ -241,23 +244,41 @@ def find_conflicts(
 
     Deterministic; returns sorted ``(id_a, id_b, label)`` triples (id_a < id_b),
     label in {contradictory, subsumes, subsumed} (issue #33, see classify_conflict).
+
+    ``only``: an id; return just the pairs it is in, without comparing the rest (#505).
     """
-    rows = [
-        (rid, topic, body) for rid, topic, body in items
-        if shannon_entropy(topic) >= min_entropy and _tokens(body)
-    ]
-    topic_sig = {rid: minhash_signature(topic) for rid, topic, _ in rows}
-    body_sig = {rid: minhash_signature(body) for rid, _, body in rows}
-    body_of = {rid: body for rid, _, body in rows}
-    ids = [rid for rid, _, _ in rows]
+    text = {
+        rid: (topic, body) for rid, topic, body in items
+        if shannon_entropy(topic) >= min_entropy and _WORD_RE.search((body or "").lower())
+    }
+    topic_sig = lru_cache(maxsize=None)(lambda rid: minhash_signature(text[rid][0]))
+    body_sig = lru_cache(maxsize=None)(lambda rid: minhash_signature(text[rid][1]))
     pairs: list[tuple] = []
-    for i in range(len(ids)):
-        for j in range(i + 1, len(ids)):
-            a, b = ids[i], ids[j]
-            if _signature_similarity(topic_sig[a], topic_sig[b]) < topic_threshold:
-                continue
-            if _signature_similarity(body_sig[a], body_sig[b]) <= body_threshold:
-                lo, hi = (a, b) if a <= b else (b, a)
-                pairs.append((lo, hi, classify_conflict(body_of[lo], body_of[hi])))
+    for a, b in _topic_pairs(text, topic_threshold, only):
+        if _signature_similarity(topic_sig(a), topic_sig(b)) < topic_threshold:
+            continue
+        if _signature_similarity(body_sig(a), body_sig(b)) <= body_threshold:
+            lo, hi = (a, b) if a <= b else (b, a)
+            pairs.append((lo, hi, classify_conflict(text[lo][1], text[hi][1])))
     pairs.sort()
     return pairs
+
+
+def _topic_pairs(text: dict, topic_threshold: float, only) -> Iterable[tuple]:
+    """Pairs whose topics can reach the threshold: two signatures agree in a slot only when a shingle is shared."""
+    if only is not None and only not in text:
+        return
+    if topic_threshold <= 0:
+        yield from combinations(text, 2) if only is None else ((only, r) for r in text if r != only)
+        return
+    shingles = {rid: _shingles(topic) or {""} for rid, (topic, _) in text.items()}
+    if only is not None:
+        mine = shingles[only]
+        yield from ((only, r) for r, theirs in shingles.items() if r != only and not mine.isdisjoint(theirs))
+        return
+    holders: dict[str, list] = {}
+    for rid, theirs in shingles.items():
+        near = {r for s in theirs for r in holders.get(s, ())}
+        yield from ((r, rid) for r in near)
+        for s in theirs:
+            holders.setdefault(s, []).append(rid)

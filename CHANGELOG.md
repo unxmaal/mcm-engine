@@ -19,6 +19,12 @@ versioning.
   once that the built-in denies were removed, and says nothing once a stored deny row exists.
 
 ### Fixed
+- **`add_rule` with a new title replies at once in a large store** (#505). The "may conflict
+  with" note fingerprinted every stored rule and compared every pair, which took over 60 s at
+  about 3,700 rules and held up every other client meanwhile. It now looks only at rules whose
+  title or keywords share words with the new one. `find_conflicting_rules`,
+  `find_conflicting_entries` and the consolidation report use the same shortcut. The pairs
+  found are unchanged.
 - **A deny row now sees the command word behind shell keywords and global flags** (#501). `for n
   in 4 5; do gh pr merge $n; done`, `{ ...; }`, `if ...; then`, `else`, `elif`, `while ...; do`,
   `until`, `f() { ...; }` and `gh -R o/r pr merge 5` are matched like the bare command. A word
