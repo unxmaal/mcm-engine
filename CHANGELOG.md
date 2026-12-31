@@ -6,6 +6,8 @@ versioning.
 
 ## [Unreleased]
 
+## [5.5.1] — 2026-12-31
+
 ### Changed
 - **The product ships no house rules** (#502, #501). The seven deny rows built into the hook
   are gone from both hooks, and the Python `deny_table` module with them. A fresh install
