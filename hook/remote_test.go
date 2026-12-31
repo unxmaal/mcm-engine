@@ -2,7 +2,6 @@ package main
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 )
@@ -12,14 +11,9 @@ func newRepo(t *testing.T, dir string, remote bool) string {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	calls := [][]string{{"init", "-q"}}
+	gitIn(t, dir, "init", "-q")
 	if remote {
-		calls = append(calls, []string{"remote", "add", "origin", "https://example.invalid/r.git"})
-	}
-	for _, args := range calls {
-		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v %s", args, err, out)
-		}
+		gitIn(t, dir, "remote", "add", "origin", "https://example.invalid/r.git")
 	}
 	return dir
 }
