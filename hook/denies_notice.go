@@ -45,8 +45,9 @@ func storeHasDeny(cwd string) (has, known bool) {
 }
 
 // deniesRemovedNotice is the line status owes an installation that may have relied on the old built-in denies:
-// said once, on the first status run where neither the store nor this project holds a deny row.
-func deniesRemovedNotice(cwd string) string {
+// said to a person once, on the first status run where neither the store nor this project holds a deny row.
+// A program (install-hook reads --json) does not use it up.
+func deniesRemovedNotice(cwd string, toPerson bool) string {
 	server, err := defaultServerFile()
 	if err != nil {
 		return ""
@@ -61,7 +62,7 @@ func deniesRemovedNotice(cwd string) string {
 	if has, known := storeHasDeny(cwd); has || !known {
 		return ""
 	}
-	if os.MkdirAll(filepath.Dir(marker), 0o755) == nil {
+	if toPerson && os.MkdirAll(filepath.Dir(marker), 0o755) == nil {
 		os.WriteFile(marker, []byte("said\n"), 0o644)
 	}
 	return deniesNotice

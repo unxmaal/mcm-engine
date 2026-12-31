@@ -26,7 +26,7 @@ versioning.
   row needs the same edit. A hook older than this skips a row that has the key.
 - **`mcm-hook status` asks the store before it says the built-in denies were removed** (#504). It
   read the cache of the current directory, so it spoke on machines whose store holds the rows.
-  The line now gives a web address and the `import_rules` tool, not files of a source checkout.
+  `install-hook` also used the line up without showing it. The line now gives a web address and the `import_rules` tool, not files of a source checkout.
 - **`add_rule` with a new title replies at once in a large store** (#505). The "may conflict
   with" note fingerprinted every stored rule and compared every pair, which took over 60 s at
   about 3,700 rules and held up every other client meanwhile. It now looks only at rules whose

@@ -86,19 +86,28 @@ func TestTheNoticeNamesNothingOnlyASourceCheckoutHas(t *testing.T) {
 	}
 }
 
-func TestStatusAsJSONCarriesTheNoticeOnTheFirstRunOnly(t *testing.T) {
+func TestAProgramReadingStatusDoesNotUseUpTheNotice(t *testing.T) {
 	noticeEnv(t)
 	storeRows(t, "")
-	var doc struct {
-		Notice string `json:"notice"`
+	noticed := func() string {
+		var doc struct {
+			Notice string `json:"notice"`
+		}
+		if err := json.Unmarshal([]byte(statusPage(t, "--json")), &doc); err != nil {
+			t.Fatal(err)
+		}
+		return doc.Notice
 	}
-	if json.Unmarshal([]byte(statusPage(t, "--json")), &doc) != nil || !strings.Contains(doc.Notice, noticeStart) {
-		t.Fatalf("no notice in the first --json page: %+v", doc)
+	for i := 0; i < 2; i++ {
+		if got := noticed(); !strings.Contains(got, noticeStart) {
+			t.Fatalf("--json page %d does not carry it: %q", i+1, got)
+		}
 	}
-	doc.Notice = ""
-	json.Unmarshal([]byte(statusPage(t, "--json")), &doc)
-	if doc.Notice != "" {
-		t.Errorf("the second --json page says it again: %q", doc.Notice)
+	if got := statusPage(t); !strings.Contains(got, noticeStart) {
+		t.Errorf("a program read it first, and the person was not told:\n%s", got)
+	}
+	if got := noticed(); got != "" {
+		t.Errorf("--json still carries it after a person was told: %q", got)
 	}
 }
 
