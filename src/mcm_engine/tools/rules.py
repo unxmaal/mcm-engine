@@ -234,7 +234,7 @@ def _conflict_note_for(storage, new_id):
     from ..dedup import find_conflicts
 
     items, titles, _importances = _active_conflict_items(storage)
-    pairs = find_conflicts(items)
+    pairs = find_conflicts(items, only=new_id)
     conflicting: dict = {}
     for a, b, label in pairs:
         if new_id == a:

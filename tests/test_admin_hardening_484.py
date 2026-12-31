@@ -61,14 +61,14 @@ def test_beyond_loopback_the_origin_of_a_write_must_be_the_named_host(beyond):
 
 
 def test_beyond_loopback_a_named_host_on_a_published_port_is_served(beyond):
-    there = f"kb.example:{beyond.port + 1000}"
+    there = f"kb.example:{beyond.port - 1000}"
     assert beyond.ask("GET", "/api/rules", headers={"host": there})[0] == 200
     assert beyond.ask("GET", "/api/rules", headers={"host": "kb.example"})[0] == 200
     assert _write(beyond, there, f"http://{there}")[0] == 200
 
 
 def test_beyond_loopback_a_rebound_name_on_any_port_is_refused(beyond):
-    for port in (beyond.port, beyond.port + 1000, 80):
+    for port in (beyond.port, beyond.port - 1000, 80):
         assert beyond.ask("GET", "/api/rules", headers={"host": f"evil.example:{port}"})[0] == 421
 
 
