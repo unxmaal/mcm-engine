@@ -41,6 +41,8 @@ var preparedOnly = map[string]bool{"prepare": true, "stop": true, "subagent-star
 
 var version = "dev"
 
+var personHere = func() bool { return atTerminal(os.Stdin) }
+
 func printVersion([]byte) int {
 	os.Stdout.WriteString("mcm-hook " + version + "\n")
 	return 0

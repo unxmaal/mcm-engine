@@ -42,30 +42,53 @@ func statusPage(t *testing.T, args ...string) string {
 	return page.String()
 }
 
-func TestStatusSaysOnceThatBuiltInDeniesWereRemovedAndNamesTheExamples(t *testing.T) {
+// storeRows starts a server whose list_triggers answers with these rows, and returns a way to change them.
+func storeRows(t *testing.T, rows string) (kb *triggerServer, change func(rows string, failed bool)) {
+	t.Helper()
+	t.Setenv("MCM_KB_RULES", "")
+	forgetRuleCache()
+	t.Cleanup(forgetRuleCache)
+	failed := false
+	kb = triggerKB(t, func() (string, bool) {
+		return `{"version": 1, "rows": [` + rows + `], "programs": {}, "define": {}}`, failed
+	})
+	return kb, func(r string, f bool) { rows, failed = r, f }
+}
+
+const askRow = `{"id": "r", "tool": "Bash", "action": "ask", "reason": "x", "when": {"program": ["frob"]}}`
+
+func TestStatusSaysOnceThatBuiltInDeniesWereRemovedWhenTheStoreHasNone(t *testing.T) {
 	noticeEnv(t)
+	kb, _ := storeRows(t, askRow)
 	first := statusPage(t)
-	lines := 0
-	for _, line := range strings.Split(first, "\n") {
-		if strings.Contains(line, noticeStart) {
-			lines++
-			if !strings.Contains(line, "examples/hook-rules/stored-house-rules.json") {
-				t.Errorf("the line does not name the examples file: %q", line)
-			}
-		}
-	}
-	if lines != 1 {
-		t.Fatalf("the first status says it on %d lines, want one:\n%s", lines, first)
+	if n := strings.Count(first, noticeStart); n != 1 {
+		t.Fatalf("the first status says it %d times, want one:\n%s", n, first)
 	}
 	for i := 0; i < 2; i++ {
 		if later := statusPage(t); strings.Contains(later, noticeStart) {
 			t.Errorf("run %d after the first says it again:\n%s", i+2, later)
 		}
 	}
+	if n := kb.asked("list_triggers"); n != 1 {
+		t.Errorf("the store was asked %d times, want once", n)
+	}
+}
+
+func TestTheNoticeNamesNothingOnlyASourceCheckoutHas(t *testing.T) {
+	if !strings.Contains(deniesNotice, "https://github.com/unxmaal/mcm-engine/blob/main/examples/hook-rules/stored-house-rules.json") {
+		t.Errorf("no address for the examples: %q", deniesNotice)
+	}
+	if strings.Contains(deniesNotice, "scripts/") || !strings.Contains(deniesNotice, "import_rules") {
+		t.Errorf("the way to import is not one a server ships: %q", deniesNotice)
+	}
+	if _, err := os.Stat(filepath.Join("..", "examples", "hook-rules", "stored-house-rules.json")); err != nil {
+		t.Error(err)
+	}
 }
 
 func TestStatusAsJSONCarriesTheNoticeOnTheFirstRunOnly(t *testing.T) {
 	noticeEnv(t)
+	storeRows(t, "")
 	var doc struct {
 		Notice string `json:"notice"`
 	}
@@ -79,18 +102,43 @@ func TestStatusAsJSONCarriesTheNoticeOnTheFirstRunOnly(t *testing.T) {
 	}
 }
 
-func TestStatusSaysNothingWhileAStoredDenyRowExistsAndStillOwesItAfterwards(t *testing.T) {
-	project := noticeEnv(t)
-	rows := filepath.Join(project, ".claude", "mcm-rules.json")
-	os.MkdirAll(filepath.Dir(rows), 0o755)
-	os.WriteFile(rows, []byte(`{"rules": [{"id": "r", "tool": "Bash", "action": "deny", "reason": "x", "when": {"program": ["frob"]}}]}`), 0o644)
+func TestStatusAsksTheStoreNotTheCacheOfThisDirectory(t *testing.T) {
+	noticeEnv(t)
+	_, change := storeRows(t, frobRow)
 	for i := 0; i < 2; i++ {
 		if got := statusPage(t); strings.Contains(got, noticeStart) {
-			t.Fatalf("said with a stored deny row present:\n%s", got)
+			t.Fatalf("said while the store serves a deny row:\n%s", got)
 		}
 	}
-	os.WriteFile(rows, []byte(`{"rules": [{"id": "r", "tool": "Bash", "action": "ask", "reason": "x", "when": {"program": ["frob"]}}]}`), 0o644)
+	change(frobRow, true)
+	if got := statusPage(t); strings.Contains(got, noticeStart) {
+		t.Fatalf("said when the store did not answer:\n%s", got)
+	}
+	change("", false)
 	if got := statusPage(t); !strings.Contains(got, noticeStart) {
-		t.Errorf("an ask row is not a deny row, and nothing was said before:\n%s", got)
+		t.Errorf("not said once the store has no deny row:\n%s", got)
+	}
+}
+
+func TestStatusSaysNothingWithNoStoreToAskAndStillOwesIt(t *testing.T) {
+	noticeEnv(t)
+	t.Setenv("MCM_MCP_URL", "")
+	if got := statusPage(t); strings.Contains(got, noticeStart) {
+		t.Fatalf("said with no server set:\n%s", got)
+	}
+	storeRows(t, "")
+	if got := statusPage(t); !strings.Contains(got, noticeStart) {
+		t.Errorf("not said once a server is set:\n%s", got)
+	}
+}
+
+func TestALocalDenyRowKeepsStatusQuiet(t *testing.T) {
+	project := noticeEnv(t)
+	storeRows(t, "")
+	rows := filepath.Join(project, ".claude", "mcm-rules.json")
+	os.MkdirAll(filepath.Dir(rows), 0o755)
+	os.WriteFile(rows, []byte(`{"rules": [`+frobRow+`]}`), 0o644)
+	if got := statusPage(t); strings.Contains(got, noticeStart) {
+		t.Fatalf("said with a deny row in this project:\n%s", got)
 	}
 }
