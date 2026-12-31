@@ -16,9 +16,17 @@ versioning.
   `examples/hook-rules/stored-house-rules.json`. To keep them after upgrading, import the
   file: `uv run python scripts/import_rules.py --json examples/hook-rules/stored-house-rules.json --url http://HOST:PORT/mcp --send`
   (`--json` is new; without `--send` it reports and sends nothing). `mcm-hook status` says
-  once that the built-in denies were removed, and says nothing once a stored deny row exists.
+  once that the built-in denies were removed, unless a stored deny row exists.
 
 ### Fixed
+- **`mcm-hook --help`, `-h` and `help` list the commands** (#494), and so does no argument at a
+  terminal. A host that sends an event still gets silence for a name the hook does not know.
+- **"Fetch before branch" no longer asks in a repository with no remote** (#417). Row conditions
+  on a program take `"remote": true` or `false`; the example row uses it. A stored copy of the
+  row needs the same edit. A hook older than this skips a row that has the key.
+- **`mcm-hook status` asks the store before it says the built-in denies were removed** (#504). It
+  read the cache of the current directory, so it spoke on machines whose store holds the rows.
+  `install-hook` also used the line up without showing it. The line now gives a web address and the `import_rules` tool, not files of a source checkout.
 - **`add_rule` with a new title replies at once in a large store** (#505). The "may conflict
   with" note fingerprinted every stored rule and compared every pair, which took over 60 s at
   about 3,700 rules and held up every other client meanwhile. It now looks only at rules whose

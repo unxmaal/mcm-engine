@@ -59,18 +59,21 @@ func deniedBy(table *ruleTable, cmd string, ctx denyContext) string {
 	return ""
 }
 
+func gitIn(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), hung)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.invalid"}, args...)...)
+	cmd.WaitDelay = time.Second
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+}
+
 func dirtyRepo(t *testing.T) string {
 	t.Helper()
 	dir, _ := resolve(t.TempDir())
-	run := func(args ...string) {
-		ctx, cancel := context.WithTimeout(context.Background(), hung)
-		defer cancel()
-		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.invalid"}, args...)...)
-		cmd.WaitDelay = time.Second
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
-	}
+	run := func(args ...string) { gitIn(t, dir, args...) }
 	run("init", "-q")
 	for _, name := range []string{"a.txt", "mine.txt"} {
 		os.WriteFile(filepath.Join(dir, name), []byte("one\n"), 0o644)

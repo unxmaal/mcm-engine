@@ -617,7 +617,8 @@ Add to `~/.claude/settings.json` or a project's `.claude/settings.local.json`:
   needs no new code. A row that does not parse is skipped. Rows also serve Write and Edit
   (conditions on the file path and on what is written), can `ask` or `inject` a line instead of
   denying, and can `mark` a session flag that a later row reads, so "branch without a fetch first"
-  is two rows. The command word is found behind `do`, `then`, `else`, `elif`, `if`, `while`,
+  is two rows. `"remote": true` in a condition on `git` holds only in a repository that has a
+  remote, so that pair does not ask where there is nothing to fetch (#417). The command word is found behind `do`, `then`, `else`, `elif`, `if`, `while`,
   `until`, `{`, `!`, `time`, wrappers, and a program's global flags with values. Your own rows go
   in `<project>/.claude/mcm-rules.json` or the file named by `MCM_RULES_FILE`: a row with a known
   id replaces it, `"off": true` removes it. The Python hook reads no rows.
@@ -631,8 +632,9 @@ Add to `~/.claude/settings.json` or a project's `.claude/settings.local.json`:
   `com.example.myservice`), no `-n auto`, and no discarding changes the agent did not make.
   Import them with `uv run python scripts/import_rules.py --json
   examples/hook-rules/stored-house-rules.json --url http://HOST:PORT/mcp --send` (without
-  `--send` it only reports). `mcm-hook status` says once, on the first run with no stored deny row,
-  that the built-in denies are gone, and says nothing after that.
+  `--send` it only reports), or give the file to an agent and ask it to call `import_rules`.
+  `mcm-hook status` says once that the built-in denies are gone, on the first run where the store
+  answers and holds no deny row (#504).
 
   A stored rule can carry a row (#300), so a lesson stored today is enforced in the next session
   with no release. Put a fenced block in the rule's `content`:

@@ -169,7 +169,7 @@ func statusTo(out io.Writer, args []string) int {
 	s.Ruminate, scheduled = rumStateLines()
 	s.lines = append(s.lines, scheduled...)
 	cwd, _ := os.Getwd()
-	if s.Notice = deniesRemovedNotice(cwd); s.Notice != "" {
+	if s.Notice = deniesRemovedNotice(cwd, !asJSON); s.Notice != "" {
 		s.say(s.Notice)
 	}
 	if asJSON {

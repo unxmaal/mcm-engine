@@ -64,9 +64,9 @@
       "when": {
         "flag": {"unset": "fetched"},
         "any": [
-          {"program": ["git"], "sub": [["switch"]], "args": [{"in": ["-c", "-C", "--create", "--force-create"]}]},
-          {"program": ["git"], "sub": [["checkout"]], "args": [{"in": ["-b", "-B"]}]},
-          {"program": ["git"], "sub": [["worktree"], ["add"]], "args": [{"in": ["-b", "-B"]}]}
+          {"program": ["git"], "sub": [["switch"]], "remote": true, "args": [{"in": ["-c", "-C", "--create", "--force-create"]}]},
+          {"program": ["git"], "sub": [["checkout"]], "remote": true, "args": [{"in": ["-b", "-B"]}]},
+          {"program": ["git"], "sub": [["worktree"], ["add"]], "remote": true, "args": [{"in": ["-b", "-B"]}]}
         ],
         "not": {"earlier": {"program": ["git"], "sub": [["fetch", "pull"]]}}
       }

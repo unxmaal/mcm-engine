@@ -61,6 +61,9 @@ func run(args []string) (code int) {
 			}
 		}
 	}()
+	if wantsHelp(args) {
+		return printHelp()
+	}
 	if len(args) == 0 {
 		return 0
 	}

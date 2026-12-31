@@ -50,6 +50,7 @@ type cond struct {
 	Later        *cond      `json:"later"`
 	Earlier      *cond      `json:"earlier"`
 	UnownedDirty *pathSel   `json:"unowned_dirty"`
+	Remote       *bool      `json:"remote"`
 	Path         *pathCond  `json:"path"`
 	Content      string     `json:"content"`
 	Heredoc      string     `json:"heredoc"`
@@ -179,7 +180,7 @@ func (rc *ruleCompiler) compile(c *cond) error {
 		return errRule
 	}
 	hasProgram := len(c.Program) > 0
-	if !hasProgram && (len(c.Sub) > 0 || len(c.Args) > 0 || c.UnownedDirty != nil) {
+	if !hasProgram && (len(c.Sub) > 0 || len(c.Args) > 0 || c.UnownedDirty != nil || c.Remote != nil) {
 		return errRule
 	}
 	command := hasProgram || len(c.Words) > 0 || len(c.Tokens) > 0 || len(c.Op) > 0 || len(c.PipelineEnd) > 0 ||
@@ -542,15 +543,27 @@ func (p *parsedCmd) cwdAt(i int) string {
 	return p.cwds[i]
 }
 
+// repoAt is the directory whose repository segment i works on: the program's own directory flag, else where it runs.
+func (p *parsedCmd) repoAt(i int) string {
+	where := p.cwdAt(i)
+	if dir := p.info[i].dir; dir != "" {
+		where = joinPath(where, expandUser(dir))
+	}
+	return where
+}
+
+// hasRemote is false only when git says the repository has none.
+func (p *parsedCmd) hasRemote(i int) bool {
+	out, ok := gitOut(p.repoAt(i), "remote")
+	return !ok || strings.TrimSpace(out) != ""
+}
+
 // unownedDirty: do paths cover a file with uncommitted changes that this agent did not edit.
 func (p *parsedCmd) unownedDirty(i int, paths []string) bool {
 	if len(paths) == 0 {
 		return false
 	}
-	where := p.cwdAt(i)
-	if dir := p.info[i].dir; dir != "" {
-		where = joinPath(where, expandUser(dir))
-	}
+	where := p.repoAt(i)
 	dirty := dirtyFiles(where, paths)
 	if len(dirty) > 0 && p.owned == nil {
 		p.owned = map[string]bool{}
@@ -627,6 +640,9 @@ func (c *cond) eval(p *parsedCmd, i int) bool {
 		return false
 	}
 	if c.Later != nil && !c.Later.anySeg(p, p.pipelineEnd(i)+1, len(p.segs)) {
+		return false
+	}
+	if c.Remote != nil && p.hasRemote(i) != *c.Remote {
 		return false
 	}
 	return c.UnownedDirty == nil || p.unownedDirty(i, c.UnownedDirty.pick(args))
