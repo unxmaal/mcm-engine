@@ -96,6 +96,9 @@ func run(args []string) (code int) {
 	if name == "mcp" {
 		return runMCP()
 	}
+	if name == "version" {
+		return printVersion(nil)
+	}
 	cmd, ok := commands[name]
 	if !ok {
 		return 0

@@ -4,6 +4,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestHelpListsEveryCommandAPersonCanRun(t *testing.T) {
@@ -51,5 +52,29 @@ func TestNoArgumentIsSilentUnlessAPersonIsAtTheTerminal(t *testing.T) {
 	}
 	if said := captured(t, func() { run([]string{"no-such-event"}) }); said != "" {
 		t.Errorf("an unknown event at a terminal said %q", said)
+	}
+}
+
+func TestVersionDoesNotWaitForInput(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	defer w.Close()
+	old := os.Stdin
+	os.Stdin = r
+	defer func() { os.Stdin = old }()
+	said := make(chan string, 1)
+	go func() { said <- captured(t, func() { run([]string{"version"}) }) }()
+	select {
+	case got := <-said:
+		if got != "mcm-hook "+version+"\n" {
+			t.Errorf("%q", got)
+		}
+	case <-time.After(20 * time.Second):
+		w.Close()
+		<-said
+		t.Error("it waited for input that never came")
 	}
 }

@@ -139,6 +139,7 @@ func TestAnOlderBlockIsUpdatedInPlace(t *testing.T) {
 
 func TestBrokenMarkersAreRefusedAndNothingChanges(t *testing.T) {
 	for _, text := range []string{instrStart + "\nx\n", "x\n" + instrEnd + "\n", instrEnd + "\n" + instrStart + "\n",
+		instrStart + "\nmine\n" + instrStart + "\n" + instrEnd + "\n",
 		instrStart + "\n" + instrEnd + "\n" + instrStart + "\n" + instrEnd + "\n"} {
 		for _, args := range [][]string{nil, {"--write"}, {"--remove"}} {
 			dir := t.TempDir()
