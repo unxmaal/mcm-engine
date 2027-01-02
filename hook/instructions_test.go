@@ -208,6 +208,20 @@ func TestALinkStaysALinkAndTheModeIsKept(t *testing.T) {
 	}
 }
 
+func TestALinkToNothingIsLeftAlone(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("links differ there")
+	}
+	dir := t.TempDir()
+	if err := os.Symlink("gone.md", filepath.Join(dir, "CLAUDE.md")); err != nil {
+		t.Fatal(err)
+	}
+	got := instruct(dir, nil, "--file", "CLAUDE.md", "--write")
+	if to, err := os.Readlink(filepath.Join(dir, "CLAUDE.md")); got.code != 1 || err != nil || to != "gone.md" {
+		t.Errorf("%+v, link %q %v", got, to, err)
+	}
+}
+
 func TestAFileChangedWhileWeAskedIsLeftAlone(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "CLAUDE.md")

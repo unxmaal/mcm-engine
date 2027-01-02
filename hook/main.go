@@ -83,6 +83,8 @@ func run(args []string) (code int) {
 		return runRuminate(args[1:])
 	case "admin":
 		return runAdmin(args[1:])
+	case "instructions":
+		return runInstructions(args[1:])
 	}
 	asked = false
 	for _, a := range args[:len(args)-1] {

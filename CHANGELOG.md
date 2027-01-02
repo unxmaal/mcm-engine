@@ -6,6 +6,12 @@ versioning.
 
 ## [Unreleased]
 
+### Added
+- **`mcm-hook instructions`** (#523) shows the lines a project's `CLAUDE.md` or `AGENTS.md`
+  needs for its agents to use the knowledge base, and offers to add them. Nothing is written
+  without a yes or `--write`; `--remove` takes them out. Without such lines an agent tends to
+  leave the hook's suggestions alone, since the user did not ask for them.
+
 ### Changed
 - **Hook messages state facts, not orders** (#516). Session start, after a compaction, the
   consultation gap and count notes, the fixation check, an unstored fix and the headings of

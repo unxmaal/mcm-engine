@@ -1330,6 +1330,8 @@ def cmd_install_hook(args):
     print(f"installed {path}\nhooks block for settings.json:")
     print(json.dumps(hookbin.settings_snippet(path, prepared=not args.plain, wake=args.wake), indent=2))
     print("\n" + hookbin.link_guidance(path, hookbin.link_state(path)), file=sys.stderr)
+    print(f"\nIn a project, `{path} instructions` shows the lines that tell its agents to use the "
+          "knowledge base, and offers to add them.", file=sys.stderr)
 
 
 def cmd_paired_eval(args):

@@ -13,6 +13,7 @@ usage: mcm-hook COMMAND [ARGUMENTS]
   pair      pair this machine with a server; paste the line ` + "`mcm-engine pair`" + ` printed there
   status    where the server is, whether this machine is accepted, and the next step (--json)
   unpair    forget the pairing on this machine
+  instructions  show the lines a project's CLAUDE.md or AGENTS.md needs, and offer to add them
   ruminate  link related entries in the store (run, report, schedule)
   admin     open the admin pages over the paired link
   mcp       serve the store to an agent as an MCP server on stdin and stdout
