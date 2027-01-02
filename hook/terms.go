@@ -62,7 +62,7 @@ found matches match such directory command eval`)...)
 
 	// These run on folded text, where ASCII classes mean what Python's Unicode ones do.
 	validationRE  = regexp.MustCompile(`\bvalidation errors? for \w+|\[type=\w+, input_value=`)
-	gateRE        = regexp.MustCompile(`\b(?:ESCALATED BLOCK|MANDATORY STOP):`)
+	gateRE        = regexp.MustCompile(`\b(?:ESCALATED BLOCK:|MANDATORY STOP:|BLOCKED: \d+ tool calls)`)
 	errorWordRE   = regexp.MustCompile(`(?i)(?:\b(?:error|fatal|panic)\b[\s\x02]*[:!\]]|\bERR!)`)
 	errorPhraseRE = regexp.MustCompile(`(?i)^[\w()./\-]+(?::\d+)*(?:\[\d+\])?:[\s\x02].*\b(?:command not found|` +
 		`no such file or directory|permission denied|no matches found|not a git repository|connection refused|` +

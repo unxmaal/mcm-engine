@@ -64,6 +64,7 @@ GATES = [
     "Error executing tool search: ESCALATED BLOCK: 'hyper_focus' nudge ignored 3 times. "
     "You MUST call one of: add_knowledge, add_rule, session_handoff before any other tool.",
     "Error executing tool add_rule: MANDATORY STOP: 330 tool calls without a handoff.",
+    "Error executing tool add_rule: BLOCKED: 65 tool calls without checkpoint, so this call was not run.",
 ]
 
 

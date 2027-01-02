@@ -114,6 +114,6 @@ def test_search_tool_still_answers_past_the_escalation(tmp_path):
         out = mcp.tools["search"]("widgetry", scope="knowledge")
         assert "widgetry is stored here" in out
     assert tracker.ignored_counts.get("checkpoint", 0) >= tracker.config.nudge_escalation_threshold
-    assert "MANDATORY STOP" in out and "REMINDER" in out
+    assert "past the limit of" in out and "REMINDER" in out
     with pytest.raises(MandatoryStopError):
         mcp.tools["add_knowledge"](topic="more", summary="refused until a snapshot")
