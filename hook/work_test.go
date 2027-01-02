@@ -675,6 +675,11 @@ func TestWithTheSwitchOnAndNoFileNothingIsAddedAndNoRowIsWritten(t *testing.T) {
 	if got := sha(captured(t, func() { runSessionStart(sessionStart(root, "compact", "")) })); got != compactSHA {
 		t.Error("a project with no tracker got another compaction")
 	}
+	was, _ := os.Getwd()
+	if err := os.Chdir(root); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chdir(was) })
 	if got := sha(captured(t, func() { runSessionStart(nil) })); got != startupSHA {
 		t.Error("a session start with no event changed")
 	}
