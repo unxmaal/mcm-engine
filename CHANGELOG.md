@@ -6,6 +6,12 @@ versioning.
 
 ## [Unreleased]
 
+### Added
+- **`mcm-hook instructions`** (#523) shows the lines a project's `CLAUDE.md` or `AGENTS.md`
+  needs for its agents to use the knowledge base, and offers to add them. Nothing is written
+  without a yes or `--write`; `--remove` takes them out. Without such lines an agent tends to
+  leave the hook's suggestions alone, since the user did not ask for them.
+
 ### Changed
 - **Hook messages state facts, not orders** (#516). Session start, after a compaction, the
   consultation gap and count notes, the fixation check, an unstored fix and the headings of
@@ -16,6 +22,12 @@ versioning.
 - **The server's notes in tool results state facts too** (#519). "MANDATORY STOP ... You MUST"
   is now a `CHECKPOINT:` note that gives the count, the limit and what clears it. A refused
   call says that it was not run. Counts, limits and refusals are unchanged.
+
+### Fixed
+- **`mcm-hook version` prints at once** (#510). It waited for input to end first, so in a
+  script or a terminal it hung.
+- **The hook no longer looks up the server's own refusal** (#519). "BLOCKED: N tool calls
+  without checkpoint" was searched in the knowledge base as if it were an error.
 
 ## [5.5.1] — 2026-12-31
 

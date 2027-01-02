@@ -446,6 +446,7 @@ func runPair(args []string) int {
 		fmt.Fprintln(os.Stderr, "mcm-hook pair: "+note)
 	}
 	fmt.Fprintf(os.Stdout, "mcm-hook: paired with %s as \"%s\". One call over the new link was answered.\n", conf.URL, shown(conf.Name))
+	fmt.Fprintln(os.Stderr, "mcm-hook: "+instrHint)
 	return 0
 }
 

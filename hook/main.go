@@ -83,6 +83,8 @@ func run(args []string) (code int) {
 		return runRuminate(args[1:])
 	case "admin":
 		return runAdmin(args[1:])
+	case "instructions":
+		return runInstructions(args[1:])
 	}
 	asked = false
 	for _, a := range args[:len(args)-1] {
@@ -93,6 +95,9 @@ func run(args []string) (code int) {
 	name := args[len(args)-1]
 	if name == "mcp" {
 		return runMCP()
+	}
+	if name == "version" {
+		return printVersion(nil)
 	}
 	cmd, ok := commands[name]
 	if !ok {

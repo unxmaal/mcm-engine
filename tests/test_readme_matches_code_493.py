@@ -348,14 +348,16 @@ def _hook_truth(tmp: Path):
     assert p.returncode == 0, p.stderr
     src = (REPO / "hook" / "main.go").read_text(encoding="utf-8")
     block = src.split("var commands = map[string]func([]byte) int{", 1)[1].split("\n}\n", 1)[0]
-    subs = set(re.findall(r'"([a-z0-9-]+)":', block)) | {"pair", "status", "unpair", "ruminate", "admin", "mcp"}
+    typed = set(re.findall(r'^\tcase "([a-z-]+)":', src.split("switch asked = true; args[0] {", 1)[1].split("\n\t}\n", 1)[0], re.M))
+    assert {"pair", "status"} <= typed
+    subs = set(re.findall(r'"([a-z0-9-]+)":', block)) | {"mcp"} | typed
     flags: dict[tuple, set] = {}
 
     def help_of(*args) -> str:
         r = subprocess.run([str(out), *args, "--help"], capture_output=True, text=True, stdin=subprocess.DEVNULL)
         return r.stdout + r.stderr
 
-    for sub in ("pair", "status", "unpair", "admin"):
+    for sub in sorted(typed - {"ruminate"}):
         flags[(sub,)] = set(FLAG.findall(help_of(sub)))
     for line in help_of("ruminate").split("\n"):
         m = re.search(r"mcm-hook ruminate (\w+)", line)

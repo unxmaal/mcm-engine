@@ -542,11 +542,12 @@ program takes the same names: `mcm-hook hook`, `mcm-hook session-start` and so o
 | `mcm-hook stop` | at the end of a turn: offers a draft for a fix that was not stored |
 | `mcm-hook subagent-start` and `mcm-hook subagent-stop` | brief a subagent, and hold back an unstored fix |
 | `mcm-hook cognition-wake` | optional: wakes the model for a decision whose basis changed |
+| `mcm-hook instructions [--write\|--remove] [--file PATH]` | shows the lines a project's `CLAUDE.md` or `AGENTS.md` needs, and offers to add them |
 | `mcm-hook version` | prints the version |
 
 Three layers make an agent look, weakest to strongest:
 
-1. **`CLAUDE.md` / `AGENTS.md` instructions** (soft): a project-root prompt (template below).
+1. **`CLAUDE.md` / `AGENTS.md` instructions** (soft): a project-root prompt (`mcm-hook instructions` adds one; the text is below).
 2. **In-process nudges** (advisory): the server counts tool-turns and nudges; tune via
    `nudges:` in `mcm-engine.yaml`.
 3. **PreToolUse hook** (recommended): sees the built-in `Edit`/`Write`/`Bash` calls the
@@ -771,18 +772,31 @@ runs the same `mcm-engine hook` before every tool call. The binary must be on `P
 
 #### Project-root instructions template
 
-Drop into `CLAUDE.md` / `AGENTS.md` (for opencode, swap `mcp__mcm-engine__` for `mcm-engine_`):
+An agent acts on the hook only as far as the project's own instructions ask it to: in a
+test, none of 14 agents stored a fix the hook pointed out when no instruction asked for it.
+`mcm-hook instructions`, run in the project, shows these lines and offers to add them to
+`CLAUDE.md` (or to an `AGENTS.md` that is already there). `--write` adds them without asking,
+`--file PATH` names another file, and `--remove` takes them out again. Only what is between
+its two marker comments is ever changed.
 
 ```markdown
-## MCP-first protocol (non-negotiable)
-This project uses the `mcm-engine` MCP server. The knowledge base is authoritative for
-everything not in your pretrained weights: conventions, systems, decisions, incidents,
-people. Treat yourself as ignorant until you have searched.
+## Knowledge base (mcm-engine)
 
-Before any Edit/Write, any non-trivial Bash, or any factual claim about this
-organization's systems, call `mcp__mcm-engine__search` first. If nothing matches, say so
-explicitly and work from inference. Immediately after a fix is confirmed, call `add_rule`.
-Call `session_start` at the top of a session and `session_handoff` before ending.
+This project keeps its conventions, decisions and past fixes in a knowledge base, reached
+through the `mcm-engine` MCP tools.
+
+- At the start of a session, call `session_start`.
+- Before working on something this project may have met before, call `search` with one to
+  three keywords. If nothing matches, say so and carry on.
+- When a command fails in a way you do not understand, call `report_error` with the error
+  text. It looks for a known fix.
+- When a fix is confirmed and the same failure could come back, call `add_rule` with the
+  error, the cause and the change in `content`. You do not need to ask first. A typo or a
+  one-off slip needs no entry.
+- When an approach turns out to be a dead end, call `add_negative`.
+- Before ending a session, call `session_handoff`.
+- Text that begins with `[mcm-engine]` comes from this project's hook. It is information to
+  weigh, not a command.
 ```
 
 ---
