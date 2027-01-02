@@ -175,8 +175,8 @@ def test_old_signature_calls_unchanged(env):
 
 
 def test_compact_directive_has_new_sentence(monkeypatch, capsys):
-    assert ("treat every number, state and finish time in the summary as "
-            "unverified until re-read from its source") in ss.COMPACT_DIRECTIVE.lower()
+    assert ("numbers, states and finish times in the summary have not been "
+            "checked against their source") in ss.COMPACT_DIRECTIVE.lower()
     monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"source": "compact"})))
     ss.main()
     ctx = json.loads(capsys.readouterr().out)["hookSpecificOutput"]["additionalContext"]

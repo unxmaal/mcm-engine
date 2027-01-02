@@ -37,10 +37,10 @@
     "stdout": {
      "hookSpecificOutput": {
       "hookEventName": "PreToolUse",
-      "additionalContext": "[mcm-engine] Lessons matching this action (verify relevance):\n- RULE #7: git push --force to main is banned | Fix: open a revert PR instead of ... (get_entry('rule', 7))\n- NEGATIVE #3: git push --force clobbered a teammate's commits | Fix: use --force-with-lease after fetching (get_entry('negative', 3))"
+      "additionalContext": "[mcm-engine] Lessons matching this action (matched by words, not checked for fit):\n- RULE #7: git push --force to main is banned | Fix: open a revert PR instead of ... (get_entry('rule', 7))\n- NEGATIVE #3: git push --force clobbered a teammate's commits | Fix: use --force-with-lease after fetching (get_entry('negative', 3))"
      }
     },
-    "stderr": "[mcm-engine] Lessons matching this action (verify relevance):\n- RULE #7: git push --force to main is banned | Fix: open a revert PR instead of ... (get_entry('rule', 7))\n- NEGATIVE #3: git push --force clobbered a teammate's commits | Fix: use --force-with-lease after fetching (get_entry('negative', 3))\n"
+    "stderr": "[mcm-engine] Lessons matching this action (matched by words, not checked for fit):\n- RULE #7: git push --force to main is banned | Fix: open a revert PR instead of ... (get_entry('rule', 7))\n- NEGATIVE #3: git push --force clobbered a teammate's commits | Fix: use --force-with-lease after fetching (get_entry('negative', 3))\n"
    }
   }
  ],

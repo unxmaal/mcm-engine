@@ -20,7 +20,7 @@
     "stdout": {
      "hookSpecificOutput": {
       "hookEventName": "UserPromptSubmit",
-      "additionalContext": "[mcm-engine] This request references prior work; auto-retrieved for 've_parser' (verify relevance before relying on it):\n[RULE #2] naïve parser — ünïcode ✓ (parsing)"
+      "additionalContext": "[mcm-engine] This request references prior work; auto-retrieved for 've_parser' (matched by words, not checked for fit):\n[RULE #2] naïve parser — ünïcode ✓ (parsing)"
      }
     },
     "stderr": ""

@@ -6,6 +6,14 @@ versioning.
 
 ## [Unreleased]
 
+### Changed
+- **Hook messages state facts, not orders** (#516). Session start, after a compaction, the
+  consultation gap and count notes, the fixation check, an unstored fix and the headings of
+  shown lessons say what is so and what a tool returns. Claude Code advises this: text that
+  reads as a system command can be taken for prompt injection. Both hooks change together;
+  `hook-outcomes` knows the old and the new openings. Text from your own stored rows is
+  passed on as you wrote it. One message named a person; it now says "the user".
+
 ## [5.5.1] — 2026-12-31
 
 ### Changed

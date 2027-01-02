@@ -158,7 +158,7 @@ def test_bounded_context_cuts_at_hit_boundary():
     hits = "\n\n".join(f"[NEGATIVE #{i}] " + "X" * 500 for i in range(10))
     out = _bounded_context(hits, "deploy")
     assert len(out.encode("utf-8")) <= inject_max_bytes()
-    assert out.endswith("(truncated — run search('deploy') for the rest)")
+    assert out.endswith("(truncated; `search('deploy')` returns the rest)")
     # no hit is shown half
     body = out.split("\n", 1)[1].rsplit("\n\n", 1)[0]
     assert all(h.endswith("X" * 500) for h in body.split("\n\n"))

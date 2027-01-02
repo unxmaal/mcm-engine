@@ -274,8 +274,12 @@ func coverageGate(tool string, event map[string]any, s map[string]any, cwd strin
 	if result == "" {
 		return ""
 	}
+	return gateText(topic, result)
+}
+
+func gateText(topic, result string) string {
 	return fmt.Sprintf("[mcm-engine] consequential op on '%s' with no look-first read "+
-		"this session; auto-retrieved (verify before relying on it):\n%s", topic, result)
+		"this session; auto-retrieved (matched by words, not checked for fit):\n%s", topic, result)
 }
 
 func decide(tool string, s map[string]any) string {
@@ -306,35 +310,25 @@ func decide(tool string, s map[string]any) string {
 			s["gap_emitted"] = true
 			return "[mcm-engine] CONSULTATION GAP recorded — " +
 				strconv.FormatInt(mutators, 10) + " file edits this session with no look-first MCP read. " +
-				"The hook does NOT deny it — it asks the human to approve, which " +
-				"is the escape hatch a restricted-tool subagent would otherwise " +
-				"not have. The gap is logged to " +
-				".claude/mcp-enforcement-events.jsonl and counts against this " +
-				"session's informed-vs-blind ratio. The knowledge base is " +
-				"authoritative for project specifics, not your pretrained weights " +
-				"— strongly recommended next: call a KB search before continuing. " +
+				"The edit is not denied: the user is asked to approve it, and a knowledge " +
+				"base search clears the gap. What is specific to this project is recorded " +
+				"there, not in a model's training. The gap is logged to " +
+				".claude/mcp-enforcement-events.jsonl. " +
 				"Reset tools: " + resetTools + "."
 		}
 		return "[mcm-engine] consultation gap: " + strconv.FormatInt(mutators, 10) +
-			" edits, no look-first MCP read. Approve to proceed; a `search` clears it."
+			" edits, no look-first MCP read. The user is asked to approve each edit; a `search` clears it."
 	}
 
 	if total >= warnThreshold && countNagOn() {
 		if !truthy(s["warn_emitted"]) {
 			s["warn_emitted"] = true
-			return "[mcm-engine] STOP. Project contract requires a knowledge-base " +
-				"search before further work.\n" +
-				"You have made " + strconv.FormatInt(total, 10) + " built-in tool calls " +
-				"(" + strconv.FormatInt(mutators, 10) + " edits) this session with no look-first MCP read. " +
-				"This is not a runway counter — it is a directive. The next " +
-				"action should be the MCP knowledge `search` tool with a query matching " +
-				"the topic at hand, NOT another Edit/Write/Bash. If the search " +
-				"returns nothing relevant, say so explicitly in your reply and " +
-				"then continue. Confidently asserting project-specific facts " +
-				"from pretrained memory is the failure mode this hook exists to " +
-				"catch.\n" +
-				"\n" +
-				"At " + strconv.Itoa(blockThreshold) + " edits this asks Eric to approve instead. " +
+			return "[mcm-engine] No look-first MCP read yet: " + strconv.FormatInt(total, 10) + " built-in tool calls " +
+				"(" + strconv.FormatInt(mutators, 10) + " edits) this session. " +
+				"What is specific to this project is recorded in the knowledge base, and " +
+				"`search` returns it for the topic at hand. Project facts stated from a " +
+				"model's training alone are the failure this note is for. " +
+				"From " + strconv.Itoa(blockThreshold) + " edits the user is asked to approve each one. " +
 				"Reset tools: " + resetTools + "."
 		}
 		since := total - warnThreshold
@@ -379,10 +373,9 @@ func fixationCheck(tool string, event map[string]any, s map[string]any) string {
 		s["fixation_events"] = getInt(s, "fixation_events") + 1
 		return "[mcm-engine] FIXATION CHECK — " + strconv.FormatInt(run, 10) +
 			" consecutive edits to " + path + " " +
-			"this session with no look-first MCP read in between. Step back: is " +
-			"this the load-bearing problem, or can you route around it (stub it, " +
-			"skip the test, defer, or ask)? If a hygiene trigger is pushing you " +
-			"to keep hammering this one spot, that trigger may be wrong here."
+			"this session with no look-first MCP read in between. A run like this can mean " +
+			"the file is not the real problem, or that the work can go around it: a stub, " +
+			"a skipped test, a deferral, or a question to the user."
 	}
 	return ""
 }

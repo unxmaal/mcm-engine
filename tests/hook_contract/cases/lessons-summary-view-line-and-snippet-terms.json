@@ -32,10 +32,10 @@
     "stdout": {
      "hookSpecificOutput": {
       "hookEventName": "PreToolUse",
-      "additionalContext": "[mcm-engine] Lessons matching this action (verify relevance):\n- RULE #42: apply needs a plan file (get_entry('rule', 42))"
+      "additionalContext": "[mcm-engine] Lessons matching this action (matched by words, not checked for fit):\n- RULE #42: apply needs a plan file (get_entry('rule', 42))"
      }
     },
-    "stderr": "[mcm-engine] Lessons matching this action (verify relevance):\n- RULE #42: apply needs a plan file (get_entry('rule', 42))\n"
+    "stderr": "[mcm-engine] Lessons matching this action (matched by words, not checked for fit):\n- RULE #42: apply needs a plan file (get_entry('rule', 42))\n"
    }
   }
  ],

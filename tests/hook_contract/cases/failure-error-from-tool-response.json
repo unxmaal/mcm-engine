@@ -21,7 +21,7 @@
     "stdout": {
      "hookSpecificOutput": {
       "hookEventName": "PostToolUseFailure",
-      "additionalContext": "[mcm-engine] This failure may match known errors/fixes; auto-retrieved for 'build' (verify before relying on it):\n[ERROR #4] ModuleNotFoundError fix\n  Fix: uv sync --extra dev"
+      "additionalContext": "[mcm-engine] This failure may match known errors/fixes; auto-retrieved for 'build' (matched by words, not checked for fit):\n[ERROR #4] ModuleNotFoundError fix\n  Fix: uv sync --extra dev"
      }
     },
     "stderr": ""
@@ -43,7 +43,7 @@
     "stdout": {
      "hookSpecificOutput": {
       "hookEventName": "PostToolUseFailure",
-      "additionalContext": "[mcm-engine] This failure may match known errors/fixes; auto-retrieved for 'kubectx' (verify before relying on it):\n[ERROR #4] ModuleNotFoundError fix\n  Fix: uv sync --extra dev"
+      "additionalContext": "[mcm-engine] This failure may match known errors/fixes; auto-retrieved for 'kubectx' (matched by words, not checked for fit):\n[ERROR #4] ModuleNotFoundError fix\n  Fix: uv sync --extra dev"
      }
     },
     "stderr": ""
@@ -65,7 +65,7 @@
     "stdout": {
      "hookSpecificOutput": {
       "hookEventName": "PostToolUseFailure",
-      "additionalContext": "[mcm-engine] This failure may match known errors/fixes; auto-retrieved for 'repository' (verify before relying on it):\n[ERROR #4] ModuleNotFoundError fix\n  Fix: uv sync --extra dev"
+      "additionalContext": "[mcm-engine] This failure may match known errors/fixes; auto-retrieved for 'repository' (matched by words, not checked for fit):\n[ERROR #4] ModuleNotFoundError fix\n  Fix: uv sync --extra dev"
      }
     },
     "stderr": ""
@@ -87,7 +87,7 @@
     "stdout": {
      "hookSpecificOutput": {
       "hookEventName": "PostToolUseFailure",
-      "additionalContext": "[mcm-engine] This failure may match known errors/fixes; auto-retrieved for 'config_file' (verify before relying on it):\n[ERROR #4] ModuleNotFoundError fix\n  Fix: uv sync --extra dev"
+      "additionalContext": "[mcm-engine] This failure may match known errors/fixes; auto-retrieved for 'config_file' (matched by words, not checked for fit):\n[ERROR #4] ModuleNotFoundError fix\n  Fix: uv sync --extra dev"
      }
     },
     "stderr": ""

@@ -38,7 +38,7 @@ def test_only_the_value_1_turns_the_nag_back_on(monkeypatch, value):
 
 def test_the_switch_restores_stop_at_eight_and_a_reminder_every_eight(monkeypatch):
     state, out = _run(24, "Bash", monkeypatch, nag="1")
-    assert out[7].startswith("[mcm-engine] STOP.") and out[15].startswith("[mcm-engine] reminder:")
+    assert out[7].startswith("[mcm-engine] No look-first MCP read yet: 8 ") and out[15].startswith("[mcm-engine] reminder:")
     assert out[23].startswith("[mcm-engine] reminder:") and [i for i, m in enumerate(out) if m] == [7, 15, 23]
     assert state["warn_emitted"] is True
 
@@ -65,7 +65,7 @@ def _cases():
 
 def _nags(case):
     text = json.dumps(case)
-    return "[mcm-engine] STOP." in text or "[mcm-engine] reminder:" in text
+    return "[mcm-engine] No look-first MCP read yet:" in text or "[mcm-engine] reminder:" in text
 
 
 def test_every_case_that_expects_the_nag_asks_for_it_and_the_old_path_keeps_its_cover():

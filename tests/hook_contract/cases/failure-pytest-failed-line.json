@@ -21,7 +21,7 @@
     "stdout": {
      "hookSpecificOutput": {
       "hookEventName": "PostToolUseFailure",
-      "additionalContext": "[mcm-engine] This failure may match known errors/fixes; auto-retrieved for 'assertionerror' (verify before relying on it):\n[ERROR #4] ModuleNotFoundError fix\n  Fix: uv sync --extra dev"
+      "additionalContext": "[mcm-engine] This failure may match known errors/fixes; auto-retrieved for 'assertionerror' (matched by words, not checked for fit):\n[ERROR #4] ModuleNotFoundError fix\n  Fix: uv sync --extra dev"
      }
     },
     "stderr": ""

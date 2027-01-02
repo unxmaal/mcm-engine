@@ -49,9 +49,9 @@ def count_style_tics(text: str) -> dict[str, int]:
 # The positive target, re-surfaced at session start to fight instruction decay.
 # Terse on purpose: over-nudging produces self-conscious, trying-too-hard prose.
 VOICE_EXEMPLAR = (
-    "[mcm-engine] House voice: read the situation, take a position, be brief, "
-    "say the dry true thing. Directness and judgment read as warmth once the "
-    "decorative warmth is gone. Two before/after pairs to pattern-match:\n"
+    "[mcm-engine] House voice: a reply reads the situation, takes a position, is brief and "
+    "says the dry true thing. Directness and judgment read as warmth once the "
+    "decorative warmth is gone. Two before/after pairs show it:\n"
     "  BEFORE: Great question! At its core, the registry is powerful, flexible, "
     "and easy to extend, seamlessly matching the right one. Hope this helps!\n"
     "  AFTER: The registry walks each ingester in registration order and takes "

@@ -155,10 +155,10 @@
     "stdout": {
      "hookSpecificOutput": {
       "hookEventName": "PreToolUse",
-      "additionalContext": "[mcm-engine] STOP. Project contract requires a knowledge-base search before further work.\nYou have made 8 built-in tool calls (8 edits) this session with no look-first MCP read. This is not a runway counter — it is a directive. The next action should be the MCP knowledge `search` tool with a query matching the topic at hand, NOT another Edit/Write/Bash. If the search returns nothing relevant, say so explicitly in your reply and then continue. Confidently asserting project-specific facts from pretrained memory is the failure mode this hook exists to catch.\n\nAt 20 edits this asks Eric to approve instead. Reset tools: get_resume_context, read_rule, report_error, search, session_start, sync_rules."
+      "additionalContext": "[mcm-engine] No look-first MCP read yet: 8 built-in tool calls (8 edits) this session. What is specific to this project is recorded in the knowledge base, and `search` returns it for the topic at hand. Project facts stated from a model's training alone are the failure this note is for. From 20 edits the user is asked to approve each one. Reset tools: get_resume_context, read_rule, report_error, search, session_start, sync_rules."
      }
     },
-    "stderr": "[mcm-engine] STOP. Project contract requires a knowledge-base search before further work.\nYou have made 8 built-in tool calls (8 edits) this session with no look-first MCP read. This is not a runway counter — it is a directive. The next action should be the MCP knowledge `search` tool with a query matching the topic at hand, NOT another Edit/Write/Bash. If the search returns nothing relevant, say so explicitly in your reply and then continue. Confidently asserting project-specific facts from pretrained memory is the failure mode this hook exists to catch.\n\nAt 20 edits this asks Eric to approve instead. Reset tools: get_resume_context, read_rule, report_error, search, session_start, sync_rules.\n"
+    "stderr": "[mcm-engine] No look-first MCP read yet: 8 built-in tool calls (8 edits) this session. What is specific to this project is recorded in the knowledge base, and `search` returns it for the topic at hand. Project facts stated from a model's training alone are the failure this note is for. From 20 edits the user is asked to approve each one. Reset tools: get_resume_context, read_rule, report_error, search, session_start, sync_rules.\n"
    }
   },
   {
@@ -394,10 +394,10 @@
      "hookSpecificOutput": {
       "hookEventName": "PreToolUse",
       "permissionDecision": "ask",
-      "permissionDecisionReason": "[mcm-engine] CONSULTATION GAP recorded — 20 file edits this session with no look-first MCP read. The hook does NOT deny it — it asks the human to approve, which is the escape hatch a restricted-tool subagent would otherwise not have. The gap is logged to .claude/mcp-enforcement-events.jsonl and counts against this session's informed-vs-blind ratio. The knowledge base is authoritative for project specifics, not your pretrained weights — strongly recommended next: call a KB search before continuing. Reset tools: get_resume_context, read_rule, report_error, search, session_start, sync_rules."
+      "permissionDecisionReason": "[mcm-engine] CONSULTATION GAP recorded — 20 file edits this session with no look-first MCP read. The edit is not denied: the user is asked to approve it, and a knowledge base search clears the gap. What is specific to this project is recorded there, not in a model's training. The gap is logged to .claude/mcp-enforcement-events.jsonl. Reset tools: get_resume_context, read_rule, report_error, search, session_start, sync_rules."
      }
     },
-    "stderr": "[mcm-engine] CONSULTATION GAP recorded — 20 file edits this session with no look-first MCP read. The hook does NOT deny it — it asks the human to approve, which is the escape hatch a restricted-tool subagent would otherwise not have. The gap is logged to .claude/mcp-enforcement-events.jsonl and counts against this session's informed-vs-blind ratio. The knowledge base is authoritative for project specifics, not your pretrained weights — strongly recommended next: call a KB search before continuing. Reset tools: get_resume_context, read_rule, report_error, search, session_start, sync_rules.\n"
+    "stderr": "[mcm-engine] CONSULTATION GAP recorded — 20 file edits this session with no look-first MCP read. The edit is not denied: the user is asked to approve it, and a knowledge base search clears the gap. What is specific to this project is recorded there, not in a model's training. The gap is logged to .claude/mcp-enforcement-events.jsonl. Reset tools: get_resume_context, read_rule, report_error, search, session_start, sync_rules.\n"
    }
   },
   {

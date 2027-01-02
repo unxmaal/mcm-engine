@@ -49,10 +49,10 @@
     "stdout": {
      "hookSpecificOutput": {
       "hookEventName": "PreToolUse",
-      "additionalContext": "[mcm-engine] consequential op on 'app' with no look-first read this session; auto-retrieved (verify before relying on it):\n[RULE #12] app startup must read config before logging (architecture)\n  The app module reads config first. FIX: call load_config() at the top of main.\n  Match: app startup order"
+      "additionalContext": "[mcm-engine] consequential op on 'app' with no look-first read this session; auto-retrieved (matched by words, not checked for fit):\n[RULE #12] app startup must read config before logging (architecture)\n  The app module reads config first. FIX: call load_config() at the top of main.\n  Match: app startup order"
      }
     },
-    "stderr": "[mcm-engine] consequential op on 'app' with no look-first read this session; auto-retrieved (verify before relying on it):\n[RULE #12] app startup must read config before logging (architecture)\n  The app module reads config first. FIX: call load_config() at the top of main.\n  Match: app startup order\n"
+    "stderr": "[mcm-engine] consequential op on 'app' with no look-first read this session; auto-retrieved (matched by words, not checked for fit):\n[RULE #12] app startup must read config before logging (architecture)\n  The app module reads config first. FIX: call load_config() at the top of main.\n  Match: app startup order\n"
    }
   }
  ],

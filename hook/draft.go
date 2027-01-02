@@ -35,13 +35,16 @@ func fixDraft(f picFix) string {
 	if len(lines) > 2 {
 		lines = lines[:2]
 	}
+	need := "`add_rule` stores one: the error text, the cause and the change, all in `content`."
+	if !f.Reported {
+		need = "An entry takes two calls: `report_error` logs the error, which has not been done, and " +
+			"`add_rule` stores the error text, the cause and the change, all in `content`."
+	}
 	out := "[mcm-engine] A fix was not stored. `" + cutRunes(f.Cmd, fixDraftCmd) + "` failed with:\n  " +
 		cutRunes(strings.Join(lines, " | "), fixDraftText) + "\nand passed after " + edits + ".\n" +
-		"If it would bite again, store it now with add_rule: the error text, the cause and the change, all in `content`."
-	if !f.Reported {
-		out += " Log the error with report_error first."
-	}
-	return out + " If it was a slip not worth keeping, carry on."
+		"This session has stored no entry for it, so another session would meet it without help. " +
+		need
+	return out + " A slip not worth keeping needs no entry."
 }
 
 func agentID(event map[string]any) string {

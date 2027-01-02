@@ -591,7 +591,7 @@ def test_enrollment_through_the_gate_needs_no_certificate_and_ignores_one(ctx):
     gate = clients.Gate(_inner(seen), ctx.storage, ctx.home)
     old = join(ctx, pair(ctx, name="old"), key="old")
     ctx.storage.revoke_client(old["client"]["id"], 1)
-    token = clients.parse_pairing(pair(ctx, name="next")).token
+    token = clients.parse_pairing(pair(ctx, name="next", now=None)).token
     _, csr = new_key(ctx.tmp, "next")
     body = json.dumps({"token": token, "csr": csr}).encode()
     json_type = (("content-type", "application/json"),)

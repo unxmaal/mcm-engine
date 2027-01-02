@@ -301,7 +301,7 @@ def rank(at: ActionTerms, texts: list[str]) -> list[Lesson]:
 
 
 def render(lessons: list[Lesson]) -> str:
-    lines = ["[mcm-engine] Lessons matching this action (verify relevance):"]
+    lines = ["[mcm-engine] Lessons matching this action (matched by words, not checked for fit):"]
     for l in lessons:
         title = re.sub(r"\s*\([^)]*\)\s*$", "", l.title) if l.kind == "RULE" else l.title
         if len(title) > 200:
