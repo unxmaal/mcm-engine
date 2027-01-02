@@ -4,7 +4,8 @@ import re
 import pytest
 
 from mcm_engine.config import NudgeConfig
-from mcm_engine.tracker import NUDGE_HEADS, MandatoryStopError, SessionTracker
+from mcm_engine.hooks import terms
+from mcm_engine.tracker import NUDGE_DIVIDER, NUDGE_HEADS, MandatoryStopError, SessionTracker, strip_nudge
 
 ORDER = re.compile(
     r"(?:^|[.:;!?)]\s+|[—–] |\(|, )(?i:stop|do not|don't|call|store|use|either store|hit|connect|run|search|never|always|make sure)\b"
@@ -86,3 +87,21 @@ def test_each_note_keeps_its_count_its_tools_and_an_opening_older_readers_know()
 ])
 def test_the_order_check_sees_the_old_notes(old):
     assert order_in(old)
+
+
+def test_the_hook_knows_every_refusal_the_server_really_makes():
+    got = notes()
+    for name in ("blocked", "escalated"):
+        assert terms.failure_term(f"Error executing tool add_rule: {got.pop(name)}", "mcp__x__add_rule")[1] == "gate", name
+    for name, text in got.items():
+        assert strip_nudge("answer" + NUDGE_DIVIDER + text) == "answer", name
+
+
+def test_the_refusal_starts_where_the_note_says():
+    t, text = after(5, mandatory_stop_turns=5, mandatory_stop_blocking=True, mandatory_stop_grace=3, nudge_escalation_threshold=99)
+    limit = int(re.search(r"After (\d+) the server refuses", text)[1])
+    while t.turn_count < limit:
+        t.record_call("add_rule")
+    with pytest.raises(MandatoryStopError, match="^BLOCKED:"):
+        t.record_call("add_rule")
+    t.record_call("search")

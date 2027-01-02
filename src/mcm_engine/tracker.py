@@ -9,7 +9,7 @@ from .config import NudgeConfig
 
 
 # How every tracker nudge opens. A reader of recorded tool results uses these
-# to tell a nudge from the answer it was appended to.
+# to tell a nudge from the answer it was appended to; "MANDATORY STOP:" is from 5.5.1 and older.
 NUDGE_HEADS = ("MANDATORY STOP:", "CHECKPOINT:", "REMINDER:", "WARNING:",
                "RULES CHECK:", "PERIODIC:")
 NUDGE_DIVIDER = "\n\n---\n"
@@ -92,14 +92,12 @@ class SessionTracker:
     # Targeted guidance for per-tool deficit nudges. Generic fallback below.
     PERIODIC_HINTS: dict[str, str] = {
         "link_knowledge": (
-            "Connect related items you've stored — `link_knowledge(source, target)` "
-            "builds the graph `get_related` traverses. The KB has many entries and "
-            "almost no links."
+            "`link_knowledge(source, target)` ties related entries together, and "
+            "`get_related` follows those links."
         ),
         "add_negative": (
-            "Hit a dead end or anti-pattern? `add_negative` records it so it's never "
-            "repeated. If nothing actually failed, store a finding with `add_knowledge` "
-            "instead."
+            "`add_negative` records a dead end or anti-pattern, so another session can "
+            "avoid it. Where nothing failed, `add_knowledge` stores a finding."
         ),
     }
 
@@ -188,9 +186,8 @@ class SessionTracker:
 
         if self.is_blocked(tool_name):
             raise MandatoryStopError(
-                f"BLOCKED: {self.turn_count} tool calls without checkpoint. "
-                "You MUST call `session_handoff` or `save_snapshot` before "
-                "any other tool. This block resets after checkpointing."
+                f"BLOCKED: {self.turn_count} tool calls without checkpoint, so this call was not run. "
+                "`session_handoff` or `save_snapshot` clears the block. Reads still work."
             )
 
         # Nudge escalation: block if any nudge type exceeded threshold
@@ -202,9 +199,8 @@ class SessionTracker:
                         continue
                     resolving = self._resolving_tools(nudge_type)
                     raise MandatoryStopError(
-                        f"ESCALATED BLOCK: '{nudge_type}' nudge ignored {count} times. "
-                        f"You MUST call one of: {', '.join(sorted(resolving))} "
-                        "before any other tool."
+                        f"ESCALATED BLOCK: '{nudge_type}' nudge ignored {count} times, so this call was not run. "
+                        f"Any one of these clears it: {', '.join(sorted(resolving))}. Reads still work."
                     )
 
     def _resolving_tools(self, nudge_type: str) -> frozenset[str]:
@@ -327,28 +323,30 @@ class SessionTracker:
 
         # Mandatory stop (based on turns since last checkpoint, not total)
         if turns_since_checkpoint >= cfg.mandatory_stop_turns:
+            refusal = (
+                f" After {cfg.mandatory_stop_turns + cfg.mandatory_stop_grace} the server refuses "
+                "calls that write until there is a checkpoint."
+            ) if cfg.mandatory_stop_blocking else ""
             typed.append(("mandatory_stop",
-                f"MANDATORY STOP: {turns_since_checkpoint} tool calls since last checkpoint. "
-                "You MUST call `session_handoff` NOW before continuing. Do NOT say "
-                "'but first let me...' — that is the failure mode this "
-                "checkpoint prevents."))
+                f"CHECKPOINT: {turns_since_checkpoint} tool calls since last checkpoint, past the "
+                f"limit of {cfg.mandatory_stop_turns}. What was done since then is only in this "
+                "session's context, and a compaction can drop it. `session_handoff` saves it and "
+                f"clears this note.{refusal}"))
         # Checkpoint (based on turns since last checkpoint)
         elif turns_since_checkpoint >= cfg.checkpoint_turns:
             typed.append(("checkpoint",
                 f"CHECKPOINT: {turns_since_checkpoint} tool calls since last checkpoint. "
-                "Call `session_handoff` or `save_snapshot` to reset, passing "
-                "`verified` (claim + evidence) and `unverified` (claim + how to check) "
+                "`session_handoff` or `save_snapshot` resets this. Both take "
+                "`verified` (claim + evidence) and `unverified` (claim + how to check), "
                 "so a compaction keeps which claims were checked. "
-                "If debugging the same issue for >3 attempts, delegate "
-                "to a sub-agent."))
+                "A bug that has outlasted 3 attempts can go to a sub-agent."))
 
         # Store reminder
         if turns_since_store >= cfg.store_reminder_turns:
             typed.append(("store_reminder",
-                f"REMINDER: You've made {turns_since_store} tool calls "
-                "without storing findings. Use `add_knowledge` or "
-                "`add_negative` to externalize what you've learned "
-                "before it compacts out of context."))
+                f"REMINDER: {turns_since_store} tool calls without storing findings. "
+                "What was learned since then is only in this session's context. "
+                "`add_knowledge` and `add_negative` store it."))
 
         # Hyper-focus detection
         if topic:
@@ -356,9 +354,8 @@ class SessionTracker:
             freq = self.topic_freq.get(key, 0)
             if freq >= cfg.hyper_focus_threshold:
                 typed.append(("hyper_focus",
-                    f"WARNING: You've queried '{topic}' {freq} times. "
-                    "Either store your findings and move on, or delegate "
-                    "to a sub-agent with Task()."))
+                    f"WARNING: '{topic}' has been queried {freq} times this session. "
+                    "Findings so far can be stored, and the question can go to a sub-agent."))
 
         # Rules check
         if (
@@ -367,17 +364,16 @@ class SessionTracker:
             and self.turn_count % cfg.rules_check_interval == 0
         ):
             typed.append(("rules_check",
-                "RULES CHECK: (1) Are you following project instructions? "
-                "(2) Have you stored findings? "
-                "(3) Are you hyper-focused on one approach? "
-                "(4) Should you delegate?"))
+                f"RULES CHECK: {self.turn_count} tool calls this session. Things that slip by this point: "
+                "project instructions, findings left unstored, one approach tried for too long, "
+                "work a sub-agent could take."))
 
         # Per-tool deficit nudges — each names the specific missing tool so the
         # agent can't satisfy it by calling some other store tool.
         for tool, threshold in self.config.periodic_tools.items():
             if self.calls_since.get(tool, 0) >= threshold:
                 hint = self.PERIODIC_HINTS.get(
-                    tool, f"Call `{tool}` to reset this counter."
+                    tool, f"`{tool}` resets this counter."
                 )
                 typed.append((f"periodic:{tool}",
                     f"PERIODIC: {self.calls_since[tool]} tool calls without "

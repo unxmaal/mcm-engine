@@ -66,15 +66,15 @@ class TestSessionTracker:
         tracker.record_store()
         nudge = tracker.get_nudge()
         assert nudge is not None
-        assert "MANDATORY STOP" in nudge
+        assert "past the limit of" in nudge
 
     def test_mandatory_stop_overrides_checkpoint(self, tracker):
         for _ in range(50):
             tracker.record_call("search")
         tracker.record_store()
         nudge = tracker.get_nudge()
-        assert "MANDATORY STOP" in nudge
-        assert "CHECKPOINT" not in nudge
+        assert "past the limit of" in nudge
+        assert nudge.count("CHECKPOINT:") == 1
 
     def test_hyper_focus_nudge(self, tracker):
         for _ in range(3):

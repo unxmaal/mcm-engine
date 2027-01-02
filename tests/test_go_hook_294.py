@@ -391,7 +391,7 @@ _TERM_EXTRAS = [
     "", " ", "Exit code 1\n", "Exit code 2\nbash: foo: command not found", "Exit code 1\nsrc/a.py:12: note\nsrc/a.py:13:4: error: bad",
     "Traceback (most recent call last):\n  File \"/x/y.py\", line 3, in <module>\nValueError: bad thing\nKeyError: 'widget_id'",
     "Error executing tool search: boom in parse_widget", "x\n  This tool's input schema was not in your prompt and so on",
-    "1 validation error for SearchArgs\nquery\n  Field required [type=missing, input_value={}]", "MANDATORY STOP: nope", "xESCALATED BLOCK: no",
+    "1 validation error for SearchArgs\nquery\n  Field required [type=missing, input_value={}]", "MANDATORY STOP: nope", "BLOCKED: 65 tool calls without checkpoint", "BLOCKED: port 80 refused", "xESCALATED BLOCK: no",
     "The user doesn't want to proceed with this", "  <tool_use_error>File not read</tool_use_error>", "ERR! code E404", "npm ERR! missing script",
     "fatal: not a git repository (or any of the parent directories): .git", "make: *** [test] Error 2", "FAILED tests/test_a.py::test_b - AssertionError",
     "FAILEDX not this", "error : spaced", "an error] here", "panic! at the disco", "éerror: no boundary", "error\u00a0: nbsp", "errör: no",

@@ -13,6 +13,9 @@ versioning.
   reads as a system command can be taken for prompt injection. Both hooks change together;
   `hook-outcomes` knows the old and the new openings. Text from your own stored rows is
   passed on as you wrote it. One message named a person; it now says "the user".
+- **The server's notes in tool results state facts too** (#519). "MANDATORY STOP ... You MUST"
+  is now a `CHECKPOINT:` note that gives the count, the limit and what clears it. A refused
+  call says that it was not run. Counts, limits and refusals are unchanged.
 
 ## [5.5.1] — 2026-12-31
 

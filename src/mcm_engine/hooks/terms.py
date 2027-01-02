@@ -92,7 +92,7 @@ _VALIDATION = re.compile(r"\bvalidation errors? for \w+|\[type=\w+, input_value=
 _HARNESS = ("The user doesn't want to proceed", "The server-side auto mode classifier",
             "Permission to use", "Permission for this", "<tool_use_error>")
 _REL_PATH = re.compile(r"(?<![\w/])[\w.\-]+(?:/[\w.\-*]+)+")
-_GATE = re.compile(r"\b(?:ESCALATED BLOCK|MANDATORY STOP):")
+_GATE = re.compile(r"\b(?:ESCALATED BLOCK:|MANDATORY STOP:|BLOCKED: \d+ tool calls)")
 _EXC_LINE = re.compile(
     r"^\s*(?:E\s+)?[A-Za-z_][\w.]*(?:Error|Exception|Warning|Failure|Interrupt|Exit)\b(?::|\s*$)")
 _ERROR_WORD = re.compile(r"\b(?:error|fatal|panic)\b\s*[:!\]]|\bERR!", re.I)
