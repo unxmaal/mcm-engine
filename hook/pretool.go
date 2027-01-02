@@ -274,6 +274,10 @@ func coverageGate(tool string, event map[string]any, s map[string]any, cwd strin
 	if result == "" {
 		return ""
 	}
+	return gateText(topic, result)
+}
+
+func gateText(topic, result string) string {
 	return fmt.Sprintf("[mcm-engine] consequential op on '%s' with no look-first read "+
 		"this session; auto-retrieved (verify before relying on it):\n%s", topic, result)
 }

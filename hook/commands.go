@@ -668,10 +668,16 @@ func runPostToolUseFailure(raw []byte) int {
 				"tool": toolRaw, "action": "failure_lookup", "status": "weak", "query": query, "turned_away": away})
 			return 0
 		}
-		result = strings.Join(kept, "\n") + "\n(fetch a body with get_entry(\"<type>\", <id>).)"
+		result = strings.Join(kept, "\n") + entryPointer
 	}
 	log("injected", query)
-	emit(map[string]any{"hookEventName": "PostToolUseFailure", "additionalContext": "[mcm-engine] This failure may match known errors/fixes; auto-retrieved for '" +
-		query + "' (verify before relying on it):\n" + result})
+	emit(map[string]any{"hookEventName": "PostToolUseFailure", "additionalContext": failureContext(query, result)})
 	return 0
+}
+
+const entryPointer = "\n(fetch a body with get_entry(\"<type>\", <id>).)"
+
+func failureContext(query, result string) string {
+	return "[mcm-engine] This failure may match known errors/fixes; auto-retrieved for '" + query +
+		"' (verify before relying on it):\n" + result
 }
