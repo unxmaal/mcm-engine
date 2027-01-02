@@ -29,10 +29,10 @@
     "stdout": {
      "hookSpecificOutput": {
       "hookEventName": "PreToolUse",
-      "additionalContext": "[mcm-engine] consequential op on 'app' with no look-first read this session; auto-retrieved (verify before relying on it):\nError: backend unavailable"
+      "additionalContext": "[mcm-engine] consequential op on 'app' with no look-first read this session; auto-retrieved (matched by words, not checked for fit):\nError: backend unavailable"
      }
     },
-    "stderr": "[mcm-engine] consequential op on 'app' with no look-first read this session; auto-retrieved (verify before relying on it):\nError: backend unavailable\n"
+    "stderr": "[mcm-engine] consequential op on 'app' with no look-first read this session; auto-retrieved (matched by words, not checked for fit):\nError: backend unavailable\n"
    }
   }
  ],

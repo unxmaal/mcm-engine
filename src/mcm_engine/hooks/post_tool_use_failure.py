@@ -198,7 +198,7 @@ def main(
 
     context = (
         f"[mcm-engine] This failure may match known errors/fixes; auto-retrieved "
-        f"for '{query}' (verify before relying on it):\n{result}"
+        f"for '{query}' (matched by words, not checked for fit):\n{result}"
     )
     try:
         print(json.dumps({

@@ -11,13 +11,13 @@ from ..hooks.mcp_enforcement import _CLAUDE_MCP_TOOL_RE, _is_compliance_mcp_tool
 
 TAG = "[mcm-engine] "
 KINDS = (
-    ("gate", ("STOP.", "reminder: still no look-first", "consequential op on", "consultation gap:")),
+    ("gate", ("STOP.", "No look-first MCP read yet:", "reminder: still no look-first", "consequential op on", "consultation gap:")),
     ("ask", ("CONSULTATION GAP recorded",)),
     ("lessons", ("Lessons matching this action",)),
     ("fixation", ("FIXATION CHECK",)),
     ("prompt_recall", ("This request references prior work",)),
     ("failure_recall", ("This failure may match known errors",)),
-    ("session_start", ("Load your working context now", "This session was just compacted")),
+    ("session_start", ("Load your working context now", "This project's last handoff", "This session was just compacted")),
     ("voice", ("House voice:",)),
     ("resume_context", ("Resume context for",)),
     ("deny", ("DENIED (",)),
@@ -30,7 +30,7 @@ FIX_KINDS = ("fix_draft", "handover")
 STORE_TOOLS = ("add_rule", "add_knowledge", "add_negative", "promote_to_rule", "record_decision")
 WHERE = {"PreToolUse": "pretool", "Stop": "stop", "SubagentStop": "subagent_stop"}
 UNJUDGED = ("no_followup", "unmeasurable", "unknown")
-GATE_SUBS = (("count", ("STOP.", "reminder: still no look-first")), ("risk", ("consequential op on",)),
+GATE_SUBS = (("count", ("STOP.", "No look-first MCP read yet:", "reminder: still no look-first")), ("risk", ("consequential op on",)),
              ("gap", ("consultation gap:",)))
 EDIT_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
 _ID_RE = re.compile(r"\b(RULE|NEGATIVE|ERROR|KNOWLEDGE)(?:/[A-Z_]+)? #(\d+)")

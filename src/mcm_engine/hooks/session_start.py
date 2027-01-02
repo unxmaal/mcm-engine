@@ -39,10 +39,10 @@ from typing import Optional
 # The directive injected as additionalContext. It points the agent at the MCP
 # tools that ARE the KB interface — no local state is read here.
 RESUME_DIRECTIVE = (
-    "[mcm-engine] Load your working context now via the MCP: call the "
-    "`session_start` tool (and `get_resume_context` for more) to pull your last "
-    "handoff, active tasks, and pinned rules. The knowledge base lives behind "
-    "the mcm-engine MCP server — do not read any local database or file for it."
+    "[mcm-engine] This project's last handoff, active tasks and pinned rules are in the "
+    "knowledge base, which is reached through the mcm-engine MCP server. "
+    "`session_start` returns them, and `get_resume_context` returns more. "
+    "They are read through those tools, not from a local database or file."
 )
 
 # source=="compact" fires right after a compaction, whose summary has just
@@ -52,12 +52,12 @@ RESUME_DIRECTIVE = (
 # at it rather than trusting the summary alone.
 COMPACT_DIRECTIVE = (
     "[mcm-engine] This session was just compacted — the summary above dropped "
-    "detail. Before acting on it, call `get_resume_context` (and `session_start`) "
-    "via the MCP to recover your last handoff, active tasks, pinned rules, and "
-    "the pre-compaction checkpoint the engine saved. Trust the knowledge base "
-    "over the summary where they differ; do not read any local database or file. "
-    "Treat every number, state and finish time in the summary as unverified "
-    "until re-read from its source."
+    "detail. The knowledge base still holds the last handoff, active tasks, pinned "
+    "rules and the pre-compaction checkpoint the engine saved; `get_resume_context` "
+    "and `session_start` return them over MCP; they are not read from a local file. "
+    "Where the summary and the knowledge base differ, the summary is the less "
+    "reliable of the two. Numbers, states and finish times in the summary have not "
+    "been checked against their source since it was written."
 )
 
 

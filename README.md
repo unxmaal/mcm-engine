@@ -573,7 +573,7 @@ Add to `~/.claude/settings.json` or a project's `.claude/settings.local.json`:
 **Behavior:**
 - Counts every `Edit` / `Write` / `NotebookEdit` / `Bash`.
 - The count nag is retired (#295): by default no number of calls brings a message.
-  `MCM_COUNT_NAG=1` restores it (a "STOP" after `WARN_THRESHOLD` built-in calls without a
+  `MCM_COUNT_NAG=1` restores it (a note after `WARN_THRESHOLD` built-in calls without a
   look-first MCP read, then a reminder every `WARN_THRESHOLD` more).
 - At `BLOCK_THRESHOLD` file-mutating calls it records a `consultation_gap` event to
   `<project>/.claude/mcp-enforcement-events.jsonl` and allows the edit (fail-open, exit 0).
@@ -1198,7 +1198,7 @@ re-indexes on every query (O(N)), so it is not suitable for production query loa
 | `MCM_RULES_DIR` | rules tree `scripts/import_rules.py` reads (default `~/projects/rules`) |
 | `MCM_COVERAGE_GATE` | `0` turns off the hook's look-first gate on consequential operations |
 | `MCM_PREPARED` | Go hook only. `1` (or the word `prepared` before the command, as in `mcm-hook prepared hook`) makes `PreToolUse` and `UserPromptSubmit` read the candidates file that `mcm-hook prepare` wrote and make no network call. `install-hook` writes that word and the plugin runs prepared unless this is `0`, `off`, `no` or `false`; a hook wired without the word stays plain (#396) |
-| `MCM_COUNT_NAG` | `1` restores the hook's count nag: "STOP" after 8 built-in calls with no KB read, a reminder every 8 more. Off by default since #295 |
+| `MCM_COUNT_NAG` | `1` restores the hook's count nag: a note after 8 built-in calls with no KB read, a reminder every 8 more. Off by default since #295 |
 | `MCM_RULES_FILE` | Go hook only. A JSON file of hook rows read after the embedded table and `<project>/.claude/mcm-rules.json`; a row with a known `id` replaces it, `{"id": ..., "off": true}` removes it. See `examples/hook-rules/house-rules.json`. A missing or unparsable file is ignored |
 | `MCM_KB_RULES` | Go hook only. `0` turns off hook rows from the knowledge base: `list_triggers` is not fetched and `<project>/.claude/mcm-rules.cache.json` is not read. Default on. |
 | `MCM_WORK_STATE` | Go hook only. Session start, and the start after a compaction, show what is claimed and what is ready in the project's `.beads/issues.jsonl` (the file `br` keeps current, and `bd` writes with `export.auto`): claimed items, the first three ready by priority, counts of the rest, and the file's age. The hook reads the file itself and never runs the tracker. When no tracker is above the directory the session started in, it shows the one the session's calls last ran in (remembered from each call's directory and file path) and says so, with one line for each of up to two others. Ready follows `br`: open, not deferred, nothing blocking it still open, no open child. With no tracker file nothing is shown and nothing is logged. On by default; `0`, `off`, `no` or `false` turns it off (#356) |

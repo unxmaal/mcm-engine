@@ -15,9 +15,9 @@ const (
 		"  Fix: normalise with NFKC, never encode to ascii.\n  Match: slug slugify unicode"
 	tierRule = "[RULE #22] The tier key is optional in plan rows; read it with .get (data)\n" +
 		"  Fix: row.get('tier', 'free').\n  Match: tier plan KeyError"
-	startupSHA = "0fa4979ef02068813f1f94ea908d788c23442ba05634aca20845238ca06a2c66"
-	compactSHA = "3266dd3bcd68cf37f96791e1377befa528a2a68c7c6fff8b91b511bf5741ef47"
-	compactLen = 1353
+	startupSHA = "ed975400a7022748a7582250ed2c2858703bcbcae2c0f9ddcbb4d05e9a903f24"
+	compactSHA = "f6c48c9b77a832f6e577e488fb09c457fb54846c6b9aa7afaaadb6bbf02adff2"
+	compactLen = 1399
 )
 
 func aFailure(at int64, cmd, text string) picFailure {

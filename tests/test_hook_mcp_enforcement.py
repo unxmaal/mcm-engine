@@ -131,11 +131,9 @@ def test_edit_at_warn_threshold_emits_warning_but_allows():
     s = {"builtin_calls": WARN_THRESHOLD - 1, "last_reset_at": 0.0}
     exit_code, msg = _decide("Edit", s)
     assert exit_code == 0
-    # Warning must name the offending counts and direct the agent to act.
-    # No specific format pinned — message wording is allowed to evolve so
-    # long as it's directive, not a runway metric.
+    # Wording may evolve; it states the counts and names the tool that clears them (#516).
     assert msg != ""
-    assert "STOP" in msg or "search" in msg
+    assert "`search`" in msg and str(WARN_THRESHOLD) in msg
     assert s["builtin_calls"] == WARN_THRESHOLD
 
 
@@ -800,7 +798,7 @@ def test_the_thresholds_match_what_the_contract_advertises(tmp_path):
 # made. The fix: full text once per crossing, throttled one-line reminders
 # after, and state keyed per agent.
 
-_FULL_NUDGE_MARK = "STOP. Project contract requires"
+_FULL_NUDGE_MARK = "No look-first MCP read yet:"
 _FULL_GAP_MARK = "CONSULTATION GAP recorded"
 
 

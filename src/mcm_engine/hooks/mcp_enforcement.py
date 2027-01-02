@@ -553,7 +553,7 @@ def _coverage_gate(
         return None
     return (
         f"[mcm-engine] consequential op on '{topic}' with no look-first read "
-        f"this session; auto-retrieved (verify before relying on it):\n{result}"
+        f"this session; auto-retrieved (matched by words, not checked for fit):\n{result}"
     )
 
 
@@ -631,19 +631,16 @@ def _decide(
             msg = (
                 "[mcm-engine] CONSULTATION GAP recorded — "
                 f"{mutators} file edits this session with no look-first MCP read. "
-                "The hook does NOT deny it — it asks the human to approve, which "
-                "is the escape hatch a restricted-tool subagent would otherwise "
-                "not have. The gap is logged to "
-                ".claude/mcp-enforcement-events.jsonl and counts against this "
-                "session's informed-vs-blind ratio. The knowledge base is "
-                "authoritative for project specifics, not your pretrained weights "
-                "— strongly recommended next: call a KB search before continuing. "
+                "The edit is not denied: the user is asked to approve it, and a knowledge "
+                "base search clears the gap. What is specific to this project is recorded "
+                "there, not in a model's training. The gap is logged to "
+                ".claude/mcp-enforcement-events.jsonl. "
                 f"Reset tools: {', '.join(sorted(COMPLIANCE_TOOL_NAMES))}."
             )
         else:
             msg = (
                 f"[mcm-engine] consultation gap: {mutators} edits, no look-first "
-                "MCP read. Approve to proceed; a `search` clears it."
+                "MCP read. The user is asked to approve each edit; a `search` clears it."
             )
         return 0, msg
 
@@ -656,21 +653,13 @@ def _decide(
         if not session_state.get("warn_emitted"):
             session_state["warn_emitted"] = True
             msg = (
-                "[mcm-engine] STOP. Project contract requires a knowledge-base "
-                "search before further work.\n"
-                f"You have made {total} built-in tool calls "
-                f"({mutators} edits) this session with no look-first MCP read. "
-                "This is not a runway counter — it is a directive. The next "
-                "action should be the MCP knowledge `search` tool with a query matching "
-                "the topic at hand, NOT another Edit/Write/Bash. If the search "
-                "returns nothing relevant, say so explicitly in your reply and "
-                "then continue. Confidently asserting project-specific facts "
-                "from pretrained memory is the failure mode this hook exists to "
-                "catch.\n"
-                "\n"
-                f"At {BLOCK_THRESHOLD} edits this asks Eric to approve instead. "
-                f"Reset tools: "
-                f"{', '.join(sorted(COMPLIANCE_TOOL_NAMES))}."
+                f"[mcm-engine] No look-first MCP read yet: {total} built-in tool calls "
+                f"({mutators} edits) this session. "
+                "What is specific to this project is recorded in the knowledge base, and "
+                "`search` returns it for the topic at hand. Project facts stated from a "
+                "model's training alone are the failure this note is for. "
+                f"From {BLOCK_THRESHOLD} edits the user is asked to approve each one. "
+                f"Reset tools: {', '.join(sorted(COMPLIANCE_TOOL_NAMES))}."
             )
             return 0, msg
         # Already nudged this streak: a terse reminder on a throttle, else silent.
@@ -783,10 +772,9 @@ def _fixation_check(
         session_state["fixation_events"] = session_state.get("fixation_events", 0) + 1
         return (
             f"[mcm-engine] FIXATION CHECK — {run} consecutive edits to {path} "
-            "this session with no look-first MCP read in between. Step back: is "
-            "this the load-bearing problem, or can you route around it (stub it, "
-            "skip the test, defer, or ask)? If a hygiene trigger is pushing you "
-            "to keep hammering this one spot, that trigger may be wrong here."
+            "this session with no look-first MCP read in between. A run like this can mean "
+            "the file is not the real problem, or that the work can go around it: a stub, "
+            "a skipped test, a deferral, or a question to the user."
         )
     return None
 

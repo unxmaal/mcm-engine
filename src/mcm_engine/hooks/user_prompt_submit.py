@@ -64,13 +64,13 @@ def _bounded_context(result: str, query: str) -> str:
     shown = query[:_SHOWN_KEYWORD_CHARS]
     prefix = (
         f"[mcm-engine] This request references prior work; auto-retrieved for "
-        f"'{shown}' (verify relevance before relying on it):\n"
+        f"'{shown}' (matched by words, not checked for fit):\n"
     )
     cap = inject_max_bytes()
     whole = prefix + result
     if cap <= 0 or len(whole.encode("utf-8")) <= cap:
         return whole
-    pointer = f"\n\n(truncated — run search('{shown}') for the rest)"
+    pointer = f"\n\n(truncated; `search('{shown}')` returns the rest)"
     budget = max(0, cap - len(prefix.encode("utf-8")) - len(pointer.encode("utf-8")))
     kept: list[str] = []
     used = 0

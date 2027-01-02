@@ -39,10 +39,10 @@
     "stdout": {
      "hookSpecificOutput": {
       "hookEventName": "PreToolUse",
-      "additionalContext": "[mcm-engine] consequential op on 'app' with no look-first read this session; auto-retrieved (verify before relying on it):\n[RULE #12] app startup must read config before logging (architecture)\n  The app module reads config first. FIX: call load_config() at the top of main.\n  Match: app startup order"
+      "additionalContext": "[mcm-engine] consequential op on 'app' with no look-first read this session; auto-retrieved (matched by words, not checked for fit):\n[RULE #12] app startup must read config before logging (architecture)\n  The app module reads config first. FIX: call load_config() at the top of main.\n  Match: app startup order"
      }
     },
-    "stderr": "[mcm-engine] consequential op on 'app' with no look-first read this session; auto-retrieved (verify before relying on it):\n[RULE #12] app startup must read config before logging (architecture)\n  The app module reads config first. FIX: call load_config() at the top of main.\n  Match: app startup order\n"
+    "stderr": "[mcm-engine] consequential op on 'app' with no look-first read this session; auto-retrieved (matched by words, not checked for fit):\n[RULE #12] app startup must read config before logging (architecture)\n  The app module reads config first. FIX: call load_config() at the top of main.\n  Match: app startup order\n"
    }
   },
   {
@@ -57,7 +57,7 @@
     "stdout": {
      "hookSpecificOutput": {
       "hookEventName": "SessionStart",
-      "additionalContext": "[mcm-engine] This session was just compacted — the summary above dropped detail. Before acting on it, call `get_resume_context` (and `session_start`) via the MCP to recover your last handoff, active tasks, pinned rules, and the pre-compaction checkpoint the engine saved. Trust the knowledge base over the summary where they differ; do not read any local database or file. Treat every number, state and finish time in the summary as unverified until re-read from its source.\n\n[mcm-engine] House voice: read the situation, take a position, be brief, say the dry true thing. Directness and judgment read as warmth once the decorative warmth is gone. Two before/after pairs to pattern-match:\n  BEFORE: Great question! At its core, the registry is powerful, flexible, and easy to extend, seamlessly matching the right one. Hope this helps!\n  AFTER: The registry walks each ingester in registration order and takes the first that matches. To add one, implement `matches` and `stream`.\n  BEFORE: This isn't just a bug fix, it's a fundamental rethink that leverages content hashing for a truly seamless deduplication experience.\n  AFTER: Title-only dedup missed the same rule pasted under a new title. Now the body is hashed, so a duplicate is caught whatever it is called."
+      "additionalContext": "[mcm-engine] This session was just compacted — the summary above dropped detail. The knowledge base still holds the last handoff, active tasks, pinned rules and the pre-compaction checkpoint the engine saved; `get_resume_context` and `session_start` return them over MCP; they are not read from a local file. Where the summary and the knowledge base differ, the summary is the less reliable of the two. Numbers, states and finish times in the summary have not been checked against their source since it was written.\n\n[mcm-engine] House voice: a reply reads the situation, takes a position, is brief and says the dry true thing. Directness and judgment read as warmth once the decorative warmth is gone. Two before/after pairs show it:\n  BEFORE: Great question! At its core, the registry is powerful, flexible, and easy to extend, seamlessly matching the right one. Hope this helps!\n  AFTER: The registry walks each ingester in registration order and takes the first that matches. To add one, implement `matches` and `stream`.\n  BEFORE: This isn't just a bug fix, it's a fundamental rethink that leverages content hashing for a truly seamless deduplication experience.\n  AFTER: Title-only dedup missed the same rule pasted under a new title. Now the body is hashed, so a duplicate is caught whatever it is called."
      }
     },
     "stderr": ""
@@ -81,10 +81,10 @@
     "stdout": {
      "hookSpecificOutput": {
       "hookEventName": "PreToolUse",
-      "additionalContext": "[mcm-engine] consequential op on 'app' with no look-first read this session; auto-retrieved (verify before relying on it):\n[RULE #12] app startup must read config before logging (architecture)\n  The app module reads config first. FIX: call load_config() at the top of main.\n  Match: app startup order"
+      "additionalContext": "[mcm-engine] consequential op on 'app' with no look-first read this session; auto-retrieved (matched by words, not checked for fit):\n[RULE #12] app startup must read config before logging (architecture)\n  The app module reads config first. FIX: call load_config() at the top of main.\n  Match: app startup order"
      }
     },
-    "stderr": "[mcm-engine] consequential op on 'app' with no look-first read this session; auto-retrieved (verify before relying on it):\n[RULE #12] app startup must read config before logging (architecture)\n  The app module reads config first. FIX: call load_config() at the top of main.\n  Match: app startup order\n"
+    "stderr": "[mcm-engine] consequential op on 'app' with no look-first read this session; auto-retrieved (matched by words, not checked for fit):\n[RULE #12] app startup must read config before logging (architecture)\n  The app module reads config first. FIX: call load_config() at the top of main.\n  Match: app startup order\n"
    }
   }
  ],

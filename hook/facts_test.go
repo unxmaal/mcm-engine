@@ -13,6 +13,7 @@ var orderRE = regexp.MustCompile(`(?:^|[.:;!?)]\s+|\n\s*|[—–-] |\(|, )(?i:st
 // orderIn is the first command in one of the hook's own texts; a tool name in backquotes is not a verb.
 func orderIn(text string) string {
 	text = regexp.MustCompile("`[^`]*`").ReplaceAllString(text, "X")
+	text = strings.ReplaceAll(text, resetTools, "X")
 	return orderRE.FindString(strings.TrimPrefix(text, "[mcm-engine] "))
 }
 

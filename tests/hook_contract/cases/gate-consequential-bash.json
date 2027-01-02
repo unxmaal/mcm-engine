@@ -36,10 +36,10 @@
     "stdout": {
      "hookSpecificOutput": {
       "hookEventName": "PreToolUse",
-      "additionalContext": "[mcm-engine] consequential op on 'kubectl' with no look-first read this session; auto-retrieved (verify before relying on it):\n[RULE #7] git push --force to main is banned (workflow)\n  Never rewrite published history. FIX: open a revert PR instead of forcing.\n  Match: git push --force rewrites history"
+      "additionalContext": "[mcm-engine] consequential op on 'kubectl' with no look-first read this session; auto-retrieved (matched by words, not checked for fit):\n[RULE #7] git push --force to main is banned (workflow)\n  Never rewrite published history. FIX: open a revert PR instead of forcing.\n  Match: git push --force rewrites history"
      }
     },
-    "stderr": "[mcm-engine] consequential op on 'kubectl' with no look-first read this session; auto-retrieved (verify before relying on it):\n[RULE #7] git push --force to main is banned (workflow)\n  Never rewrite published history. FIX: open a revert PR instead of forcing.\n  Match: git push --force rewrites history\n"
+    "stderr": "[mcm-engine] consequential op on 'kubectl' with no look-first read this session; auto-retrieved (matched by words, not checked for fit):\n[RULE #7] git push --force to main is banned (workflow)\n  Never rewrite published history. FIX: open a revert PR instead of forcing.\n  Match: git push --force rewrites history\n"
    }
   },
   {

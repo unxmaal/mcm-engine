@@ -23,7 +23,7 @@
     "stdout": {
      "hookSpecificOutput": {
       "hookEventName": "UserPromptSubmit",
-      "additionalContext": "[mcm-engine] This request references prior work; auto-retrieved for '168' (verify relevance before relying on it):\n[KNOWLEDGE/FINDING #1] finding 1: detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail \n\n(truncated — run search('168') for the rest)"
+      "additionalContext": "[mcm-engine] This request references prior work; auto-retrieved for '168' (matched by words, not checked for fit):\n[KNOWLEDGE/FINDING #1] finding 1: detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail detail \n\n(truncated; `search('168')` returns the rest)"
      }
     },
     "stderr": ""

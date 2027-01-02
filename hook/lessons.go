@@ -514,7 +514,7 @@ func weighLessons(ranked []lesson, fb *fbFile, now float64) ([]lesson, map[strin
 }
 
 func renderLessons(lessons []lesson) string {
-	return strings.Join(append([]string{"[mcm-engine] Lessons matching this action (verify relevance):"}, lessonLines(lessons)...), "\n")
+	return strings.Join(append([]string{"[mcm-engine] Lessons matching this action (matched by words, not checked for fit):"}, lessonLines(lessons)...), "\n")
 }
 
 // lessonTitle is an entry's title as a lesson line shows it.

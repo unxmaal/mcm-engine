@@ -13,8 +13,8 @@ import (
 
 const (
 	fbDay       = 24 * 3600.0
-	lessonHead  = "[mcm-engine] Lessons matching this action (verify relevance):"
-	offRecorded = "{\"hookSpecificOutput\":{\"additionalContext\":\"[mcm-engine] Lessons matching this action (verify relevance):\\n- RULE #7: Every Dockerfile sets USER 65532 before CMD (get_entry('rule', 7))\",\"hookEventName\":\"PreToolUse\"}}\n"
+	lessonHead  = "[mcm-engine] Lessons matching this action (matched by words, not checked for fit):"
+	offRecorded = "{\"hookSpecificOutput\":{\"additionalContext\":\"[mcm-engine] Lessons matching this action (matched by words, not checked for fit):\\n- RULE #7: Every Dockerfile sets USER 65532 before CMD (get_entry('rule', 7))\",\"hookEventName\":\"PreToolUse\"}}\n"
 )
 
 func TestTheLearnedWeightIsOneSmoothedRatioClampedAndOneWithNoHistory(t *testing.T) {

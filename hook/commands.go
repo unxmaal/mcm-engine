@@ -18,20 +18,20 @@ import (
 // user-prompt-submit and post-tool-use-failure.
 
 const (
-	resumeDirective = "[mcm-engine] Load your working context now via the MCP: call the " +
-		"`session_start` tool (and `get_resume_context` for more) to pull your last " +
-		"handoff, active tasks, and pinned rules. The knowledge base lives behind " +
-		"the mcm-engine MCP server — do not read any local database or file for it."
+	resumeDirective = "[mcm-engine] This project's last handoff, active tasks and pinned rules are in the " +
+		"knowledge base, which is reached through the mcm-engine MCP server. " +
+		"`session_start` returns them, and `get_resume_context` returns more. " +
+		"They are read through those tools, not from a local database or file."
 	compactDirective = "[mcm-engine] This session was just compacted — the summary above dropped " +
-		"detail. Before acting on it, call `get_resume_context` (and `session_start`) " +
-		"via the MCP to recover your last handoff, active tasks, pinned rules, and " +
-		"the pre-compaction checkpoint the engine saved. Trust the knowledge base " +
-		"over the summary where they differ; do not read any local database or file. " +
-		"Treat every number, state and finish time in the summary as unverified " +
-		"until re-read from its source."
-	voiceExemplar = "[mcm-engine] House voice: read the situation, take a position, be brief, " +
-		"say the dry true thing. Directness and judgment read as warmth once the " +
-		"decorative warmth is gone. Two before/after pairs to pattern-match:\n" +
+		"detail. The knowledge base still holds the last handoff, active tasks, pinned " +
+		"rules and the pre-compaction checkpoint the engine saved; `get_resume_context` " +
+		"and `session_start` return them over MCP; they are not read from a local file. " +
+		"Where the summary and the knowledge base differ, the summary is the less " +
+		"reliable of the two. Numbers, states and finish times in the summary have not " +
+		"been checked against their source since it was written."
+	voiceExemplar = "[mcm-engine] House voice: a reply reads the situation, takes a position, is brief and " +
+		"says the dry true thing. Directness and judgment read as warmth once the " +
+		"decorative warmth is gone. Two before/after pairs show it:\n" +
 		"  BEFORE: Great question! At its core, the registry is powerful, flexible, " +
 		"and easy to extend, seamlessly matching the right one. Hope this helps!\n" +
 		"  AFTER: The registry walks each ingester in registration order and takes " +
@@ -427,13 +427,13 @@ func cutBytes(s string, n int) string {
 func boundedContext(result, query string) string {
 	shown := runePrefix(query, shownKeywordChars)
 	prefix := "[mcm-engine] This request references prior work; auto-retrieved for '" + shown +
-		"' (verify relevance before relying on it):\n"
+		"' (matched by words, not checked for fit):\n"
 	limit := injectMaxBytes()
 	whole := prefix + result
 	if limit <= 0 || len(whole) <= limit {
 		return whole
 	}
-	pointer := "\n\n(truncated — run search('" + shown + "') for the rest)"
+	pointer := "\n\n(truncated; `search('" + shown + "')` returns the rest)"
 	budget := limit - len(prefix) - len(pointer)
 	if budget < 0 {
 		budget = 0
@@ -675,9 +675,9 @@ func runPostToolUseFailure(raw []byte) int {
 	return 0
 }
 
-const entryPointer = "\n(fetch a body with get_entry(\"<type>\", <id>).)"
+const entryPointer = "\n(`get_entry(\"<type>\", <id>)` returns a body.)"
 
 func failureContext(query, result string) string {
 	return "[mcm-engine] This failure may match known errors/fixes; auto-retrieved for '" + query +
-		"' (verify before relying on it):\n" + result
+		"' (matched by words, not checked for fit):\n" + result
 }

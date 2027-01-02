@@ -161,8 +161,8 @@ func handoverNote(hs []handover) string {
 		out += "\n  - " + who + "`" + cutRunes(h.Fix.Cmd, handoverCmd) + "` failed with: " +
 			cutRunes(strings.Join(lines, ""), handoverText) + "; passed after " + fixEdits(h.Fix)
 	}
-	return out + "\nStore any that would bite again with add_rule: the error text, the cause and the change, all in `content`." +
-		" If none is worth keeping, carry on."
+	return out + "\nAnother session would meet these without help. `add_rule` stores one: the error text, the cause and the change, " +
+		"all in `content`. A slip not worth keeping needs no entry."
 }
 
 // runSubagentStop asks a stopping subagent once for its unstored fix; what it leaves unstored goes to the parent.
