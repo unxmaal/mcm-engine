@@ -6,6 +6,8 @@ versioning.
 
 ## [Unreleased]
 
+## [5.6.0] — 2027-01-02
+
 ### Added
 - **`mcm-hook instructions`** (#523) shows the lines a project's `CLAUDE.md` or `AGENTS.md`
   needs for its agents to use the knowledge base, and offers to add them. Nothing is written
